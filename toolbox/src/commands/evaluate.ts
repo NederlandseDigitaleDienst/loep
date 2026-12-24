@@ -36,7 +36,7 @@ import { readEvaluation, signatureIsCurrent, writeEvaluation } from "./sign.ts";
 import { mergeInto } from "./merge.ts";
 import { summaryInto, summaryLineNl } from "./summarize.ts";
 import { weighInto, weighingLineNl } from "./weigh.ts";
-import { countingVerdict, loadAnswers } from "./answer.ts";
+import { countingVerdict, loadAnswers, neededDocuments } from "./answer.ts";
 import { instrumentVerdictIsCurrent, isInstrumentRun, loadInstrumentIndex, crossLoops, loadObservations, NO_TASKS_NL, skippedForOutage, strandedFindings, unruledCrossPoints, type InstrumentTask, type MeasuredRecords } from "./instrument-tasks.ts";
 
 export interface EvaluateOptions {
@@ -182,6 +182,10 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
 
   // The watch on the session stops here: what it saw is final from now on.
   const watch = stopSessionWatch(options.run);
+  // Documents: what was found, what was read and what was not, and which are under the exemption for old office files.
+  const population = run.sample.documentPopulation;
+  const documents = population ? evaluationDocuments(run.documents ?? [], population, procedures.filter((procedure) => procedure.evidence.includes("documents")).map((procedure) => procedure.id), await neededDocuments(options.run)) : null;
+  const exemptDocuments = new Map((documents?.items ?? []).flatMap((item): [string, string][] => (item.exempt ? [[item.label, item.lastModified!]] : [])));
   const criteria: CriterionResult[] = [];
   const rejected: string[] = [];
   const readAloud = voiceOverSessions(observations.records);
@@ -213,7 +217,7 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
     };
     return { instrumentTask, verdicts, input };
   });
-  const placed = withStrandedFindings(inputs.map(({ input }) => input), passing, observations.records, prefix);
+  const placed = withStrandedFindings(inputs.map(({ input }) => ({ ...input, exemptDocuments })), passing, observations.records, prefix);
   for (const [at, { instrumentTask, verdicts }] of inputs.entries()) {
     const resolved = resolveCriterion(placed[at]!, prefix);
     // The findings in the evaluation are those of the verdict that counts: the finishing round's when there is one.
@@ -222,8 +226,8 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
       // Where a finding is, read from the observations it cites; and whether it was seen again from a fresh page.
       const checks = counted.verification?.findings ?? [];
       const repeats = counted.finish?.findings ?? [];
-      resolved.findings.forEach((finding, position) => {
-        const key = counted.findings[position]?.key;
+      for (const finding of [...resolved.findings, ...(resolved.exemptFindings ?? [])]) {
+        const key = finding.key;
         const targets = new Map<string, { page: string; path: string[]; state: string | null }>();
         for (const ref of finding.evidence) {
           const record = observations.records.get(ref);
@@ -236,13 +240,13 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
         const cutout = findingCutout(finding, cutoutContext);
         if (cutout) finding.cutout = cutout;
         // A moved finding was not verified at this criterion: what happened to it, `moved` says (#817).
-        if (finding.moved) return;
+        if (finding.moved) continue;
         const check = checks.find((entry) => entry.key === key);
         const repeat = repeats.find((entry) => entry.key === key);
         // After the finishing round no verifier comes: its agent showed the finding twice itself, and the report says so.
         // A finding the verifier added itself has been seen once, by the verifier: nobody reproduced it.
         finding.verification = counted.finish ? { status: "repeated", evidence: repeat?.repeated ?? [] } : check?.reproduced ? { status: "reproduced", evidence: check.evidence } : { status: "unverified", evidence: [] };
-      });
+      }
     }
     // Which elements of the vendor a finding touches. Where it is does not say whose fault it is, so the owner stays
     // what the judge said, unless the advice is about the inside of such an element: that only the vendor can change.
@@ -284,12 +288,10 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
   const browsersUsed = browserUse(manifest.browser.version, secondBrowsers);
   const browsersNl = repeatedInBrowsersNl(secondBrowsers);
 
-  // Documents: what was found, what was read and what was not. An inventory from before documents were looked for says what it said then.
+  // An inventory from before documents were looked for says what it said then.
   const searchedForDocuments = run.inventory.documents !== undefined;
   // The origins of the site: one in most runs, more when the inventory was given --also-origin.
   const origins = siteOrigins(run.inventory);
-  const population = run.sample.documentPopulation;
-  const documents = population ? evaluationDocuments(run.documents ?? [], population, procedures.filter((procedure) => procedure.evidence.includes("documents")).map((procedure) => procedure.id)) : null;
   const documentScope = searchedForDocuments ? documentScopeNl(documents, origins, siteDocuments(run.inventory).elsewhere, omittedByPageLimit(run.inventory.skipped ?? [])) : null;
 
   // The read rules of the site model, and the fixed rules of loep that let a request through in a session or the sweep of this run.

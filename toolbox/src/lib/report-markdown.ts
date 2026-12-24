@@ -1,4 +1,4 @@
-import { KIND_NAME_NL, kindsNl, notReadByLimitNl } from "./documents.ts";
+import { EXEMPTION_DATE_NL, KIND_NAME_NL, kindsNl, notReadByLimitNl } from "./documents.ts";
 import { BASIS_NL } from "./basis.ts";
 import { pageIndex, type Defect } from "./defects.ts";
 import { aiGeneratedMark, changedSinceCommit, closeCutQuote, versionAccuracyNl, complianceStatus, evaluationHash, idsAcrossVersionsNl, knownCommit, madeWith, sweepMadeWith, openCriteria, OUTAGE_NL, OUTCOME_LABEL, type ComplianceStatus, type CriterionOutcome, type CriterionResult, type Evaluation, type ReportFinding, type Signature } from "./evaluation.ts";
@@ -151,6 +151,7 @@ export const REPORT_TEXT = {
   personFailedIntro: "Bij deze criteria heeft een persoon vastgesteld dat de site niet voldoet. Er staat geen bevinding van een instrument achter: wat er mis is, staat in het antwoord van die persoon.",
   answers: "Vastgesteld door een persoon, niet door een instrument",
   before: "Het oordeel dat hiervoor stond",
+  exempt: "Telt niet mee: op een document van voor 23 september 2018, dat de wet uitzondert zolang het niet nodig is voor een lopend proces",
   loops: "Door twee criteria bekeken, hoort bij geen van beide",
   establishedBy: "Vastgesteld door",
   versionAccuracy: "Nauwkeurigheid van deze versie",
@@ -290,6 +291,8 @@ export interface CriterionBrief {
   limitsCountNl: string | null;
   /** What this criterion and another passed on to each other, one line each with what both said. Empty when there is none. */
   loopsNl: string[];
+  /** The findings that lie only on documents under the exemption for old office files, one line each with the document and its date. Empty when there is none. */
+  exemptNl: string[];
   /**
    * What each examined place in appendix A came to, in the order of the observations: the ruling
    * in words and, for a defect, the finding in the main part it points at. Null for a place in a
@@ -450,7 +453,7 @@ export interface ReportDerived {
 export interface DocumentsDerived {
   /** "Documenten op de site: 12", ... */
   factsNl: [string, string][];
-  rows: { label: string; title: string; url: string; kindNl: string; /** "ingelezen" or why not. */ statusNl: string; reasonNl: string; /** Defects, or findings in an evaluation without defects, with a place in this document. */ here: { id: string; titleNl: string }[] }[];
+  rows: { label: string; title: string; url: string; kindNl: string; /** "ingelezen" or why not. */ statusNl: string; reasonNl: string; /** Defects, or findings in an evaluation without defects, with a place in this document. */ here: { id: string; titleNl: string }[]; /** How many findings in it do not count, because it is under the exemption for old office files; null when there is none. */ exemptNl: string | null }[];
 }
 
 export interface DefectsDerived {
@@ -552,6 +555,10 @@ function deriveDocuments(evaluation: Evaluation): DocumentsDerived | null {
   if (!documents) return null;
   const findings = evaluation.criteria.flatMap((criterion) => criterion.findings);
   const at = (label: string): ReportFinding[] => findings.filter((finding) => finding.locations.some((location) => location.page === label));
+  const exemptHere = (label: string): string | null => {
+    const count = evaluation.criteria.flatMap((criterion) => criterion.exemptFindings ?? []).filter((finding) => finding.locations.some((location) => location.page === label)).length;
+    return count === 0 ? null : `${findingsCount(count)}, ${count === 1 ? "telt" : "tellen"} niet mee door de uitzondering voor oude documenten.`;
+  };
   const read = documents.items.filter((item) => item.status === "read").length;
   return {
     factsNl: [
@@ -570,9 +577,10 @@ function deriveDocuments(evaluation: Evaluation): DocumentsDerived | null {
         title: item.title || decodeURIComponent(new URL(item.url).pathname.split("/").pop() || item.url),
         url: item.url,
         kindNl: KIND_NAME_NL[item.kind],
-        statusNl: item.limit ? notReadByLimitNl(item.reasonNl).replace(/^n/, "N") : `${DOCUMENT_STATUS_NL[item.status]}${item.status !== "read" && item.reasonNl ? `: ${item.reasonNl}` : ""}`,
+        statusNl: item.limit ? notReadByLimitNl(item.reasonNl).replace(/^n/, "N") : `${DOCUMENT_STATUS_NL[item.status]}${item.status !== "read" && item.reasonNl ? `: ${item.reasonNl}` : ""}${item.exempt ? `. Van voor ${EXEMPTION_DATE_NL}: valt onder de wettelijke uitzondering` : item.needed ? `. Van voor ${EXEMPTION_DATE_NL}, maar nodig voor een lopend proces: telt mee` : ""}`,
         reasonNl: item.reason,
         here: evaluation.defects ? defects.map((defect) => ({ id: defect.id, titleNl: defect.titleNl })) : here.map((finding) => ({ id: finding.id, titleNl: finding.titleNl })),
+        exemptNl: exemptHere(item.label),
       };
     }),
   };
@@ -706,9 +714,12 @@ const roundName = (outcome: Outcome | null): string => (outcome ? OUTCOME_LABEL[
 function roundsLine(criterion: CriterionResult): string {
   const { a, final, finish } = criterion.rounds;
   const by = criterion.established?.by ?? "verification";
-  const last = "tevens eindoordeel";
+  // Without the documents under the exemption the outcome is another than that of the round: then no round gave the final word (#964).
+  const spared = (criterion.exemptFindings ?? []).length > 0 && criterion.outcome !== "failed";
+  const last = spared ? "met de oude documenten erbij" : "tevens eindoordeel";
   const parts = [`Eerste beoordeling: ${roundName(a)}.`, `Controle${by === "verification" ? `, ${last}` : ""}: ${roundName(final)}.`];
   if (finish !== undefined) parts.push(`Aanvullende meting${by === "finishing" ? `, ${last}` : ""}: ${roundName(finish)}.`);
+  if (spared) parts.push(`Zonder wat onder de uitzondering voor oude documenten valt: ${OUTCOME_LABEL[criterion.outcome]}.`);
   if (by === "person") parts.push(`Een persoon, niet een instrument, ${last}: ${OUTCOME_LABEL[criterion.outcome]}.`);
   if (by === "sessionWatch") parts.push(`Meting van de sessieduur, ${last}: ${OUTCOME_LABEL[criterion.outcome]}.`);
   return parts.join(" ");
@@ -867,7 +878,7 @@ function isQuiet(criterion: CriterionResult): boolean {
   const { a, final } = criterion.rounds;
   // An outcome from the finishing round or from a person is something to read too.
   const settled = (a === null || a === final) && criterion.droppedNl.length === 0 && (criterion.established?.by ?? "verification") === "verification" && (criterion.answers ?? []).length === 0;
-  return (criterion.outcome === "passed" || criterion.outcome === "inapplicable") && criterion.findings.length === 0 && criterion.missingNl.length === 0 && settled;
+  return (criterion.outcome === "passed" || criterion.outcome === "inapplicable") && criterion.findings.length === 0 && (criterion.exemptFindings ?? []).length === 0 && criterion.missingNl.length === 0 && settled;
 }
 
 const upperFirst = (text: string): string => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
@@ -893,7 +904,17 @@ const pointLine = (point: string): string => {
   return kind ? `${upperFirst(kind.labelNl)}: ${textNl}` : point.replace(/\s+/g, " ").trim();
 };
 
-function brief(criterion: CriterionResult): CriterionBrief {
+/** A finding on a document under the exemption, in one line: what, in which document and of when, what was seen and how to repair it. */
+function exemptLine(finding: ReportFinding, documents: Evaluation["documents"]): string {
+  const sentence = (text: string): string => text.trim().replace(/([^.!?])$/, "$1.");
+  const places = [...new Set(finding.locations.map((location) => location.page))].map((label) => {
+    const item = documents?.items.find((entry) => entry.label === label);
+    return item ? `${label}${item.title ? ` ${item.title}` : ""}, volgens de server van ${dateNl(item.lastModified!)}` : label;
+  });
+  return `${sentence(finding.titleNl)} Document: ${places.join("; ")}. ${sentence(finding.observedNl)} Oplossing: ${sentence(finding.fixNl)}`;
+}
+
+function brief(criterion: CriterionResult, documents: Evaluation["documents"]): CriterionBrief {
   const points = openPoints(criterion);
   const before = criterion.established?.before;
   return {
@@ -909,13 +930,15 @@ function brief(criterion: CriterionResult): CriterionBrief {
     toolboxPointsNl: points.filter((point) => point.kind?.reader === "toolbox").map((point) => `${upperFirst(point.kind!.labelNl)}: ${point.textNl}`),
     limitsNl: (criterion.limitsNl ?? []).map(pointLine),
     limitsCountNl: (criterion.limitsNl ?? []).length > 0 ? plural(criterion.limitsNl!.length, "beperking", "beperkingen") : null,
+    exemptNl: (criterion.exemptFindings ?? []).map((finding) => exemptLine(finding, documents)),
     loopsNl: (criterion.crossLoops ?? []).map((loop) => loopLine(criterion.id, loop)),
     placesNl: criterion.observations.map((observation) => {
       const ruling = observation.ruling;
       if (!ruling || !(ruling in REPORT_TEXT.ruling)) return null;
       const finding = ruling === "finding" ? criterion.findings.find((entry) => entry.key !== undefined && entry.key === observation.finding) : undefined;
+      const spared = ruling === "finding" && (criterion.exemptFindings ?? []).some((entry) => entry.key !== undefined && entry.key === observation.finding);
       const basis = criterion.placeBasis?.[criterion.observations.indexOf(observation)];
-      return { labelNl: `${REPORT_TEXT.ruling[ruling]}${basis ? ` (${basis === "measured" ? "gemeten" : "waarneming van een agent"})` : ""}`, findingId: finding?.id ?? null };
+      return { labelNl: `${REPORT_TEXT.ruling[ruling]}${basis ? ` (${basis === "measured" ? "gemeten" : "waarneming van een agent"})` : ""}${spared ? ", telt niet mee door de uitzondering voor oude documenten" : ""}`, findingId: finding?.id ?? null };
     }),
   };
 }
@@ -1539,7 +1562,7 @@ export function deriveReport(input: Evaluation, decisions: DecisionLayer = { dec
     topFindingIds: topFindings(evaluation).map((finding) => finding.id),
     topFindingsNoteNl: heaviestFindings(evaluation).noteNl,
     disagreementNl: chain.agreementNl,
-    briefs: Object.fromEntries(evaluation.criteria.map((criterion) => [criterion.id, brief(criterion)])),
+    briefs: Object.fromEntries(evaluation.criteria.map((criterion) => [criterion.id, brief(criterion, evaluation.documents)])),
     quiet: evaluation.criteria.filter(isQuiet).map((criterion) => criterion.id),
     recommendations: recommendationItems(evaluation),
     todo: work,
@@ -1774,6 +1797,7 @@ function criterionSection(criterion: CriterionResult, short: CriterionBrief, tit
     ...(short.coverageNl ? [`${REPORT_TEXT.measured}: ${esc(short.coverageNl)}`, ""] : []),
     ...openLine(criterion, short),
   ];
+  if (short.exemptNl.length > 0) lines.push(`${REPORT_TEXT.exempt}:`, "", ...bullets(short.exemptNl.map(esc)), "");
   if (criterion.findings.length > 0) {
     lines.push(`**Bevindingen (${criterion.findings.length})**`, "");
     for (const finding of criterion.findings) lines.push(...findingCard(finding, titles, grouping, checkLabels, pictures));
@@ -2214,7 +2238,7 @@ function reportBlocks(input: Evaluation, decisions: DecisionLayer = { decisions:
       return [`${label} ${esc(item.title || "(geen titel)")}`, here.length > 0 ? here.join("<br>") : none];
     });
     // A document of the sample is a place a finding can point at, like a page.
-    for (const row of derived.documents?.rows ?? []) rows.push([`${row.label} ${esc(row.title)}`, row.here.length > 0 ? row.here.map((entry) => `[${esc(entry.titleNl)}](#${entry.id})`).join("<br>") : row.statusNl.startsWith("Ingelezen") ? (grouping ? "Geen gebrek met een plek in dit document." : "Geen bevinding met een plek in dit document.") : esc(row.statusNl)]);
+    for (const row of derived.documents?.rows ?? []) rows.push([`${row.label} ${esc(row.title)}`, row.here.length > 0 ? row.here.map((entry) => `[${esc(entry.titleNl)}](#${entry.id})`).join("<br>") : row.exemptNl ? row.exemptNl : row.statusNl.startsWith("Ingelezen") ? (grouping ? "Geen gebrek met een plek in dit document." : "Geen bevinding met een plek in dit document.") : esc(row.statusNl)]);
     lines.push(...table(["Pagina", grouping ? "Gebreken" : "Bevindingen"], rows), "");
   }
 

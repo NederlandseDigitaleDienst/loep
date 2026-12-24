@@ -26,6 +26,7 @@ export const CLI_OPTIONS = {
   "navigation-delay": { type: "string" },
   seed: { type: "string" },
   criterion: { type: "string" },
+  document: { type: "string" },
   name: { type: "string" },
   organisation: { type: "string" },
   model: { type: "string" },

@@ -160,6 +160,7 @@ function examinedIn(finding: ReportFinding, own: Evaluation, ownSide: Side, othe
   const otherLabels = pageIndex(other).labels;
   const otherPages = new Map<string, string>(other.sample.items.flatMap((item, index) => [item.url, ...item.aliases].map((url): [string, string] => [address(url), otherLabels[index]!])));
   for (const item of other.documents?.items ?? []) otherPages.set(address(item.url), item.label);
+  if (other.criteria.some((criterion) => criterion.exemptFindings?.some((entry) => entry.id === finding.id))) return { examined: "examined", examinedNl: `de bevinding telde ${when} niet mee: het document viel ${when} onder de uitzondering voor oude kantoorbestanden` };
   const shared = [...new Set(finding.locations.map((location) => ownSide.urlOf(location.page)))].filter((url) => otherPages.has(url));
   if (shared.length === 0) return { examined: "notExamined", examinedNl: `de pagina zat ${when} niet in de steekproef` };
   const outcome = other.criteria.find((criterion) => criterion.id === finding.criterion)?.outcome ?? "untested";

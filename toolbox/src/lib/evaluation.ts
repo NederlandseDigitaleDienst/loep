@@ -2,7 +2,7 @@ import { comparedWithMeasurementNl, measuredWithNl, type JudgedOn } from "./judg
 import type { Sample } from "../commands/sample.ts";
 import type { Purpose } from "./purpose.ts";
 import type { Basis } from "./basis.ts";
-import type { EvaluationDocuments } from "./documents.ts";
+import { EXEMPTION_DATE_NL, type EvaluationDocuments } from "./documents.ts";
 import { sha256, stableId } from "./canonical.ts";
 import type { FindingCutout } from "./cutout.ts";
 import type { Defect, MergeRecord } from "./defects.ts";
@@ -194,6 +194,11 @@ export interface CriterionResult {
   summaryNl: string;
   observations: Observation[];
   findings: ReportFinding[];
+  /**
+   * Findings that lie only on documents under the exemption for old office files (#964): seen and
+   * kept, but no part of the outcome. Absent when there is none.
+   */
+  exemptFindings?: ReportFinding[];
   /** Recommendations under a rule of the procedure, with any outcome. Absent when there is none, and in an evaluation from before recommendations existed. */
   recommendations?: ReportRecommendation[];
   missingNl: string[];
@@ -463,6 +468,8 @@ export interface CriterionInput {
   loops?: CrossLoop[];
   /** A round of this criterion was given up on for a storing of the model, and no round after it gave a verdict. */
   outage?: boolean;
+  /** The labels of the documents under the exemption for old office files, each with its date: a finding on nothing else does not count (#964). */
+  exemptDocuments?: ReadonlyMap<string, string>;
   /** Moved findings that stand at this criterion because no round of the criterion they were moved to decided on them (`strandedFindings`, #817). */
   stranded?: { finding: Finding; move: FindingMove }[];
 }
@@ -512,14 +519,19 @@ export function resolveCriterion(input: CriterionInput, sitePrefix: string): Cri
   const final = finish ?? verified;
   const answered = final?.outcome === "cantTell" ? applyAnswers(final.missingNl ?? [], input.answers ?? []) : null;
   const byPerson = answered !== null && answered.outcome !== "cantTell";
-  const reached: CriterionOutcome = byPerson ? answered.outcome : (final?.outcome ?? "untested");
+  const exempt = (finding: Pick<Finding, "locations" | "pagesAffected">): boolean => onlyOnExempt(finding, input.exemptDocuments);
+  // A criterion that fails on nothing but documents under the exemption does not fail (#964). What is left was judged by the same
+  // round, so it passes, unless that round left points open or recorded nothing in order that a pass can rest on.
+  const spared = final?.outcome === "failed" && final.findings.length > 0 && final.findings.every(exempt) ? final : null;
+  const sparedMissing = spared ? sparedPoints(spared) : [];
+  const reached: CriterionOutcome = byPerson ? answered.outcome : spared ? (sparedMissing.length > 0 ? "cantTell" : "passed") : (final?.outcome ?? "untested");
   // A pass next to a candidate another criterion passed on and nobody ruled on is no pass: that place was not looked at.
   // Every other outcome keeps it among its points: an open criterion so it does not read as one that only waits for a person,
   // a failed one or one outside the run so the defect another round saw does not vanish from the report.
   const unruled = input.unruledNl ?? [];
   // A moved finding nobody took over is a finding like any other: it fails the criterion it stands at (#817).
   const stranded = input.stranded ?? [];
-  const kept = stranded.length > 0 && reached !== "failed";
+  const kept = stranded.some((entry) => !exempt(entry.finding)) && reached !== "failed";
   const undone = !kept && unruled.length > 0 && (reached === "passed" || reached === "inapplicable");
   const outcome: CriterionOutcome = kept ? "failed" : undone ? "cantTell" : reached;
   const beforeFinish = verified ?? verdicts.a;
@@ -562,7 +574,7 @@ export function resolveCriterion(input: CriterionInput, sitePrefix: string): Cri
   const failedFindings = [...(final?.outcome === "failed" ? final.findings : []), ...stranded.map((entry) => entry.finding)];
   const ownCount = failedFindings.length - stranded.length;
   const byPlace = failedFindings.map((finding) => findingId(sitePrefix, criterion.id, finding));
-  const findings: ReportFinding[] = failedFindings.map((finding, index) => {
+  const every: ReportFinding[] = failedFindings.map((finding, index) => {
     // Two findings in the same place are different defects: the title tells them apart, so neither reads as
     // the other one repeated. A suffix is left only for findings that share their title as well.
     const shared = byPlace.filter((id) => id === byPlace[index]).length > 1;
@@ -576,6 +588,8 @@ export function resolveCriterion(input: CriterionInput, sitePrefix: string): Cri
     const { move } = stranded[index - ownCount]!;
     return { ...finding, key: `${move.from}/${move.key}`, component: finding.component ?? null, id, criterion: criterion.id, moved: move };
   });
+  const findings = every.filter((finding) => !exempt(finding));
+  const exemptFindings = every.filter(exempt);
   // A recommendation is kept whatever the outcome: it is never part of it.
   const recommendations: ReportRecommendation[] = (final?.recommendations ?? []).map((entry) => {
     const place = entry.component ? normalise(entry.component) : normalise(entry.locations[0]?.where ?? entry.titleNl);
@@ -589,7 +603,7 @@ export function resolveCriterion(input: CriterionInput, sitePrefix: string): Cri
   const keptHere = new Set(stranded.filter((entry) => entry.move.from === criterion.id).map((entry) => entry.move.key));
   const dropped = droppedFindings(verdicts.a, verified).filter((entry) => !keptHere.has(entry.key));
   // In a failed criterion a point about this investigation does not change the outcome: it is a limit (#318).
-  const points = splitPoints([...(answered ? answered.remainingNl : (final?.missingNl ?? [])), ...unruled], outcome);
+  const points = splitPoints([...(answered ? answered.remainingNl : spared ? sparedMissing : (final?.missingNl ?? [])), ...unruled], outcome);
   return {
     id: criterion.id,
     titleNl: criterion.titleNl,
@@ -600,17 +614,21 @@ export function resolveCriterion(input: CriterionInput, sitePrefix: string): Cri
     en301549: en301549Clause(criterion.id),
     understandingUrl: understandingUrl(criterion),
     outcome,
-    rule: final?.rule ?? null,
+    // The rule that failed the exempt document is not the rule of what is left.
+    rule: spared ? null : (final?.rule ?? null),
     // What a person established is said first: the summary of the agent was written while the question was open.
     summaryNl: kept
       ? `${strandedSummaryNl(stranded.map((entry) => entry.move))} Het oordeel zonder ${stranded.length === 1 ? "die bevinding" : "die bevindingen"} was ${OUTCOME_LABEL[reached].toLowerCase()}: ${final!.summaryNl}`
       : undone
       ? `Niet vastgesteld: ${unruled.length === 1 ? "een waarneming die een andere beoordelaar doorgaf, is" : `${unruled.length} waarnemingen die een andere beoordelaar doorgaf, zijn`} door niemand beoordeeld. Het oordeel zonder die ${unruled.length === 1 ? "waarneming" : "waarnemingen"} was ${OUTCOME_LABEL[reached].toLowerCase()}: ${final!.summaryNl}`
+      : spared
+        ? sparedSummaryNl(spared, reached, exemptFindings, input.exemptDocuments!)
       : byPerson
         ? `Een persoon heeft vastgesteld: ${OUTCOME_LABEL[outcome].toLowerCase()}. Dit is vastgesteld door een persoon, niet door een instrument. Het onderzoek zelf kwam niet verder dan: ${final!.summaryNl}`
         : (final?.summaryNl ?? (input.outage ? `Voor dit criterium is geen eindoordeel vastgesteld: ${OUTAGE_NL.toLowerCase()}` : "Voor dit criterium is geen eindoordeel vastgesteld.")),
     observations: final?.observations ?? [],
     findings,
+    ...(exemptFindings.length > 0 ? { exemptFindings } : {}),
     ...(recommendations.length > 0 ? { recommendations } : {}),
     missingNl: points.openNl,
     ...(points.limitsNl.length > 0 ? { limitsNl: points.limitsNl } : {}),
@@ -628,6 +646,34 @@ export function resolveCriterion(input: CriterionInput, sitePrefix: string): Cri
     ...(input.loops && input.loops.length > 0 ? { crossLoops: input.loops } : {}),
   };
 }
+
+/**
+ * Whether a finding lies on documents under the exemption and nowhere else. A page or another
+ * document it names, in its places or in `pagesAffected`, makes it count.
+ */
+function onlyOnExempt(finding: Pick<Finding, "locations" | "pagesAffected">, exempt: ReadonlyMap<string, string> | undefined): boolean {
+  if (!exempt || exempt.size === 0 || finding.locations.length === 0) return false;
+  const named = [...finding.locations.map((location) => location.page), ...(finding.pagesAffected.match(/\b[PD]\d+\b/g) ?? [])];
+  return named.every((label) => exempt.has(label));
+}
+
+/** What stays open in a verdict whose findings all fell away: its own points, or that it recorded nothing in order that a pass can rest on. */
+function sparedPoints(verdict: Verdict): string[] {
+  const missing = verdict.missingNl ?? [];
+  if (missing.length > 0) return missing;
+  const inOrder = verdict.observations.some((observation) => observation.ruling === undefined || observation.ruling === "noIssue");
+  return inOrder ? [] : ["veegronde mist: het oordeel legt alleen iets vast over documenten onder de uitzondering voor oude kantoorbestanden, en niets over de rest van de site."];
+}
+
+/** The summary of a criterion that would fail only on documents under the exemption: that comes first, then what the round said while it still counted them. */
+function sparedSummaryNl(verdict: Verdict, reached: CriterionOutcome, findings: ReportFinding[], exempt: ReadonlyMap<string, string>): string {
+  const labels = [...new Set(findings.flatMap((finding) => finding.locations.map((location) => location.page)))].sort();
+  const documents = labels.map((label) => `${label}, ${dayNl(exempt.get(label)!)}`).join("; ");
+  const one = findings.length === 1;
+  return `${OUTCOME_LABEL[reached]}. Dit criterium zou alleen afvallen op ${labels.length === 1 ? "een document" : "documenten"} van voor ${EXEMPTION_DATE_NL} (${documents}). De wet zondert zulke bestanden uit als ze niet nodig zijn voor een lopend proces, dus ${one ? "die bevinding telt" : `die ${findings.length} bevindingen tellen`} niet mee. Het oordeel met ${labels.length === 1 ? "dat document" : "die documenten"} erbij was: ${verdict.summaryNl}`;
+}
+
+const dayNl = (iso: string): string => new Intl.DateTimeFormat("nl-NL", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(iso));
 
 /** Why a criterion fails on moved findings alone (#817): a round of the criterion they were moved to passed them back. What its own verdict said comes after this. */
 function strandedSummaryNl(moves: FindingMove[]): string {

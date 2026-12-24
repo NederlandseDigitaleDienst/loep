@@ -21,6 +21,8 @@ import { readJson, writeJson } from "../src/lib/canonical.ts";
 import { documents as documentsExtractor } from "../src/lib/document-evidence.ts";
 import { render } from "../src/commands/render.ts";
 import { canonicalJson } from "../src/lib/canonical.ts";
+import { compareEvaluations } from "../src/lib/difference.ts";
+import { type CriterionInput, resolveCriterion } from "../src/lib/evaluation.ts";
 import { mergeFindings } from "../src/lib/defects.ts";
 import { documentDir, documentKind, documentScopeNl, evaluationDocuments, kindOfContent, kindOfContentType, loadDocuments, REDIRECTS_ELSEWHERE_NL, type DocumentFacts, type EvaluationDocuments, type InventoryDocument, type SampleDocument } from "../src/lib/documents.ts";
 import { renderHtml } from "../src/lib/report-html.ts";
@@ -30,7 +32,8 @@ import { buildDossier } from "../src/lib/dossier.ts";
 import { legend } from "../src/lib/extractors.ts";
 import { loadProcedure } from "../src/lib/procedures.ts";
 import type { RunData } from "../src/lib/rundata.ts";
-import { indexObservations } from "../src/lib/verdict.ts";
+import { indexObservations, type Finding, type Verdict } from "../src/lib/verdict.ts";
+import { criterionById } from "../src/lib/wcag.ts";
 import { Daemon } from "../src/session/daemon.ts";
 import { documentOutcome, sectionsOf, tagsOfPage } from "../src/session/document-command.ts";
 import { Images } from "../src/session/observations.ts";
@@ -1197,7 +1200,7 @@ const REPORTED: EvaluationDocuments = {
   criteria: ["1.1.1", "1.3.1", "2.4.2"],
   items: [
     { label: "D01", url: "https://voorbeeld.overheid.example/files/jaarverslag.pdf", kind: "pdf", title: "Jaarverslag 2025", pages: 12, status: "read", reasonNl: null, reason: "gericht gekozen: het pdf-bestand waar de meeste pagina's naar linken", lastModified: "2026-02-01T00:00:00.000Z" },
-    { label: "D02", url: "https://voorbeeld.overheid.example/oud/brief%202017.doc", kind: "doc", title: null, pages: null, status: "notRead", reasonNl: "het oude binaire formaat van Word wordt niet ingelezen; daar is een kantoorpakket voor nodig", reason: "gericht gekozen: het doc-bestand waar de meeste pagina's naar linken", lastModified: "2017-05-01T00:00:00.000Z" },
+    { label: "D02", url: "https://voorbeeld.overheid.example/oud/brief%202017.doc", kind: "doc", title: null, pages: null, status: "notRead", reasonNl: "het oude binaire formaat van Word wordt niet ingelezen; daar is een kantoorpakket voor nodig", reason: "gericht gekozen: het doc-bestand waar de meeste pagina's naar linken", lastModified: "2017-05-01T00:00:00.000Z", exempt: true },
     { label: "D03", url: "https://voorbeeld.overheid.example/weg.docx", kind: "docx", title: null, pages: null, status: "failed", reasonNl: "niet op te halen: de server antwoordt met 404", reason: "willekeurig gekozen met seed voorbeeld", lastModified: null },
   ],
 };
@@ -1374,4 +1377,66 @@ test("a document whose address redirects to another host is counted elsewhere, n
   } finally {
     await Promise.all([main.server, docs.server].map((each) => new Promise<void>((resolve) => void each.close(() => resolve()))));
   }
+});
+
+// ------------------------------------------------------------------ the exemption for old office files (#964)
+
+const onDocument = (key: string, pages: string[], pagesAffected = pages.join(", ")): Finding => ({ key, titleNl: `Scan zonder tekst ${key}`, observedNl: "De titelpagina is een scan.", impactNl: "Slechtzienden kunnen de letters niet scherp vergroten.", fixNl: "Maak de pdf opnieuw met echte tekst.", severity: "midden", owner: "content", component: null, locations: pages.map((page) => ({ page, where: "pagina 1" })), pagesAffected, evidence: ["images"] });
+const place = (ruling: "noIssue" | "finding", finding?: string): Verdict["observations"][number] => ({ checkedNl: "De pagina's en documenten van de steekproef", howNl: "Bekeken", observedNl: "Wat er staat", evidence: ["images"], ruling, ...(finding ? { finding } : {}) });
+const judged = (findings: Finding[], more: Partial<Verdict> = {}, exemptDocuments: CriterionInput["exemptDocuments"] = new Map([["D01", "2004-05-13T10:00:00.000Z"]])) => {
+  const verdict: Verdict = { criterion: "1.4.5", outcome: "failed", rule: "R1", summaryNl: "De titelpagina van het jaarverslag is een scan.", observations: [place("noIssue"), ...findings.map((finding) => place("finding", finding.key))], findings, ...more };
+  return resolveCriterion({ criterion: criterionById("1.4.5")!, verdicts: { a: verdict, final: verdict }, procedure: null, provenance: { dossierSha256: null, verdictSha256: {} }, exemptDocuments }, "X");
+};
+
+test("a criterion that fails only on a document from before the exemption date passes, and says so (#964)", () => {
+  const result = judged([onDocument("F1", ["D01"])]);
+  assert.deepEqual([result.outcome, result.findings.length, result.exemptFindings?.map((finding) => finding.key), result.rule], ["passed", 0, ["F1"], null]);
+  assert.match(result.summaryNl, /^Voldoet\. Dit criterium zou alleen afvallen op een document van voor 23 september 2018 \(D01, 13 mei 2004\)\./);
+  assert.match(result.summaryNl, /De titelpagina van het jaarverslag is een scan\.$/);
+  // Without the exemption, as for a document without a date, it fails as before.
+  const counts = judged([onDocument("F1", ["D01"])], {}, new Map());
+  assert.deepEqual([counts.outcome, counts.findings.length, counts.exemptFindings], ["failed", 1, undefined]);
+});
+
+test("a finding that also lies elsewhere counts, and so does every other finding of the criterion (#964)", () => {
+  for (const finding of [onDocument("F1", ["D01", "P02"]), onDocument("F1", ["D01", "D02"]), onDocument("F1", ["D01"], "D01 en P03")]) assert.deepEqual([judged([finding]).outcome, judged([finding]).exemptFindings], ["failed", undefined], finding.pagesAffected);
+  const both = judged([onDocument("F1", ["D01"]), onDocument("F2", ["P02"])]);
+  assert.deepEqual([both.outcome, both.findings.map((finding) => finding.key), both.exemptFindings?.map((finding) => finding.key), both.rule], ["failed", ["F2"], ["F1"], "R1"]);
+});
+
+test("without the old document a criterion passes only on what the round saw: open points and an empty record leave it open (#964)", () => {
+  const missing = "budget op: de tweede pagina is niet bekeken.";
+  assert.deepEqual([judged([onDocument("F1", ["D01"])], { missingNl: [missing] }).outcome, judged([onDocument("F1", ["D01"])], { missingNl: [missing] }).missingNl], ["cantTell", [missing]]);
+  const bare = judged([onDocument("F1", ["D01"])], { observations: [place("finding", "F1")] });
+  assert.equal(bare.outcome, "cantTell");
+  assert.match(bare.missingNl[0]!, /^veegronde mist: .* niets over de rest van de site/);
+});
+
+test("only an office file with a date before the exemption is exempt, unless a person said it is needed (#964)", () => {
+  const item = (label: string, kind: SampleDocument["kind"], lastModified: string | null): SampleDocument => ({ label, url: `https://a.test/${label}`, kind, slug: label, reason: "", linkedFrom: [], bytes: null, lastModified });
+  const items = [item("D01", "pdf", "2018-09-22T23:59:59.000Z"), item("D02", "pdf", "2018-09-23T00:00:00.000Z"), item("D03", "pdf", null), item("D04", "image", "2010-01-01T00:00:00.000Z"), item("D05", "docx", "2010-01-01T00:00:00.000Z")];
+  const said = { didNl: "Hoort bij een lopende vergunning.", role: "Eigenaar", answeredAt: "2026-12-24T10:00:00.000Z" };
+  const documents = evaluationDocuments(items.map((entry) => ({ label: entry.label, item: entry, dir: "", facts: null })), REPORTED, [], new Map([["https://a.test/D05", said]]));
+  assert.deepEqual(documents.items.map((entry) => [entry.label, entry.exempt ?? false, entry.needed?.role ?? null]), [["D01", true, null], ["D02", false, null], ["D03", false, null], ["D04", false, null], ["D05", false, "Eigenaar"]]);
+});
+
+test("the report shows a finding under the exemption with its document and date, apart from what counts (#964)", () => {
+  const evaluation = exampleEvaluation();
+  const old = { ...REPORTED.items[0]!, title: "Jaarverslag 2003", lastModified: "2004-05-13T10:00:00.000Z", exempt: true as const };
+  evaluation.documents = { ...REPORTED, items: [old] };
+  const at = evaluation.criteria.findIndex((criterion) => criterion.id === "1.4.5");
+  const before = { ...evaluation, criteria: evaluation.criteria.map((criterion, index) => (index === at ? judged([onDocument("F1", ["D01"])], {}, new Map()) : criterion)) };
+  evaluation.criteria[at] = judged([onDocument("F1", ["D01"])]);
+  const id = evaluation.criteria[at]!.exemptFindings![0]!.id;
+  const derived = deriveReport(evaluation);
+  assert.ok(!derived.quiet.includes("1.4.5"), "the criterion keeps its block, or nobody reads why it passes");
+  assert.match(derived.briefs["1.4.5"]!.roundsNl, /Controle, met de oude documenten erbij: Voldoet niet\. Zonder wat onder de uitzondering voor oude documenten valt: Voldoet\./);
+  for (const text of [renderMarkdown(evaluation), renderHtml(evaluation)]) {
+    assert.match(text, /Telt niet mee: op een document van voor 23 september 2018/);
+    assert.match(text, /Document: D01 Jaarverslag 2003, volgens de server van 13 mei 2004\./);
+    assert.match(text, /1 bevinding, telt niet mee door de uitzondering voor oude documenten\./);
+  }
+  // A finding that is no longer counted is not called solved without saying why.
+  const gone = compareEvaluations(before, evaluation).resolved.find((entry) => entry.id === id)!;
+  assert.match(gone.examinedNl!, /het document viel nu onder de uitzondering voor oude kantoorbestanden/);
 });

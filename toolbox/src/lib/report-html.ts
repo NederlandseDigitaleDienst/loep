@@ -1304,6 +1304,7 @@ function criterionBlock(criterion: CriterionResult, context: Context): string {
   const extra = [
     `<p>Zekerheid: ${inline(brief.certaintyNl)}</p>`,
     ...(brief.coverageNl ? [`<p>${attr(REPORT_TEXT.measured)}: ${inline(brief.coverageNl)}</p>`] : []),
+    ...(brief.exemptNl.length > 0 ? [`<p>${attr(REPORT_TEXT.exempt)}:</p>${list(brief.exemptNl.map(inline))}`] : []),
     ...(brief.openNl ? [`<p>Open: ${attr(brief.openNl)}, zie ${link(`#${ID.open(criterion.id)}`, attr(REPORT_TEXT.openLink))}.</p>`] : []),
   ];
   return [
@@ -1467,7 +1468,7 @@ function byPage(context: Context): string {
       spacer(48),
     );
   });
-  const documentRows = (derived.documents?.rows ?? []).map((row) => ({ cells: [`${row.label} ${row.title}`, row.here.length > 0 ? { html: stack(row.here.map((entry) => cellLink(`#${entry.id}`, entry.titleNl)).join(""), { gap: 4 }) } : row.statusNl.startsWith("Ingelezen") ? (grouped ? "Geen gebrek met een plek in dit document." : "Geen bevinding met een plek in dit document.") : row.statusNl] as Cell[] }));
+  const documentRows = (derived.documents?.rows ?? []).map((row) => ({ cells: [`${row.label} ${row.title}`, row.here.length > 0 ? { html: stack(row.here.map((entry) => cellLink(`#${entry.id}`, entry.titleNl)).join(""), { gap: 4 }) } : row.exemptNl ? row.exemptNl : row.statusNl.startsWith("Ingelezen") ? (grouped ? "Geen gebrek met een plek in dit document." : "Geen bevinding met een plek in dit document.") : row.statusNl] as Cell[] }));
   if (quietPages.length > 0) parts.push(rich(`<p>${grouped ? "Geen gebrek met een plek op deze pagina's:" : "Geen bevinding met een plek op deze pagina's:"}</p>${list(quietPages.map(attr))}`), spacer(24));
   if (documentRows.length > 0) parts.push(table("Documenten", [{ label: "Document", track: "minmax(9rem, 1fr)" }, { label: grouped ? "Gebreken" : "Bevindingen", track: "minmax(12rem, 2fr)" }], documentRows));
   return parts.join("");

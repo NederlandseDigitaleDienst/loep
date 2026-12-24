@@ -200,6 +200,9 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          points. The name stays in antwoorden/<criterion>.json of the run; the evaluation and
                                          the report name only the function. Counts at the next evaluate, and is sealed with the run.
                                          Confirmed at an interactive terminal, or --recorded-via gesprek (see below)
+  answer --run <run> --document <label> --did <text> --outcome needed|exempt --name <who> --role <function>
+                                         For an office file from before 23 September 2018, which the law exempts: record that it
+                                         is needed for a running process, so its findings count after all, or that it is not
   render --run <run>                     Write the report (Markdown and PDF) from evaluation.json; after signing with the
                                          decisions about each defect
   render --run <run> --embedded         Write only the HTML report as a fragment to stdout, for a page of a site with its
@@ -1054,9 +1057,14 @@ async function main(): Promise<void> {
       return;
     }
     case "answer": {
-      if (!values.run || !values.criterion) throw new Error("answer needs --run <run> and --criterion <id>");
-      const { answer, ANSWER_PRIVACY_NL } = await import("./commands/answer.ts");
-      const result = await answer({ run: values.run, criterion: values.criterion, point: values.point === undefined ? undefined : Number(values.point), did: values.did, outcome: values.outcome, name: values.name, role: values.role, ...recording });
+      if (!values.run || (values.criterion === undefined) === (values.document === undefined)) throw new Error("answer needs --run <run> and either --criterion <id> or --document <label>");
+      const { answer, answerDocument, ANSWER_PRIVACY_NL } = await import("./commands/answer.ts");
+      if (values.document !== undefined) {
+        const result = await answerDocument({ run: values.run, document: values.document, did: values.did, outcome: values.outcome, name: values.name, role: values.role, ...recording });
+        process.stdout.write(`vastgelegd in ${result.written}: document ${result.label} ${result.outcome === "needed" ? "is nodig voor een lopend proces en telt mee" : "valt onder de uitzondering"}. Draai evaluate en render opnieuw, en daarna seal: was de run al verzegeld, dan met --again "<wat er is aangeraakt en waarom>". Let op: ${ANSWER_PRIVACY_NL}.\n`);
+        return;
+      }
+      const result = await answer({ run: values.run, criterion: values.criterion!, point: values.point === undefined ? undefined : Number(values.point), did: values.did, outcome: values.outcome, name: values.name, role: values.role, ...recording });
       for (const point of result.points) process.stdout.write(`${point.number}. [${point.kindNl}] ${point.textNl}${point.answered ? ` (beantwoord: ${point.answered})` : ""}\n`);
       const { NOT_SENT } = await import("./lib/verdict.ts");
       if (result.written === null && result.points.some((point) => point.kindNl === NOT_SENT && point.answered === null)) process.stdout.write(`Een punt [${NOT_SENT}] heeft geen persoon nodig: een nieuw onderzoek met een testomgeving, verklaard bij inventory (--test-environment <origin> --declared-by "<naam>, <functie>"), meet het met een instrument. Die origin mag die van alleen het ingesloten venster zijn. ${LOCAL_TEST_ENVIRONMENT_NL} Legt een persoon het toch vast, dan zegt --did wat er is verstuurd en waar.\n`);
