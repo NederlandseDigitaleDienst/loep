@@ -10,6 +10,7 @@ import { readProgress, type StepProgress, type SweepCommand } from "../lib/progr
 import { BUDGETS } from "./instrument-tasks.ts";
 import { loadAllProcedures } from "../lib/procedures.ts";
 import { isStream } from "../instruments/listen-media.ts";
+import { isWaiting } from "./listen-media.ts";
 import { DOWN_EVENTS } from "../instruments/pointer.ts";
 import { BLOCKER_VARIANTS } from "./modelsweep.ts";
 import { MAX_DOWN_TARGETS, MAX_HOVER_TARGETS } from "./states.ts";
@@ -89,7 +90,7 @@ function sweepWork(runDir: string, pages: InventoryPageRead[], sample: { slug: s
     for (const element of found?.media?.elements ?? []) {
       const src = element.listen?.src ?? element.src;
       if (isStream({ src: src ?? null })) {
-        if (element.visible) streams.add(`${element.frame ?? item.slug} ${element.path?.join(" >>> ")}`);
+        if (!isWaiting({ src: src ?? null, visible: element.visible === true })) streams.add(`${element.frame ?? item.slug} ${element.path?.join(" >>> ")}`);
       } else if (src && !media.has(src)) media.set(src, element.durationSeconds ?? null);
     }
   }

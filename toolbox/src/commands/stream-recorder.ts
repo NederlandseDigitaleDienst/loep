@@ -5,19 +5,24 @@
 import type { Browser, BrowserContext, Page } from "playwright";
 import { frameAsPage } from "../browser/frame.ts";
 import { INPAGE_PATH, launchBrowser, loadSampled, newContext } from "../browser/session.ts";
+import { withinTime } from "../instruments/limit.ts";
 import type { RecordFile } from "../instruments/listen-media.ts";
 import { recordMedia } from "../instruments/record-media.ts";
+import { LoginExpired } from "../lib/login.ts";
 import { loadSiteModel } from "../lib/sitemodel.ts";
+import { frameAt } from "../session/recipe.ts";
 import type { MediaPlace } from "./listen-media.ts";
-import { ModelSweep } from "./modelsweep.ts";
+import { ModelSweep, STATE_TIMEOUT_MS } from "./modelsweep.ts";
 
 /** Where a player stands, as the sweep noted it. `embeddedOn` is there for an embedded window that is in the sample itself. */
-export type StreamPlace = Pick<MediaPlace, "state" | "url" | "frame" | "where"> & { embeddedOn?: string[] };
+export type StreamPlace = Pick<MediaPlace, "state" | "url" | "frame" | "where" | "embeddedOn" | "measuredIn">;
+type Tab = { page: Page; context: BrowserContext };
 
 export class StreamRecorder {
   private readonly runDir: string;
+  /** Started once, also when it failed: without the site model the next stream would open with its blockers up. */
+  private starting: Promise<{ browser: Browser; sweep: ModelSweep | null }> | null = null;
   private browser: Browser | null = null;
-  private sweep: ModelSweep | null = null;
 
   constructor(runDir: string) {
     this.runDir = runDir;
@@ -26,12 +31,20 @@ export class StreamRecorder {
   /** Records the player at `place`. A page or state that does not open again gives the reason. */
   at(place: StreamPlace): RecordFile {
     return async (to, pictureAt) => {
-      const opened = await this.open(place).catch((error: Error) => ({ ok: false as const, reason: `de plek van de speler ging niet opnieuw open (${error.message.split("\n")[0]})` }));
-      if (!opened.ok) return opened;
+      const found: Tab[] = [];
+      let expired: LoginExpired | null = null;
       try {
-        return await recordMedia(opened.page, place.where.split(" >>> "), to, pictureAt);
+        const opened = await withinTime(STATE_TIMEOUT_MS, () =>
+          this.open(place, (tab) => void found.push(tab)).catch((error: Error) => {
+            if (error instanceof LoginExpired) expired = error;
+            throw error;
+          }),
+        );
+        if (expired) throw expired as LoginExpired;
+        if (!opened.ok) return { ok: false, reason: `de plek van de speler ging niet opnieuw open (${opened.reason})` };
+        return await recordMedia(opened.value, place.where.split(" >>> "), to, pictureAt);
       } finally {
-        await opened.context.close().catch(() => undefined);
+        for (const tab of found) await withinTime(5000, () => tab.context.close());
       }
     };
   }
@@ -40,40 +53,41 @@ export class StreamRecorder {
     await this.browser?.close().catch(() => undefined);
   }
 
-  private async open(place: StreamPlace): Promise<{ ok: true; page: Page; context: BrowserContext } | { ok: false; reason: string }> {
-    if (!this.browser) {
-      this.browser = await launchBrowser();
-      if (await loadSiteModel(this.runDir)) this.sweep = await ModelSweep.load(this.runDir, this.browser);
-    }
-    const { page, context, reason } = place.state === null ? await this.openPage(this.browser, place) : await this.openState(place.state);
-    if (!page || !context) return { ok: false, reason: reason ?? "de plek van de speler ging niet opnieuw open" };
-    if (place.frame === null) return { ok: true, page, context };
-    const frame = page.frames().find((entry) => entry.url() === place.frame);
-    if (frame) return { ok: true, page: await frameAsPage(frame.page(), frame), context };
-    await context.close().catch(() => undefined);
-    return { ok: false, reason: `het ingesloten venster ${place.frame} stond er bij het opnemen niet` };
+  private start(): Promise<{ browser: Browser; sweep: ModelSweep | null }> {
+    this.starting ??= (async () => {
+      const browser = (this.browser = await launchBrowser());
+      return { browser, sweep: (await loadSiteModel(this.runDir)) ? await ModelSweep.load(this.runDir, browser) : null };
+    })();
+    return this.starting;
   }
 
-  private async openPage(browser: Browser, place: StreamPlace): Promise<{ page?: Page; context?: BrowserContext; reason?: string }> {
+  /** The window `place.where` is a place in. `opened` gets every tab as soon as it is there, so it is closed also when what follows fails. */
+  private async open(place: StreamPlace, opened: (tab: Tab) => void): Promise<Page> {
+    const { browser, sweep } = await this.start();
+    const tab = place.state === null ? await this.openPage(browser, sweep, place, opened) : await this.openState(sweep, place.state, opened);
+    // A state inside an embedded window was measured in that window, and a player there may stand in a window of its own.
+    const address = place.frame ?? place.measuredIn;
+    if (!address) return tab;
+    const frame = tab.frames().find((entry) => entry.url() === address) ?? frameAt(tab, address);
+    if (!frame) throw new Error(`het ingesloten venster ${address} stond er bij het opnemen niet`);
+    return frameAsPage(frame.page(), frame);
+  }
+
+  private async openPage(browser: Browser, sweep: ModelSweep | null, place: StreamPlace, opened: (tab: Tab) => void): Promise<Page> {
     // A player may hold its picture still for a visitor who asked for less motion.
-    const context = await newContext(browser, { reducedMotion: "no-preference" }, this.sweep?.guard);
-    try {
-      await context.addInitScript({ path: INPAGE_PATH });
-      await this.sweep?.install(context);
-      const tab = await context.newPage();
-      await this.sweep?.watchRedirects(tab);
-      const { page } = await loadSampled(tab, { url: place.url!, ...(place.embeddedOn ? { embeddedOn: place.embeddedOn } : {}) }, async (loaded) => this.sweep?.dismiss(context, loaded, "documents:stream"));
-      return { page, context };
-    } catch (error) {
-      await context.close().catch(() => undefined);
-      throw error;
-    }
+    const context = await newContext(browser, { reducedMotion: "no-preference" }, sweep?.guard);
+    const tab = await context.newPage();
+    opened({ page: tab, context });
+    await context.addInitScript({ path: INPAGE_PATH });
+    await sweep?.install(context);
+    await sweep?.watchRedirects(tab);
+    return (await loadSampled(tab, { url: place.url!, ...(place.embeddedOn ? { embeddedOn: place.embeddedOn } : {}) }, async (loaded) => sweep?.dismiss(context, loaded, "documents:stream"))).page;
   }
 
-  private async openState(id: string): Promise<{ page?: Page; context?: BrowserContext; reason?: string }> {
-    const opened = await this.sweep?.openers().find((opener) => opener.base.id === id)?.open?.();
-    if (opened?.reached && opened.surface) return { page: opened.surface.page, context: opened.surface.context };
-    await opened?.surface?.context.close().catch(() => undefined);
-    return { reason: `de toestand ${id} ging niet opnieuw open${opened?.reasonNl ? `: ${opened.reasonNl}` : ""}` };
+  private async openState(sweep: ModelSweep | null, id: string, opened: (tab: Tab) => void): Promise<Page> {
+    const state = await sweep?.openers().find((opener) => opener.base.id === id)?.open?.();
+    if (state?.surface) opened(state.surface);
+    if (!state?.reached || !state.surface) throw new Error(`de toestand ${id} is niet bereikt${state?.reasonNl ? `: ${state.reasonNl}` : ""}`);
+    return state.surface.page;
   }
 }

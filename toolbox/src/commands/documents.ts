@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { sweepAtOnce, withSpacing } from "../lib/atonce.ts";
 import { measurePdf, PREVIEW_PAGES, renderPage } from "../instruments/documents/pdf.ts";
 import { canonicalJson, readJson, sha256, sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
 import { DOCUMENT_STAMP, DOCUMENTS_STAMP_VERSION, readStamp } from "../lib/sweepstamp.ts";
@@ -194,7 +195,7 @@ export async function documents(runDir: string, options: { fresh?: boolean | und
     }
     if (guard.blocked.length > 0) await writeEvidence(runDir, RUN_FILES, "documentsBlocked", guard.blocked);
   }
-  const listened = await listenToRunMedia(runDir, { fresh: options.fresh === true, say: (line) => process.stderr.write(`${line}\n`) });
+  const listened = await withSpacing(sweepAtOnce(runDir), () => listenToRunMedia(runDir, { fresh: options.fresh === true, say: (line) => process.stderr.write(`${line}\n`) }));
   if (listened.files.length > 0) result.media = { files: listened.files.length, listened: listened.files.filter((row) => row.status === "listened").length, notRead: listened.files.filter((row) => row.status === "notRead").length, notExamined: listened.files.filter((row) => row.status === "notExamined").length };
   // Which programs measured, with their versions: a report must be able to say what ran.
   await writeManifest(runDir, { command: "documents", startedAt, ...result, ...(chosen.length > 0 ? { tools } : {}) });

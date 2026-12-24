@@ -26,6 +26,7 @@ function base(file: ListenedFile): Record<string, unknown> {
     ...(file.reasonNl ? { reasonNl: file.reasonNl } : {}),
     ...(file.status === "listened" ? { durationSeconds: file.durationSeconds ?? null } : {}),
     ...(file.streamNl ? { streamNl: file.streamNl } : {}),
+    ...(file.missedNl ? { missedNl: file.missedNl } : {}),
     ...(file.playerPictures ? { playerPictures: file.playerPictures.map((picture) => `${picture.atSeconds}s ${picture.image}`) } : {}),
     ...(file.cut ? { cut: file.cut } : {}),
     ...(file.noAnswer ? { noAnswer: file.noAnswer } : {}),
@@ -36,7 +37,8 @@ function base(file: ListenedFile): Record<string, unknown> {
 const files = (file: ListenedFile): Record<string, unknown> => ({ ...(file.transcript ? { transcript: file.transcript } : {}), ...(file.result ? { result: file.result } : {}) });
 
 const soundOnly = (file: ListenedFile): boolean => file.picture === false || (file.picture === null && file.tag === "audio");
-const silentPicture = (file: ListenedFile): boolean => file.picture === true && (file.soundTrack === false || (file.sound !== null && file.sound !== undefined && file.sound.soundSeconds === 0));
+// A few moments without sound say nothing about the rest of a stream; a stream without a sound track has none anywhere.
+const silentPicture = (file: ListenedFile): boolean => file.picture === true && (file.soundTrack === false || (!file.sampled && file.sound !== null && file.sound !== undefined && file.sound.soundSeconds === 0));
 const pictureWithSound = (file: ListenedFile): boolean => (file.picture === true || (file.picture === null && file.tag === "video")) && !silentPicture(file);
 const speaks = (file: ListenedFile): boolean => file.speechPresent === true;
 
