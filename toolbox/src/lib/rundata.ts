@@ -81,7 +81,7 @@ export interface StateEvidence {
    * The Tab walk forward from where focus was after opening. `completedBy` and whether the state held before and after
    * the walk are absent in older runs.
    */
-  tabwalk?: StateTabWalk & Pick<PageData["tabwalk"], "stopCount" | "stops" | "initialFocus" | "focusThrownAwayBy">;
+  tabwalk?: StateTabWalk & Pick<PageData["tabwalk"], "stopCount" | "stops" | "initialFocus" | "focusThrownAwayBy" | "wayOut">;
   /** Whether the state still held after the measurement at half the window size, which ran just before the Tab walk. For older runs, whose walk does not say so itself. */
   heldAfterZoom200?: boolean | null;
   /** Walks back with Shift+Tab and along with the arrow keys, with what lay over each stop. Absent in older runs. */
@@ -259,12 +259,20 @@ export interface TabStop extends Element {
   /** False when the element was not painted at the place of the screenshot clip; then nothing was measured. Absent in older runs. */
   clipVerified?: boolean;
   focusNotMeasured?: string;
+  /** The element around or beside the stop that shows its focus; absent when the stop itself does. */
+  indicatorOn?: string;
+  /** The stop is only painted when it has focus: `focusPixelShare` is what appeared. */
+  appearsOnFocus?: true;
 }
 
 export interface OverflowProbe {
   horizontalScroll: boolean;
   scrollWidth: number;
   viewportWidth: number;
+  /** What there is to read, see or operate past the right edge, at most five. Absent when the page does not scroll sideways, and in older runs. */
+  pastEdge?: Pick<Element, "tag" | "text" | "path">[];
+  /** The page is wider than the window, with nothing to read, see or operate past its edge: `horizontalScroll` is false. */
+  scrollsToNothing?: true;
   /** `overflowContainer` is the nearest ancestor that clips or scrolls sideways; null when none does, absent in older runs. */
   offenders: (Element & { right: number; overflowContainer?: { tag: string; path: string[]; overflowX: string; scrollWidth: number; clientWidth: number } | null })[];
   clipped: (Element & { textOverflow: string })[];
@@ -289,11 +297,11 @@ export interface PageData {
   /** Audio and video on the page, with the candidate controls tried on a page that was then thrown away. Absent in older runs. */
   media?: MediaReport;
   engines: Record<"light" | "dark", EngineRun>;
-  tabwalk: { outcome: string; stopCount: number; stops: TabStop[]; initialFocus?: TabStop | null; /** Elements that threw focus away when they got it; the walk went on behind them. */ focusThrownAwayBy?: { where: string; tag: string; text: string; afterStop: number }[]; arrowReach?: { from: string; key: string; reached: { tag: string; text: string; where: string; region: string | null }[] }[] };
+  tabwalk: { outcome: string; stopCount: number; stops: TabStop[]; initialFocus?: TabStop | null; /** Elements that threw focus away when they got it; the walk went on behind them. */ focusThrownAwayBy?: { where: string; tag: string; text: string; afterStop: number }[]; /** With outcome "tab-loop": the key that gets focus out of the loop Tab stays in, and where it went (null: out of the document). */ wayOut?: { key: string; to: string | null }; arrowReach?: { from: string; key: string; reached: { tag: string; text: string; where: string; region: string | null }[] }[] };
   /** The same walk on the dark colour scheme, for the focus indicator; absent in older runs. */
   tabwalkDark: { outcome: string; stopCount: number; stops: TabStop[] } | null;
   /** The same walk in a window of 360 pixels wide; only in a run with a site model. */
-  tabwalkNarrow?: { outcome: string; stopCount: number; stops: TabStop[]; focusThrownAwayBy?: PageData["tabwalk"]["focusThrownAwayBy"] } | null;
+  tabwalkNarrow?: { outcome: string; stopCount: number; stops: TabStop[]; wayOut?: PageData["tabwalk"]["wayOut"]; focusThrownAwayBy?: PageData["tabwalk"]["focusThrownAwayBy"] } | null;
   reflow: OverflowProbe;
   zoom200: OverflowProbe;
   portrait: OverflowProbe;

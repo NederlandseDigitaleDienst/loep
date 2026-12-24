@@ -13,7 +13,8 @@ import { boundaryOf, fateOf, forcedColoursProbe, type ForcedProbe } from "../src
 import { uiContrast } from "../src/lib/extractors.ts";
 import type { RunData } from "../src/lib/rundata.ts";
 import { collectFacts, frameListeners } from "../src/instruments/facts.ts";
-import { arrowReach, MOVED, skipLinkProbe, tabWalk, triesArrows } from "../src/instruments/keyboard.ts";
+import { arrowReach, skipLinkProbe, tabWalk, triesArrows } from "../src/instruments/keyboard.ts";
+import { MOVED } from "../src/instruments/focuspicture.ts";
 import { probeHoverTarget } from "../src/instruments/hover.ts";
 import { firstKeyReaction, KEYS, leaveTextEntry } from "../src/instruments/keys.ts";
 import { spacingEffect, spacingFromLoad } from "../src/instruments/overflow.ts";

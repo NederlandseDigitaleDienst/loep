@@ -1193,6 +1193,9 @@
     "issue": 854,
     "why": "DETAIL"
   },
+  "pages/*/probes/tabwalk-dark.json:stops[].appearsOnFocus": {
+    "why": "SOMETIMES"
+  },
   "pages/*/probes/tabwalk-dark.json:stops[].boxShadow": {
     "issue": 854,
     "why": "NOT_JUDGED"
@@ -1231,6 +1234,9 @@
   "pages/*/probes/tabwalk-dark.json:stops[].inViewport": {
     "issue": 854,
     "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/tabwalk-dark.json:stops[].indicatorOn": {
+    "why": "SOMETIMES"
   },
   "pages/*/probes/tabwalk-dark.json:stops[].inputType": {
     "issue": 854,
@@ -1283,6 +1289,63 @@
     "issue": 854,
     "why": "NARROW_FOCUS"
   },
+  "pages/*/probes/tabwalk-narrow.json:stops[].appearsOnFocus": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/tabwalk-narrow.json:stops[].ariaHidden": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/tabwalk-narrow.json:stops[].boxShadow": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/tabwalk-narrow.json:stops[].focusScreenshot": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/tabwalk-narrow.json:stops[].focusVisible": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/tabwalk-narrow.json:stops[].fontSizePx": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/tabwalk-narrow.json:stops[].index": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/tabwalk-narrow.json:stops[].indicatorOn": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/tabwalk-narrow.json:stops[].inputType": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/tabwalk-narrow.json:stops[].lang": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/tabwalk-narrow.json:stops[].onlyWithFocus": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/tabwalk-narrow.json:stops[].outline": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/tabwalk-narrow.json:stops[].outlineOffset": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/tabwalk-narrow.json:stops[].ref": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/tabwalk-narrow.json:stops[].roleAttr": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/tabwalk-narrow.json:stops[].scroll": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/tabwalk-narrow.json:stops[].styleChanges": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/tabwalk-narrow.json:stops[].unfocusedBoxShadow": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/tabwalk-narrow.json:stops[].unfocusedOutline": {
+    "why": "SOMETIMES"
+  },
   "pages/*/probes/tabwalk.json:arrowReach[].reached[].region": {
     "issue": 854,
     "why": "DETAIL"
@@ -1303,6 +1366,12 @@
     "issue": 854,
     "why": "NOT_JUDGED"
   },
+  "pages/*/probes/tabwalk.json:stops[].appearsOnFocus": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/tabwalk.json:stops[].ariaHidden": {
+    "why": "SOMETIMES"
+  },
   "pages/*/probes/tabwalk.json:stops[].box": {
     "children": [
       "width",
@@ -1311,9 +1380,51 @@
     "issue": 854,
     "why": "DETAIL"
   },
+  "pages/*/probes/tabwalk.json:stops[].boxShadow": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/tabwalk.json:stops[].focusVisible": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/tabwalk.json:stops[].fontSizePx": {
+    "why": "SOMETIMES"
+  },
   "pages/*/probes/tabwalk.json:stops[].frameStops[].path": {
     "issue": 854,
     "why": "DETAIL"
+  },
+  "pages/*/probes/tabwalk.json:stops[].indicatorOn": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/tabwalk.json:stops[].inputType": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/tabwalk.json:stops[].lang": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/tabwalk.json:stops[].onlyWithFocus": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/tabwalk.json:stops[].outlineOffset": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/tabwalk.json:stops[].ref": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/tabwalk.json:stops[].roleAttr": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/tabwalk.json:stops[].scroll": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/tabwalk.json:stops[].styleChanges": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/tabwalk.json:stops[].unfocusedBoxShadow": {
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/tabwalk.json:stops[].unfocusedOutline": {
+    "why": "SOMETIMES"
   },
   "pages/*/probes/tabwalk.json:stops[].viewportBox": {
     "issue": 854,
@@ -2156,6 +2267,9 @@
     "issue": 854,
     "why": "STATE_RESIZE"
   },
+  "site-states/*/reflow.json:pastEdge": {
+    "why": "SOMETIMES"
+  },
   "site-states/*/tabwalk.json:focusThrownAwayBy[].afterStop": {
     "issue": 854,
     "why": "STATE_FOCUS"
@@ -2209,6 +2323,9 @@
     ],
     "why": "SOMETIMES"
   },
+  "site-states/*/tabwalk.json:stops[].appearsOnFocus": {
+    "why": "SOMETIMES"
+  },
   "site-states/*/tabwalk.json:stops[].box": {
     "issue": 854,
     "why": "STATE_FOCUS"
@@ -2219,6 +2336,9 @@
   "site-states/*/tabwalk.json:stops[].frameStops": {
     "issue": 854,
     "why": "STATE_FOCUS"
+  },
+  "site-states/*/tabwalk.json:stops[].indicatorOn": {
+    "why": "SOMETIMES"
   },
   "site-states/*/tabwalk.json:stops[].internalStops": {
     "issue": 854,
@@ -2437,6 +2557,9 @@
     "issue": 854,
     "why": "STATE_RESIZE"
   },
+  "site-states/*/zoom200.json:pastEdge": {
+    "why": "SOMETIMES"
+  },
   "slowed-after-429.json": {
     "issue": 854,
     "why": "NOT_JUDGED"
@@ -2473,6 +2596,12 @@
       "[].via",
       "[].viewport"
     ],
+    "why": "SOMETIMES"
+  },
+  "states.json:downEvents[].details.afterRelease.style": {
+    "why": "SOMETIMES"
+  },
+  "states.json:downEvents[].details.onDown.style": {
     "why": "SOMETIMES"
   },
   "states.json:embedded": {

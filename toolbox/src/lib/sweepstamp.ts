@@ -56,8 +56,11 @@ import type { Blocker, Postcondition } from "./sitemodel.ts";
  * opened once more for its measurements, and its picture of the whole page is left out when the state was gone in it.
  * 23: a part of the interaction probe that did not work says so (`NotMeasured`, with why) instead of an empty list, `false` or null,
  * which an earlier sweep left behind and which can not be told from a real answer (#180).
+ * 24: focus is also measured on what shows it around an element (`indicatorOn`, `appearsOnFocus`), a Tab loop says which key
+ * gets out (`wayOut`), a target says that something lies over it (`covered`), a field says which box around it draws its
+ * boundary (`enclosedBy`), and a page that scrolls sideways says to what (`pastEdge`, `scrollsToNothing`).
  */
-export const SWEEP_STAMP_VERSION = 23;
+export const SWEEP_STAMP_VERSION = 24;
 
 /**
  * How the content of a page is read for its stamp. Raise when that changes: an older hash can then never match,

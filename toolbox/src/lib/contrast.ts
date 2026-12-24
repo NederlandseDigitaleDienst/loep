@@ -139,6 +139,13 @@ export function floorRatio(ratio: number): number {
   return Math.floor(ratio * 10) / 10;
 }
 
+/** A part of a picture as a picture of its own. */
+export function cropped(image: PNG, region: Region): PNG {
+  const part = new PNG({ width: region.width, height: region.height });
+  PNG.bitblt(image, part, region.x, region.y, region.width, region.height, 0, 0);
+  return part;
+}
+
 export interface FocusIndicator {
   /** Share of the region's pixels that look different with focus. */
   changedShare: number;

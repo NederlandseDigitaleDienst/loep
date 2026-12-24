@@ -1,44 +1,17 @@
 import { join } from "node:path";
 import type { Page } from "playwright";
-import { PNG } from "pngjs";
 import { call } from "../browser/call.ts";
 import { wholePageScreenshot } from "../browser/screenshot.ts";
 import { RENDERING } from "../browser/session.ts";
 import { writeFileAtomic } from "../lib/canonical.ts";
-import { focusIndicator } from "../lib/contrast.ts";
+import { compareWithoutFocus, focusClip, focusPicture, type Clip, type FocusPicture } from "./focuspicture.ts";
 import { ensureHelpers } from "./methods/capsule.ts";
 import { predictedOrder } from "./methods/taborder.ts";
 
 export const MAX_TAB_STOPS = 250;
-export const FOCUS_MARGIN = 8;
-
-export interface Clip {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-export interface Painted {
-  visible: boolean;
-  viewportBox: Clip;
-}
-
-export const sameBox = (first: Clip, second: Clip): boolean => (["x", "y", "width", "height"] as const).every((side) => Math.abs(first[side] - second[side]) <= 1);
-
-export const NOT_PAINTED = "het element met de focus is zelf niet zichtbaar (verborgen of doorzichtig); de uitsnede toont wat er op die plek staat";
-export const MOVED = "het element stond tijdens de opname niet op de plek van de uitsnede (de pagina verschoof); de uitsnede is niet te vergelijken";
-
-/** The part of the window around an element in which its focus indicator is drawn. */
-export function focusClip(box: Clip, viewport: { width: number; height: number } = RENDERING.viewport): Clip | null {
-  const x = Math.max(0, box.x - FOCUS_MARGIN);
-  const y = Math.max(0, box.y - FOCUS_MARGIN);
-  const right = Math.min(viewport.width, box.x + box.width + FOCUS_MARGIN);
-  const bottom = Math.min(viewport.height, box.y + box.height + FOCUS_MARGIN);
-  return right - x >= 1 && bottom - y >= 1 ? { x, y, width: right - x, height: bottom - y } : null;
-}
-
 export interface TabWalkOptions {
+  /** The caller measures more on the same page first, and then calls `findWayOut` itself. */
+  wayOutLater?: boolean;
   /** Directory the focus clips are written to. */
   focusDir: string;
   /** How that directory is named in the result. */
@@ -208,14 +181,85 @@ export function focusBack(page: Page, path: string[] | null): Promise<"element" 
   }, path);
 }
 
+/** Keys tried on an element Tab does not get past, in this order: Escape last, as it can close what is open. */
+const WAYS_OUT = ["Shift+Tab", "ArrowRight", "ArrowDown", "Escape"] as const;
+
+/** A key that moves focus out of a loop Tab stays in, and where focus went: null when it left the document. */
+export interface WayOut {
+  key: (typeof WAYS_OUT)[number];
+  to: string | null;
+}
+
+/** A page can put focus back a moment after a key: only where it is after this wait counts. */
+const FOCUS_RETURNS_MS = 350;
+
+/**
+ * Tab came back to the same element time after time. That is a keyboard trap only when no other
+ * standard key gets focus away from there (WCAG 2.1.2): Shift+Tab, or an arrow key or Escape with
+ * a Tab after it. Null when none of them does. `loop` holds the places Tab went round in. Focus is
+ * out when it stays out: not put back by the page, and not back in the loop when the user goes on.
+ */
+async function wayOut(page: Page, loop: Set<string>, at: string[]): Promise<WayOut | null> {
+  const place = async (): Promise<string | null> => (await call<{ path: string[] } | null>(page, "focusState"))?.path.join(" >>> ") ?? null;
+  const address = page.url();
+  for (const key of WAYS_OUT) {
+    if ((await focusBack(page, at)) !== "element") return null;
+    // Where the page puts focus of its own accord is part of the loop, also when Tab was never seen there.
+    await page.waitForTimeout(FOCUS_RETURNS_MS);
+    const settled = await place();
+    if (settled !== null) loop.add(settled);
+    const onward = key === "Shift+Tab" ? key : "Tab";
+    // Back through every place of the loop at most; another key is pressed once, and Tab after it.
+    const presses = key === "Shift+Tab" ? Array<string>(loop.size).fill(key) : [key, "Tab"];
+    for (const press of presses) {
+      await page.keyboard.press(press);
+      let now = await place();
+      if (now !== null && loop.has(now)) continue;
+      await page.waitForTimeout(FOCUS_RETURNS_MS);
+      if (page.url() !== address) return null;
+      now = await place();
+      if (now !== null && loop.has(now)) continue;
+      const to = now;
+      // Escape can put focus before the part, from where Tab goes into it again: that is out. Any other step goes on in its own direction.
+      const passed = new Set(loop);
+      for (let step = 0; press === onward && now !== null && !passed.has(now) && step <= loop.size; step++) {
+        passed.add(now);
+        await page.keyboard.press(onward);
+        await page.waitForTimeout(FOCUS_RETURNS_MS);
+        now = await place();
+      }
+      if (now !== null && passed.has(now) && press === onward) break;
+      return { key, to };
+    }
+  }
+  return null;
+}
+
+/**
+ * Tell a loop with a way out from a trap: the walk that ended as "trapped" becomes "tab-loop" when another
+ * key than Tab gets out, with that key. The keys tried can close what is open, so this comes after every
+ * other measurement of the same page. Inside a frame, keys say nothing about the page around it.
+ */
+export async function findWayOut(page: Page, walk: Record<string, unknown>): Promise<void> {
+  const stops = walk.stops as { path: string[]; tag: string }[];
+  const last = stops.at(-1);
+  if (walk.outcome !== "trapped" || !last || last.tag === "iframe" || last.tag === "frame") return;
+  const places = stops.slice(0, -1).map((stop) => stop.path.join(" >>> "));
+  const exit = await wayOut(page, new Set(places.slice(Math.max(0, places.lastIndexOf(last.path.join(" >>> "))))), last.path);
+  if (exit) Object.assign(walk, { outcome: "tab-loop", wayOut: exit });
+}
+
 /** Walk the page with Tab and record where focus goes, what it looks like and whether anything hides it. */
 export function tabWalk(page: Page, options: TabWalkOptions): Promise<Record<string, unknown>> {
-  return withoutSmoothScrolling(page, () => walkWithTab(page, options));
+  return withoutSmoothScrolling(page, async () => {
+    const walk = await walkWithTab(page, options);
+    if (!options.wayOutLater) await findWayOut(page, walk);
+    return walk;
+  });
 }
 
 async function walkWithTab(page: Page, options: TabWalkOptions): Promise<Record<string, unknown>> {
   const { focusDir, focusPath, maxStops = MAX_TAB_STOPS } = options;
-  const viewport = page.viewportSize() ?? RENDERING.viewport;
   // A page can put focus somewhere itself on load; that element is reachable although Tab never lands on it first.
   const initialFocus = await call<Record<string, unknown> | null>(page, "focusState");
   if (options.from) {
@@ -237,17 +281,7 @@ async function walkWithTab(page: Page, options: TabWalkOptions): Promise<Record<
   const startPath = (await call<{ path: string[] } | null>(page, "focusState"))?.path ?? null;
   const startUrl = page.url();
   const stops: Record<string, unknown>[] = [];
-  const focused: (Buffer | null)[] = [];
-  const capture = async (state: Record<string, unknown>): Promise<Buffer | null> => {
-    const clip = state.inViewport ? focusClip(state.viewportBox as Clip, viewport) : null;
-    if (!clip) return null;
-    const shot = await page.screenshot({ clip, animations: "disabled" });
-    // A clip says something about focus only when the element was painted there while the picture was taken.
-    const painted = await call<Painted | null>(page, "paintedBox", state.ref);
-    state.clipVerified = painted !== null && painted.visible && sameBox(painted.viewportBox, state.viewportBox as Clip);
-    if (!state.clipVerified) state.focusNotMeasured = painted?.visible === false ? NOT_PAINTED : MOVED;
-    return shot;
-  };
+  const focused: (FocusPicture | null)[] = [];
   const seen = new Map<string, number>();
   let firstKey: string | null = null;
   const thrownAway: { where: string; tag: string; text: string; afterStop: number }[] = [];
@@ -319,15 +353,30 @@ async function walkWithTab(page: Page, options: TabWalkOptions): Promise<Record<
     }
     const stop: Record<string, unknown> = { ...state, index, ...(inFrame ? { frameStops: [inFrame.stop] } : {}), ...(afterFocusLoss ? { reachedAfterFocusLoss: true } : {}) };
     stops.push(stop);
-    focused.push(await capture(stop));
+    focused.push(stop.inViewport ? await focusPicture(page, stop.ref as number) : null);
   }
 
   const heldAfterWalk = options.stillOpen ? await options.stillOpen() : undefined;
-  // The same properties without focus, to tell whether focus changes anything visible.
+  await page.evaluate(() => (window as unknown as { __loep: { deepActiveElement: () => HTMLElement | null } }).__loep.deepActiveElement()?.blur());
+  for (const [index, stop] of stops.entries()) {
+    // The measurement that counts: does the place look different with focus than without?
+    const withFocus = focused[index] ?? null;
+    stop.focusPixelShare = null;
+    if (withFocus) {
+      const [x, y] = stop.scroll as [number, number];
+      await page.evaluate(([left, top]) => window.scrollTo({ left: left!, top: top!, behavior: "instant" }), [x, y]);
+      const { focused: picture, unfocused: _without, ...measured } = await compareWithoutFocus(page, withFocus);
+      Object.assign(stop, measured);
+      // What shows the focus for an element that is not painted itself makes the stop visible: the user sees where the focus is.
+      if (measured.indicatorOn) stop.visible = true;
+      const name = `${String(index + 1).padStart(3, "0")}.png`;
+      await writeFileAtomic(join(focusDir, name), picture);
+      stop.focusScreenshot = `${focusPath}/${name}`;
+    }
+  }
+  // The same properties without focus, to tell whether focus changes anything visible: read last, when no transition back runs any more.
   const unfocused = (await page.evaluate((refs) => {
-    const library = (window as unknown as { __loep: { registry: Element[]; deepActiveElement: () => HTMLElement | null } }).__loep;
-    library.deepActiveElement()?.blur();
-    const registry = library.registry;
+    const registry = (window as unknown as { __loep: { registry: Element[] } }).__loep.registry;
     return refs.map((ref) => {
       const element = registry[ref];
       if (!element) return null;
@@ -340,28 +389,6 @@ async function walkWithTab(page: Page, options: TabWalkOptions): Promise<Record<
     stop.unfocusedOutline = rest?.outline ?? null;
     stop.unfocusedBoxShadow = rest?.boxShadow ?? null;
     stop.styleChanges = rest ? rest.outline !== stop.outline || rest.boxShadow !== stop.boxShadow : null;
-    // The measurement that counts: does the region look different with focus than without?
-    const withFocus = focused[index] ?? null;
-    stop.focusPixelShare = null;
-    if (withFocus) {
-      const [x, y] = stop.scroll as [number, number];
-      await page.evaluate(([left, top]) => window.scrollTo({ left: left!, top: top!, behavior: "instant" }), [x, y]);
-      const without = await page.screenshot({ clip: focusClip(stop.viewportBox as Clip, viewport)!, animations: "disabled" });
-      const painted = await call<Painted | null>(page, "paintedBox", stop.ref);
-      if (stop.clipVerified && !(painted !== null && sameBox(painted.viewportBox, stop.viewportBox as Clip))) {
-        stop.clipVerified = false;
-        stop.focusNotMeasured = MOVED;
-      }
-      // No number without a verified clip: "nothing changed" would then describe some other part of the page.
-      const measured = stop.clipVerified ? focusIndicator(PNG.sync.read(withFocus), PNG.sync.read(without)) : null;
-      stop.focusPixelShare = measured?.changedShare ?? null;
-      stop.indicatorColour = measured?.indicator ? `#${measured.indicator.map((value) => value.toString(16).padStart(2, "0")).join("")}` : null;
-      stop.indicatorOver = measured?.replaced ? `#${measured.replaced.map((value) => value.toString(16).padStart(2, "0")).join("")}` : null;
-      stop.indicatorRatio = measured?.ratio ?? null;
-      const name = `${String(index + 1).padStart(3, "0")}.png`;
-      await writeFileAtomic(join(focusDir, name), withFocus);
-      stop.focusScreenshot = `${focusPath}/${name}`;
-    }
   }
   if (options.orderPicture) await tabOrderScreenshot(page, stops, options.orderPicture);
   return { outcome, ...(completedBy ? { completedBy } : {}), stopCount: stops.length, initialFocus, stops, ...(thrownAway.length > 0 ? { focusThrownAwayBy: thrownAway } : {}), ...(heldAfterWalk !== undefined ? { stateStillReachedAfterwards: heldAfterWalk } : {}) };

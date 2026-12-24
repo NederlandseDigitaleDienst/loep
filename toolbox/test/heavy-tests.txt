@@ -28,6 +28,7 @@ test/evaluate-finish.test.ts
 test/failing-calls.test.ts
 test/fixed-layers.test.ts
 test/fixture-reads.test.ts
+test/focus-elsewhere.test.ts
 test/forms-in-states.test.ts
 test/frames.test.ts
 test/gestures.test.ts
@@ -45,6 +46,7 @@ test/looks-operable.test.ts
 test/mailbox-boundary.test.ts
 test/mailbox.test.ts
 test/mailroute.test.ts
+test/no-false-failures.test.ts
 test/operables.test.ts
 test/opinions.test.ts
 test/outside-reads.test.ts

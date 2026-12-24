@@ -1,3 +1,4 @@
+import { leaveFieldFirst } from "../instruments/pointer.ts";
 import { stateChanges as statesDiff } from "../instruments/change.ts";
 import { ensureHelpers } from "../instruments/methods/capsule.ts";
 import { undoneOnRelease } from "../lib/contradictions.ts";
@@ -83,6 +84,7 @@ async function phase(context: Context, pauseMs: number, action: () => Promise<vo
 export const press: Handler = async (context, _args, options) => {
   const { page } = context.surface;
   const handle = await handleOf(context);
+  await leaveFieldFirst(page, handle);
   await handle.scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => undefined);
   // In the window of the document the element is in: that is where the pointer of that document is moved.
   const box = await handle.evaluate((element) => {

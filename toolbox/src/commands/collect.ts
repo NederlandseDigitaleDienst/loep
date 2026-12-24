@@ -14,7 +14,7 @@ import { enginesToRetry, runEngines, type EngineRun } from "../lib/engines.ts";
 import { stepStart, writeManifest } from "../lib/manifest.ts";
 import { ProgressFile } from "../lib/progress.ts";
 import { collectFacts, collectNamed } from "../instruments/facts.ts";
-import { arrowReach, skipLinkProbe, tabWalk } from "../instruments/keyboard.ts";
+import { arrowReach, findWayOut, skipLinkProbe, tabWalk } from "../instruments/keyboard.ts";
 import { mediaReport } from "../instruments/media.ts";
 import { pageOperables } from "../instruments/operables.ts";
 import { controlsOnlyWithSpacing, overflowProbe, textSpacing, textUnderFixedLayers, visibleControlKeys, VIEWPORT_PROBES } from "../instruments/overflow.ts";
@@ -218,7 +218,7 @@ async function collectPage(browser: Browser, entry: SampleItem, runDir: string, 
           // Repeated items and icons that differ only in colour, with the ratio between the colours (1.4.1). It scrolls and scrolls back.
           await writeEvidence(dir, PAGE_PROBES, "colouronly", await colourOnlyOrReason(page));
           // The walk draws its numbered picture itself, before any other key is pressed.
-          const walk = await tabWalk(page, { continueAfterFocusLoss: true, fromTop: true, focusDir: join(dir, "probes", "focus"), focusPath: "probes/focus", orderPicture: join(dir, "probes", "tabwalk.png") });
+          const walk = await tabWalk(page, { wayOutLater: true, continueAfterFocusLoss: true, fromTop: true, focusDir: join(dir, "probes", "focus"), focusPath: "probes/focus", orderPicture: join(dir, "probes", "tabwalk.png") });
           summary.tabwalk = { outcome: walk.outcome, stops: walk.stopCount };
           // Every picture cut out and read with text recognition (1.4.5); this scrolls, so it comes after what is measured in place.
           const pictures = await picturesWithText(page, join(dir, "probes", "pictures"), "probes/pictures", sweep.pictureCache);
@@ -230,6 +230,8 @@ async function collectPage(browser: Browser, entry: SampleItem, runDir: string, 
           // The arrow keys can change the page itself: a slide deck turns to the next slide on every
           // stop. So they come after everything that shows the page as it loaded.
           walk.arrowReach = await arrowReach(page, walk.stops as { path: string[]; tag: string; inputType?: string | null }[]);
+          await findWayOut(page, walk);
+          summary.tabwalk = { outcome: walk.outcome, stops: walk.stopCount };
           await writeEvidence(dir, PAGE_PROBES, "tabwalk", walk);
           // What can be a time limit (2.2.1): every timer with what it did, waiting timers set off now. This changes the page, so it is last.
           const limits = await timeLimits(page, sweep.seededCookies);

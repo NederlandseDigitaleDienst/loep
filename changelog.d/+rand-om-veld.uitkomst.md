@@ -1,0 +1,1 @@
+Een invoerveld zonder eigen rand voldoet bij 1.4.11 als het vak er direct omheen een duidelijke rand heeft; het dossier noemt dat vak (`enclosedBy`). Een focus die op `body` staat, bijvoorbeeld na het sluiten van een cookiemelding, is geen ontbrekende focusaanduiding (2.4.7) en hoort bij 2.4.3. (#976)

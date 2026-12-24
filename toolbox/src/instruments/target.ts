@@ -38,6 +38,8 @@ export interface Target {
   pinned?: Pinned;
   /** Targets in another layer that this one lies inside in the DOM, by index into the list. Absent when there are none. */
   inside?: number[];
+  /** Something else lies over the whole target wherever it was looked at: nobody can point at it in this state, so it is no target there. */
+  covered?: true;
   /** Only for a small target on a page with a target in a fixed or sticky layer, measured with `followScroll`: the scroll position of the measurement and the places looked at. */
   scroll?: { scrollY: number; places: ScrollPlace[] };
 }
@@ -69,6 +71,8 @@ export interface TargetMeasurement {
   height: number;
   /** A link in a sentence is excepted from the minimum size. */
   inlineInText: boolean;
+  /** Something else lies over the whole target: it cannot be pointed at in this state. */
+  covered?: true;
   largeEnough: boolean;
   /**
    * Only for a target below the minimum: the nearest target that a circle of 24 pixels around
@@ -111,7 +115,7 @@ function neighboursWithin(target: Target, all: Target[], boxOf: (target: Target)
   const radius = MINIMUM_TARGET / 2;
   const found: Near[] = [];
   for (const other of all) {
-    if (other === target || where(other) === where(target) || nested(other, target, boxOf, all)) continue;
+    if (other === target || other.covered || where(other) === where(target) || nested(other, target, boxOf, all)) continue;
     const box = boxOf(other);
     if (!box) continue;
     const otherSmall = other.width < MINIMUM_TARGET || other.height < MINIMUM_TARGET;
@@ -199,13 +203,13 @@ export async function targetSize(page: Page, target: string[]): Promise<TargetMe
   if (!own) return null;
   let nearest: TargetMeasurement["nearest"] = null;
   for (const other of all) {
-    if (other === own || nested(other, own, (entry) => entry.box, all)) continue;
+    if (other === own || other.covered || nested(other, own, (entry) => entry.box, all)) continue;
     const dx = Math.max(0, other.box.x - (own.box.x + own.box.width), own.box.x - (other.box.x + other.box.width));
     const dy = Math.max(0, other.box.y - (own.box.y + own.box.height), own.box.y - (other.box.y + other.box.height));
     const gap = Math.round(Math.hypot(dx, dy) * 10) / 10;
     if (!nearest || gap < nearest.gap) nearest = { tag: other.tag, text: other.text.slice(0, 40), where: where(other), gap };
   }
   const largeEnough = own.width >= MINIMUM_TARGET && own.height >= MINIMUM_TARGET;
-  const room = largeEnough ? { tooCloseTo: null } : spacing(own, all);
-  return { width: own.width, height: own.height, inlineInText: own.inlineInText, largeEnough, tooCloseTo: room.tooCloseTo, ...(room.clearsWhenScrolled ? { clearsWhenScrolled: room.clearsWhenScrolled } : {}), nearest };
+  const room = largeEnough || own.covered ? { tooCloseTo: null } : spacing(own, all);
+  return { width: own.width, height: own.height, inlineInText: own.inlineInText, ...(own.covered ? { covered: true as const } : {}), largeEnough, tooCloseTo: room.tooCloseTo, ...(room.clearsWhenScrolled ? { clearsWhenScrolled: room.clearsWhenScrolled } : {}), nearest };
 }
