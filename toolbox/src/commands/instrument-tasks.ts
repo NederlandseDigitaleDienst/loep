@@ -1041,7 +1041,7 @@ export function evidenceOf(dossier: Record<string, unknown>): string {
 async function criteriaWith(runDir: string, index: InstrumentIndex, round: "judge" | "final"): Promise<string[]> {
   const observations = loadObservations(runDir);
   const found: string[] = [];
-  for (const task of index.tasks) if (await instrumentVerdictIsCurrent(runDir, task, round, observations).catch(() => false)) found.push(task.criterion);
+  for (const task of index.tasks) if (await instrumentVerdictIsCurrent(runDir, task, round, observations).catch(() => false)) found.push(task.criterion); // empty: a verdict that cannot be read is not current, so it is given again
   return found;
 }
 
@@ -1217,7 +1217,7 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
     const stateLines = stateLinesFor(run, type.id, recipes);
     const walkLimits = walkBudget(BUDGETS.walk, stateLines.length);
     const basisSha256 = sha256(canonicalJson({ base, template: templates.rondgang, criteriaList, page: page.item.url, label: page.label, states: walkedStates(run, type.id, recipes) }));
-    if (earlier && earlier.basisSha256 === basisSha256 && (await walkIsCurrent(runDir, earlier, observations).catch(() => false))) {
+    if (earlier && earlier.basisSha256 === basisSha256 && (await walkIsCurrent(runDir, earlier, observations).catch(() => false))) { // empty: a walk that cannot be read is not current, so it is done again
       walks.push(earlier);
       continue;
     }
@@ -1284,7 +1284,7 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
     coverage.set(procedure.id, coverageOf(run, procedure));
     const basisSha256 = sha256(canonicalJson({ base, template: templates.beoordeel, procedure: procedure.sha256, evidence: evidenceOf(dossier), candidates: judgeCandidates }));
     // The verdict rests on the same evidence: it keeps its task and its dossier as they were, whatever else the run says differently now (#983).
-    if (earlier && earlier.judge.basisSha256 === basisSha256 && existsSync(join(runDir, earlier.dossier)) && (await instrumentVerdictIsCurrent(runDir, earlier, "judge", observations).catch(() => false))) {
+    if (earlier && earlier.judge.basisSha256 === basisSha256 && existsSync(join(runDir, earlier.dossier)) && (await instrumentVerdictIsCurrent(runDir, earlier, "judge", observations).catch(() => false))) { // empty: a verdict that cannot be read is not current, so it is given again
       const { finish: _finish, before: _before, ...rest } = earlier;
       tasks.push({ ...rest, verify: null });
       earlierVerify.set(criterion.id, withRoundsBefore(earlier));
@@ -1329,7 +1329,7 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
       const budget = BUDGETS.verify;
       const was = earlierVerify.get(task.criterion) ?? null;
       const basisSha256 = sha256(canonicalJson({ base, template: templates.verifieer, procedure: procedure.sha256, judge: task.judge.basisSha256 ?? null, verdict: await sha256File(join(runDir, task.judge.output)), candidates }));
-      if (was?.verify && was.verify.basisSha256 === basisSha256 && (await instrumentVerdictIsCurrent(runDir, { ...task, verify: was.verify }, "final", observations).catch(() => false))) {
+      if (was?.verify && was.verify.basisSha256 === basisSha256 && (await instrumentVerdictIsCurrent(runDir, { ...task, verify: was.verify }, "final", observations).catch(() => false))) { // empty: a verdict that cannot be read is not current, so it is given again
         task.verify = was.verify;
         verifiers++;
         continue;
@@ -1416,7 +1416,7 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
       const ruled = new Set(standing.round === "final" ? (standing.verdict!.candidates ?? []).filter((ruling) => ruling.ruling !== "open").map((ruling) => ruling.id) : []);
       const finishCandidates = all.filter((candidate) => !ruled.has(candidate.id));
       const basisSha256 = sha256(canonicalJson({ base, template: templates.afmaak, procedure: procedure.sha256, judge: task.judge.basisSha256 ?? null, points, earlierRounds, candidates: finishCandidates }));
-      if (was?.finish && !again.has(task.criterion) && was.finish.basisSha256 === basisSha256 && (await instrumentVerdictIsCurrent(runDir, { ...task, finish: was.finish }, "finish", observations).catch(() => false))) {
+      if (was?.finish && !again.has(task.criterion) && was.finish.basisSha256 === basisSha256 && (await instrumentVerdictIsCurrent(runDir, { ...task, finish: was.finish }, "finish", observations).catch(() => false))) { // empty: a verdict that cannot be read is not current, so it is given again
         task.finish = was.finish;
         finishers++;
         continue;

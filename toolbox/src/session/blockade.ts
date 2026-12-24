@@ -892,7 +892,7 @@ export class Blockade {
     if (!entry) return null;
     const other = [...this.servedUrls].find(([origin]) => origin !== entry.origin && this.ofSite(origin) && !this.refuses(`${origin}/`));
     if (!other) return entry;
-    const answer = await this.probe(other[1]).catch(() => false);
+    const answer = await this.probe(other[1]).catch(() => false); // empty: a probe that fails is an origin that did not answer
     if (typeof answer === "boolean" ? answer : answer.back) this.loadedOrigins.set(other[0], this.now());
     return this.heldUp();
   }

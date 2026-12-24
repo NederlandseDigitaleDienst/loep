@@ -134,7 +134,7 @@ const RELEASE_MS = 60_000;
 export async function releaseSessionsOf(runDir: string, owner: string): Promise<string[]> {
   const socket = runningSocket(runDir);
   if (socket === null) return [];
-  const answer = await send(socket, { op: "release", owner }, RELEASE_MS).catch(() => null);
+  const answer = await send(socket, { op: "release", owner }, RELEASE_MS).catch(() => null); // empty: no session process answered, so nothing was stopped
   return answer?.ok === true ? (answer.print.stopped as string[]) : [];
 }
 
@@ -143,7 +143,7 @@ export async function stopSessions(runDir: string, sessions: string[]): Promise<
   const socket = runningSocket(runDir);
   if (socket === null) return [];
   const stopped: string[] = [];
-  for (const session of sessions) if ((await send(socket, { op: "stop", session }, RELEASE_MS).catch(() => null))?.ok === true) stopped.push(session);
+  for (const session of sessions) if ((await send(socket, { op: "stop", session }, RELEASE_MS).catch(() => null))?.ok === true) stopped.push(session); // empty: no session process answered, so nothing was stopped
   return stopped;
 }
 
