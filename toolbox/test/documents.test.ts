@@ -1420,9 +1420,12 @@ test("the finishing round gives the outcome of the rest, and the finding on the 
   assert.deepEqual([result.outcome, result.findings.length, result.exemptFindings?.map((finding) => finding.key)], ["passed", 0, ["controle/F1"]]);
   assert.match(result.summaryNl, /^Eén bevinding telt niet mee: .* Op de pagina's staat geen tekst in een afbeelding\.$/);
   // The owner says later that the document is needed: the finding counts again, without a new round.
-  const needed = resolvedWith(rounds, { exemptDocuments: new Map() });
+  const needed = resolvedWith(rounds, { exemptDocuments: new Map(), oldDocuments: new Map([["D01", "2004-05-13T10:00:00.000Z"]]) });
   assert.deepEqual([needed.outcome, needed.findings.map((finding) => finding.key), needed.exemptFindings], ["failed", ["controle/F1"], undefined]);
   assert.match(needed.summaryNl, /^Voldoet niet: de controle vond een gebrek in een document dat volgens de eigenaar nodig is/);
+  // A finishing round after a verdict on anything else decides by itself: what it left out stays out.
+  const other = resolvedWith({ ...rounds, final: verdictOf([onDocument("F1", ["P02"])]) });
+  assert.deepEqual([other.outcome, other.findings.length], ["passed", 0]);
 });
 
 test("a finding that also lies elsewhere counts, and so does every other finding of the criterion (#964)", () => {

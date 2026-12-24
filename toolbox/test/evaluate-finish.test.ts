@@ -56,9 +56,9 @@ const write = (path: string, value: unknown): void => {
 };
 let made = 0;
 /** A recorded observation, as a session writes it. */
-const observe = (session: string, command: string): string => {
+const observe = (session: string, command: string, url = home): string => {
   const id = `${session}-${String(++made).padStart(4, "0")}`;
-  write(join("observations", session, `${String(made).padStart(4, "0")}.json`), { id, command, error: null, state: { id: "s1", start: { url: home }, steps: [] }, target: null, page: { url: home }, result: {} });
+  write(join("observations", session, `${String(made).padStart(4, "0")}.json`), { id, command, error: null, state: { id: "s1", start: { url }, steps: [] }, target: null, page: { url }, result: {} });
   return id;
 };
 /** The session file of an agent; `extensions` is how often it added to its own budget. */
@@ -147,23 +147,26 @@ test("evaluate on a run with a finishing round: its verdict is the outcome, what
 
   const failSession = `a-${digits(CRITERIA.finishedFail)}`;
   // The label of the second page, as the legend of the dossier has it.
-  const second = Object.keys((await readJson<{ legend: Record<string, unknown> }>(join(run, (await task(CRITERIA.finishedFail)).dossier))).legend)[1]!;
+  const second = Object.keys((await readJson<{ legend: Record<string, unknown> }>(join(run, (await task(CRITERIA.finishedFail)).dossier))).legend).filter((label) => label.startsWith("P"))[1]!;
   sessionFile(failSession);
   const first = observe(failSession, "zoom");
   observe(failSession, "open");
   const again = observe(failSession, "zoom");
+  const inDocument = observe(failSession, "zoom", OLD_PDF);
+  observe(failSession, "open");
+  const inDocumentAgain = observe(failSession, "zoom", OLD_PDF);
   // Seen first, so it stands before the finding that counts.
-  const oldFinding = { key: "F0", titleNl: "Tekst in de scan is niet te vergroten", observedNl: "De titelpagina van het jaarverslag is een scan zonder tekst.", impactNl: "Slechtzienden kunnen de letters niet scherp vergroten.", fixNl: "Vervang de scan door een pagina met echte tekst en maak de pdf opnieuw.", severity: "midden" as const, owner: "content" as const, component: null, locations: [{ page: "D01", where: "pagina 1", wholePage: true }], pagesAffected: "gemeten op D01", evidence: [again, first] };
+  const oldFinding = { key: "F0", titleNl: "Tekst in de scan is niet te vergroten", observedNl: "De titelpagina van het jaarverslag is een scan zonder tekst.", impactNl: "Slechtzienden kunnen de letters niet scherp vergroten.", fixNl: "Vervang de scan door een pagina met echte tekst en meet opnieuw op 320 pixels en op een tussenbreedte.", severity: "midden" as const, owner: "content" as const, component: null, locations: [{ page: "D01", where: "pagina 1", wholePage: true }], pagesAffected: "gemeten op D01", evidence: [inDocument, inDocumentAgain] };
   write(join("verdicts", CRITERIA.finishedFail, "afmaak.json"), {
     criterion: CRITERIA.finishedFail,
     outcome: "failed",
     rule: "R1",
     summaryNl: "Op de tweede pagina valt tekst weg bij 200% vergroting.",
-    observations: [seen([first], "finding", "F0"), seen([first], "finding", "F1")],
+    observations: [seen([inDocument], "finding", "F0"), seen([first], "finding", "F1")],
     findings: [oldFinding, { key: "F1", titleNl: "Tekst valt weg bij vergroten", observedNl: "Bij 200% vergroting valt de laatste regel van de inleiding buiten beeld.", impactNl: "Slechtzienden missen een deel van de tekst.", fixNl: "Laat de tekst meegroeien met het venster en meet opnieuw op 320 pixels en op een tussenbreedte.", severity: "hoog", owner: "techniek", component: null, locations: [{ page: second, where: "inleiding", wholePage: true }], pagesAffected: `gemeten op ${second}`, evidence: [first, again] }],
     // The defect settles the outcome; what asks a person is still open within it.
     missingNl: [PERSON],
-    finish: { points: [{ point: 1, settled: true, howNl: "De tweede pagina is op 200% bekeken en gemeten.", evidence: [first] }], coverageNl: "Gemeten op 2 van de 2 pagina's op 200% vergroting.", findings: [{ key: "F0", first: [first], repeated: [again] }, { key: "F1", first: [first], repeated: [again] }] },
+    finish: { points: [{ point: 1, settled: true, howNl: "De tweede pagina is op 200% bekeken en gemeten.", evidence: [first] }], coverageNl: "Gemeten op 2 van de 2 pagina's op 200% vergroting.", findings: [{ key: "F0", first: [inDocument], repeated: [inDocumentAgain] }, { key: "F1", first: [first], repeated: [again] }] },
   } satisfies Verdict);
   await valid(CRITERIA.finishedFail, "finish");
   assert.equal((await instrumentPending(run)).phase, "done");

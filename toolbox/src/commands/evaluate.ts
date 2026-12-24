@@ -218,7 +218,8 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
     };
     return { instrumentTask, verdicts, input };
   });
-  const placed = withStrandedFindings(inputs.map(({ input }) => ({ ...input, exemptDocuments })), passing, observations.records, prefix);
+  const oldDocuments = new Map((documents?.items ?? []).flatMap((item): [string, string][] => (item.exempt || item.needed ? [[item.label, item.lastModified!]] : [])));
+  const placed = withStrandedFindings(inputs.map(({ input }) => ({ ...input, exemptDocuments, oldDocuments })), passing, observations.records, prefix);
   for (const [at, { instrumentTask, verdicts }] of inputs.entries()) {
     const resolved = resolveCriterion(placed[at]!, prefix);
     // The findings in the evaluation are those of the verdict that counts: the finishing round's when there is one.

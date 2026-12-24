@@ -471,6 +471,8 @@ export interface CriterionInput {
   outage?: boolean;
   /** The labels of the documents under the exemption for old office files, each with its date: a finding on nothing else does not count (#964). */
   exemptDocuments?: ExemptDocuments;
+  /** Those documents and the old ones that the owner said are needed: a finishing round may have left the findings on both out. */
+  oldDocuments?: ExemptDocuments;
   /** Moved findings that stand at this criterion because no round of the criterion they were moved to decided on them (`strandedFindings`, #817). */
   stranded?: { finding: Finding; move: FindingMove }[];
 }
@@ -524,7 +526,7 @@ export function resolveCriterion(input: CriterionInput, sitePrefix: string): Cri
   // A verdict that fails on nothing but documents under the exemption gives no outcome: nobody looked whether the rest passes (#964).
   const spared = failsOnlyOnExempt(final, input.exemptDocuments) ? final : null;
   // The finishing round that then judged the rest left those findings out. They stay with the criterion, and count when the owner says the document is needed.
-  const carried = finish && verified?.outcome === "failed" ? verified.findings.map((finding) => ({ ...finding, ...(finding.key ? { key: `${CARRIED_KEY}${finding.key}` } : {}) })) : [];
+  const carried = finish && verified && failsOnlyOnExempt(verified, input.oldDocuments ?? input.exemptDocuments) ? verified.findings.map((finding) => ({ ...finding, ...(finding.key ? { key: `${CARRIED_KEY}${finding.key}` } : {}) })) : [];
   const reached: CriterionOutcome = byPerson ? answered.outcome : spared ? "cantTell" : (final?.outcome ?? "untested");
   // A pass next to a candidate another criterion passed on and nobody ruled on is no pass: that place was not looked at.
   // Every other outcome keeps it among its points: an open criterion so it does not read as one that only waits for a person,
