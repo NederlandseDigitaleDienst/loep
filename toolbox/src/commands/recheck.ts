@@ -382,7 +382,7 @@ export function rechecksMarkdown(evaluation: Evaluation, loaded: { checked: Chec
     "",
     REPORT_TEXT.rechecks.intro,
     "",
-    "Dit is een werkbestand in de map van de run. Is het onderzoek afgetekend, dan zet render dezelfde nametingen in bijlage C van het afgetekende rapport.",
+    "Dit is een werkbestand in de map van de run. Is het onderzoek afgetekend, dan zet render dezelfde nametingen in bijlage D van het afgetekende rapport.",
     "",
     ...(derived ? rechecksMarkdownLines(derived, false) : ["Er zijn nog geen nametingen die de controle haalden."]),
   ];

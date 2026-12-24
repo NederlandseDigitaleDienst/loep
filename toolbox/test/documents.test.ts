@@ -1246,7 +1246,7 @@ test("the report lists the documents with their kind and whether they were read,
   const markdown = renderMarkdown(evaluation);
   assert.ok(markdown.includes("- Documenten op de site: 30 (27 pdf, 2 Word (docx), 1 Word (doc))"));
   assert.ok(markdown.includes("- **D02** brief 2017.doc, <https://voorbeeld.overheid.example/oud/brief%202017.doc>. Soort: Word (doc). Niet ingelezen: het oude binaire formaat van Word wordt niet ingelezen; daar is een kantoorpakket voor nodig."));
-  assert.ok(markdown.includes("D01 Jaarverslag 2025: "), "the place of the finding names the document by its title");
+  assert.match(markdown, /D01 \[Jaarverslag 2025\]\(<https:[^>]+>\): /, "the place of the finding names the document by its title");
   assert.match(markdown, /\| D01 Jaarverslag 2025 \| \[/);
   assert.match(markdown, /\| D02 brief 2017\.doc \| Niet ingelezen/);
   const dir = tempDir("loep-documents-report-");

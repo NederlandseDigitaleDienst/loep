@@ -62,12 +62,8 @@ export const STATUS_LABEL: Record<ComplianceStatus, string> = {
   geen: "geen status",
 };
 export const VERSIONS: WcagVersion[] = ["2.2", "2.1"];
-/** The summary also shows the second step of severity that occurs, as long as the list then stays this short. */
-const TOP_WITH_SECOND_STEP = 10;
-const OWNER_ORDER = ["techniek", "content", "design", "leverancier"];
-/** The owners in the order of the work list: the fixed ones first, then any other, such as the components of a vendor, as a list of its own. */
-const ownersOf = (items: { owner: string }[]): string[] => [...OWNER_ORDER, ...[...new Set(items.map((item) => item.owner))].filter((owner) => !OWNER_ORDER.includes(owner)).sort()];
-/** In the main part a list shows this many items of this length; the appendix has everything. */
+/** A card in the main part names this many places; a finding with more has them all in appendix A. */
+const PLACES_ON_CARD = 3;
 
 /** Fixed sentences that appear in both renderings. */
 type ScopeFrame = NonNullable<Evaluation["scope"]["frames"]>[number];
@@ -79,14 +75,25 @@ export const scopeFrameNl = (frame: ScopeFrame): string =>
 export const REPORT_TEXT = {
   scopeFrames: "Ingesloten vensters, per venster wat het is en of het meetelt",
   title: "Toegankelijkheidsonderzoek",
-  defectsOverview: "Overzicht van de gebreken",
+  /** The chapters of the main part and of the appendices, in every form of the report. */
+  chapter: {
+    summary: "Samenvatting",
+    defects: "Gebreken",
+    findings: "Bevindingen",
+    investigate: "Nog uitzoeken",
+    criteria: "Uitkomst per criterium",
+    about: "Over dit onderzoek",
+    appendixA: "Bijlage A: onderbouwing per criterium",
+    appendixB: "Bijlage B: verantwoording van het onderzoek",
+    appendixC: "Bijlage C: gebreken per kerntaak, groep, onderdeel en pagina",
+  },
   /** In the chapter about the tools, next to the models of the agents: who wrote the summary for the leadership and what holds it to the report. `{model}` is the model the writer gave. */
   executiveLabel: "Samenvatting bovenaan het rapport",
   executiveNote: "Geschreven door een taalmodel{model}, uit de tekst van dit rapport zonder de bijlagen. Een script heeft de tekst aan het rapport gehouden: de status, de norm, elk getal en de gebreken waarop ze rust komen uit het onderzoek. Of een zin iets zegt wat het rapport niet zegt, kan het script niet zien. Daarom heeft een tweede taalmodel{reader} elke zin naast het rapport gelegd en aangewezen waar die staat. Ook dat model kan zich vergissen; wie het rapport tekent, leest de samenvatting mee.",
   concept: "Concept, niet afgetekend",
   staleSignature: "De handtekening hoort bij een eerdere versie van dit onderzoek.",
   scoreNote: "\"Niet van toepassing\" telt niet mee als \"Voldoet\". \"Kan niet bepalen\" en \"Niet beoordeeld\" zijn open: daar is nog geen oordeel.",
-  scoreNoteNothingFound: "\"Geen afwijking gevonden, niet volledig gemeten\" is ook open en telt niet mee als \"Voldoet\": er is niets fout gevonden, maar niet alles is gemeten. Wat er wel is gemeten, staat bij het criterium.",
+  scoreNoteNothingFound: "\"Geen afwijking gevonden, niet volledig gemeten\" is ook open en telt niet mee als \"Voldoet\": er is niets fout gevonden, maar niet alles is gemeten. Wat er wel is gemeten, staat in bijlage A.",
   measured: "Dekking",
   performedBy: "In eigen beheer",
   // Where the report came from: the toolbox measures, a person judges.
@@ -99,26 +106,22 @@ export const REPORT_TEXT = {
   dirty: "Let op: de toolbox bevatte wijzigingen die niet in deze commit staan. De commit beschrijft dus niet precies de code die is gebruikt.",
   // A toolbox installed as a plugin is no git repository: there is no commit to name.
   commitUnknown: "onbekend (niet gemaakt vanuit een git-repository)",
-  overviewIntro: "Elke regel verwijst naar het deel waar de uitkomst wordt onderbouwd.",
   componentIntro: "Bevindingen in hetzelfde onderdeel zijn vaak met één aanpassing op te lossen. Daarom staan ze hier bij elkaar, elk met het nummer dat naar de bevinding verwijst.",
-  quietTitle: "Zonder bevinding en zonder open punt",
-  quietIntro: "Deze criteria zijn niet van toepassing, of er is aan voldaan zonder bevinding en zonder open punt. Ze hebben daarom geen eigen blok. De waarnemingen en de toetsing staan in bijlage A.",
   openLink: "Nog uitzoeken",
   pageIntro: "Een bevinding staat hier bij elke pagina waar een plek is aangewezen. Het probleem kan op meer pagina's spelen; dat staat bij de bevinding zelf.",
-  todoIntro: "Dit is de werklijst die uit het onderzoek volgt. Eerst wat aantoonbaar mis is, daarna wat nog niet is vast te stellen.",
-  fixIntro: "De bevindingen bij de criteria die niet zijn gehaald, per eigenaar en met de zwaarste eerst.",
-  defectIntro:
-    "De gebreken, per eigenaar en met de zwaarste eerst. Een gebrek is één plek die hersteld moet worden. Het onderzoek oordeelt per criterium, dus één gebrek kan onder meerdere criteria een bevinding opleveren. Het gebrek staat hier bij het criterium dat over de oorzaak gaat; \"raakt ook\" noemt de andere criteria.",
-  adviceNote:
-    "Over de oplossingen: een stuk HTML in een oplossing toont de gewenste uitvoer in de browser, niet per se de wijziging in de bron (Markdown, een sjabloon of een component). Meet na een wijziging aan ruimte, breedte of afbreken opnieuw op 320 pixels breed en op een tussenbreedte, zoals 500 en 640 pixels: een oplossing voor één breedte kan op een andere iets breken.",
-  defect: { label: "Gebrek", main: "Hoofdcriterium", also: "Raakt ook", check: "Controle" },
+  defectIntro: "De gebreken met de grootste gevolgen staan vooraan. Een gebrek is één ding dat hersteld moet worden; het kan onder meer criteria vallen.",
+  adviceNote: "Een stuk HTML in een oplossing toont wat de browser moet krijgen, niet per se wat er in de bron verandert. Meet na een wijziging aan ruimte of breedte opnieuw op 320 pixels en op een tussenbreedte, zoals 500 pixels.",
+  noDefects: "Er zijn geen gebreken gevonden.",
+  card: { wrong: "Wat er mis is", who: "Wie er last van heeft", fix: "Oplossing", where: "Waar", also: "Hetzelfde gebrek geeft ook een bevinding bij" },
+  statusMeaning: "Wat de status betekent",
+  /** What a finding has in appendix A besides what its card in the main part says. */
+  detail: { finding: "Bevinding", onCard: "Beschreven bij het gebrek", places: "Alle plekken", severity: "Ernst", owner: "Eigenaar", component: "Onderdeel", vendor: "Raakt een element van de leverancier", pages: "Pagina's", check: "Controle" },
   weighing: {
     stopped: "Wie loopt vast",
     becauseOne: "Dat komt door het gebrek",
     becauseMore: "Dat komt door deze gebreken:",
     togetherOne: "Dat komt door de bevindingen samen van het gebrek",
     togetherMore: "Geen van deze gebreken houdt hen alleen tegen:",
-    beside: "Wat een groep niet kan, buiten de kerntaken",
     perTask: "Gebreken per kerntaak",
     taskColumns: ["Kerntaak", "Blokkerend", "Midden", "Laag"],
     everyTask: "Elke kerntaak",
@@ -139,7 +142,7 @@ export const REPORT_TEXT = {
   measuredStates: "Gemeten toestanden",
   samplePageTypes:
     "Per paginatype uit het sitemodel: hoeveel unieke pagina's het heeft, hoeveel daarvan in de steekproef staan en waarom die. Een groot paginatype krijgt naast de voorbeeldpagina van de verkenner extra pagina's, gekozen op wat hun inhoud toevoegt aan de pagina's van dat type die er al in staan: afbeeldingen, tabellen, formulieren, video, geluid, ingesloten vensters, koppen, lijsten en lengte. Bij elke pagina hierboven staat wat ze toevoegt.",
-  defectPageIntro: "Een gebrek staat hier bij elke pagina waar een van zijn bevindingen een plek aanwijst. Het kan op meer pagina's spelen; dat staat in de werklijst.",
+  defectPageIntro: "Een gebrek staat hier bij elke pagina waar een van zijn bevindingen een plek aanwijst. Het kan op meer pagina's spelen; dat staat bij het gebrek.",
   unfinished: "Zolang er een criterium open is, is status A of B niet mogelijk. Wat dit onderzoek niet heeft vastgesteld, sluit een nieuwe meting of een persoon die het vaststelt.",
   ownerOpen: "Daar kan geen instrument verder mee: een persoon legt het antwoord vast, en daarna telt het mee in de uitkomst.",
   ownerOpenNotSent: "Daar is geen persoon voor nodig: een instrument meet het in een nieuw onderzoek dat mag versturen, zie \"Nog uitzoeken\".",
@@ -147,6 +150,7 @@ export const REPORT_TEXT = {
   ownerOpenMixedBudget: "Die meet een nieuwe afmaakronde in dit onderzoek zodra het budget voor versturen omhoog gaat, zie \"Nog uitzoeken\". Bij de andere kan geen instrument verder: een persoon legt het antwoord vast, en daarna telt het mee in de uitkomst.",
   ownerOpenSendingBoth: "Daar is geen oordeel van een persoon voor nodig. Waar het budget op was, meet een nieuwe afmaakronde ze zodra het budget omhoog gaat; de andere meet een instrument in een nieuw onderzoek dat mag versturen. Zie \"Nog uitzoeken\".",
   ownerOpenMixed: "Die meet een instrument in een nieuw onderzoek dat mag versturen, zie \"Nog uitzoeken\". Bij de andere kan geen instrument verder: een persoon legt het antwoord vast, en daarna telt het mee in de uitkomst.",
+  personFound: "Vastgesteld door een persoon",
   personFailed: "Door een persoon vastgesteld",
   personFailedIntro: "Bij deze criteria heeft een persoon vastgesteld dat de site niet voldoet. Er staat geen bevinding van een instrument achter: wat er mis is, staat in het antwoord van die persoon.",
   answers: "Vastgesteld door een persoon, niet door een instrument",
@@ -155,37 +159,36 @@ export const REPORT_TEXT = {
   establishedBy: "Vastgesteld door",
   versionAccuracy: "Nauwkeurigheid van deze versie",
   recommendations: "Aanbevelingen",
-  recommendationsIntro: "Wat hier staat, is geen eis van WCAG en telt niet mee voor de uitkomst of de status. Het zijn patronen die de procedure van een criterium aanraadt, en alleen waar de procedure een regel voor een aanbeveling heeft. Een gebrek staat nooit hier: wat de norm fout noemt, staat onder Oplossen.",
-  investigateIntro: "Wat het onderzoek open laat, staat hier in delen. Het eerste deel is werk voor de eigenaar van de site. Het laatste deel gaat over grenzen van dit onderzoek: daar hoeft de eigenaar niets mee te doen.",
+  recommendationsIntro: "Geen eis van WCAG: deze punten maken de site beter en tellen niet mee voor de uitkomst of de status.",
   investigate: {
     owner: "Dit moet een mens nagaan",
-    ownerIntro: "Wat geen instrument kan vaststellen, of wat een keuze vraagt. Achter elk criterium staat de uitkomst die het nu heeft.",
+    ownerIntro: "Dit kan geen instrument vaststellen, of het vraagt een keuze. Achter elk criterium staat de uitkomst van nu.",
     toCheck: "Ook nakijken bij een criterium dat niet voldoet",
     toCheckIntro:
-      "De beoordelaar van een ander criterium zag op deze plekken iets dat bij het criterium hoort. Daarna heeft niemand het beoordeeld, omdat het criterium al niet voldeed en de uitkomst er niet door verandert. Kijk deze plekken na bij het herstel van het criterium, want er kan een gebrek zitten dat nog niet in de werklijst staat.",
+      "Op deze plekken zag de beoordelaar van een ander criterium iets dat hier hoort. Niemand heeft het daarna beoordeeld, omdat het criterium al niet voldeed. Kijk ze na bij het herstel: er kan een gebrek zitten dat nog niet in dit rapport staat.",
     notSent: "Pas te meten als het onderzoek mag versturen",
     notSentBudget: "Pas te meten met een hoger budget voor versturen",
     notSentBudgetIntro:
-      "Wat pas verschijnt nadat een bericht of formulier is verstuurd, is hier niet gemeten: dit onderzoek mocht versturen, maar het budget voor versturen was op. Dat budget beschermt wie de berichten ontvangt. Het kan in dit onderzoek omhoog, en een instrument meet het daarna. Achter elk criterium staat de uitkomst die het nu heeft.",
+      "Dit onderzoek mocht versturen, maar het budget daarvoor was op. Wat pas na een bericht of formulier verschijnt, is hier daarom niet gemeten. Gaat het budget omhoog, dan meet een instrument het alsnog; hoe dat gaat, staat in bijlage B.",
     notSentIntro:
-      "Wat pas verschijnt nadat een bericht of formulier is verstuurd, zoals het antwoord van een chat, is hier niet gemeten: dit onderzoek mocht daar niets versturen. Een persoon is er niet voor nodig. Een instrument meet het zodra versturen mag, en dat is een keuze van de eigenaar van de site. Achter elk criterium staat de uitkomst die het nu heeft.",
+      "Dit onderzoek mocht hier niets versturen. Wat pas na een bericht of formulier verschijnt, is daarom niet gemeten. Een instrument meet het zodra de eigenaar van de site versturen toestaat; hoe dat gaat, staat in bijlage B.",
+    howToSend: "Meten wat pas na versturen verschijnt",
     unreachable: "Niet bereikbaar tijdens het onderzoek",
     unreachableIntro:
-      "Een deel van de site, een pagina of een ingesloten venster, laadde bij herhaalde pogingen niet, terwijl de rest van de site wel laadde. Wat daar staat, is niet gemeten. Bij elk punt staat wat niet bereikbaar was en wanneer. Dat is geen oordeel over de site: of het deel ook voor bezoekers onbereikbaar was, is niet vastgesteld. Een nieuwe meting stelt het vast zodra het weer laadt. Achter elk criterium staat de uitkomst die het nu heeft.",
+      "Dit deel van de site laadde bij herhaalde pogingen niet, terwijl de rest wel laadde. Of bezoekers er ook last van hadden, is niet vastgesteld. Een nieuwe meting stelt het vast zodra het weer laadt.",
     unsorted: "Open punten zonder soort",
-    unsortedIntro: "Bij deze punten is niet vastgelegd of ze werk zijn voor de eigenaar van de site of over het onderzoek gaan. Ze staan hier volledig.",
-    toolbox: "Dit meet de toolbox een volgende keer",
-    toolboxIntro: "Wat niet is gemeten, waar de tijd voor op was, of een proef die niet werkte. Per criterium staat hier hoeveel punten er zijn; de punten zelf staan volledig in bijlage A. Staat hier een criterium zonder oordeel, dan is het onderzoek onvolledig: een nieuwe meting of een persoon moet het nog vaststellen.",
+    unsortedIntro: "Bij deze punten is niet vastgelegd of ze werk zijn voor de eigenaar van de site of over het onderzoek gaan.",
     appendix: "Open, voor een volgende meting",
     limits: "Beperking van dit onderzoek, de uitkomst hangt er niet van af",
   },
   vendorIntro: "Deze bevindingen raken een element van de leverancier. Dat zegt waar het gebrek zit, niet wie het moet herstellen: de oorzaak kan in het component liggen of in de manier waarop de site het gebruikt. Ga per bevinding na welke van de twee het is.",
   instrumentsIntro: "Elke meting van een agent is door een of meer van deze hulpmiddelen beantwoord. De lijst is geteld uit de vastgelegde waarnemingen: ze noemt wat in dit onderzoek is gebruikt, niet wat op de machine stond. Onder Pakketten hierboven staan alle pakketten waarmee de toolbox draait, ook die alleen de metingen vooraf op elke pagina deden. Alle hulpmiddelen zijn open source; de licentie van elk staat in evaluation.json en in de repository van de toolbox.",
   appendixIntro:
-    "Deze bijlage is naslag. Per criterium staat hier wat is onderzocht, hoe, en wat daarbij is waargenomen, met de volledige toetsing van het oordeel. De hoofdtekst vat dit samen.",
+    "Deze bijlage is naslag. Per criterium staat hier wat is onderzocht, hoe, en wat daarbij is waargenomen, met de volledige toetsing van het oordeel. Een bevinding die in de hoofdtekst als gebrek is beschreven, heeft hier alleen de gegevens die daar niet staan.",
   shortVersion: "korte versie",
   appendixApart:
-    "Bijlage A staat niet in deze korte versie. Ze staat in het volledige rapport: het bestand rapport.pdf, gemaakt uit dezelfde evaluatie en met hetzelfde kenmerk. Daar staat per criterium wat is onderzocht, hoe, en wat daarbij is waargenomen. Waar deze versie naar bijlage A verwijst, is dat bestand bedoeld.",
+    "Dit is de korte versie: de bijlagen staan in het volledige rapport, het bestand rapport.pdf, gemaakt uit dezelfde evaluatie en met hetzelfde kenmerk. Bijlage A onderbouwt elk criterium, bijlage B verantwoordt het onderzoek en bijlage C ordent de gebreken per kerntaak, groep, onderdeel en pagina.",
+  aboutMore: "De scope, de steekproef met alle pagina's, het gereedschap, de werkwijze en de beperkingen staan in bijlage B.",
   procedureLimits: "De beperking van de procedure staat per criterium in bijlage A.",
   model: "Beoordelend model, zoals opgegeven",
   modelNote: "opgegeven door wie het onderzoek uitvoerde; de toolbox legt niet zelf vast welk model draaide",
@@ -218,10 +221,10 @@ export const REPORT_TEXT = {
     alternative: "Alternatief voor bezoekers",
     by: "Besloten door",
     earlier: "Eerder besloten",
-    remeasured: { lead: "Nagemeten, zie bijlage C", clause: "Een nameting van de bevinding zegt niet dat het criterium nu voldoet." },
+    remeasured: { lead: "Nagemeten, zie bijlage D", clause: "Een nameting van de bevinding zegt niet dat het criterium nu voldoet." },
   },
   rechecks: {
-    title: "Bijlage C: nametingen na het onderzoek",
+    title: "Bijlage D: nametingen na het onderzoek",
     intro:
       "Na het onderzoek is per bevinding op de site van die dag opnieuw gemeten of het gebrek er nog is, op dezelfde plek, door een agent met instrumenten, zoals de verifieerder in het onderzoek deed. Hier staan alleen de nametingen die de controle haalden. Ze vallen buiten het zegel en buiten de handtekening: wie tekent, tekent het verzegelde onderzoek, niet deze nametingen. Ze veranderen geen oordeel in het rapport. Een bevinding die is opgelost, zegt niet dat het criterium nu voldoet: dat zegt pas een nieuw oordeel over het hele criterium op de hele steekproef.",
     measuredAt: "Nagemeten op",
@@ -266,28 +269,24 @@ export interface ChainText {
 }
 
 export interface CriterionBrief {
-  /** Who or what established the outcome, in a word or two for a table. */
-  establishedNl: string;
   /** What a person recorded about open points of this criterion, one line per answer. Empty when there is none. */
   answersNl: string[];
   /** The verdict that stood before the one that counts: what it concluded and what it left open. Empty when the verifier's verdict counts. */
   beforeNl: string[];
-  /** How many observations appendix A holds, as "5 waarnemingen"; null when there are none. */
-  observationsNl: string | null;
   /** How firm the verdict is, in one line. */
   certaintyNl: string;
   /** What each round concluded, for the appendix. */
   roundsNl: string;
-  /** How many open points this criterion has, as "3 punten"; null when there are none. */
-  openNl: string | null;
+  /** The open points in one line for the table of outcomes: how many and why; null when there are none. */
+  openWhyNl: string | null;
+  /** How many of them stand in full under "Nog uitzoeken"; the others are in appendix A. Null when none does. */
+  openListedNl: string | null;
   /** For a criterion without a deviation that was not fully measured: what was measured. Null otherwise. */
   coverageNl: string | null;
-  /** The open points about the evaluation itself, in full: they stand in the appendix, the work list only counts them. */
+  /** The open points about the evaluation itself, in full: they stand in the appendix. */
   toolboxPointsNl: string[];
   /** What this investigation could not settle in a criterion whose outcome stands without it (#318), in full. Empty when there is none. */
   limitsNl: string[];
-  /** How many such limits there are, as "2 beperkingen"; null when there are none. */
-  limitsCountNl: string | null;
   /** What this criterion and another passed on to each other, one line each with what both said. Empty when there is none. */
   loopsNl: string[];
   /**
@@ -298,12 +297,12 @@ export interface CriterionBrief {
   placesNl: ({ labelNl: string; findingId: string | null } | null)[];
 }
 
-/** The open points of one criterion that stand in the work list in full. */
+/** The open points of one criterion that stand in the chapter "Nog uitzoeken" in full. */
 export interface OpenGroup {
   criterion: string;
   outcomeNl: string;
   pointsNl: string[];
-  /** The first place this criterion stands in the work list: links to its open points land here. */
+  /** The first place this criterion stands in that chapter: links to its open points land here. */
   anchor: boolean;
 }
 
@@ -409,21 +408,28 @@ export interface ReportDerived {
   /** One line per browser: version, engine and what it was used for. An evaluation from before this was kept names the one browser of its manifest. */
   browsersNl: string[];
   meaningNl: string[];
+  /** How the evaluation was made, for the main part: what was examined, against which standard, whether it sent anything, and what an automatic evaluation can say. */
+  aboutNl: string[];
   /** Page labels in sample order: the same labels the dossiers and verdicts use. */
   pageLabels: string[];
   /** The documents of the sample as the report lists them; null when the site has none. */
   documents: DocumentsDerived | null;
-  topFindingIds: string[];
-  /** Which findings the summary shows, how many it does not show and where those are. */
-  topFindingsNoteNl: string;
+  /** The chapter with the defects, the heaviest first: a card per defect, or per finding in an evaluation from before findings were merged. */
+  cards: ReportCard[];
+  /** How many of them there are and with which severity, in a sentence. */
+  cardsNl: string;
+  /** The heading over the cards of each severity. */
+  severityHeadingNl: Record<string, string>;
+  /** Per finding what appendix A says about it. */
+  details: Record<string, FindingDetail>;
+  /** The page titles for in running text: without the end that most pages share, such as the name of the site. */
+  pageNames: Record<string, { titleNl: string; url: string }>;
   disagreementNl: string;
   /** The short form of each criterion for the main part, by criterion id. */
   briefs: Record<string, CriterionBrief>;
-  /** Criteria with nothing to act on and nothing to look into: one row in a table, no block of their own. */
-  quiet: string[];
   /** The recommendations of every criterion, in the order of the criteria: never part of an outcome. Empty when there is none. */
   recommendations: RecommendationItem[];
-  todo: { /** Criteria a person found failing: there is no finding of an instrument behind them, so they stand here by name. */ person: { criterion: string; textNl: string }[]; fix: { owner: string; findingIds: string[] }[]; /** Findings that touch an element of the vendor, per element; null when no vendor was given. */ vendor: { nameNl: string; elements: { tag: string; findingIds: string[] }[] } | null; /** Every open point of the evaluation by whose work it is. The owner's points and those without a kind stand here in full; those about the evaluation itself are counted here and stand in appendix A. */ investigate: { owner: OpenGroup[]; /** Places another round passed on to a failed criterion that nobody ruled on: no open point, since the outcome stands, but work for the owner when repairing it (#629). */ toCheck: OpenGroup[]; /** The points that stay open only because the run may not send, with the declaration that would have let it; null when there are none. */ notSent: NotSent | null; /** The points about a part of the site that did not load while the rest did, in full: they say what and when. */ unreachable: OpenGroup[]; unsorted: OpenGroup[]; toolbox: { criterion: string; outcomeNl: string; countNl: string; kindsNl: string; /** What was measured, for a criterion without a deviation that was not fully measured. */ coverageNl: string | null; anchor: boolean }[] } };
+  todo: { /** Criteria a person found failing: there is no finding of an instrument behind them, so they stand here by name. */ person: { criterion: string; textNl: string }[]; /** Findings that touch an element of the vendor, per element; null when no vendor was given. */ vendor: { nameNl: string; elements: { tag: string; findingIds: string[] }[] } | null; /** Every open point of the evaluation by whose work it is. The owner's points and those without a kind stand here in full; those about the evaluation itself stand in appendix A. */ investigate: { owner: OpenGroup[]; /** Places another round passed on to a failed criterion that nobody ruled on: no open point, since the outcome stands, but work for the owner when repairing it (#629). */ toCheck: OpenGroup[]; /** The points that stay open only because the run may not send, with the declaration that would have let it; null when there are none. */ notSent: NotSent | null; /** The points about a part of the site that did not load while the rest did, in full: they say what and when. */ unreachable: OpenGroup[]; unsorted: OpenGroup[]; /** The criteria with points about the evaluation itself, in a sentence: those points stand in appendix A. Null when there are none. */ toolboxNl: string | null } };
   /** The findings grouped into things to repair; null for an evaluation from before that step existed. */
   defects: DefectsDerived | null;
   /** Who each finding and each defect hinders and at which core task; null when the step that weighs the findings did not run. */
@@ -456,16 +462,10 @@ export interface DocumentsDerived {
 export interface DefectsDerived {
   /** "27 gebreken, 61 bevindingen onder 18 criteria". */
   countsNl: string;
-  topIds: string[];
-  /** Which defects the summary shows, how many it does not show and where those are. */
-  topNoteNl: string;
-  fix: { owner: string; defectIds: string[] }[];
   /** Per defect: its pages in a short form. */
   pagesNl: Record<string, string>;
   /** Per page label: the defects with a finding that points at a place on that page. */
   byPage: Record<string, string[]>;
-  /** Per finding: the defect it belongs to, and where it stands in it. */
-  ofFinding: Record<string, { defectId: string; role: "only" | "main" | "other"; compact: boolean }>;
   /** How the grouping was done, for the section on reliability. */
   mergeNl: string;
   /** Where the severity of a defect comes from, for the same section. */
@@ -486,9 +486,9 @@ export interface FindingWeighingDerived {
   taskNl: string;
 }
 
-/** The findings of one defect together, for a line in the work list. */
+/** The findings of one defect together, for the card of the defect. */
 export interface DefectWeighingDerived {
-  /** In running sentences: the groups with the heaviest consequence, and how many other groups it hinders. */
+  /** In running sentences: the group with the heaviest consequence and what happens to it, then the other groups per consequence. */
   whoNl: string;
   /** The name of the core task it belongs to, or "elke kerntaak"; null when it belongs to none. */
   taskNl: string | null;
@@ -512,8 +512,6 @@ export interface WeighingDerived {
   notStoppedNl: string | null;
   /** What the section can not show: findings are weighed one by one, and criteria without a verdict can hide more. */
   limitsNl: string;
-  /** The defects a group can not use that no core task needs: severity "hoog". Null when there are none. */
-  beside: { defectIds: string[]; noteNl: string } | null;
   /** What the table per core task counts, and where the defects are that it leaves out. */
   tasksIntroNl: string;
   /** Per core task the number of defects that are "blokkerend", "midden" and "laag"; then what belongs to every task and to none. "Hoog" has no column: what a group can not use at a core task is "blokkerend", so "hoog" never belongs to a task. */
@@ -522,6 +520,56 @@ export interface WeighingDerived {
   groups: { groupNl: string; cannot: number; detour: number; effort: number; open: number | null }[];
   ofFinding: Record<string, FindingWeighingDerived>;
   ofDefect: Record<string, DefectWeighingDerived>;
+}
+
+/** Where a finding is, as a card and appendix A show it: words of the page first, then the spot as recorded. */
+export interface ReportPlace {
+  page: string;
+  /** "onder de kop “Contact”, bij “Stuur een bericht”"; empty when the finding gives no words of the page. */
+  wordsNl: string;
+  where: string;
+}
+
+/** One defect in the main part: what is wrong, who suffers, what to do and where. How it was established is in appendix A. */
+export interface ReportCard {
+  /** The anchor of the card: the id of the defect, or of the finding when findings were not merged. */
+  id: string;
+  /** The finding the card describes; its id is an anchor of the card too. */
+  findingId: string;
+  titleNl: string;
+  severity: ReportFinding["severity"];
+  owner: string;
+  criterion: string;
+  alsoCriteria: string[];
+  pagesNl: string;
+  taskNl: string | null;
+  wrongNl: string;
+  whoNl: string;
+  fixNl: string;
+  places: ReportPlace[];
+  /** Said when the finding has more places than the card names. */
+  morePlacesNl: string | null;
+  /** The other findings of the same defect, in full in appendix A. */
+  others: { id: string; criterion: string; titleNl: string }[];
+  /** Which of the others gives the defect its severity, when the finding on the card weighs lighter; else null. */
+  severityFromNl: string | null;
+}
+
+/** A finding in appendix A. One that a card describes in the main part gives only what the card leaves out. */
+export interface FindingDetail {
+  /** The card that describes this finding or, for another finding of the same defect, the card of that defect. */
+  cardId: string;
+  onCard: boolean;
+  factsNl: [string, string][];
+  /** Where it was found and why it stands at this criterion, for a finding that was moved (#817). */
+  movedNl: string | null;
+  /** What is wrong and the fix; null when the card says it. */
+  wrongNl: string | null;
+  fixNl: string | null;
+  /** Who suffers, in paragraphs: the account per group of a weighed finding. Empty when the card says it all. */
+  whoNl: string[];
+  /** Every place; empty when the card names them all. */
+  places: ReportPlace[];
 }
 
 export interface MeasuresDerived {
@@ -593,27 +641,7 @@ function pagesTouched(finding: ReportFinding, pageCount: number): number {
   return Math.max(located, named, all);
 }
 
-/**
- * The heaviest of a list sorted by severity: every item of the highest step that occurs, and
- * of the next step too while the list stays short. A step is never cut off halfway, and the
- * note says how many items are not shown and where they are.
- */
-function heaviest<T extends { severity: ReportFinding["severity"] }>(sorted: T[], one: string, many: string, whereNl: string): { top: T[]; noteNl: string } {
-  const steps = [...new Set(sorted.map((item) => item.severity))];
-  const count = (step: T["severity"]): number => sorted.filter((item) => item.severity === step).length;
-  const shown = steps.length > 1 && count(steps[0]!) + count(steps[1]!) <= TOP_WITH_SECOND_STEP ? steps.slice(0, 2) : steps.slice(0, 1);
-  const top = sorted.filter((item) => shown.includes(item.severity));
-  const rest = steps.filter((step) => !shown.includes(step));
-  if (rest.length === 0) return { top, noteNl: `Hier ${top.length === 1 ? "staat" : "staan alle"} ${top.length === 1 ? `het enige ${one}` : `${top.length} ${many}`}.` };
-  const left = sorted.length - top.length;
-  return {
-    top,
-    noteNl:
-      `Hier ${top.length === 1 ? `staat het ene ${one}` : `staan de ${top.length} ${many}`} met ernst ${shown.join(" en ")}${shown[0] === SEVERITIES[0] ? "" : "; een hogere ernst komt niet voor"}. ` +
-      (left === 1 ? `Het andere ${one} (ernst ${rest[0]}) staat ${whereNl}.` : `De andere ${left} ${many} (${rest.map((step) => `${count(step)} met ernst ${step}`).join(", ")}) staan ${whereNl}.`),
-  };
-}
-
+/** Findings heaviest first, for an evaluation from before findings were merged into defects. */
 function sortedFindings(evaluation: Evaluation): ReportFinding[] {
   const pageCount = evaluation.sample.items.length;
   return allFindings(evaluation).sort(
@@ -623,12 +651,6 @@ function sortedFindings(evaluation: Evaluation): ReportFinding[] {
       compareCriterionIds(a.criterion, b.criterion) ||
       a.id.localeCompare(b.id),
   );
-}
-
-const heaviestFindings = (evaluation: Evaluation): { top: ReportFinding[]; noteNl: string } => heaviest(sortedFindings(evaluation), "bevinding", "bevindingen", "bij de resultaten per criterium");
-
-export function topFindings(evaluation: Evaluation): ReportFinding[] {
-  return heaviestFindings(evaluation).top;
 }
 
 const criteriaCount = (count: number): string => (count === 1 ? "1 criterium" : `${count} criteria`);
@@ -671,14 +693,6 @@ function mergeCounts(legal: string, latest: string): string | null {
 const roundLabel = (outcome: Outcome | null): string => (outcome ? OUTCOME_LABEL[outcome].toLowerCase() : "geen oordeel");
 
 const findingsCount = (count: number): string => plural(count, "bevinding", "bevindingen");
-
-const ESTABLISHED_SHORT_NL = { verification: "controle", finishing: "aanvullende meting", person: "een persoon", sessionWatch: "meting van de sessieduur" } as const;
-
-/** Who or what established the outcome, for a table. An evaluation from before this was kept had only the verifier. */
-function establishedShort(criterion: CriterionResult): string {
-  if (criterion.outcome === "untested") return "geen oordeel";
-  return ESTABLISHED_SHORT_NL[criterion.established?.by ?? "verification"];
-}
 
 function certainty(criterion: CriterionResult): string {
   const { a, final } = criterion.rounds;
@@ -859,17 +873,6 @@ export function methodTypeNl(evaluation: Evaluation): string {
   return evaluation.weighing?.status === "applied" ? `${evaluation.method.typeNl} ${WEIGHED_NL}` : evaluation.method.typeNl;
 }
 
-/**
- * A criterion with nothing to act on and nothing to look into. An outcome the two rounds
- * did not share, or a finding that was dropped, is something to read, so that one keeps its block.
- */
-function isQuiet(criterion: CriterionResult): boolean {
-  const { a, final } = criterion.rounds;
-  // An outcome from the finishing round or from a person is something to read too.
-  const settled = (a === null || a === final) && criterion.droppedNl.length === 0 && (criterion.established?.by ?? "verification") === "verification" && (criterion.answers ?? []).length === 0;
-  return (criterion.outcome === "passed" || criterion.outcome === "inapplicable") && criterion.findings.length === 0 && criterion.missingNl.length === 0 && settled;
-}
-
 const upperFirst = (text: string): string => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 
 /** The open points of a criterion, each with its kind. A criterion that is open without saying why still gets one point. */
@@ -893,22 +896,27 @@ const pointLine = (point: string): string => {
   return kind ? `${upperFirst(kind.labelNl)}: ${textNl}` : point.replace(/\s+/g, " ").trim();
 };
 
+/** Why points are open, between brackets: each kind once. Nothing for points without a kind. */
+function kindsOfNl(points: ReturnType<typeof openPoint>[]): string {
+  const kinds = [...new Set(points.flatMap((point) => (point.kind ? [point.kind.labelNl] : [])))];
+  return kinds.length > 0 ? ` (${kinds.join("; ")})` : "";
+}
+
 function brief(criterion: CriterionResult): CriterionBrief {
   const points = openPoints(criterion);
+  // The points about the evaluation itself stand in appendix A alone.
+  const listed = points.filter((point) => point.kind?.reader !== "toolbox").length;
   const before = criterion.established?.before;
   return {
-    establishedNl: establishedShort(criterion),
     answersNl: (criterion.answers ?? []).map(answerLine),
     beforeNl: before ? [`De ${before.roundNl} kwam op ${roundLabel(before.outcome)}: ${before.summaryNl}`, ...before.missingNl.map((point) => `Stond open: ${point.replace(/\s+/g, " ").trim()}`)] : [],
-    observationsNl: criterion.observations.length > 0 ? plural(criterion.observations.length, "waarneming", "waarnemingen") : null,
     certaintyNl: criterion.basis && criterion.basis !== "open" ? `${upperFirst(BASIS_NL[criterion.basis])}. ${certainty(criterion)}` : certainty(criterion),
     roundsNl: roundsLine(criterion),
-    // The open points themselves stand in the work list or in the appendix; here only how many there are.
-    openNl: points.length > 0 ? plural(points.length, "punt", "punten") : null,
+    openWhyNl: points.length > 0 ? `Open: ${plural(points.length, "punt", "punten")}${kindsOfNl(points)}` : null,
+    openListedNl: listed > 0 ? plural(listed, "punt", "punten") : null,
     coverageNl: shownOutcome(criterion) === "nothingFound" ? criterion.nothingFound!.coverageNl : criterion.established?.by === "finishing" ? (criterion.established.coverageNl ?? null) : null,
     toolboxPointsNl: points.filter((point) => point.kind?.reader === "toolbox").map((point) => `${upperFirst(point.kind!.labelNl)}: ${point.textNl}`),
     limitsNl: (criterion.limitsNl ?? []).map(pointLine),
-    limitsCountNl: (criterion.limitsNl ?? []).length > 0 ? plural(criterion.limitsNl!.length, "beperking", "beperkingen") : null,
     loopsNl: (criterion.crossLoops ?? []).map((loop) => loopLine(criterion.id, loop)),
     placesNl: criterion.observations.map((observation) => {
       const ruling = observation.ruling;
@@ -1002,15 +1010,11 @@ function forStatusB(evaluation: Evaluation, layer: DecisionLayer): ReportDerived
   return { headingNl: REPORT_TEXT.forB.missing, basisNl, openNl, doneNl, decided: false };
 }
 
-/** The work that follows from the evaluation: what to fix, by owner, and what to find out. */
+/** What stands next to the defects: what a person found failing, what touches the vendor, and what to find out. */
 function todo(evaluation: Evaluation): ReportDerived["todo"] {
-  const pageCount = evaluation.sample.items.length;
-  const findings = allFindings(evaluation).sort(
-    (a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] || pagesTouched(b, pageCount) - pagesTouched(a, pageCount) || compareCriterionIds(a.criterion, b.criterion) || a.id.localeCompare(b.id),
-  );
+  const findings = sortedFindings(evaluation);
   return {
     person: evaluation.criteria.filter((criterion) => criterion.established?.by === "person" && criterion.outcome === "failed").map((criterion) => ({ criterion: criterion.id, textNl: (criterion.answers ?? []).filter((answer) => answer.outcome === "failed").map((answer) => `${answer.didNl.replace(/\.$/, "")} (functie: ${answer.role})`).join("; ") })),
-    fix: ownersOf(findings).map((owner) => ({ owner, findingIds: findings.filter((finding) => finding.owner === owner).map((finding) => finding.id) })).filter((group) => group.findingIds.length > 0),
     vendor: evaluation.vendor
       ? {
           nameNl: evaluation.vendor.nameNl,
@@ -1078,7 +1082,7 @@ function investigate(evaluation: Evaluation): ReportDerived["todo"]["investigate
   const isOpen = (criterion: CriterionResult): boolean => criterion.outcome === "cantTell" || criterion.outcome === "untested";
   // The criteria without a verdict first: those are what the status waits for.
   const criteria = [...evaluation.criteria.filter(isOpen), ...evaluation.criteria.filter((criterion) => !isOpen(criterion))];
-  const result: ReportDerived["todo"]["investigate"] = { owner: [], toCheck: [], notSent: null, unreachable: [], unsorted: [], toolbox: [] };
+  const result: ReportDerived["todo"]["investigate"] = { owner: [], toCheck: [], notSent: null, unreachable: [], unsorted: [], toolboxNl: null };
   const placed = new Set<string>();
   const anchor = (id: string): boolean => !placed.has(id) && placed.add(id).has(id);
   const full = (wanted: (point: ReturnType<typeof openPoint>) => boolean): OpenGroup[] =>
@@ -1099,12 +1103,12 @@ function investigate(evaluation: Evaluation): ReportDerived["todo"]["investigate
   result.notSent = notSent.length > 0 ? notSentDeclaration(evaluation, notSent) : null;
   result.unreachable = full((point) => point.kind?.prefix === UNREACHABLE);
   result.unsorted = full((point) => point.kind === null);
-  result.toolbox = criteria.flatMap((criterion) => {
-    const points = openPoints(criterion).filter((point) => point.kind?.reader === "toolbox");
-    if (points.length === 0) return [];
-    const kinds = OPEN_POINT_KINDS.map((kind) => [kind, points.filter((point) => point.kind === kind).length] as const).filter(([, count]) => count > 0);
-    return [{ criterion: criterion.id, outcomeNl: SHOWN_LABEL[shownOutcome(criterion)].toLowerCase(), countNl: plural(points.length, "punt", "punten"), kindsNl: kinds.map(([kind, count]) => `${count} keer ${kind.labelNl}`).join(", "), coverageNl: shownOutcome(criterion) === "nothingFound" ? criterion.nothingFound!.coverageNl : null, anchor: anchor(criterion.id) }];
-  });
+  const ofToolbox = criteria.filter((criterion) => openPoints(criterion).some((point) => point.kind?.reader === "toolbox"));
+  if (ofToolbox.length > 0) {
+    const ids = (some: CriterionResult[]): string => some.map((criterion) => criterion.id).join(", ");
+    const without = ofToolbox.filter(isOpen);
+    result.toolboxNl = `Bij ${criteriaCount(ofToolbox.length)} staan ook punten over dit onderzoek zelf, zoals een proef die niet werkte (${ids(ofToolbox)}). Daar hoeft de eigenaar van de site niets mee te doen; ze staan in bijlage A.${without.length > 0 ? ` ${without.length === 1 ? "Eén daarvan heeft" : `${without.length} daarvan hebben`} nog geen oordeel (${ids(without)}): dat moet een nieuwe meting of een persoon vaststellen.` : ""}`;
+  }
   return result;
 }
 
@@ -1128,7 +1132,7 @@ const atCoreTask = (defect: Defect): number => Number(defect.weighing !== undefi
 
 /**
  * Defects heaviest first: by severity, then what visitors need for a core task before the rest,
- * then by how many pages they touch. The work list, the chapter on decisions and `decide` use this order.
+ * then by how many pages they touch. The chapter with the defects, the one on decisions and `decide` use this order.
  */
 export const sortDefects = (defects: Defect[]): Defect[] =>
   [...defects].sort(
@@ -1141,24 +1145,10 @@ function deriveDefects(evaluation: Evaluation, labels: string[]): DefectsDerived
   const findings = allFindings(evaluation);
   const sorted = sortDefects(defects);
   const proposal = evaluation.merge?.proposal;
-  const top = heaviest(sorted, "gebrek", "gebreken", "in de werklijst hierna");
   return {
     countsNl: `${plural(defects.length, "gebrek", "gebreken")}, ${plural(findings.length, "bevinding", "bevindingen")} onder ${criteriaCount(new Set(findings.map((finding) => finding.criterion)).size)}`,
-    topIds: top.top.map((defect) => defect.id),
-    topNoteNl: `${top.noteNl} De bevindingen staan bij de resultaten per criterium.`,
-    fix: ownersOf(sorted).map((owner) => ({ owner, defectIds: sorted.filter((defect) => defect.owner === owner).map((defect) => defect.id) })).filter((group) => group.defectIds.length > 0),
     pagesNl: Object.fromEntries(defects.map((defect) => [defect.id, `${pagesShort(defect.pages, labels)}${defect.morePages ? " e.a." : ""}`])),
     byPage: Object.fromEntries(labels.map((label) => [label, sorted.filter((defect) => findings.some((finding) => defect.findingIds.includes(finding.id) && finding.locations.some((location) => location.page === label))).map((defect) => defect.id)])),
-    ofFinding: Object.fromEntries(
-      defects.flatMap((defect) =>
-        defect.findingIds.map((id) => {
-          const finding = findings.find((entry) => entry.id === id)!;
-          const role = defect.findingIds.length === 1 ? ("only" as const) : id === defect.mainFindingId ? ("main" as const) : ("other" as const);
-          // The defect is described under its main criterion; a finding under another criterion gets a card that is set closer.
-          return [id, { defectId: defect.id, role, compact: role === "other" && finding.criterion !== defect.mainCriterion }];
-        }),
-      ),
-    ),
     mergeNl:
       "Bevindingen over dezelfde plek zijn met vaste regels samengevoegd tot gebreken. De regels voegen alleen samen wat zeker is: er kunnen dus nog bevindingen over hetzelfde gebrek los van elkaar staan. " +
       (proposal?.status === "applied"
@@ -1185,17 +1175,19 @@ const namesNl = (names: string[]): string => {
 /** A list in a sentence: "a, b en c". */
 const listNl = (items: string[]): string => (items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} en ${items.at(-1)}`);
 
+/** Before the names of the other groups a defect hinders, per consequence. */
+const ALSO_NL: Record<Consequence, string> = { cannot: "Kunnen het ook niet gebruiken", detour: "Alleen met een omweg", effort: "Met extra moeite" };
+
 /**
- * Who a defect hinders, for a line in the work list: the groups with the heaviest consequence
- * in one sentence, and how many other groups it hinders. The finding cards give every group.
+ * Who a defect hinders, for its card: the group with the heaviest consequence and what happens to
+ * it, then the other groups by name, per consequence. Appendix A has the account of every group.
  */
-function whoSentencesNl(affected: { group: AffectedGroup; consequence: Consequence }[], stopped: AffectedGroup[] | null): string {
-  const worst = CONSEQUENCES.find((consequence) => affected.some((entry) => entry.consequence === consequence));
-  if (worst === undefined) return "Uit de bevindingen blijkt geen gevolg voor een groep bezoekers.";
-  // A defect that stops a group at a core task names the groups it stops there: another group can be unable to use a part of it that no task needs.
-  const heaviest = affected.filter((entry) => (stopped ? stopped.includes(entry.group) : entry.consequence === worst)).map((entry) => groupLabelNl(entry.group));
-  const others = affected.length - heaviest.length;
-  return `${upperFirst(listNl(heaviest))} ${CONSEQUENCE_CLAUSE_NL[worst]}.${others === 0 ? "" : others === 1 ? " Ook één andere groep heeft er last van." : ` Ook ${others} andere groepen hebben er last van.`}`;
+function whoSentencesNl(affected: { group: AffectedGroup; consequence: Consequence }[], stopped: AffectedGroup[] | null, textOf: (group: AffectedGroup, consequence: Consequence) => string): string {
+  // A defect that stops a group at a core task names a group it stops there first: another group can be unable to use a part of it that no task needs.
+  const first = affected.find((entry) => stopped?.includes(entry.group) && entry.consequence === "cannot") ?? affected[0];
+  if (!first) return REPORT_TEXT.weighing.noGroup;
+  const others = CONSEQUENCES.map((consequence) => ({ consequence, names: affected.filter((entry) => entry !== first && entry.consequence === consequence).map((entry) => groupLabelNl(entry.group)) })).filter((step) => step.names.length > 0);
+  return [`${upperFirst(groupLabelNl(first.group))} ${CONSEQUENCE_CLAUSE_NL[first.consequence]}.`, closedSentence(textOf(first.group, first.consequence)), ...others.map((step) => `${ALSO_NL[step.consequence]}: ${listNl(step.names)}.`)].filter((part) => part !== "").join(" ");
 }
 
 /**
@@ -1252,7 +1244,10 @@ function deriveWeighing(evaluation: Evaluation): WeighingDerived | null {
     const members = defect.findingIds.map((id) => findings.get(id)!).filter((finding) => finding.weighing && finding.weighing.task !== null);
     return order.filter((group) => members.some((finding) => finding.weighing!.affected.some((entry) => entry.group === group && entry.consequence === "cannot")));
   };
-  const ofDefect = Object.fromEntries(sorted.map((defect) => [defect.id, { whoNl: whoSentencesNl(defect.weighing!.affected, stoppedBy(defect)), taskNl: defect.weighing!.task === null ? null : factNl(defect.weighing!.task) }]));
+  // What happens to a group, in the words of the finding that weighs heaviest for it; the main finding of the defect goes first.
+  const textOf = (defect: Defect) => (group: AffectedGroup, consequence: Consequence): string =>
+    [defect.mainFindingId, ...defect.findingIds].flatMap((id) => findings.get(id)?.weighing?.affected ?? []).find((entry) => entry.group === group && entry.consequence === consequence)?.textNl ?? "";
+  const ofDefect = Object.fromEntries(sorted.map((defect) => [defect.id, { whoNl: whoSentencesNl(byOrder(defect.weighing!.affected), stoppedBy(defect), textOf(defect)), taskNl: defect.weighing!.task === null ? null : factNl(defect.weighing!.task) }]));
   const defectOf = new Map(sorted.flatMap((defect) => defect.findingIds.map((id): [string, string] => [id, defect.id])));
   const stoppedNl = (groups: AffectedGroup[], together: boolean): string => `${upperFirst(listNl(order.filter((group) => groups.includes(group)).map((group) => groupLabelNl(group))))} lopen hier vast${together ? " door gebreken die samenkomen" : ""}.`;
   // A defect stops a group at a task when one of its findings says so: that finding names the task and says why it can not be finished.
@@ -1286,7 +1281,6 @@ function deriveWeighing(evaluation: Evaluation): WeighingDerived | null {
   const open = evaluation.criteria.filter((criterion) => !["passed", "failed", "inapplicable"].includes(criterion.outcome));
   const count = (group: AffectedGroup, consequence: Consequence): number => sorted.filter((defect) => defect.weighing!.affected.some((entry) => entry.group === group && entry.consequence === consequence)).length;
   const high = sorted.filter((defect) => defect.severity === "hoog");
-  const lighter = SEVERITIES.filter((severity) => SEVERITY_RANK[severity] > SEVERITY_RANK.hoog).map((severity) => ({ severity, defects: sorted.filter((defect) => defect.severity === severity).length })).filter((step) => step.defects > 0);
   const taskRow = (taskNl: string, of: (defect: Defect) => boolean): { taskNl: string; counts: number[] } => ({ taskNl, counts: SEVERITIES.filter((severity) => severity !== "hoog").map((severity) => sorted.filter((defect) => defect.severity === severity && of(defect)).length) });
   // Something that stops a group at every task stops it at each of them.
   const stoppedTasks = everywhere ? tasks.length : perTask.filter((task) => !task.all && task.causes.length > 0).length;
@@ -1313,19 +1307,12 @@ function deriveWeighing(evaluation: Evaluation): WeighingDerived | null {
       free.length === 0 || everywhere
         ? null
         : anyStopped
-          ? `Bij ${free.length === 1 ? "de andere kerntaak" : "de andere kerntaken"}, ${namesNl(free)}, loopt op de onderzochte pagina's geen groep vast. Wat daar een omweg of extra moeite geeft, staat in de werklijst.`
+          ? `Bij ${free.length === 1 ? "de andere kerntaak" : "de andere kerntaken"}, ${namesNl(free)}, loopt op de onderzochte pagina's geen groep vast. Wat daar een omweg of extra moeite geeft, staat bij de gebreken.`
           : // The headline counts the tasks, and the table per core task names them.
-            "Het onderzoek vond op de onderzochte pagina's geen gebrek waardoor een groep vastloopt. Wat een omweg of extra moeite geeft, staat in de werklijst.",
+            "Het onderzoek vond op de onderzochte pagina's geen gebrek waardoor een groep vastloopt. Wat een omweg of extra moeite geeft, staat bij de gebreken.",
     // Measured: which defects stop a group is the least repeatable part of the weighing (validatie/weging/README.md), so the list says so itself.
     limitsNl: `Deze lijst komt uit één weging door een taalmodel. Bij een tweede weging kan er een enkel gebrek bij komen of af vallen. Elke bevinding is apart gewogen. Dat meer gebreken op dezelfde weg een groep samen tegenhouden, staat hier alleen als het uit de bevindingen bleek.${open.length === 0 ? "" : ` Over ${plural(open.length, "criterium", "criteria")} heeft het onderzoek nog geen oordeel; ook daar kan een groep vastlopen.`}`,
-    beside:
-      high.length === 0
-        ? null
-        : {
-            defectIds: high.map((defect) => defect.id),
-            noteNl: `${high.length === 1 ? "Dit gebrek heeft" : "Deze gebreken hebben"} ernst hoog: een groep kan het deel niet gebruiken, maar de kerntaken lukken zonder.${lighter.length === 0 ? "" : ` De gebreken met een lichtere ernst (${lighter.map((step) => `${step.defects} met ernst ${step.severity}`).join(", ")}) staan in de werklijst hierna.`}`,
-          },
-    tasksIntroNl: `De tabel telt per kerntaak de gebreken met elke ernst. Bij dezelfde ernst staat in de werklijst eerst wat bij een kerntaak hoort.${high.length === 0 ? "" : ` ${high.length === 1 ? "Het ene gebrek met ernst hoog hoort" : `De ${high.length} gebreken met ernst hoog horen`} bij geen kerntaak en ${high.length === 1 ? "staat" : "staan"} onder “${REPORT_TEXT.weighing.beside}”.`}`,
+    tasksIntroNl: `De tabel telt per kerntaak de gebreken met elke ernst.${high.length === 0 ? "" : ` ${high.length === 1 ? "Het ene gebrek met ernst hoog hoort" : `De ${high.length} gebreken met ernst hoog horen`} bij geen kerntaak: een groep kan het deel niet gebruiken, maar de kerntaken lukken zonder.`}`,
     tasks: [
       ...tasks.map((task) => taskRow(task.nameNl, (defect) => defect.weighing!.task === task.id)),
       taskRow(REPORT_TEXT.weighing.everyTask, (defect) => defect.weighing!.task === TASK_ALL),
@@ -1344,6 +1331,110 @@ function deriveWeighing(evaluation: Evaluation): WeighingDerived | null {
     ofFinding,
     ofDefect,
   };
+}
+
+/** The page titles without the end that at least half of the pages share, such as " - Gemeente Voorbeeld": in a list of places that end says nothing. */
+function pageNames(evaluation: Evaluation): ReportDerived["pageNames"] {
+  const labels = pageLabels(evaluation);
+  const titles = evaluation.sample.items.map((item) => item.title.replace(/\s+/g, " ").trim());
+  const count = new Map<string, number>();
+  for (const title of titles) for (const match of title.matchAll(/ [-|–·] /g)) if (match.index > 0) count.set(title.slice(match.index), (count.get(title.slice(match.index)) ?? 0) + 1);
+  const shared = [...count].filter(([, times]) => times >= 2 && times * 2 >= titles.length).sort(([a], [b]) => b.length - a.length)[0]?.[0] ?? null;
+  const pages = evaluation.sample.items.map((item, index): [string, { titleNl: string; url: string }] => [labels[index]!, { titleNl: shared !== null && titles[index]!.endsWith(shared) ? titles[index]!.slice(0, -shared.length) : titles[index]!, url: item.url }]);
+  const documents = (deriveDocuments(evaluation)?.rows ?? []).map((row): [string, { titleNl: string; url: string }] => [row.label, { titleNl: row.title, url: row.url }]);
+  return Object.fromEntries([...pages, ...documents]);
+}
+
+/** The place in words of the page first: a heading and a text can be searched for in any source, a selector only in the HTML. */
+const placeOf = (location: ReportFinding["locations"][number]): ReportPlace => ({
+  page: location.page,
+  wordsNl: [location.heading ? `onder de kop \u201c${location.heading}\u201d` : "", location.text ? `bij \u201c${location.text}\u201d` : ""].filter((part) => part !== "").join(", "),
+  where: location.where,
+});
+
+/**
+ * The chapter with the defects, and what appendix A adds per finding. The card says what is
+ * wrong, who suffers, what to do and where; how the finding was established, the account per
+ * group and the other findings of the defect are in the appendix, so no text stands twice (#504).
+ */
+function deriveCards(evaluation: Evaluation, checkLabels: ChainText["verification"], defects: DefectsDerived | null, weighing: WeighingDerived | null): Pick<ReportDerived, "cards" | "cardsNl" | "details"> {
+  const findings = new Map(allFindings(evaluation).map((finding) => [finding.id, finding]));
+  const labels = pageLabels(evaluation);
+  const pageCount = evaluation.sample.items.length;
+  const pagesOf = (finding: ReportFinding): string => {
+    const located = labels.concat((evaluation.documents?.items ?? []).map((item) => item.label)).filter((label) => finding.locations.some((location) => location.page === label));
+    if (located.length === 0) return finding.pagesAffected;
+    return `${pagesShort(located, labels)}${pagesTouched(finding, pageCount) > located.length ? " e.a." : ""}`;
+  };
+  // Without the step that merges findings every finding is a card of its own.
+  const items = evaluation.defects
+    ? sortDefects(evaluation.defects).map((defect) => ({ ...defect, pagesNl: defects!.pagesNl[defect.id]!, taskNl: weighing?.ofDefect[defect.id]?.taskNl ?? null, whoNl: weighing?.ofDefect[defect.id]?.whoNl ?? null }))
+    : sortedFindings(evaluation).map((finding) => ({ id: finding.id, titleNl: finding.titleNl, severity: finding.severity, owner: finding.owner, mainCriterion: finding.criterion, alsoCriteria: [] as string[], mainFindingId: finding.id, findingIds: [finding.id], pagesNl: pagesOf(finding), taskNl: null, whoNl: null }));
+  const cards = items.map((item): ReportCard => {
+    const main = findings.get(item.mainFindingId)!;
+    const more = main.locations.length - PLACES_ON_CARD;
+    const others = item.findingIds.filter((id) => id !== main.id).map((id) => findings.get(id)!);
+    const from = [main, ...others].find((finding) => finding.severity === item.severity);
+    return {
+      id: item.id,
+      findingId: main.id,
+      titleNl: item.titleNl,
+      severity: item.severity,
+      owner: item.owner,
+      criterion: item.mainCriterion,
+      alsoCriteria: item.alsoCriteria,
+      pagesNl: item.pagesNl,
+      taskNl: item.taskNl,
+      wrongNl: main.observedNl,
+      whoNl: item.whoNl ?? main.impactNl,
+      fixNl: main.fixNl,
+      places: main.locations.slice(0, PLACES_ON_CARD).map(placeOf),
+      morePlacesNl: more > 0 ? `En op nog ${plural(more, "plek", "plekken")}, zie bijlage A.` : null,
+      others: others.map((other) => ({ id: other.id, criterion: other.criterion, titleNl: other.titleNl })),
+      severityFromNl: from && from.id !== main.id ? `De ernst ${item.severity} komt van de bevinding bij ${from.criterion}.` : null,
+    };
+  });
+  const labelsNl = REPORT_TEXT.detail;
+  const details = Object.fromEntries(
+    cards.flatMap((card) =>
+      [card.findingId, ...card.others.map((other) => other.id)].map((id): [string, FindingDetail] => {
+        const finding = findings.get(id)!;
+        const weighed = weighing?.ofFinding[id];
+        const onCard = id === card.findingId;
+        const facts: [string, string | null][] = [
+          [labelsNl.severity, finding.severity],
+          [labelsNl.owner, finding.owner],
+          [labelsNl.component, finding.component || null],
+          [labelsNl.vendor, finding.vendorTags?.length ? finding.vendorTags.join(", ") : null],
+          [labelsNl.pages, finding.pagesAffected],
+          [REPORT_TEXT.weighing.task, weighed?.taskNl ?? null],
+          [labelsNl.check, finding.verification ? checkLabels[finding.verification.status] : null],
+        ];
+        const groups = weighed ? (weighed.groups.length > 0 ? weighed.groups : weighed.unaffected) : [];
+        return [
+          id,
+          {
+            cardId: card.id,
+            onCard,
+            factsNl: facts.filter((fact): fact is [string, string] => fact[1] !== null),
+            movedNl: finding.moved ? movedNl(finding.moved) : null,
+            wrongNl: onCard ? null : finding.observedNl,
+            fixNl: onCard ? null : finding.fixNl,
+            whoNl: weighed
+              ? [...(weighed.groups.length > 0 ? [] : [REPORT_TEXT.weighing.noGroup]), ...groups.map((group) => `${group.leadNl} ${group.textNl}`), weighed.reasonNl, ...(weighed.unsureNl ? [weighed.unsureNl] : [])]
+              : onCard
+                ? []
+                : [finding.impactNl],
+            places: onCard && card.morePlacesNl === null ? [] : finding.locations.map(placeOf),
+          },
+        ];
+      }),
+    ),
+  );
+  const steps = SEVERITIES.map((severity) => ({ severity, count: cards.filter((card) => card.severity === severity).length })).filter((step) => step.count > 0).sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity]);
+  const total = evaluation.defects ? plural(cards.length, "gebrek", "gebreken") : findingsCount(cards.length);
+  const cardsNl = cards.length === 0 ? REPORT_TEXT.noDefects : `Het onderzoek vond ${total}: ${listNl(steps.map((step) => `${step.count} met ernst ${step.severity}`))}.`;
+  return { cards, cardsNl, details };
 }
 
 /** The lines under a decision: what, when, the alternative, who decided and how it was recorded. */
@@ -1498,6 +1589,9 @@ export function deriveReport(input: Evaluation, decisions: DecisionLayer = { dec
   // The evaluation repeats each procedure's own limitation in its list; those belong with the criterion.
   const chain = chainText(evaluation);
   const work = todo(evaluation);
+  const defects = deriveDefects(evaluation, pageLabels(evaluation));
+  const weighing = deriveWeighing(evaluation);
+  const cards = deriveCards(evaluation, chain.verification, defects, weighing);
   const procedureLimits = new Set(evaluation.criteria.filter((criterion) => criterion.procedure?.limitsNl).map((criterion) => `${criterion.id} ${criterion.titleNl}: ${criterion.procedure!.limitsNl}`));
   const sweep = sweepMadeWith(evaluation);
   return {
@@ -1534,17 +1628,22 @@ export function deriveReport(input: Evaluation, decisions: DecisionLayer = { dec
     instrumentVersions: (evaluation.instruments ?? []).map((tool) => (tool.version ? tool.version.replace(/sha256:([0-9a-f]{8})[0-9a-f]{56}/g, "sha256 $1") : "onbekend")),
     speechModels: speechModelsOf(evaluation),
     meaningNl: meaning(evaluation, stale),
+    aboutNl: [
+      `Onderzocht zijn ${evaluation.sample.items.length} van de ${plural(evaluation.sample.populationSize, "unieke pagina", "unieke pagina's")} die loep op de site vond, volgens ${listNl([...evaluation.standards.wcag, evaluation.standards.en301549])}.${chain.writesNl ? ` Versturen van formulieren: ${chain.writesNl.replace(/^./, (letter) => letter.toLowerCase())}` : ""}`,
+      chain.honestNl,
+      REPORT_TEXT.aboutMore,
+    ],
     pageLabels: pageLabels(evaluation),
     documents: deriveDocuments(evaluation),
-    topFindingIds: topFindings(evaluation).map((finding) => finding.id),
-    topFindingsNoteNl: heaviestFindings(evaluation).noteNl,
+    ...cards,
+    pageNames: pageNames(evaluation),
+    severityHeadingNl: Object.fromEntries(SEVERITIES.map((severity) => [severity, `Ernst: ${severity}`])),
     disagreementNl: chain.agreementNl,
     briefs: Object.fromEntries(evaluation.criteria.map((criterion) => [criterion.id, brief(criterion)])),
-    quiet: evaluation.criteria.filter(isQuiet).map((criterion) => criterion.id),
     recommendations: recommendationItems(evaluation),
     todo: work,
-    defects: deriveDefects(evaluation, pageLabels(evaluation)),
-    weighing: deriveWeighing(evaluation),
+    defects,
+    weighing,
     measures: deriveMeasures(evaluation, decisions),
     rechecks: evaluation.signature && decisions.rechecks ? deriveRechecks(evaluation, decisions.rechecks) : null,
     signatureRecordedNl: evaluation.signature ? recordedNl(evaluation.signature, evaluation.signature.signedAt) : null,
@@ -1622,34 +1721,18 @@ export function groupCriteria(criteria: CriterionResult[], depth: 1 | 2): Groupi
   return [...groups.values()];
 }
 
-function scoreTable(evaluation: Evaluation, version: WcagVersion): string[] {
-  const relevant = evaluation.criteria.filter((criterion) => criterion.versions.includes(version));
-  const order = shownOrder(evaluation);
-  const rows = groupCriteria(relevant, 1).map((group) => [
-    `${group.key} ${esc(group.name)}`,
-    ...order.map((outcome) => String(group.criteria.filter((criterion) => shownOutcome(criterion) === outcome).length)),
-    String(group.criteria.length),
-  ]);
-  const tally = shownTally(evaluation, version);
-  rows.push(["**Totaal**", ...order.map((outcome) => `**${tally[outcome]}**`), `**${tally.total}**`]);
-  return table(["Principe", ...order.map(outcomeText), "Totaal"], rows, order.map((_outcome, index) => index + 1).concat(order.length + 1));
+/** How many criteria have each outcome, one row per version of WCAG. */
+function scoreTable(derived: ReportDerived): string[] {
+  const order = derived.outcomeOrder;
+  return table(["Niveau A en AA", ...order.map(outcomeText), "Totaal"], VERSIONS.map((version) => [`WCAG ${version}`, ...order.map((outcome) => String(derived.tally[version][outcome])), String(derived.tally[version].total)]), order.map((_outcome, index) => index + 1).concat(order.length + 1));
 }
 
-/** Where a finding stands in its defect, with links: the defect, and the main finding when it is another one. */
-function defectLine(finding: ReportFinding, defects: Map<string, Defect>, derived: DefectsDerived): string | null {
-  const place = derived.ofFinding[finding.id];
-  const defect = place ? defects.get(place.defectId) : undefined;
-  if (!place || !defect) return null;
-  const link = `[${defect.id}](#${defect.id})`;
-  if (place.role === "only") return `${REPORT_TEXT.defect.label}: ${link}`;
-  if (place.role === "main") return `${REPORT_TEXT.defect.label}: ${link}. ${REPORT_TEXT.defect.main}: dit criterium. ${REPORT_TEXT.defect.also}: ${defect.alsoCriteria.join(", ") || "geen ander criterium"}`;
-  return `${REPORT_TEXT.defect.label}: ${link}. ${REPORT_TEXT.defect.main}: ${defect.mainCriterion}, zie [${defect.mainFindingId}](#${defect.mainFindingId})`;
-}
-
-/** The place in words of the page first: a heading and a text can be searched for in any source, a selector only in the HTML. */
-const placeNl = (location: { heading?: string; text?: string; where: string }): string =>
-  [location.heading ? `onder de kop \u201c${esc(location.heading)}\u201d` : "", location.text ? `bij \u201c${esc(location.text)}\u201d` : "", code(location.where)].filter((part) => part !== "").join(", ");
-const whereLines = (finding: ReportFinding, titles: Map<string, string>): string[] => finding.locations.map((location) => `${esc(location.page)}${titles.has(location.page) ? ` ${esc(titles.get(location.page)!)}` : ""}: ${placeNl(location)}`);
+/** Places as lines: the page by name and address, the words of the page, and the spot as recorded. */
+const placeLines = (places: ReportPlace[], pages: ReportDerived["pageNames"]): string[] =>
+  places.map((place) => {
+    const page = pages[place.page];
+    return `${esc(place.page)}${page ? ` [${esc(page.titleNl || "(geen titel)")}](<${page.url}>)` : ""}: ${[place.wordsNl ? esc(place.wordsNl) : "", code(place.where)].filter((part) => part !== "").join(", ")}`;
+  });
 
 /** The cutouts `render` made, by finding: the file relative to the report and its alternative text. */
 export type CutoutPictures = Record<string, { file: string; altNl: string; /** In pixels, for a rendering that reserves the room; the Markdown does without. */ width?: number; height?: number }>;
@@ -1660,24 +1743,6 @@ const pictureLines = (finding: ReportFinding, pictures: CutoutPictures): string[
 /** A sentence that ends as one; an empty text stays empty. */
 const closedSentence = (text: string): string => text.trim().replace(/([^.!?])$/, "$1.");
 
-/** Who a finding hinders: per group a paragraph, then why that gives this severity, and what the step could not establish. */
-function whoLines(weighed: FindingWeighingDerived): string[] {
-  const groups = weighed.groups.length > 0 ? weighed.groups : weighed.unaffected;
-  return [
-    ...(weighed.groups.length > 0 ? [] : [REPORT_TEXT.weighing.noGroup, ""]),
-    ...groups.flatMap((group, index) => [...(index > 0 ? [""] : []), `${group.leadNl} ${esc(group.textNl)}`]),
-    "",
-    esc(weighed.reasonNl),
-    ...(weighed.unsureNl ? ["", esc(weighed.unsureNl)] : []),
-  ];
-}
-
-/** The same in one line, for a card that is set close. */
-function whoInline(weighed: FindingWeighingDerived): string {
-  const groups = weighed.groups.length > 0 ? weighed.groups : weighed.unaffected;
-  return [...(weighed.groups.length > 0 ? [] : [REPORT_TEXT.weighing.noGroup]), ...groups.map((group) => `${group.leadNl} ${esc(group.textNl)}`), esc(weighed.reasonNl), ...(weighed.unsureNl ? [esc(weighed.unsureNl)] : [])].join(" ");
-}
-
 /** Where a moved finding was found and why it stands at this criterion (#817), in whole sentences. */
 export function movedNl(move: FindingMove): string {
   return move.how === "notTaken"
@@ -1685,68 +1750,56 @@ export function movedNl(move: FindingMove): string {
     : `De controle plaatste dit gebrek bij ${move.to}, maar een ronde van ${move.to} gaf het terug. Het blijft daarom een bevinding bij dit criterium.`;
 }
 
-/** A finding whose defect is filed under another criterion: the same facts as a full card, set closer together. */
-function compactCard(finding: ReportFinding, defectText: string, titles: Map<string, string>, checkLabels: ChainText["verification"], pictures: CutoutPictures, weighed?: FindingWeighingDerived): string[] {
-  const vendor = finding.vendorTags?.length ? ` Raakt een element van de leverancier: ${finding.vendorTags.map(code).join(", ")}.` : "";
+/** A defect in the main part. */
+function cardLines(card: ReportCard, derived: ReportDerived, pictures: CutoutPictures): string[] {
+  const text = REPORT_TEXT.card;
+  const criterion = (id: string): string => `[${id}](#${criterionAnchor(id)})`;
+  const picture = pictures[card.findingId];
   return [
-    `<a id="${finding.id}"></a>`,
+    `<a id="${card.id}"></a>${card.findingId === card.id ? "" : `<a id="${card.findingId}"></a>`}`,
     "",
-    `###### ${finding.id} ${esc(finding.titleNl)}`,
+    `#### ${esc(card.titleNl)}`,
     "",
-    ...bullets([
-      `Ernst: ${finding.severity}. Eigenaar: ${finding.owner}. Onderdeel: ${finding.component ? esc(finding.component) : "geen"}.${vendor}${weighed ? ` ${REPORT_TEXT.weighing.task}: ${esc(weighed.taskNl)}.` : ""} Pagina's: ${esc(finding.pagesAffected)}`,
-      defectText,
-      ...(finding.verification ? [`${REPORT_TEXT.defect.check}: ${checkLabels[finding.verification.status]}`] : []),
-      ...(finding.moved ? [movedNl(finding.moved)] : []),
-      `Wat is er mis: ${esc(finding.observedNl)}`,
-      `Wie heeft er last van: ${weighed ? whoInline(weighed) : esc(finding.impactNl)}`,
-      `Oplossing: ${esc(finding.fixNl)}`,
-      ...whereLines(finding, titles).map((line) => `Waar: ${line}`),
-    ]),
+    [
+      `Ernst: ${card.severity}`,
+      `Eigenaar: ${card.owner}`,
+      `Criterium ${criterion(card.criterion)}${card.alsoCriteria.length > 0 ? `, raakt ook ${card.alsoCriteria.map(criterion).join(", ")}` : ""}`,
+      `Pagina's: ${esc(card.pagesNl)}`,
+      ...(card.taskNl ? [`${REPORT_TEXT.weighing.task}: ${esc(card.taskNl)}`] : []),
+      card.id,
+    ].join(" · "),
     "",
-    ...pictureLines(finding, pictures),
+    ...(picture ? [`![${esc(picture.altNl)}](${picture.file})`, ""] : []),
+    `**${text.wrong}.** ${esc(card.wrongNl)}`,
+    "",
+    `**${text.who}.** ${esc(card.whoNl)}`,
+    "",
+    `**${text.fix}.** ${esc(card.fixNl)}`,
+    "",
+    `**${text.where}**`,
+    "",
+    ...bullets([...placeLines(card.places, derived.pageNames), ...(card.morePlacesNl ? [card.morePlacesNl] : [])]),
+    "",
+    ...(card.others.length > 0 ? [`${text.also} ${card.others.map((other) => `${other.criterion}: [${esc(other.titleNl)}](#${other.id})`).join("; ")}.${card.severityFromNl ? ` ${card.severityFromNl}` : ""}`, ""] : []),
   ];
 }
 
-function findingCard(finding: ReportFinding, titles: Map<string, string>, grouping: { defects: Map<string, Defect>; derived: DefectsDerived; weighing: WeighingDerived | null } | null, checkLabels: ChainText["verification"], pictures: CutoutPictures): string[] {
-  const defect = grouping ? defectLine(finding, grouping.defects, grouping.derived) : null;
-  const place = grouping?.derived.ofFinding[finding.id];
-  const weighed = grouping?.weighing?.ofFinding[finding.id];
-  if (defect && place?.compact) return compactCard(finding, defect, titles, checkLabels, pictures, weighed);
+/** A finding in appendix A: in full, or for one that a card describes only what the card leaves out. */
+function findingLines(finding: ReportFinding, derived: ReportDerived, pictures: CutoutPictures): string[] {
+  const detail = derived.details[finding.id]!;
+  const text = REPORT_TEXT.card;
+  const picture = detail.onCard ? undefined : pictures[finding.id];
   return [
-    `<a id="${finding.id}"></a>`,
+    ...(detail.onCard ? [] : [`<a id="${finding.id}"></a>`, ""]),
+    `**${REPORT_TEXT.detail.finding} ${finding.id}: ${esc(finding.titleNl)}**`,
     "",
-    `###### ${finding.id} ${esc(finding.titleNl)}`,
+    ...bullets([...(derived.defects || detail.onCard ? [`${REPORT_TEXT.detail.onCard}: [${detail.cardId}](#${detail.cardId})`] : []), ...detail.factsNl.map(([name, value]) => `${name}: ${esc(value)}`), ...(detail.movedNl ? [detail.movedNl] : [])]),
     "",
-    ...bullets([
-      `Ernst: ${finding.severity}`,
-      `Eigenaar: ${finding.owner}`,
-      `Onderdeel: ${finding.component ? esc(finding.component) : "geen"}`,
-      ...(finding.vendorTags?.length ? [`Raakt een element van de leverancier: ${finding.vendorTags.map(code).join(", ")}`] : []),
-      `Pagina's: ${esc(finding.pagesAffected)}`,
-      ...(weighed ? [`${REPORT_TEXT.weighing.task}: ${esc(weighed.taskNl)}`] : []),
-      ...(defect ? [defect] : []),
-      ...(finding.verification ? [`${REPORT_TEXT.defect.check}: ${checkLabels[finding.verification.status]}`] : []),
-      ...(finding.moved ? [movedNl(finding.moved)] : []),
-    ]),
-    "",
-    ...pictureLines(finding, pictures),
-    "**Wat is er mis**",
-    "",
-    esc(finding.observedNl),
-    "",
-    "**Wie heeft er last van**",
-    "",
-    ...(weighed ? whoLines(weighed) : [esc(finding.impactNl)]),
-    "",
-    "**Oplossing**",
-    "",
-    esc(finding.fixNl),
-    "",
-    "**Waar**",
-    "",
-    ...bullets(whereLines(finding, titles)),
-    "",
+    ...(picture ? [`![${esc(picture.altNl)}](${picture.file})`, ""] : []),
+    ...(detail.wrongNl ? [`${text.wrong}: ${esc(detail.wrongNl)}`, ""] : []),
+    ...(detail.whoNl.length > 0 ? [`${text.who}: ${detail.whoNl.map(esc).join(" ")}`, ""] : []),
+    ...(detail.fixNl ? [`${text.fix}: ${esc(detail.fixNl)}`, ""] : []),
+    ...(detail.places.length > 0 ? [`${REPORT_TEXT.detail.places}:`, "", ...bullets(placeLines(detail.places, derived.pageNames)), ""] : []),
   ];
 }
 
@@ -1754,45 +1807,40 @@ function findingCard(finding: ReportFinding, titles: Map<string, string>, groupi
 const criterionFacts = (criterion: CriterionResult): string[] =>
   [`Niveau ${criterion.level}`, `EN 301 549: ${criterion.en301549}`, versionNote(criterion), `[Uitleg van dit criterium bij W3C](${criterion.understandingUrl})`].filter((fact): fact is string => fact !== null);
 
-/** The open points of a criterion stand once: in the work list, or in the appendix when they are about the evaluation itself. Everywhere else a line points to the work list. */
-const openLine = (criterion: CriterionResult, short: CriterionBrief): string[] => (short.openNl ? [`Open: ${short.openNl}, zie [${REPORT_TEXT.openLink}](#${openAnchor(criterion.id)}).`, ""] : []);
+/** The open points for the owner stand once, under "Nog uitzoeken": appendix A points there. Those about the evaluation itself stand in the appendix. */
+const openLine = (criterion: CriterionResult, short: CriterionBrief): string[] => (short.openListedNl ? [`Open: ${short.openListedNl}, zie [${REPORT_TEXT.openLink}](#${openAnchor(criterion.id)}).`, ""] : []);
 
-/** The criterion in the main part: outcome, summary, how firm the verdict is, where its open points are, and the findings. */
-function criterionSection(criterion: CriterionResult, short: CriterionBrief, titles: Map<string, string>, grouping: Parameters<typeof findingCard>[2], checkLabels: ChainText["verification"], pictures: CutoutPictures): string[] {
-  const appendix = `[Onderbouwing in bijlage A](#${appendixAnchor(criterion.id)})${short.observationsNl ? ` (${short.observationsNl})` : ""}`;
+/** What the table of outcomes says next to one: the defects behind a failure, that a person established it, and in one line what is still open. */
+function outcomeNote(criterion: CriterionResult, derived: ReportDerived): string {
+  const short = derived.briefs[criterion.id]!;
+  const cards = [...new Set(criterion.findings.map((finding) => derived.details[finding.id]!.cardId))].map((id) => derived.cards.find((card) => card.id === id)!);
+  return [
+    ...cards.map((card) => `[${esc(card.titleNl)}](#${card.id})`),
+    ...(criterion.established?.by === "person" ? [REPORT_TEXT.personFound] : []),
+    ...(short.openWhyNl ? [short.openListedNl ? `[${esc(short.openWhyNl)}](#${openAnchor(criterion.id)})` : esc(short.openWhyNl)] : []),
+  ].join("<br>");
+}
+
+/**
+ * The criterion in the appendix: what is fixed about it, how it came out, its findings, every
+ * observation and the full review of the verdict. The main part has one row for it.
+ */
+function appendixEntry(criterion: CriterionResult, derived: ReportDerived, pictures: CutoutPictures): string[] {
+  const short = derived.briefs[criterion.id]!;
+  const { chain } = derived;
   const lines = [
-    `<a id="${criterionAnchor(criterion.id)}"></a>`,
+    `<a id="${appendixAnchor(criterion.id)}"></a>`,
     "",
-    `##### ${criterion.id} ${esc(criterion.titleNl)}`,
+    `### ${criterion.id} ${esc(criterion.titleNl)}`,
     "",
-    [`**Uitkomst:** ${outcomeText(shownOutcome(criterion))}`, ...criterionFacts(criterion), appendix].join(" · "),
+    [`**Uitkomst:** ${outcomeText(shownOutcome(criterion))}`, ...criterionFacts(criterion), `[Terug naar de uitkomst](#${criterionAnchor(criterion.id)})`].join(" · "),
     "",
     esc(criterion.summaryNl),
     "",
     `Zekerheid: ${esc(short.certaintyNl)}`,
     "",
     ...(short.coverageNl ? [`${REPORT_TEXT.measured}: ${esc(short.coverageNl)}`, ""] : []),
-    ...openLine(criterion, short),
-  ];
-  if (criterion.findings.length > 0) {
-    lines.push(`**Bevindingen (${criterion.findings.length})**`, "");
-    for (const finding of criterion.findings) lines.push(...findingCard(finding, titles, grouping, checkLabels, pictures));
-  }
-  return lines;
-}
-
-/**
- * The criterion in the appendix: every observation and the full review of the verdict. A
- * criterion without a block in the main part has its fixed facts here.
- */
-function appendixEntry(criterion: CriterionResult, short: CriterionBrief, chain: ChainText, quiet: boolean): string[] {
-  const lines = [
-    `<a id="${appendixAnchor(criterion.id)}"></a>`,
-    "",
-    `### ${criterion.id} ${esc(criterion.titleNl)}`,
-    "",
-    [`**Uitkomst:** ${outcomeText(shownOutcome(criterion))}`, ...(quiet ? criterionFacts(criterion) : []), `[Terug naar het resultaat](#${criterionAnchor(criterion.id)})`].join(" · "),
-    "",
+    ...criterion.findings.flatMap((finding) => findingLines(finding, derived, pictures)),
   ];
   if (criterion.observations.length > 0) {
     lines.push("**Hoe is dit vastgesteld**", "");
@@ -1846,30 +1894,27 @@ export function findingsByComponent(evaluation: Evaluation): { component: string
 export type ReportBlock = (typeof REPORT_ORDER)[number];
 
 /**
- * The order of the report, for every form it takes: first what is wrong and for whom, with the
- * defects counted per core task and per group, then what to do, then how each criterion came out,
- * and last how the evaluation was made. The overview stands before the work list: it is short and
- * says what the list is about, and the list is most of the pages before the results.
+ * The order of the report, for every form it takes. The main part is what the owner of the site
+ * reads: what is wrong, for whom, where and what to do, then what is still open and how each
+ * criterion came out in one line. How that was established, and every count that orders the same
+ * defects another way, is in the appendices (#504).
  */
-export const REPORT_ORDER = ["title", "summary", "overview", "whatNext", "measures", "byComponent", "byPage", "resultsHead", "scores", "results", "about", "facts", "scope", "baseline", "sample", "tools", "reliability", "keyCheck", "appendixA", "appendixB", "rechecks"] as const;
+export const REPORT_ORDER = ["title", "summary", "defects", "investigate", "recommendations", "measures", "criteria", "about", "appendixA", "appendixB", "appendixC", "rechecks"] as const;
 
-/** What the writer of the summary does not read: the appendices, which repeat per criterion what the chapters say and are most of the pages. */
-/** Not what the writer of the summary reads: the appendices, and the tools chapter, which changes with every version of loep, of a package or of Node. */
-const NOT_SUMMARY_SOURCE: readonly ReportBlock[] = ["appendixA", "appendixB", "rechecks", "tools", "keyCheck"];
+/** Not what the writer of the summary reads: the appendices, which are most of the pages, and hold what changes with every version of loep, of a package or of Node. */
+const NOT_SUMMARY_SOURCE: readonly ReportBlock[] = ["appendixA", "appendixB", "appendixC", "rechecks"];
 
 function reportBlocks(input: Evaluation, decisions: DecisionLayer = { decisions: [], sha256: null }, pictures: CutoutPictures = {}): Map<ReportBlock, string[]> {
   const derived = deriveReport(input, decisions);
   const { evaluation } = withCurrentSignature(input);
   const staleNote = derived.signatureStale ? ` ${REPORT_TEXT.staleSignature}` : "";
   const labels = derived.pageLabels;
-  const titles = new Map([...evaluation.sample.items.map((item, index): [string, string] => [labels[index]!, item.title]), ...(derived.documents?.rows ?? []).map((row): [string, string] => [row.label, row.title])]);
   const findings = allFindings(evaluation);
   const signature = evaluation.signature;
   const { toolchain } = evaluation;
   const agentModels = derived.agentModels;
   const defects = new Map((evaluation.defects ?? []).map((defect) => [defect.id, defect]));
   const grouping = derived.defects ? { defects, derived: derived.defects, weighing: derived.weighing } : null;
-  const alsoText = (defect: Defect): string => (defect.alsoCriteria.length > 0 ? `, ${REPORT_TEXT.defect.also.toLowerCase()} ${defect.alsoCriteria.join(", ")}` : "");
   // Each chapter is written into a block of its own; `REPORT_ORDER` says in which order they stand.
   const blocks = new Map<ReportBlock, string[]>();
   let lines: string[] = [];
@@ -1878,6 +1923,8 @@ function reportBlocks(input: Evaluation, decisions: DecisionLayer = { decisions:
     blocks.set(name, lines);
   };
   const section = (title: string): void => void lines.push(`## ${title}`, "");
+  const part = (title: string): void => void lines.push(`### ${title}`, "");
+  const criterionLink = (id: string): string => `[${id} ${esc(evaluation.criteria.find((entry) => entry.id === id)!.titleNl)}](#${criterionAnchor(id)})`;
 
   begin("title");
   lines.push(`# ${REPORT_TEXT.title} ${esc(evaluation.site.name)}`, "");
@@ -1885,10 +1932,6 @@ function reportBlocks(input: Evaluation, decisions: DecisionLayer = { decisions:
     signature
       ? `> **Afgetekend** door ${esc(signature.role)} (${esc(signature.organisation)}) op ${derived.signedDateNl}.`
       : `> **${REPORT_TEXT.concept}**${staleNote}`,
-    "",
-    `> **${derived.statusLine.headingNl}**${derived.statusLine.noteNl ? `. ${derived.statusLine.noteNl}` : ""}`,
-    "",
-    `> ${derived.statusLine.unfinished ? "**Het onderzoek is onvolledig.** " : ""}${derived.statusLine.openNl}`,
     "",
   );
   lines.push(
@@ -1905,14 +1948,14 @@ function reportBlocks(input: Evaluation, decisions: DecisionLayer = { decisions:
   );
 
   begin("summary");
-  section("Samenvatting");
+  section(REPORT_TEXT.chapter.summary);
   // A summary written for the leadership opens the report; without one the sentence loep makes itself does.
   const measuresLink = `[${REPORT_TEXT.measures.title}](#${REPORT_TEXT.measures.title.toLowerCase().replaceAll(" ", "-")})`;
   if (derived.executive) lines.push(...derived.executive.paragraphs.flatMap((paragraph) => [esc(paragraph), ""]), ...(derived.executive.beforeDecisions ? [`${REPORT_TEXT.executiveBeforeDecisions} ${measuresLink}.`, ""] : []));
   else lines.push(derived.statusSentenceNl, "");
   lines.push(`**${derived.statusLine.headingNl}**`, "");
   if (derived.statusLine.noteNl) lines.push(derived.statusLine.noteNl, "");
-  lines.push(derived.statusLine.openNl, "");
+  lines.push(`${derived.statusLine.unfinished ? "**Het onderzoek is onvolledig.** " : ""}${derived.statusLine.openNl}`, "");
   if (derived.forB) {
     lines.push(`**${derived.forB.headingNl}**`, "", `Waarop de uitkomsten rusten: ${derived.forB.basisNl}`, "");
     if (derived.forB.doneNl) lines.push(`${derived.forB.doneNl}${derived.forB.decided ? ` ${REPORT_TEXT.forB.chapter} ${measuresLink}.` : ""}`, "");
@@ -1933,114 +1976,74 @@ function reportBlocks(input: Evaluation, decisions: DecisionLayer = { decisions:
       }
     }
     if (weighing.notStoppedNl) lines.push(esc(weighing.notStoppedNl), "");
-    lines.push(weighing.limitsNl, "");
   }
-  if (grouping) lines.push(`Het onderzoek vond ${grouping.derived.countsNl}.`, "");
-  begin("scores");
-  for (const version of VERSIONS) lines.push(`**WCAG ${version} niveau A en AA (${evaluation.summary[version].total} criteria)**`, "", ...scoreTable(evaluation, version), "");
-  lines.push(derived.scoreNoteNl, "");
-  begin("overview");
-  section(REPORT_TEXT.defectsOverview);
-  if (grouping && weighing) {
-    // What stops a group at a core task stands above; here what a group can not use beside the tasks.
-    if (weighing.beside) lines.push(`### ${REPORT_TEXT.weighing.beside}`, "", ...table(["Gebrek", "Criterium", "Pagina's"], weighing.beside.defectIds.map((id) => defects.get(id)!).map((defect) => [`[${esc(defect.titleNl)}](#${defect.id})`, `${defect.mainCriterion}${alsoText(defect)}`, grouping.derived.pagesNl[defect.id]!])), "", weighing.beside.noteNl, "");
-    lines.push(`### ${REPORT_TEXT.weighing.perTask}`, "", weighing.tasksIntroNl, "", ...table([...REPORT_TEXT.weighing.taskColumns], weighing.tasks.map((row) => [esc(row.taskNl), ...row.counts.map(String)]), [1, 2, 3]), "");
-    lines.push(`### ${REPORT_TEXT.weighing.perGroup}`, "", REPORT_TEXT.weighing.perGroupIntro, "", ...bullets(REPORT_TEXT.weighing.consequences.map((meaning, index) => `${REPORT_TEXT.weighing.columns[index + 1]}: ${meaning}`)), "", REPORT_TEXT.weighing.perGroupNote, "");
-    lines.push(...table([...REPORT_TEXT.weighing.columns], weighing.groups.map((row) => [row.groupNl, String(row.cannot), String(row.detour), String(row.effort), row.open === null ? "" : String(row.open)]), [1, 2, 3, 4]), "");
-  } else if (grouping) {
-    lines.push("### Zwaarste gebreken", "");
-    const top = grouping.derived.topIds.map((id) => defects.get(id)!);
-    if (top.length === 0) lines.push("Er zijn geen gebreken.", "");
-    else lines.push(...table(["Gebrek", "Criterium", "Ernst", "Pagina's"], top.map((defect) => [`[${esc(defect.titleNl)}](#${defect.id})`, `${defect.mainCriterion}${alsoText(defect)}`, defect.severity, grouping.derived.pagesNl[defect.id]!])), "", grouping.derived.topNoteNl, "");
-  } else {
-    lines.push("### Zwaarste bevindingen", "");
-    const top = topFindings(evaluation);
-    if (top.length === 0) lines.push("Er zijn geen bevindingen.", "");
-    else lines.push(...table(["Bevinding", "Criterium", "Ernst", "Pagina's"], top.map((finding) => [`${findingLink(finding)} ${esc(finding.titleNl)}`, finding.criterion, finding.severity, esc(finding.pagesAffected)])), "", derived.topFindingsNoteNl, "");
-  }
-  lines.push("### Wat betekent dit", "", derived.meaningNl.join("\n\n"), "");
+  lines.push(derived.cardsNl, "");
 
-  begin("about");
-  if (evaluation.site.descriptionNl) {
-    section("Over deze website");
-    lines.push(...evaluation.site.descriptionNl.split(/\n\s*\n/).flatMap((paragraph) => [esc(paragraph), ""]));
-  }
-
-  begin("whatNext");
-  section("Wat nu");
-  lines.push(REPORT_TEXT.todoIntro, "");
-  lines.push("### Oplossen", "");
+  begin("defects");
+  section(grouping ? REPORT_TEXT.chapter.defects : REPORT_TEXT.chapter.findings);
   if (derived.todo.person.length > 0) {
-    lines.push(`**${REPORT_TEXT.personFailed}**`, "", REPORT_TEXT.personFailedIntro, "");
-    lines.push(...bullets(derived.todo.person.map((item) => `[${item.criterion} ${esc(evaluation.criteria.find((entry) => entry.id === item.criterion)!.titleNl)}](#${criterionAnchor(item.criterion)}): ${esc(item.textNl)}`)), "");
+    part(REPORT_TEXT.personFailed);
+    lines.push(REPORT_TEXT.personFailedIntro, "", ...bullets(derived.todo.person.map((item) => `${criterionLink(item.criterion)}: ${esc(item.textNl)}`)), "");
   }
-  if (derived.todo.fix.length === 0) lines.push("Er zijn geen bevindingen om op te lossen.", "");
-  else if (grouping) {
-    lines.push(REPORT_TEXT.defectIntro, "", REPORT_TEXT.adviceNote, "");
-    for (const group of grouping.derived.fix) {
-      lines.push(`**${group.owner.charAt(0).toUpperCase()}${group.owner.slice(1)}**`, "");
-      for (const defect of group.defectIds.map((id) => defects.get(id)!)) {
-        lines.push(`- <a id="${defect.id}"></a>${defect.severity}: **${esc(defect.titleNl)}** (${defect.id})`);
-        lines.push(`  - ${REPORT_TEXT.defect.main} ${defect.mainCriterion}${alsoText(defect)}. Pagina's: ${grouping.derived.pagesNl[defect.id]!.replace(/\.$/, "")}.`);
-        const weighed = derived.weighing?.ofDefect[defect.id];
-        if (weighed) lines.push(`  - ${esc(weighed.whoNl)}`);
-        if (weighed?.taskNl) lines.push(`  - ${REPORT_TEXT.weighing.task}: ${esc(weighed.taskNl)}`);
-        lines.push(`  - ${defect.findingIds.length === 1 ? "Bevinding" : "Bevindingen"}: ${defect.findingIds.map((id) => `[${id}](#${id})`).join(", ")}`);
-      }
-      lines.push("");
-    }
-  } else {
-    lines.push(REPORT_TEXT.fixIntro, "", REPORT_TEXT.adviceNote, "");
-    for (const group of derived.todo.fix) {
-      lines.push(`**${group.owner.charAt(0).toUpperCase()}${group.owner.slice(1)}**`, "");
-      lines.push(...bullets(group.findingIds.map((id) => findings.find((finding) => finding.id === id)!).map((finding) => `${finding.severity}: ${findingLink(finding)} ${esc(finding.titleNl)} (${finding.criterion})`)), "");
-    }
-  }
-  if (derived.todo.vendor && derived.todo.vendor.elements.length > 0) {
-    lines.push(`### Raakt een component van ${esc(derived.todo.vendor.nameNl)}`, "", REPORT_TEXT.vendorIntro, "");
-    lines.push(...bullets(derived.todo.vendor.elements.map((element) => `${code(element.tag)}: ${element.findingIds.map((id) => `[${id}](#${id})`).join(", ")}`)), "");
-  }
-  lines.push("### Nog uitzoeken", "");
-  const open = derived.todo.investigate;
-  if (open.owner.length + open.toCheck.length + (open.notSent?.items.length ?? 0) + open.unreachable.length + open.unsorted.length + open.toolbox.length === 0) lines.push("Er zijn geen open punten.", "");
+  if (derived.cards.length === 0) lines.push(REPORT_TEXT.noDefects, "");
   else {
-    lines.push(REPORT_TEXT.investigateIntro, "");
-    const head = (item: { criterion: string; outcomeNl: string; anchor: boolean }): string => {
-      const criterion = evaluation.criteria.find((entry) => entry.id === item.criterion)!;
-      return `- ${item.anchor ? `<a id="${openAnchor(criterion.id)}"></a>` : ""}[${criterion.id} ${esc(criterion.titleNl)}](#${criterionAnchor(criterion.id)}) (${item.outcomeNl})`;
-    };
-    const groups: [string, string[], OpenGroup[]][] = [
-      [REPORT_TEXT.investigate.owner, [REPORT_TEXT.investigate.ownerIntro], open.owner],
-      [REPORT_TEXT.investigate.toCheck, [REPORT_TEXT.investigate.toCheckIntro], open.toCheck],
-      ...(open.notSent ? [[open.notSent.headingNl ?? REPORT_TEXT.investigate.notSent, [open.notSent.introNl ?? REPORT_TEXT.investigate.notSentIntro, `${open.notSent.declarationNl} ${code(open.notSent.flags)}`, esc(open.notSent.originNl)], open.notSent.items] as [string, string[], OpenGroup[]]] : []),
-      [REPORT_TEXT.investigate.unreachable, [REPORT_TEXT.investigate.unreachableIntro], open.unreachable],
-      [REPORT_TEXT.investigate.unsorted, [REPORT_TEXT.investigate.unsortedIntro], open.unsorted],
-    ];
-    for (const [title, intro, items] of groups) {
-      if (items.length === 0) continue;
-      lines.push(`**${title}**`, "", ...intro.flatMap((paragraph) => [paragraph, ""]));
-      for (const item of items) lines.push(head(item), ...item.pointsNl.map((text) => `  - ${esc(text)}`));
-      lines.push("");
-    }
-    if (open.toolbox.length > 0) {
-      lines.push(`**${REPORT_TEXT.investigate.toolbox}**`, "", REPORT_TEXT.investigate.toolboxIntro, "");
-      for (const item of open.toolbox) lines.push(`${head(item)}: ${item.countNl} (${item.kindsNl}), zie [bijlage A](#${appendixAnchor(item.criterion)})${item.coverageNl ? `. ${REPORT_TEXT.measured}: ${esc(item.coverageNl)}` : ""}`);
-      lines.push("");
-    }
+    if (grouping) lines.push(REPORT_TEXT.defectIntro, "");
+    lines.push(...table([grouping ? "Gebrek" : "Bevinding", "Ernst", "Eigenaar", "Criterium", "Pagina's"], derived.cards.map((card) => [`[${esc(card.titleNl)}](#${card.id})`, card.severity, card.owner, [card.criterion, ...card.alsoCriteria].join(", "), esc(card.pagesNl)])), "");
+    lines.push(REPORT_TEXT.adviceNote, "");
+    derived.cards.forEach((card, index) => {
+      if (card.severity !== derived.cards[index - 1]?.severity) part(derived.severityHeadingNl[card.severity]!);
+      lines.push(...cardLines(card, derived, pictures));
+    });
   }
 
+  begin("investigate");
+  section(REPORT_TEXT.chapter.investigate);
+  const open = derived.todo.investigate;
+  const groups: [string, string, OpenGroup[]][] = [
+    [REPORT_TEXT.investigate.owner, REPORT_TEXT.investigate.ownerIntro, open.owner],
+    [REPORT_TEXT.investigate.toCheck, REPORT_TEXT.investigate.toCheckIntro, open.toCheck],
+    ...(open.notSent ? [[open.notSent.headingNl ?? REPORT_TEXT.investigate.notSent, open.notSent.introNl ?? REPORT_TEXT.investigate.notSentIntro, open.notSent.items] as [string, string, OpenGroup[]]] : []),
+    [REPORT_TEXT.investigate.unreachable, REPORT_TEXT.investigate.unreachableIntro, open.unreachable],
+    [REPORT_TEXT.investigate.unsorted, REPORT_TEXT.investigate.unsortedIntro, open.unsorted],
+  ];
+  if (groups.every(([, , items]) => items.length === 0) && open.toolboxNl === null) lines.push("Er zijn geen open punten.", "");
+  for (const [title, intro, items] of groups) {
+    if (items.length === 0) continue;
+    part(title);
+    lines.push(intro, "");
+    for (const item of items) lines.push(`- ${item.anchor ? `<a id="${openAnchor(item.criterion)}"></a>` : ""}${criterionLink(item.criterion)} (${item.outcomeNl})`, ...item.pointsNl.map((text) => `  - ${esc(text)}`));
+    lines.push("");
+  }
+  if (open.toolboxNl) lines.push(open.toolboxNl, "");
+
+  begin("recommendations");
   if (derived.recommendations.length > 0) {
-    lines.push(`### ${REPORT_TEXT.recommendations}`, "", REPORT_TEXT.recommendationsIntro, "");
+    section(REPORT_TEXT.recommendations);
+    lines.push(REPORT_TEXT.recommendationsIntro, "");
     for (const item of derived.recommendations) {
-      const criterion = evaluation.criteria.find((entry) => entry.id === item.criterion)!;
       lines.push(`- <a id="${item.id}"></a>**${esc(item.titleNl)}** (${item.id})`);
-      lines.push(`  - Bij [${criterion.id} ${esc(criterion.titleNl)}](#${criterionAnchor(criterion.id)}), aanbeveling ${item.rule} van de procedure.`);
+      lines.push(`  - Bij ${criterionLink(item.criterion)}, aanbeveling ${item.rule} van de procedure.`);
       lines.push(`  - Gezien: ${esc(item.observedNl)}`);
       lines.push(`  - Aanbeveling: ${esc(item.recommendationNl)}`);
       lines.push(`  - Waar: ${item.placesNl.map(esc).join("; ")}`);
     }
     lines.push("");
   }
+
+  begin("criteria");
+  section(REPORT_TEXT.chapter.criteria);
+  lines.push(...scoreTable(derived), "", derived.scoreNoteNl, "");
+  lines.push(
+    ...table(
+      ["Criterium", "Niveau", "Uitkomst", "Toelichting"],
+      evaluation.criteria.map((criterion) => [`<a id="${criterionAnchor(criterion.id)}"></a>[${criterion.id} ${esc(criterion.titleNl)}](#${appendixAnchor(criterion.id)})`, criterion.level, outcomeText(shownOutcome(criterion)), outcomeNote(criterion, derived)]),
+    ),
+    "",
+  );
+
+  begin("about");
+  section(REPORT_TEXT.chapter.about);
+  lines.push(...derived.aboutNl.flatMap((paragraph) => [esc(paragraph), ""]));
 
   begin("measures");
   if (derived.measures) {
@@ -2054,8 +2057,19 @@ function reportBlocks(input: Evaluation, decisions: DecisionLayer = { decisions:
     lines.push("", derived.measures.layerNl, "");
   }
 
-  begin("facts");
-  section("Onderzoeksgegevens");
+  begin("appendixA");
+  section(REPORT_TEXT.chapter.appendixA);
+  lines.push(REPORT_TEXT.appendixIntro, "");
+  for (const criterion of evaluation.criteria) lines.push(...appendixEntry(criterion, derived, pictures));
+
+  begin("appendixB");
+  section(REPORT_TEXT.chapter.appendixB);
+  if (evaluation.site.descriptionNl) {
+    part("Over deze website");
+    lines.push(...evaluation.site.descriptionNl.split(/\n\s*\n/).flatMap((paragraph) => [esc(paragraph), ""]));
+  }
+
+  part("Onderzoeksgegevens");
   lines.push(
     ...bullets([
       `Site: ${esc(evaluation.site.name)}`,
@@ -2079,14 +2093,20 @@ function reportBlocks(input: Evaluation, decisions: DecisionLayer = { decisions:
   if (signature) lines.push(`Verklaring bij de ondertekening: ${esc(signature.statementNl)}`, "", `Getekend voor evaluatie ${code(signature.evaluationSha256.slice(0, 12))}, verzegeld als ${code(signature.sealSha256.slice(0, 12))}.`, "");
   if (evaluation.method.deviationsNl.length > 0) lines.push("Afwijkingen van de methode:", "", ...bullets(evaluation.method.deviationsNl.map(esc)), "");
 
-  begin("scope");
-  section("Scope");
+  part(REPORT_TEXT.statusMeaning);
+  lines.push(...derived.meaningNl.flatMap((paragraph) => [paragraph, ""]));
+
+  if (open.notSent) {
+    part(REPORT_TEXT.investigate.howToSend);
+    lines.push(`${open.notSent.declarationNl} ${code(open.notSent.flags)}`, "", esc(open.notSent.originNl), "");
+  }
+
+  part("Scope");
   lines.push("Binnen de scope:", "", ...bullets(evaluation.scope.includedNl.map(esc)), "");
   lines.push("Buiten de scope:", "", ...(evaluation.scope.excludedNl.length > 0 ? bullets(evaluation.scope.excludedNl.map(esc)) : ["Niets uitgesloten."]), "");
   if (derived.scopeFramesNl.length > 0) lines.push(`${REPORT_TEXT.scopeFrames}:`, "", ...bullets(derived.scopeFramesNl.map(esc)), "");
 
-  begin("baseline");
-  section("Basisniveau van ondersteuning");
+  part("Basisniveau van ondersteuning");
   lines.push("Browsers:", "", ...bullets(evaluation.baseline.browsers.map((browser) => `${esc(browser.name)} ${browser.version ? esc(browser.version) : "(versie onbekend)"}, motor ${esc(browser.engine)}`)), "");
   if (evaluation.baseline.assistiveTechnology.length === 0) lines.push("Hulpsoftware: geen.", "");
   else lines.push("Hulpsoftware:", "", ...bullets(evaluation.baseline.assistiveTechnology.map((tool) => `${esc(tool.name)} ${esc(tool.version)}`)), "");
@@ -2094,8 +2114,7 @@ function reportBlocks(input: Evaluation, decisions: DecisionLayer = { decisions:
   if (baselineNote) lines.push(esc(baselineNote), "");
   lines.push(`Technologieën waarop de site steunt: ${evaluation.technologies.map(esc).join(", ")}.`, "");
 
-  begin("sample");
-  section("Steekproef");
+  part("Steekproef");
   lines.push(esc(evaluation.sample.note), "");
   lines.push(
     ...bullets([
@@ -2114,18 +2133,17 @@ function reportBlocks(input: Evaluation, decisions: DecisionLayer = { decisions:
   });
   lines.push("");
   if (evaluation.sample.pageTypes) {
-    lines.push("### Paginatypen", "", REPORT_TEXT.samplePageTypes, "");
+    lines.push("#### Paginatypen", "", REPORT_TEXT.samplePageTypes, "");
     for (const type of evaluation.sample.pageTypes) lines.push(`- **${esc(type.id)}**${type.descriptionNl ? ` (${esc(type.descriptionNl)})` : ""}: ${type.pages} ${type.pages === 1 ? "pagina" : "pagina's"}, ${type.examined} bekeken: ${esc(type.reasonNl)}.`);
     lines.push("");
   }
   if (derived.documents) {
-    lines.push("### Documenten", "", ...bullets(derived.documents.factsNl.map(([name, value]) => `${name}: ${value}`)), "");
+    lines.push("#### Documenten", "", ...bullets(derived.documents.factsNl.map(([name, value]) => `${name}: ${value}`)), "");
     for (const row of derived.documents.rows) lines.push(`- **${row.label}** ${esc(row.title)}, <${row.url}>. Soort: ${row.kindNl}. ${esc(row.statusNl)}. Reden: ${esc(row.reasonNl)}.`);
     lines.push("");
   }
 
-  begin("tools");
-  section("Gereedschap");
+  part("Gereedschap");
   lines.push(
     ...bullets([
       `Toolbox: loep, versie ${esc(toolchain.toolbox.version)}, commit ${derived.toolboxCommit ? code(derived.toolboxCommit.slice(0, 12)) : REPORT_TEXT.commitUnknown}`,
@@ -2160,91 +2178,25 @@ function reportBlocks(input: Evaluation, decisions: DecisionLayer = { decisions:
   if (derived.toolboxChanged) lines.push(`> ${REPORT_TEXT.dirty}`, "");
   lines.push(derived.chain.enginesNl, "");
 
-  begin("resultsHead");
-  section("Resultaten per criterium");
-  begin("results");
-  lines.push(REPORT_TEXT.overviewIntro, "");
-  lines.push(
-    ...table(
-      ["Criterium", "Niveau", "Uitkomst", REPORT_TEXT.establishedBy, "Bevindingen"],
-      evaluation.criteria.map((criterion) => [`[${criterion.id} ${esc(criterion.titleNl)}](#${criterionAnchor(criterion.id)})`, criterion.level, outcomeText(shownOutcome(criterion)), derived.briefs[criterion.id]!.establishedNl, String(criterion.findings.length)]),
-      [4],
-    ),
-    "",
-  );
-  const quiet = new Set(derived.quiet);
-  const quietCriteria = evaluation.criteria.filter((criterion) => quiet.has(criterion.id));
-  if (quietCriteria.length > 0) {
-    lines.push(`### ${REPORT_TEXT.quietTitle}`, "", REPORT_TEXT.quietIntro, "");
-    lines.push(
-      ...table(
-        ["Criterium", "Niveau", "Uitkomst", "Toelichting"],
-        quietCriteria.map((criterion) => [`<a id="${criterionAnchor(criterion.id)}"></a>[${criterion.id} ${esc(criterion.titleNl)}](#${appendixAnchor(criterion.id)})`, criterion.level, outcomeText(criterion.outcome), esc(criterion.summaryNl)]),
-      ),
-      "",
-    );
-  }
-  for (const principle of groupCriteria(evaluation.criteria.filter((criterion) => !quiet.has(criterion.id)), 1)) {
-    lines.push(`### ${principle.key} ${esc(principle.name)}`, "");
-    for (const guideline of groupCriteria(principle.criteria, 2)) {
-      lines.push(`#### Richtlijn ${guideline.key} ${esc(guideline.name)}`, "");
-      for (const criterion of guideline.criteria) lines.push(...criterionSection(criterion, derived.briefs[criterion.id]!, titles, grouping, derived.chain.verification, pictures));
-    }
-  }
-
-  begin("byComponent");
-  section("Bevindingen per onderdeel");
-  if (findings.length === 0) lines.push("Er zijn geen bevindingen.", "");
-  else {
-    lines.push(REPORT_TEXT.componentIntro, "");
-    lines.push(...table(["Onderdeel", "Bevindingen"], findingsByComponent(evaluation).map((group) => [group.component ? esc(group.component) : "Zonder onderdeel", group.findings.map(findingLink).join(", ")])), "");
-  }
-
-  begin("byPage");
-  section(grouping ? "Gebreken per pagina" : "Bevindingen per pagina");
-  if (findings.length === 0) lines.push("Er zijn geen bevindingen.", "");
-  else {
-    lines.push(grouping ? REPORT_TEXT.defectPageIntro : REPORT_TEXT.pageIntro, "");
-    const none = grouping ? "Geen gebrek met een plek op deze pagina." : "Geen bevinding met een plek op deze pagina.";
-    const rows = evaluation.sample.items.map((item, index) => {
-      const label = labels[index]!;
-      const here = grouping
-        ? grouping.derived.byPage[label]!.map((id) => defects.get(id)!).map((defect) => `[${esc(defect.titleNl)}](#${defect.id})`)
-        : findings.filter((finding) => finding.locations.some((location) => location.page === label)).map((finding) => `[${esc(finding.titleNl)}](#${finding.id})`);
-      return [`${label} ${esc(item.title || "(geen titel)")}`, here.length > 0 ? here.join("<br>") : none];
-    });
-    // A document of the sample is a place a finding can point at, like a page.
-    for (const row of derived.documents?.rows ?? []) rows.push([`${row.label} ${esc(row.title)}`, row.here.length > 0 ? row.here.map((entry) => `[${esc(entry.titleNl)}](#${entry.id})`).join("<br>") : row.statusNl.startsWith("Ingelezen") ? (grouping ? "Geen gebrek met een plek in dit document." : "Geen bevinding met een plek in dit document.") : esc(row.statusNl)]);
-    lines.push(...table(["Pagina", grouping ? "Gebreken" : "Bevindingen"], rows), "");
-  }
-
-  begin("reliability");
-  section("Betrouwbaarheid en beperkingen");
-  lines.push(derived.chain.honestNl, "");
-  lines.push(`### ${REPORT_TEXT.versionAccuracy}`, "", esc(derived.versionAccuracyNl), "");
-  if (derived.chain.stepsNl.length > 0) lines.push("### Werkwijze", "", ...derived.chain.stepsNl.map((step, index) => `${index + 1}. **${step.nameNl}.** ${esc(step.textNl)}`), "");
+  part("Betrouwbaarheid en beperkingen");
+  lines.push(`#### ${REPORT_TEXT.versionAccuracy}`, "", esc(derived.versionAccuracyNl), "");
+  if (derived.chain.stepsNl.length > 0) lines.push("#### Werkwijze", "", ...derived.chain.stepsNl.map((step, index) => `${index + 1}. **${step.nameNl}.** ${esc(step.textNl)}`), "");
   lines.push(derived.disagreementNl, "");
   const gate = evaluation.chain?.gate;
   if (gate && gate.acceptedNl.length + gate.limitationsNl.length > 0) lines.push("Wat de bewijspoort heeft vastgesteld:", "", ...bullets([...gate.acceptedNl, ...gate.limitationsNl].map(esc)), "");
   if (grouping) lines.push(grouping.derived.mergeNl, "", grouping.derived.severityNl, "");
+  if (weighing) lines.push(weighing.limitsNl, "");
   if (derived.generalLimitationsNl.length > 0) lines.push("Beperkingen van dit onderzoek:", "", ...bullets(derived.generalLimitationsNl.map(esc)), "");
   if (derived.procedureLimitations > 0) lines.push(`Bij ${criteriaCount(derived.procedureLimitations)} heeft de procedure een eigen beperking. ${REPORT_TEXT.procedureLimits}`, "");
 
   if (derived.keyCheck) {
-    begin("keyCheck");
-    section(derived.keyCheck.titleNl);
+      part(derived.keyCheck.titleNl);
     lines.push("Deze site is een testsite van loep: de gebreken erin zijn met opzet aangebracht, en de sleutel noemt ze. Zo staat deze uitkomst ernaast.", "");
     lines.push(...derived.keyCheck.linesNl.map(esc), "");
     lines.push(`De sleutel staat in ${code(derived.keyCheck.referenceNl)}.`, "");
   }
 
-  begin("appendixA");
-  section("Bijlage A: onderbouwing per criterium");
-  lines.push(REPORT_TEXT.appendixIntro, "");
-  for (const criterion of evaluation.criteria) lines.push(...appendixEntry(criterion, derived.briefs[criterion.id]!, derived.chain, quiet.has(criterion.id)));
-
-  begin("appendixB");
-  section("Bijlage B: herleidbaarheid");
+  part("Herleidbaarheid");
   lines.push(REPORT_TEXT.traceIntro, "");
   // The verdict of a finishing round gets a column only in an evaluation that had such a round.
   const withFinish = evaluation.criteria.some((criterion) => criterion.rounds.finish !== undefined);
@@ -2264,6 +2216,42 @@ function reportBlocks(input: Evaluation, decisions: DecisionLayer = { decisions:
     ),
     "",
   );
+
+  begin("appendixC");
+  section(REPORT_TEXT.chapter.appendixC);
+  if (weighing) {
+    lines.push(`### ${REPORT_TEXT.weighing.perTask}`, "", weighing.tasksIntroNl, "", ...table([...REPORT_TEXT.weighing.taskColumns], weighing.tasks.map((row) => [esc(row.taskNl), ...row.counts.map(String)]), [1, 2, 3]), "");
+    lines.push(`### ${REPORT_TEXT.weighing.perGroup}`, "", REPORT_TEXT.weighing.perGroupIntro, "", ...bullets(REPORT_TEXT.weighing.consequences.map((meaning, index) => `${REPORT_TEXT.weighing.columns[index + 1]}: ${meaning}`)), "", REPORT_TEXT.weighing.perGroupNote, "");
+    lines.push(...table([...REPORT_TEXT.weighing.columns], weighing.groups.map((row) => [row.groupNl, String(row.cannot), String(row.detour), String(row.effort), row.open === null ? "" : String(row.open)]), [1, 2, 3, 4]), "");
+  }
+  if (derived.todo.vendor && derived.todo.vendor.elements.length > 0) {
+    lines.push(`### Raakt een component van ${esc(derived.todo.vendor.nameNl)}`, "", REPORT_TEXT.vendorIntro, "");
+    lines.push(...bullets(derived.todo.vendor.elements.map((element) => `${code(element.tag)}: ${element.findingIds.map((id) => `[${id}](#${id})`).join(", ")}`)), "");
+  }
+
+  part("Bevindingen per onderdeel");
+  if (findings.length === 0) lines.push("Er zijn geen bevindingen.", "");
+  else {
+    lines.push(REPORT_TEXT.componentIntro, "");
+    lines.push(...table(["Onderdeel", "Bevindingen"], findingsByComponent(evaluation).map((group) => [group.component ? esc(group.component) : "Zonder onderdeel", group.findings.map(findingLink).join(", ")])), "");
+  }
+
+  part(grouping ? "Gebreken per pagina" : "Bevindingen per pagina");
+  if (findings.length === 0) lines.push("Er zijn geen bevindingen.", "");
+  else {
+    lines.push(grouping ? REPORT_TEXT.defectPageIntro : REPORT_TEXT.pageIntro, "");
+    const none = grouping ? "Geen gebrek met een plek op deze pagina." : "Geen bevinding met een plek op deze pagina.";
+    const rows = evaluation.sample.items.map((item, index) => {
+      const label = labels[index]!;
+      const here = grouping
+        ? grouping.derived.byPage[label]!.map((id) => defects.get(id)!).map((defect) => `[${esc(defect.titleNl)}](#${defect.id})`)
+        : findings.filter((finding) => finding.locations.some((location) => location.page === label)).map((finding) => `[${esc(finding.titleNl)}](#${finding.id})`);
+      return [`${label} ${esc(item.title || "(geen titel)")}`, here.length > 0 ? here.join("<br>") : none];
+    });
+    // A document of the sample is a place a finding can point at, like a page.
+    for (const row of derived.documents?.rows ?? []) rows.push([`${row.label} ${esc(row.title)}`, row.here.length > 0 ? row.here.map((entry) => `[${esc(entry.titleNl)}](#${entry.id})`).join("<br>") : row.statusNl.startsWith("Ingelezen") ? (grouping ? "Geen gebrek met een plek in dit document." : "Geen bevinding met een plek in dit document.") : esc(row.statusNl)]);
+    lines.push(...table(["Pagina", grouping ? "Gebreken" : "Bevindingen"], rows), "");
+  }
 
   begin("rechecks");
   if (derived.rechecks) {

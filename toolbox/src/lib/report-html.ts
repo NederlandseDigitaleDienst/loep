@@ -7,7 +7,6 @@ import type { Defect } from "./defects.ts";
 import { madeWith, type CriterionResult, type Evaluation, type ReportFinding } from "./evaluation.ts";
 import type { DecisionLayer } from "./decisions.ts";
 import { siteAddressOf } from "./origins.ts";
-import type { WcagVersion } from "./wcag.ts";
 import type { PagePart, PageShot } from "./page-shots.ts";
 import {
   allFindings,
@@ -22,14 +21,13 @@ import {
   versionNote,
   VERSIONS,
   withCurrentSignature,
-  type CriterionBrief,
   type CutoutPictures,
   type OpenGroup,
+  type ReportCard,
   type ReportDerived,
+  type ReportPlace,
   type ShownOutcome,
-  type FindingWeighingDerived,
   type WeighingDerived,
-  movedNl,
 } from "./report-markdown.ts";
 
 /**
@@ -102,7 +100,7 @@ export const REPORT_COMPONENTS = [
   "nldd-shell", "nldd-page", "nldd-skip-link", "nldd-top-navigation-bar", "nldd-hero", "nldd-page-footer", "nldd-page-footer-legal-bar", "nldd-page-footer-legal-bar-item",
   "nldd-breadcrumbs", "nldd-breadcrumbs-item", "nldd-simple-section", "nldd-one-half-one-half-section", "nldd-one-third-two-thirds-section", "nldd-sidebar-section",
   "nldd-container", "nldd-spacer", "nldd-card", "nldd-title", "nldd-text", "nldd-rich-text", "nldd-tag", "nldd-banner", "nldd-image", "nldd-link", "nldd-button",
-  "nldd-visually-hidden", "nldd-list", "nldd-list-item", "nldd-text-cell", "nldd-icon-cell", "nldd-table", "nldd-table-row", "nldd-tab-bar", "nldd-tab-bar-item", "nldd-sheet", "nldd-top-title-bar",
+  "nldd-visually-hidden", "nldd-list", "nldd-list-item", "nldd-text-cell", "nldd-icon-cell", "nldd-table", "nldd-table-row", "nldd-tab-bar", "nldd-tab-bar-item",
 ] as const;
 
 /**
@@ -206,7 +204,7 @@ const facts = (rows: [string, string][]): string => (rows.length > 0 ? `<dl>${ro
  * A label above a block of text that is a heading for a screen reader, and looks like the bold label it was (WCAG 1.3.1).
  * `level` is its place under the heading above it; aria-level allows more than 6, so it is capped there.
  */
-const subhead = (label: string, level: number): string => `<p role="heading" aria-level="${Math.min(level, 6)}" data-level="${Math.min(level, 6)}"><strong>${attr(label)}</strong></p>`;
+const subhead = (label: string, level: number): string => `<p role="heading" aria-level="${Math.min(level, 6)}"><strong>${attr(label)}</strong></p>`;
 /** A hash as code that may break every 8 characters, so it fits a narrow screen (WCAG 1.4.10); `<wbr>` adds no character, so a copy stays the same hash. */
 const longCode = (value: string): string => `<code>${(attr(value).match(/.{1,8}/g) ?? []).join("<wbr>")}</code>`;
 
@@ -261,11 +259,9 @@ interface Context {
   derived: ReportDerived;
   pictures: CutoutPictures;
   labels: string[];
-  titles: Map<string, string>;
   findings: Map<string, ReportFinding>;
   defects: Map<string, Defect>;
   criteria: Map<string, CriterionResult>;
-  quiet: Set<string>;
   shots: Record<string, PageShot>;
   frame: HtmlFrame;
 }
@@ -309,35 +305,27 @@ export function renderHtml(input: Evaluation, decisions: DecisionLayer = { decis
     derived,
     pictures,
     labels,
-    titles: new Map([...evaluation.sample.items.map((item, index): [string, string] => [labels[index]!, item.title]), ...(derived.documents?.rows ?? []).map((row): [string, string] => [row.label, row.title])]),
     findings: new Map(allFindings(evaluation).map((finding) => [finding.id, finding])),
     defects: new Map((evaluation.defects ?? []).map((defect) => [defect.id, defect])),
     criteria: new Map(evaluation.criteria.map((criterion) => [criterion.id, criterion])),
-    quiet: new Set(derived.quiet),
     shots: options.pageShots ?? {},
     frame: options.frame ?? "standalone",
   };
-  // The same order as the other forms of the report (`REPORT_ORDER`): the defects in overview, what to do, the defects by place, how each criterion came out, how the evaluation was made.
+  // The same chapters in the same order as the other forms of the report (`REPORT_ORDER`).
+  const chapter = REPORT_TEXT.chapter;
   const report: Chapter[] = [
-    { id: "overzicht", titleNl: REPORT_TEXT.defectsOverview, body: defectsOverview(context) },
-    { id: "wat-nu", titleNl: "Wat nu", body: whatNext(context) },
+    { id: "gebreken", titleNl: evaluation.defects ? chapter.defects : chapter.findings, body: defectsChapter(context) },
+    { id: "nog-uitzoeken", titleNl: chapter.investigate, body: investigate(context) },
+    ...(derived.recommendations.length > 0 ? [{ id: "aanbevelingen", titleNl: REPORT_TEXT.recommendations, body: recommendations(context) }] : []),
     ...(derived.measures ? [{ id: "maatregelen", titleNl: REPORT_TEXT.measures.title, body: measures(context) }] : []),
-    { id: "per-onderdeel", titleNl: "Bevindingen per onderdeel", body: byComponent(context) },
-    { id: "per-pagina", titleNl: context.defects.size > 0 || evaluation.defects ? "Gebreken per pagina" : "Bevindingen per pagina", body: byPage(context) },
-    { id: "resultaten", titleNl: "Resultaten per criterium", body: results(context) },
-    ...(evaluation.site.descriptionNl ? [{ id: "over-deze-website", titleNl: "Over deze website", body: rich(paragraphs(evaluation.site.descriptionNl)) }] : []),
-    { id: "onderzoeksgegevens", titleNl: "Onderzoeksgegevens", body: evaluationFacts(context) },
-    { id: "scope", titleNl: "Scope", body: scope(context) },
-    { id: "basisniveau", titleNl: "Basisniveau van ondersteuning", body: baseline(context) },
-    { id: "steekproef", titleNl: "Steekproef", body: sample(context) },
-    { id: "gereedschap", titleNl: "Gereedschap", body: tools(context) },
-    { id: "betrouwbaarheid", titleNl: "Betrouwbaarheid en beperkingen", body: reliability(context) },
-    ...(derived.keyCheck ? [{ id: "sleutel", titleNl: derived.keyCheck.titleNl, body: keyCheck(context) }] : []),
+    { id: "uitkomst", titleNl: chapter.criteria, body: results(context) },
+    { id: "over-dit-onderzoek", titleNl: chapter.about, body: rich(derived.aboutNl.map((paragraph) => `<p>${inline(paragraph)}</p>`).join("")) },
   ];
   const appendices: Chapter[] = [
-    { id: "bijlage-a", titleNl: "Bijlage A: onderbouwing per criterium", body: appendixA(context) },
-    { id: "bijlage-b", titleNl: "Bijlage B: herleidbaarheid", body: appendixB(context) },
-    ...(derived.rechecks ? [{ id: "bijlage-c", titleNl: REPORT_TEXT.rechecks.title, body: appendixC(context) }] : []),
+    { id: "bijlage-a", titleNl: chapter.appendixA, body: appendixA(context) },
+    { id: "bijlage-b", titleNl: chapter.appendixB, body: appendixB(context) },
+    { id: "bijlage-c", titleNl: chapter.appendixC, body: appendixC(context) },
+    ...(derived.rechecks ? [{ id: "bijlage-d", titleNl: REPORT_TEXT.rechecks.title, body: appendixD(context) }] : []),
   ];
   const documentTitle = `${evaluation.site.name} · ${REPORT_TEXT.title}`;
   const frame = options.frame ?? "standalone";
@@ -347,12 +335,11 @@ export function renderHtml(input: Evaluation, decisions: DecisionLayer = { decis
     const rendered = `loep ${RENDERER_VERSION}`;
     const originNl = measured === rendered ? derived.madeWithShortNl : `Gemeten met ${measured}; opnieuw gerenderd met ${rendered}`;
     return [
-      `<!-- ${attr(documentTitle)}, versie van de evaluatie ${attr(derived.hashShort)}. ${attr(originNl)}. Zet dit fragment in een nldd-page van een pagina die @nldd/design-system ${DESIGN_SYSTEM_VERSION} laadt. Het script aan het eind schakelt de tabbladen en de knoppen Meer: zet een framework het fragment als tekst in de pagina, voer dat script dan zelf uit. -->`,
+      `<!-- ${attr(documentTitle)}, versie van de evaluatie ${attr(derived.hashShort)}. ${attr(originNl)}. Zet dit fragment in een nldd-page van een pagina die @nldd/design-system ${DESIGN_SYSTEM_VERSION} laadt. Het script aan het eind schakelt de tabbladen: zet een framework het fragment als tekst in de pagina, voer dat script dan zelf uit. -->`,
       `<style>${OWN_CSS}</style>`,
       pageTitle(context),
       summary(context),
       body(context, report, appendices),
-      detailSheet(),
       `<script>${OWN_SCRIPT}</script>`,
       "",
     ].join("\n");
@@ -386,7 +373,6 @@ export function renderHtml(input: Evaluation, decisions: DecisionLayer = { decis
     footer(context),
     "</nldd-page>",
     "</nldd-shell>",
-    detailSheet(),
     embed ? `<script>${script}</script>` : `<script src="${attr(pathToFileURL(join(dist, "nldd.min.js")).href)}"></script>`,
     `<script>${OWN_SCRIPT}</script>`,
     "</body>",
@@ -542,20 +528,12 @@ const linkRow = (id: string, titleNl: string, supporting: string): string =>
 
 /**
  * What the weighing adds to the summary, only when the findings were weighed: at which core task
- * a group is stopped and why, what a group can not use beside the tasks, and the defects counted
- * per core task and per group. The answer comes first, each stopped task is a card of its own, and
- * what explains a table stands under it in smaller letters.
+ * a group is stopped and why. The answer comes first, and each stopped task is a card of its own.
  */
-/** The weighing in two parts: who is stopped, for the summary, and the tables per task and per group, for the chapter that gives the overview of the defects. */
-function weighingSections(context: Context): { stopped: string[]; overview: string } {
-  const { derived, defects } = context;
+function stoppedSection({ derived }: Context): string {
   const weighing = derived.weighing!;
   const labels = REPORT_TEXT.weighing;
-  const where = (id: string): string => {
-    const defect = defects.get(id)!;
-    return `${[defect.mainCriterion, ...defect.alsoCriteria].join(", ")} · ${derived.defects!.pagesNl[id]}`;
-  };
-  // Per core task a card: who is stopped, why, and the defects as rows that lead to them in the work list.
+  // Per core task a card: who is stopped, why, and the defects as rows that lead to them.
   const card = (task: WeighingDerived["stopped"][number]): string =>
     el({
       tag: "nldd-card",
@@ -574,7 +552,7 @@ function weighingSections(context: Context): { stopped: string[]; overview: stri
               el({
                 tag: "nldd-list",
                 attrs: { "accessible-label": STOPPED_BY, appearance: "box-tinted" },
-                // Only the reason of a defect, when each has its own: where it is and under which criteria stands in the work list the row leads to.
+                // Only the reason of a defect, when each has its own: where it is and under which criteria stands at the defect the row leads to.
                 children: cause.defects.map((defect) => linkRow(defect.id, defect.titleNl, defect.whyNl)).join(""),
               }),
             ];
@@ -583,25 +561,22 @@ function weighingSections(context: Context): { stopped: string[]; overview: stri
         { padding: 24, "sm-padding": 16 },
       ),
     });
-  const notes = [weighing.notStoppedNl ? text(inline(weighing.notStoppedNl)) : "", weighing.notStoppedNl ? spacer(8) : "", text(inline(weighing.limitsNl), { size: "sm", color: "secondary" })].join("");
   const head = [title(labels.stopped, 3, 4), spacer(8), text(attr(weighing.headlineNl), { size: "lg", weight: "medium" }), spacer(8), text(inline(weighing.introNl))].join("");
-  const stopped =
-    weighing.stopped.length > 0
-      ? el({
-          tag: "nldd-simple-section",
-          attrs: { "padding-top": 0 },
-          children: [head, spacer(24), stack(weighing.stopped.map(card).join(""), { layout: "lanes", "column-count": 2, "sm-column-count": 1, gap: 24 }), spacer(24), notes].join(""),
-        })
-      : null;
-  const beside = weighing.beside
-    ? [
-        title(labels.beside, 3, 4),
-        spacer(12),
-        el({ tag: "nldd-list", attrs: { "accessible-label": labels.beside, appearance: "box-base" }, children: weighing.beside.defectIds.map((id) => linkRow(id, defects.get(id)!.titleNl, where(id))).join("") }),
-        spacer(8),
-        text(inline(weighing.beside.noteNl), { size: "sm", color: "secondary" }),
-      ].join("")
-    : null;
+  return el({
+    tag: "nldd-simple-section",
+    attrs: { "padding-top": 0 },
+    children: [
+      head,
+      ...(weighing.stopped.length > 0 ? [spacer(24), stack(weighing.stopped.map(card).join(""), { layout: "lanes", "column-count": 2, "sm-column-count": 1, gap: 24 })] : []),
+      ...(weighing.notStoppedNl ? [spacer(24), text(inline(weighing.notStoppedNl))] : []),
+    ].join(""),
+  });
+}
+
+/** The defects counted per core task and per group, for the appendix; what explains a table stands under it in smaller letters. */
+function weighingTables({ derived }: Context): string {
+  const weighing = derived.weighing!;
+  const labels = REPORT_TEXT.weighing;
   const perTask = [
     title(labels.perTask, 3, 4),
     spacer(12),
@@ -631,59 +606,14 @@ function weighingSections(context: Context): { stopped: string[]; overview: stri
     spacer(12),
     text(attr(labels.perGroupNote), { size: "sm", color: "secondary" }),
   ].join("");
-  const meaning = [title("Wat betekent dit", 3, 4), spacer(8), rich(derived.meaningNl.map((paragraph) => `<p>${inline(paragraph)}</p>`).join(""))].join("");
-  // Without a stopped task the account is short: the answer and what it rests on.
-  const none = el({ tag: "nldd-simple-section", attrs: { "padding-top": 0 }, children: [head, spacer(16), notes].join("") });
-  return { stopped: [stopped ?? none], overview: [...(beside ? [beside] : []), perTask, perGroup, meaning].join(spacer(40)) };
+  return [perTask, perGroup].join(spacer(40));
 }
 
-/** The chapter after the work list: the defects counted per core task and per group, or the heaviest ones when nothing was weighed. */
-function defectsOverview(context: Context): string {
-  const { derived } = context;
-  if (derived.defects && derived.weighing) return weighingSections(context).overview;
-  return [title(derived.defects ? "Zwaarste gebreken" : "Zwaarste bevindingen", 3, 4), spacer(12), topList(context), spacer(40), title("Wat betekent dit", 3, 4), spacer(8), rich(derived.meaningNl.map((paragraph) => `<p>${inline(paragraph)}</p>`).join(""))].join("");
-}
-
-function topList(context: Context): string {
-  const { derived, defects } = context;
-  if (derived.defects) {
-    const top = derived.defects.topIds.map((id) => defects.get(id)!);
-    if (top.length === 0) return rich("<p>Er zijn geen gebreken.</p>");
-    return [
-      el({
-        tag: "nldd-list",
-        attrs: { "accessible-label": "Zwaarste gebreken", appearance: "box-base" },
-        children: top
-          .map((defect) => linkRow(defect.id, defect.titleNl, `Ernst ${defect.severity} · ${[defect.mainCriterion, ...defect.alsoCriteria].join(", ")} · ${derived.defects!.pagesNl[defect.id]}`))
-          .join(""),
-      }),
-      spacer(8),
-      text(inline(derived.defects.topNoteNl), { size: "sm", color: "secondary" }),
-    ].join("");
-  }
-  const top = derived.topFindingIds.map((id) => context.findings.get(id)!);
-  if (top.length === 0) return rich("<p>Er zijn geen bevindingen.</p>");
-  return [
-    el({
-      tag: "nldd-list",
-      attrs: { "accessible-label": "Zwaarste bevindingen", appearance: "box-base" },
-      children: top
-        .map((finding) => linkRow(finding.id, finding.titleNl, `Ernst ${finding.severity} · ${finding.criterion} · ${finding.pagesAffected}`))
-        .join(""),
-    }),
-    spacer(8),
-    text(inline(derived.topFindingsNoteNl), { size: "sm", color: "secondary" }),
-  ].join("");
-}
-
-function scoreTable({ evaluation, derived }: Context, version: WcagVersion): string {
-  const relevant = evaluation.criteria.filter((criterion) => criterion.versions.includes(version));
+/** How many criteria have each outcome, one row per version of WCAG. */
+function scoreTable({ derived }: Context): string {
   const order = derived.outcomeOrder;
-  const tally = derived.tally[version];
-  const columns: Column[] = [{ label: "Principe", track: "minmax(8.5rem, 3fr)" }, ...order.map((outcome) => ({ label: outcomeLabel(outcome, derived), track: "minmax(5.5rem, 1fr)", numeric: true })), { label: "Totaal", track: "minmax(3rem, 1fr)", numeric: true }];
-  const rows = groupCriteria(relevant, 1).map((group) => ({ cells: [`${group.key} ${group.name}`, ...order.map((outcome) => String(group.criteria.filter((criterion) => derived.shown[criterion.id] === outcome).length)), String(group.criteria.length)] as Cell[] }));
-  rows.push({ cells: ["**Totaal**", ...order.map((outcome): Cell => `**${tally[outcome]}**`), `**${tally.total}**`] });
-  return table(`WCAG ${version} niveau A en AA, uitkomst per principe`, columns, rows);
+  const columns: Column[] = [{ label: "Niveau A en AA", track: "minmax(6rem, 1.5fr)" }, ...order.map((outcome) => ({ label: outcomeLabel(outcome, derived), track: "minmax(5.5rem, 1fr)", numeric: true })), { label: "Totaal", track: "minmax(3rem, 1fr)", numeric: true }];
+  return table("Uitkomsten per versie van WCAG", columns, VERSIONS.map((version) => ({ cells: [`WCAG ${version}`, ...order.map((outcome) => String(derived.tally[version][outcome])), String(derived.tally[version].total)] })));
 }
 
 function summary(context: Context): string {
@@ -707,7 +637,7 @@ function summary(context: Context): string {
         // The status and the numbers are what a reader sees first, in one screen; a summary written for the leadership stands right under them.
         stack([title("Samenvatting", 2, 2), ...(derived.executive ? [] : [spacer(12), text(inline(derived.statusSentenceNl), { size: "lg" })])].join(""), { slot: "header" }),
         stack(statusCard(context), { slot: "left" }),
-        stack([numberCards(context), ...(derived.defects ? [spacer(12), text(`Het onderzoek vond ${inline(derived.defects.countsNl)}.`, { color: "secondary" })] : []), ...(context.frame === "standalone" ? [spacer(24), fingerprintImage(context)] : [])].join(""), { slot: "right" }),
+        stack([numberCards(context), spacer(12), text(inline(derived.cardsNl), { color: "secondary" }), ...(context.frame === "standalone" ? [spacer(24), fingerprintImage(context)] : [])].join(""), { slot: "right" }),
       ].join(""),
     }),
     ...(derived.executive
@@ -719,8 +649,8 @@ function summary(context: Context): string {
           }),
         ]
       : []),
-    // With a weighing the summary says who is stopped where; the tables and the scores stand in their own chapters.
-    ...(derived.defects && derived.weighing ? weighingSections(context).stopped : []),
+    // With a weighing the summary says who is stopped where; the tables that count the same defects are in appendix C.
+    ...(derived.defects && derived.weighing ? [stoppedSection(context)] : []),
     ...(forB ? [el({ tag: "nldd-simple-section", attrs: { "padding-top": 0 }, children: forB })] : []),
   ].join("\n");
 }
@@ -772,145 +702,102 @@ function footer({ derived }: Context): string {
   });
 }
 
-// ---------------------------------------------------------------- what next
+// ---------------------------------------------------------------- the defects and what is still open
 
-const capitalised = (owner: string): string => upperFirst(owner);
-
-/** Where a finding is, in words of the page first: a heading and a text can be searched for in any source, a selector only in the HTML. */
-function whereItems(finding: ReportFinding, titles: Map<string, string>): string[] {
-  return finding.locations.map((location) => {
-    const words = [location.heading ? `onder de kop “${inline(location.heading)}”` : "", location.text ? `bij “${inline(location.text)}”` : "", `<code>${attr(location.where.replace(/`/g, "").replace(/\s+/g, " ").trim())}</code>`].filter((part) => part !== "");
-    return `<strong>${attr(location.page)}</strong>${titles.has(location.page) ? ` ${attr(titles.get(location.page)!)}` : ""}: ${words.join(", ")}`;
+/** Places as list items: the page by name and address, the words of the page, and the spot as recorded. */
+const placeItems = (places: ReportPlace[], derived: ReportDerived): string[] =>
+  places.map((place) => {
+    const page = derived.pageNames[place.page];
+    const name = page ? ` ${link(page.url, inline(page.titleNl || "(geen titel)"))}` : "";
+    return `<strong>${attr(place.page)}</strong>${name}: ${[...(place.wordsNl ? [inline(place.wordsNl)] : []), `<code>${attr(place.where.replace(/`/g, "").replace(/\s+/g, " ").trim())}</code>`].join(", ")}`;
   });
-}
 
-function picture(finding: ReportFinding, pictures: CutoutPictures): string {
-  const found = pictures[finding.id];
+function picture(findingId: string, pictures: CutoutPictures): string {
+  const found = pictures[findingId];
   if (!found) return "";
   return el({ tag: "nldd-image", attrs: { src: found.file, alt: plain(found.altNl), width: found.width, "aspect-ratio": found.width && found.height ? `${found.width}/${found.height}` : undefined, "object-fit": "contain", loading: "eager", shape: "rounded" } });
 }
 
-/** Words that end with a full stop without ending the sentence. */
-const ABBREVIATIONS = /(?:^|\s)(?:bijv|bv|bijvoorbeeld|o\.a|e\.d|enz|nl|ca|zgn|resp|d\.w\.z|i\.p\.v|m\.b\.v|m\.n|t\.o\.v|incl|excl|max|min|vgl|z\.o\.z)\.$/i;
-
-/** The first sentence of a text, for a card that shows little; a sentence stops at a full stop outside code. */
-export function firstSentence(value: string): string {
-  const clean = value.replace(/\s+/g, " ").trim();
-  let inCode = false;
-  for (let index = 0; index < clean.length; index++) {
-    const character = clean[index]!;
-    if (character === "`") inCode = !inCode;
-    if (inCode || !".!?".includes(character) || (index + 1 < clean.length && clean[index + 1] !== " ")) continue;
-    const head = clean.slice(0, index + 1);
-    if (ABBREVIATIONS.test(head) || /\d\.$/.test(head)) continue;
-    return head;
-  }
-  return clean;
-}
-
-/**
- * The short form of a finding on a card: the start of the fix, and a button to the rest. The rest
- * stands right under it, hidden: the button shows it in a sheet, and printing shows it in place.
- */
-function findingBrief(finding: ReportFinding, titleNl: string, titles: Map<string, string>, level: number, weighed?: FindingWeighingDerived): string {
-  const start = firstSentence(finding.fixNl);
-  return [
-    rich(`<p><strong>Oplossing:</strong> ${inline(start)}${start.length < finding.fixNl.replace(/\s+/g, " ").trim().length ? " \u2026" : ""}</p>`, { spacing: "tight" }),
-    spacer(12),
-    el({ tag: "nldd-button", attrs: { id: `meer-${finding.id}`, appearance: "secondary", size: "sm", text: "Meer", "accessible-label": `Meer over ${plain(titleNl)}`, "popup-type": "dialog", "end-icon": "chevron-right" } }),
-    el({ tag: "nldd-container", attrs: { id: `details-${finding.id}`, hidden: true, "padding-top": 16 }, children: findingText(finding, titles, level + 1, weighed) }),
-  ].join("");
-}
-
-/** Who a finding hinders: per group a paragraph that starts with what happens to it, then why that gives this severity. */
-function whoHtml(weighed: FindingWeighingDerived): string {
-  return [
-    weighed.groups.length > 0
-      ? weighed.groups.map((group) => `<p>${attr(group.leadNl)} ${inline(group.textNl)}</p>`).join("")
-      : `<p>${attr(REPORT_TEXT.weighing.noGroup)}</p>${weighed.unaffected.map((group) => `<p>${attr(group.leadNl)} ${inline(group.textNl)}</p>`).join("")}`,
-    `<p>${inline(weighed.reasonNl)}</p>`,
-    weighed.unsureNl ? `<p>${inline(weighed.unsureNl)}</p>` : "",
-  ].join("");
-}
-
-/** What is wrong, who suffers, the fix and where: the four parts every finding has, under labels. */
-function findingText(finding: ReportFinding, titles: Map<string, string>, level: number, weighed?: FindingWeighingDerived): string {
-  return rich(
-    [
-      ...(finding.moved ? [`<p>${inline(movedNl(finding.moved))}</p>`] : []),
-      `${subhead("Wat is er mis", level)}<p>${inline(finding.observedNl)}</p>`,
-      `${subhead("Wie heeft er last van", level)}${weighed ? whoHtml(weighed) : `<p>${inline(finding.impactNl)}</p>`}`,
-      `${subhead("Oplossing", level)}<p>${inline(finding.fixNl)}</p>`,
-      `${subhead("Waar", level)}${list(whereItems(finding, titles))}`,
-    ].join(""),
-    { spacing: "tight" },
-  );
-}
-
-function findingFacts(finding: ReportFinding, derived: ReportDerived): string[] {
-  return [
-    severityTag(finding.severity),
-    tag(`Eigenaar: ${finding.owner}`),
-    ...(finding.vendorTags ?? []).map((name) => tag(`Leverancier: ${name}`, "accent")),
-    ...(finding.verification ? [tag(VERIFICATION_TAG[finding.verification.status])] : []),
-  ];
-}
-
-/**
- * The verification of a finding in a few words: a tag does not wrap (nldd-tag, design-system#428),
- * so a longer label is cut off on a narrow screen. The full sentence stays in the Markdown report,
- * and the section on the method says what the rounds are.
- */
-const VERIFICATION_TAG: Record<"reproduced" | "unverified" | "repeated", string> = {
-  reproduced: "Bevestigd",
-  unverified: "Eén keer gezien",
-  repeated: "Twee keer gezien",
-};
-
-/** A defect in the work list: its main finding in full, with the cutout, and links to the other findings. */
-function defectCard(defect: Defect, context: Context, level: number): string {
-  const { derived, findings, titles, pictures } = context;
-  const main = findings.get(defect.mainFindingId)!;
-  const others = defect.findingIds.filter((id) => id !== defect.mainFindingId);
+/** A defect: what is wrong, who suffers, what to do and where. What else is known about it is in appendix A. */
+function defectCard(card: ReportCard, context: Context): string {
+  const { derived, pictures } = context;
+  const labels = REPORT_TEXT.card;
   const toCriterion = (id: string): string => link(`#${ID.criterion(id)}`, attr(id));
-  const criteriaNl = `${attr(REPORT_TEXT.defect.main)} ${toCriterion(defect.mainCriterion)}${defect.alsoCriteria.length > 0 ? `, ${attr(REPORT_TEXT.defect.also.toLowerCase())} ${defect.alsoCriteria.map(toCriterion).join(", ")}` : ""}`;
-  const weighed = derived.weighing?.ofDefect[defect.id];
-  const whoNl = weighed ? `<p>${inline(weighed.whoNl)}${weighed.taskNl ? ` ${attr(REPORT_TEXT.weighing.task)}: ${inline(weighed.taskNl)}.` : ""}</p>` : "";
-  // The card shows the main finding in full. Another finding of the defect can weigh heavier: then the card says which one gives the severity.
-  const heaviest = [main, ...others.map((id) => findings.get(id)!)].find((finding) => finding.severity === defect.severity);
-  const fromNl = heaviest && heaviest.id !== main.id ? `<p>De ernst ${attr(defect.severity)} komt van bevinding ${link(`#${heaviest.id}`, attr(heaviest.id))}.</p>` : "";
-  const meta = rich(
-    `<p>${criteriaNl}.${main.component ? ` Onderdeel: ${inline(main.component)}.` : ""} Pagina's: ${attr(derived.defects!.pagesNl[defect.id]!.replace(/\.$/, ""))}. ${others.length > 0 ? `Ook ${others.length === 1 ? "bevinding" : "bevindingen"} ${others.map((id) => link(`#${id}`, attr(id))).join(", ")}.` : ""}</p>${whoNl}${fromNl}`,
-    { spacing: "tight" },
-  );
+  const facts = [
+    `Criterium ${toCriterion(card.criterion)}${card.alsoCriteria.length > 0 ? `, raakt ook ${card.alsoCriteria.map(toCriterion).join(", ")}` : ""}`,
+    `Pagina's: ${inline(card.pagesNl)}`,
+    ...(card.taskNl ? [`${attr(REPORT_TEXT.weighing.task)}: ${inline(card.taskNl)}`] : []),
+    attr(card.id),
+  ];
+  const cutout = picture(card.findingId, pictures);
   return el({
     tag: "nldd-card",
-    attrs: { id: defect.id },
+    attrs: { id: card.id },
     children: stack(
       [
-        title(defect.titleNl, level, 4, { "supporting-text": `${defect.id} · bevinding ${defect.mainFindingId}`, id: main.id }),
+        title(card.titleNl, 4, 4, card.findingId === card.id ? {} : { id: card.findingId }),
         spacer(12),
-        tags([severityTag(defect.severity), ...findingFacts(main, derived).slice(1)]),
+        tags([severityTag(card.severity), tag(`Eigenaar: ${card.owner}`)]),
         spacer(12),
-        meta,
-        ...(pictures[main.id] ? [spacer(16), picture(main, pictures)] : []),
+        text(facts.join(" · "), { size: "sm" }),
+        ...(cutout ? [spacer(16), cutout] : []),
         spacer(16),
-        findingBrief(main, defect.titleNl, titles, level, derived.weighing?.ofFinding[main.id]),
+        rich(
+          [
+            `${subhead(labels.wrong, 5)}<p>${inline(card.wrongNl)}</p>`,
+            `${subhead(labels.who, 5)}<p>${inline(card.whoNl)}</p>`,
+            `${subhead(labels.fix, 5)}<p>${inline(card.fixNl)}</p>`,
+            `${subhead(labels.where, 5)}${list([...placeItems(card.places, derived), ...(card.morePlacesNl ? [attr(card.morePlacesNl)] : [])])}`,
+            card.others.length > 0 ? `<p>${attr(labels.also)} ${card.others.map((other) => `${attr(other.criterion)}: ${link(`#${other.id}`, inline(other.titleNl))}`).join("; ")}.${card.severityFromNl ? ` ${attr(card.severityFromNl)}` : ""}</p>` : "",
+          ].join(""),
+          { spacing: "tight" },
+        ),
       ].join(""),
       { padding: 24, "sm-padding": 16 },
     ),
   });
 }
 
-function openGroups(context: Context, groups: [string, string[], OpenGroup[]][]): string {
+/** The defects: first the whole list, then a card for each under a heading per severity, the heaviest first. */
+function defectsChapter(context: Context): string {
+  const { derived, criteria } = context;
+  const parts: string[] = [];
+  if (derived.todo.person.length > 0) {
+    parts.push(title(REPORT_TEXT.personFailed, 3, 4), spacer(8), rich(`<p>${attr(REPORT_TEXT.personFailedIntro)}</p>${list(derived.todo.person.map((item) => `${link(`#${ID.criterion(item.criterion)}`, `${attr(item.criterion)} ${attr(criteria.get(item.criterion)!.titleNl)}`)}: ${inline(item.textNl)}`))}`), spacer(32));
+  }
+  if (derived.cards.length === 0) return [...parts, rich(`<p>${attr(REPORT_TEXT.noDefects)}</p>`)].join("");
+  if (derived.defects) parts.push(rich(`<p>${attr(REPORT_TEXT.defectIntro)}</p>`), spacer(24));
+  parts.push(
+    table(
+      derived.defects ? "Alle gebreken" : "Alle bevindingen",
+      [
+        { label: derived.defects ? "Gebrek" : "Bevinding", track: "minmax(10rem, 3fr)" },
+        { label: "Ernst", track: "minmax(5.5rem, 0.7fr)" },
+        { label: "Eigenaar", track: "minmax(6rem, 0.8fr)" },
+        { label: "Criterium", track: "minmax(5rem, 0.8fr)" },
+        { label: "Pagina's", track: "minmax(6rem, 1fr)" },
+      ],
+      derived.cards.map((card) => ({ cells: [{ html: cellLink(`#${card.id}`, card.titleNl) }, card.severity, card.owner, [card.criterion, ...card.alsoCriteria].join(", "), card.pagesNl] })),
+    ),
+    spacer(24),
+    rich(`<p>${attr(REPORT_TEXT.adviceNote)}</p>`),
+  );
+  for (const severity of new Set(derived.cards.map((card) => card.severity))) {
+    const cards = derived.cards.filter((card) => card.severity === severity);
+    parts.push(spacer(40), title(derived.severityHeadingNl[severity]!, 3, 3), spacer(16), stack(cards.map((card) => defectCard(card, context)).join(""), { gap: 24 }));
+  }
+  return parts.join("");
+}
+
+function openGroups(context: Context, groups: [string, string, OpenGroup[]][]): string {
   const { criteria } = context;
   return groups
     .filter(([, , items]) => items.length > 0)
     .map(([heading, intro, items]) =>
       [
-        title(heading, 4, 5),
+        title(heading, 3, 4),
         spacer(8),
-        rich(intro.map((paragraph) => `<p>${paragraph}</p>`).join("")),
+        rich(`<p>${attr(intro)}</p>`),
         spacer(12),
         rich(
           list(
@@ -927,130 +814,46 @@ function openGroups(context: Context, groups: [string, string[], OpenGroup[]][])
     .join("");
 }
 
-function whatNext(context: Context): string {
-  const { derived, defects, findings, criteria } = context;
-  const parts: string[] = [rich(`<p>${attr(REPORT_TEXT.todoIntro)}</p>`), spacer(32), title("Oplossen", 3, 3), spacer(12)];
-  if (derived.todo.person.length > 0) {
-    parts.push(title(REPORT_TEXT.personFailed, 4, 5), spacer(8), rich(`<p>${attr(REPORT_TEXT.personFailedIntro)}</p>${list(derived.todo.person.map((item) => `${link(`#${ID.criterion(item.criterion)}`, `${attr(item.criterion)} ${attr(criteria.get(item.criterion)!.titleNl)}`)}: ${inline(item.textNl)}`))}`), spacer(24));
-  }
-  if (derived.todo.fix.length === 0) parts.push(rich("<p>Er zijn geen bevindingen om op te lossen.</p>"));
-  else if (derived.defects) {
-    parts.push(rich(`<p>${attr(REPORT_TEXT.defectIntro)}</p>`), spacer(24));
-    // The whole list first, as the PDF has it, so the cards below can be long without losing the overview.
-    parts.push(
-      table(
-        "Werklijst",
-        [
-          { label: "Gebrek", track: "minmax(10rem, 3fr)" },
-          { label: "Eigenaar", track: "minmax(6rem, 0.8fr)" },
-          { label: "Ernst", track: "minmax(5.5rem, 0.7fr)" },
-          { label: "Criterium", track: "minmax(5rem, 0.8fr)" },
-          { label: "Pagina's", track: "minmax(6rem, 1fr)" },
-        ],
-        derived.defects.fix.flatMap((group) =>
-          group.defectIds.map((id) => {
-            const defect = defects.get(id)!;
-            return { cells: [{ html: cellLink(`#${defect.id}`, defect.titleNl) }, capitalised(group.owner), defect.severity, [defect.mainCriterion, ...defect.alsoCriteria].join(", "), derived.defects!.pagesNl[defect.id]!] as Cell[] };
-          }),
-        ),
-      ),
-      spacer(24),
-      rich(`<p>${attr(REPORT_TEXT.adviceNote)}</p>`),
-      spacer(40),
-    );
-    for (const group of derived.defects.fix) {
-      parts.push(title(`${capitalised(group.owner)} (${group.defectIds.length})`, 4, 4), spacer(16));
-      parts.push(stack(group.defectIds.map((id) => defectCard(defects.get(id)!, context, 5)).join(""), { gap: 24 }), spacer(40));
-    }
-  } else {
-    parts.push(rich(`<p>${attr(REPORT_TEXT.fixIntro)}</p><p>${attr(REPORT_TEXT.adviceNote)}</p>`), spacer(24));
-    for (const group of derived.todo.fix) {
-      parts.push(title(capitalised(group.owner), 4, 4), spacer(12));
-      parts.push(
-        el({
-          tag: "nldd-list",
-          attrs: { "accessible-label": `Bevindingen voor ${group.owner}`, appearance: "box-base" },
-          children: group.findingIds
-            .map((id) => findings.get(id)!)
-            .map((finding) => el({ tag: "nldd-list-item", attrs: { href: `#${finding.id}` }, children: [el({ tag: "nldd-text-cell", attrs: { text: plain(finding.titleNl), "supporting-text": plain(`Ernst ${finding.severity} · ${finding.criterion} · ${finding.id}`) } }), el({ tag: "nldd-icon-cell", attrs: { icon: "chevron-right", size: 20, color: "secondary" } })].join("") }))
-            .join(""),
-        }),
-        spacer(32),
-      );
-    }
-  }
-  if (derived.todo.vendor && derived.todo.vendor.elements.length > 0) {
-    parts.push(
-      title(`Raakt een component van ${derived.todo.vendor.nameNl}`, 3, 3),
-      spacer(12),
-      rich(`<p>${attr(REPORT_TEXT.vendorIntro)}</p>`),
-      spacer(16),
-      table(
-        `Bevindingen per element van ${derived.todo.vendor.nameNl}`,
-        [
-          { label: "Element", track: "minmax(8rem, 1fr)" },
-          { label: "Bevindingen", track: "minmax(10rem, 2fr)" },
-        ],
-        derived.todo.vendor.elements.map((element) => ({ cells: [{ html: `<code>${attr(element.tag)}</code>` }, { html: stack(element.findingIds.map((id) => cellLink(`#${id}`, id)).join(""), { layout: "wrap", gap: 8 }) }] })),
-      ),
-      spacer(40),
-    );
-  }
-  parts.push(title("Nog uitzoeken", 3, 3), spacer(12));
-  const open = derived.todo.investigate;
-  if (open.owner.length + open.toCheck.length + (open.notSent?.items.length ?? 0) + open.unreachable.length + open.unsorted.length + open.toolbox.length === 0) parts.push(rich("<p>Er zijn geen open punten.</p>"));
-  else {
-    parts.push(rich(`<p>${attr(REPORT_TEXT.investigateIntro)}</p>`), spacer(24));
-    parts.push(
-      openGroups(context, [
-        [REPORT_TEXT.investigate.owner, [attr(REPORT_TEXT.investigate.ownerIntro)], open.owner],
-        [REPORT_TEXT.investigate.toCheck, [attr(REPORT_TEXT.investigate.toCheckIntro)], open.toCheck],
-        ...(open.notSent ? [[open.notSent.headingNl ?? REPORT_TEXT.investigate.notSent, [attr(open.notSent.introNl ?? REPORT_TEXT.investigate.notSentIntro), `${attr(open.notSent.declarationNl)} <code>${attr(open.notSent.flags)}</code>`, inline(open.notSent.originNl)], open.notSent.items] as [string, string[], OpenGroup[]]] : []),
-        [REPORT_TEXT.investigate.unreachable, [attr(REPORT_TEXT.investigate.unreachableIntro)], open.unreachable],
-        [REPORT_TEXT.investigate.unsorted, [attr(REPORT_TEXT.investigate.unsortedIntro)], open.unsorted],
-      ]),
-    );
-    if (open.toolbox.length > 0) {
-      parts.push(
-        title(REPORT_TEXT.investigate.toolbox, 4, 5),
-        spacer(8),
-        rich(
-          `<p>${attr(REPORT_TEXT.investigate.toolboxIntro)}</p>${list(
-            open.toolbox.map((item) => {
-              const criterion = criteria.get(item.criterion)!;
-              return `${item.anchor ? `<span id="${ID.open(criterion.id)}"></span>` : ""}${link(`#${ID.criterion(criterion.id)}`, `${attr(criterion.id)} ${attr(criterion.titleNl)}`)} (${attr(item.outcomeNl)}): ${attr(item.countNl)} (${attr(item.kindsNl)}), zie ${link(`#${ID.appendix(criterion.id)}`, "bijlage A")}${item.coverageNl ? `. ${attr(REPORT_TEXT.measured)}: ${inline(item.coverageNl)}` : ""}`;
-            }),
-          )}`,
-        ),
-      );
-    }
-  }
-  if (derived.recommendations.length > 0) {
-    parts.push(spacer(40), title(REPORT_TEXT.recommendations, 3, 3), spacer(12), rich(`<p>${attr(REPORT_TEXT.recommendationsIntro)}</p>`), spacer(16));
-    parts.push(
-      stack(
-        derived.recommendations
-          .map((item) => {
-            const criterion = criteria.get(item.criterion)!;
-            return el({
-              tag: "nldd-card",
-              attrs: { id: item.id, background: "tinted" },
-              children: stack(
-                [
-                  title(item.titleNl, 4, 5, { "supporting-text": `${item.id} · bij ${criterion.id} ${criterion.titleNl}, aanbeveling ${item.rule} van de procedure` }),
-                  spacer(12),
-                  rich(`${subhead("Gezien", 5)}<p>${inline(item.observedNl)}</p>${subhead("Aanbeveling", 5)}<p>${inline(item.recommendationNl)}</p>${subhead("Waar", 5)}${list(item.placesNl.map(inline))}`, { spacing: "tight" }),
-                ].join(""),
-                { padding: 20 },
-              ),
-            });
-          })
-          .join(""),
-        { gap: 16 },
-      ),
-    );
-  }
-  return parts.join("");
+/** What is still open and asks something of the owner; the points about the evaluation itself are one sentence. */
+function investigate(context: Context): string {
+  const open = context.derived.todo.investigate;
+  const labels = REPORT_TEXT.investigate;
+  const groups = openGroups(context, [
+    [labels.owner, labels.ownerIntro, open.owner],
+    [labels.toCheck, labels.toCheckIntro, open.toCheck],
+    ...(open.notSent ? [[open.notSent.headingNl ?? labels.notSent, open.notSent.introNl ?? labels.notSentIntro, open.notSent.items] as [string, string, OpenGroup[]]] : []),
+    [labels.unreachable, labels.unreachableIntro, open.unreachable],
+    [labels.unsorted, labels.unsortedIntro, open.unsorted],
+  ]);
+  if (groups === "" && open.toolboxNl === null) return rich("<p>Er zijn geen open punten.</p>");
+  return [groups, open.toolboxNl ? rich(`<p>${inline(open.toolboxNl)}</p>`) : ""].join("");
+}
+
+function recommendations({ derived, criteria }: Context): string {
+  return [
+    rich(`<p>${attr(REPORT_TEXT.recommendationsIntro)}</p>`),
+    spacer(16),
+    stack(
+      derived.recommendations
+        .map((item) => {
+          const criterion = criteria.get(item.criterion)!;
+          return el({
+            tag: "nldd-card",
+            attrs: { id: item.id, background: "tinted" },
+            children: stack(
+              [
+                title(item.titleNl, 3, 5, { "supporting-text": `${item.id} · bij ${criterion.id} ${criterion.titleNl}, aanbeveling ${item.rule} van de procedure` }),
+                spacer(12),
+                rich(`${subhead("Gezien", 4)}<p>${inline(item.observedNl)}</p>${subhead("Aanbeveling", 4)}<p>${inline(item.recommendationNl)}</p>${subhead("Waar", 4)}${list(item.placesNl.map(inline))}`, { spacing: "tight" }),
+              ].join(""),
+              { padding: 20 },
+            ),
+          });
+        })
+        .join(""),
+      { gap: 16 },
+    ),
+  ].join("");
 }
 
 function measures({ derived }: Context): string {
@@ -1108,9 +911,9 @@ function evaluationFacts({ evaluation, derived }: Context): string {
 function scope({ evaluation, derived }: Context): string {
   return rich(
     [
-      `<h3 id="binnen-de-scope">Binnen de scope</h3>${list(evaluation.scope.includedNl.map(inline))}`,
-      `<h3 id="buiten-de-scope">Buiten de scope</h3>${evaluation.scope.excludedNl.length > 0 ? list(evaluation.scope.excludedNl.map(inline)) : "<p>Niets uitgesloten.</p>"}`,
-      ...(derived.scopeFramesNl.length > 0 ? [`<h3 id="ingesloten-vensters">${attr(REPORT_TEXT.scopeFrames)}</h3>${list(derived.scopeFramesNl.map(inline))}`] : []),
+      `<h4 id="binnen-de-scope">Binnen de scope</h4>${list(evaluation.scope.includedNl.map(inline))}`,
+      `<h4 id="buiten-de-scope">Buiten de scope</h4>${evaluation.scope.excludedNl.length > 0 ? list(evaluation.scope.excludedNl.map(inline)) : "<p>Niets uitgesloten.</p>"}`,
+      ...(derived.scopeFramesNl.length > 0 ? [`<h4 id="ingesloten-vensters">${attr(REPORT_TEXT.scopeFrames)}</h4>${list(derived.scopeFramesNl.map(inline))}`] : []),
     ].join(""),
   );
 }
@@ -1119,8 +922,8 @@ function baseline({ evaluation }: Context): string {
   const note = evaluation.baseline.noteNl || (evaluation.baseline.assistiveTechnology.length === 0 ? REPORT_TEXT.noAssistiveTechnology : "");
   return rich(
     [
-      `<h3 id="browsers">Browsers</h3>${list(evaluation.baseline.browsers.map((browser) => `${attr(browser.name)} ${browser.version ? attr(browser.version) : "(versie onbekend)"}, motor ${attr(browser.engine)}`))}`,
-      evaluation.baseline.assistiveTechnology.length === 0 ? "<p>Hulpsoftware: geen.</p>" : `<h3 id="hulpsoftware">Hulpsoftware</h3>${list(evaluation.baseline.assistiveTechnology.map((tool) => `${attr(tool.name)} ${attr(tool.version)}`))}`,
+      `<h4 id="browsers">Browsers</h4>${list(evaluation.baseline.browsers.map((browser) => `${attr(browser.name)} ${browser.version ? attr(browser.version) : "(versie onbekend)"}, motor ${attr(browser.engine)}`))}`,
+      evaluation.baseline.assistiveTechnology.length === 0 ? "<p>Hulpsoftware: geen.</p>" : `<h4 id="hulpsoftware">Hulpsoftware</h4>${list(evaluation.baseline.assistiveTechnology.map((tool) => `${attr(tool.name)} ${attr(tool.version)}`))}`,
       note ? `<p>${inline(note)}</p>` : "",
       `<p>Technologieën waarop de site steunt: ${evaluation.technologies.map(inline).join(", ")}.</p>`,
     ].join(""),
@@ -1162,7 +965,7 @@ function sample(context: Context): string {
   if (evaluation.sample.pageTypes) {
     parts.push(
       spacer(32),
-      title("Paginatypen", 3, 4),
+      title("Paginatypen", 4, 5),
       spacer(8),
       rich(`<p>${attr(REPORT_TEXT.samplePageTypes)}</p>${list(evaluation.sample.pageTypes.map((type) => `<strong>${attr(type.id)}</strong>${type.descriptionNl ? ` (${inline(type.descriptionNl)})` : ""}: ${type.pages} ${type.pages === 1 ? "pagina" : "pagina's"}, ${type.examined} bekeken: ${inline(type.reasonNl)}.`))}`),
     );
@@ -1170,7 +973,7 @@ function sample(context: Context): string {
   if (derived.documents) {
     parts.push(
       spacer(32),
-      title("Documenten", 3, 4),
+      title("Documenten", 4, 5),
       spacer(8),
       rich(facts(derived.documents.factsNl.map(([name, value]): [string, string] => [name, inline(value)])) + list(derived.documents.rows.map((row) => `<strong>${attr(row.label)}</strong> ${inline(row.title)}, ${link(row.url, attr(row.url))}. Soort: ${attr(row.kindNl)}. ${inline(row.statusNl)}. Reden: ${inline(row.reasonNl)}.`))),
     );
@@ -1202,7 +1005,7 @@ function tools({ evaluation, derived }: Context): string {
   if (evaluation.instruments?.length) {
     parts.push(
       spacer(32),
-      title("Meetmethoden van de agents", 3, 4),
+      title("Meetmethoden van de agents", 4, 5),
       spacer(8),
       rich(`<p>${attr(REPORT_TEXT.instrumentsIntro)}</p>`),
       spacer(16),
@@ -1225,158 +1028,68 @@ function tools({ evaluation, derived }: Context): string {
 
 // ---------------------------------------------------------------- results per criterion
 
-const criterionLink = (criterion: CriterionResult, target = ID.criterion(criterion.id)): string => cellLink(`#${target}`, `${criterion.id} ${criterion.titleNl}`);
-
-function criterionFacts(criterion: CriterionResult, brief: CriterionBrief, appendix: boolean): string {
-  const items = [
-    `Niveau ${attr(criterion.level)}`,
-    `EN 301 549: ${attr(criterion.en301549)}`,
-    ...(versionNote(criterion) ? [attr(versionNote(criterion)!)] : []),
-    link(criterion.understandingUrl, "Uitleg van dit criterium bij W3C"),
-    ...(appendix ? [`${link(`#${ID.appendix(criterion.id)}`, "Onderbouwing in bijlage A")}${brief.observationsNl ? ` (${attr(brief.observationsNl)})` : ""}`] : []),
-  ];
+function criterionFacts(criterion: CriterionResult): string {
+  const items = [`Niveau ${attr(criterion.level)}`, `EN 301 549: ${attr(criterion.en301549)}`, ...(versionNote(criterion) ? [attr(versionNote(criterion)!)] : []), link(criterion.understandingUrl, "Uitleg van dit criterium bij W3C"), link(`#${ID.criterion(criterion.id)}`, "Terug naar de uitkomst")];
   return text(items.join(" · "), { size: "sm", color: "secondary" });
 }
 
-/** A finding under its criterion: in full when its text stands nowhere else, as one row to its defect when the work list has it. */
-/** A text that ends as a sentence, so the next one does not run into it. */
-const sentence = (value: string): string => (/[.!?…]$/.test(value.trim()) ? value.trim() : `${value.trim()}.`);
-
-/** A finding that is described at its defect in the work list: under its criterion it is one line with a link. */
-function listedUnderDefect(finding: ReportFinding, context: Context): boolean {
-  const place = context.derived.defects?.ofFinding[finding.id];
-  return Boolean(place && place.role !== "other" && context.defects.get(place.defectId));
-}
-
-function findingUnderCriterion(finding: ReportFinding, context: Context): string {
-  const { derived, defects, titles, pictures } = context;
-  const place = derived.defects?.ofFinding[finding.id];
-  const defect = place ? defects.get(place.defectId) : undefined;
-  if (defect && place && listedUnderDefect(finding, context)) {
-    return el({
-      tag: "nldd-list-item",
-      attrs: { href: `#${defect.id}` },
-      children: [el({ tag: "nldd-text-cell", attrs: { text: plain(finding.titleNl), "supporting-text": plain(`${finding.id} · ernst ${finding.severity} · beschreven bij ${REPORT_TEXT.defect.label.toLowerCase()} ${defect.id} in de werklijst`) } }), el({ tag: "nldd-icon-cell", attrs: { icon: "chevron-right", size: 20, color: "secondary" } })].join(""),
-    });
-  }
-  const defectNl = defect ? `${REPORT_TEXT.defect.label}: ${link(`#${defect.id}`, attr(defect.id))}. ${REPORT_TEXT.defect.main}: ${attr(defect.mainCriterion)}, zie ${link(`#${defect.mainFindingId}`, attr(defect.mainFindingId))}.` : "";
-  return el({
-    tag: "nldd-card",
-    attrs: { id: finding.id },
-    children: stack(
-      [
-        // An item of the list under the heading Bevindingen at level 6, the deepest there is: its
-        // title is no heading of its own, or the card would sit beside that heading (WCAG 1.3.1).
-        text(inline(finding.titleNl), { size: "lg", weight: "bold", "data-title": plain(finding.titleNl) }),
-        spacer(4),
-        text(attr(finding.id), { size: "sm", color: "secondary" }),
-        spacer(12),
-        tags(findingFacts(finding, derived)),
-        spacer(12),
-        rich(`<p>${finding.component ? `Onderdeel: ${inline(finding.component)}. ` : ""}Pagina's: ${inline(sentence(finding.pagesAffected))}${defectNl ? ` ${defectNl}` : ""}</p>`, { spacing: "tight" }),
-        ...(pictures[finding.id] ? [spacer(16), picture(finding, pictures)] : []),
-        spacer(16),
-        findingBrief(finding, finding.titleNl, titles, 6, derived.weighing?.ofFinding[finding.id]),
-      ].join(""),
-      { padding: 20, "sm-padding": 16 },
-    ),
-  });
-}
-
-/**
- * The findings under a criterion, under the heading Bevindingen: the ones described at their
- * defect as one list of links, the others as a list of cards.
- */
-function findingsUnderCriterion(criterion: CriterionResult, context: Context): string {
-  const listed = criterion.findings.filter((finding) => listedUnderDefect(finding, context));
-  const cards = criterion.findings.filter((finding) => !listedUnderDefect(finding, context));
-  return [
-    listed.length > 0 ? el({ tag: "nldd-list", attrs: { "accessible-label": `Bevindingen bij ${criterion.id}, beschreven in de werklijst`, appearance: "box-base" }, children: listed.map((finding) => findingUnderCriterion(finding, context)).join("") }) : "",
-    listed.length > 0 && cards.length > 0 ? spacer(12) : "",
-    cards.length > 0 ? stack(cards.map((finding) => findingUnderCriterion(finding, context)).join(""), { gap: 12, list: true, "aria-label": `Bevindingen bij ${criterion.id}` }) : "",
-  ].join("");
-}
-
-function criterionBlock(criterion: CriterionResult, context: Context): string {
-  const { derived } = context;
+/** What the table of outcomes says next to one: the defects behind a failure, that a person established it, and in one line what is still open. */
+function outcomeNote(criterion: CriterionResult, { derived }: Context): Cell {
   const brief = derived.briefs[criterion.id]!;
-  const outcome = derived.shown[criterion.id]!;
-  const extra = [
-    `<p>Zekerheid: ${inline(brief.certaintyNl)}</p>`,
-    ...(brief.coverageNl ? [`<p>${attr(REPORT_TEXT.measured)}: ${inline(brief.coverageNl)}</p>`] : []),
-    ...(brief.openNl ? [`<p>Open: ${attr(brief.openNl)}, zie ${link(`#${ID.open(criterion.id)}`, attr(REPORT_TEXT.openLink))}.</p>`] : []),
+  const cards = [...new Set(criterion.findings.map((finding) => derived.details[finding.id]!.cardId))].map((id) => derived.cards.find((card) => card.id === id)!);
+  const items = [
+    ...cards.map((card) => cellLink(`#${card.id}`, card.titleNl)),
+    ...(criterion.established?.by === "person" ? [textInline(attr(REPORT_TEXT.personFound))] : []),
+    ...(brief.openWhyNl ? [brief.openListedNl ? cellLink(`#${ID.open(criterion.id)}`, brief.openWhyNl) : textInline(attr(brief.openWhyNl))] : []),
   ];
-  return [
-    title(`${criterion.id} ${criterion.titleNl}`, 5, 4, { id: ID.criterion(criterion.id) }),
-    spacer(8),
-    tags([outcomeTag(outcome, derived)]),
-    spacer(8),
-    criterionFacts(criterion, brief, true),
-    spacer(12),
-    rich(`<p>${inline(criterion.summaryNl)}</p>${extra.join("")}`),
-    ...(criterion.findings.length > 0 ? [spacer(16), rich(subhead(`Bevindingen (${criterion.findings.length})`, 6)), spacer(8), findingsUnderCriterion(criterion, context)] : []),
-    spacer(40),
-  ].join("");
+  return items.length === 0 ? "" : { html: stack(items.join(""), { gap: 4 }) };
 }
 
 function results(context: Context): string {
-  const { evaluation, derived, quiet } = context;
-  const parts = [
-    // How the criteria came out per principle, before each of them.
-    ...VERSIONS.flatMap((version) => [title(`WCAG ${version} niveau A en AA (${evaluation.summary[version].total} criteria)`, 3, 5), spacer(8), scoreTable(context, version), spacer(24)]),
+  const { evaluation, derived } = context;
+  return [
+    scoreTable(context),
+    spacer(8),
     text(inline(derived.scoreNoteNl), { size: "sm", color: "secondary" }),
     spacer(32),
-    rich(`<p>${attr(REPORT_TEXT.overviewIntro)}</p>`),
+    table(
+      REPORT_TEXT.chapter.criteria,
+      [
+        { label: "Criterium", track: "minmax(10rem, 2.5fr)" },
+        { label: "Niveau", track: "minmax(4.5rem, 0.5fr)" },
+        { label: "Uitkomst", track: "minmax(8rem, 1.3fr)" },
+        { label: "Toelichting", track: "minmax(12rem, 3.5fr)" },
+      ],
+      evaluation.criteria.map((criterion) => {
+        const outcome = derived.shown[criterion.id]!;
+        const color = TEXT_COLOR[outcome] === "secondary" ? undefined : TEXT_COLOR[outcome];
+        return {
+          id: ID.criterion(criterion.id),
+          cells: [{ html: cellLink(`#${ID.appendix(criterion.id)}`, `${criterion.id} ${criterion.titleNl}`) }, criterion.level, { html: textInline(`${OUTCOME_SYMBOL[outcome]} ${attr(derived.outcomeLabel[outcome])}`, { size: "sm", weight: "medium", color }) }, outcomeNote(criterion, context)],
+        };
+      }),
+    ),
+  ].join("");
+}
+
+/** The findings that touch an element of the vendor, per element. */
+function byVendor({ derived }: Context): string | null {
+  const vendor = derived.todo.vendor;
+  if (!vendor || vendor.elements.length === 0) return null;
+  return [
+    title(`Raakt een component van ${vendor.nameNl}`, 3, 3),
+    spacer(12),
+    rich(`<p>${attr(REPORT_TEXT.vendorIntro)}</p>`),
     spacer(16),
     table(
-      "Uitkomst per criterium",
+      `Bevindingen per element van ${vendor.nameNl}`,
       [
-        { label: "Criterium", track: "minmax(10rem, 3fr)" },
-        { label: "Niveau", track: "minmax(3rem, 0.5fr)" },
-        { label: "Uitkomst", track: "minmax(8rem, 1.5fr)" },
-        { label: REPORT_TEXT.establishedBy, track: "minmax(7rem, 1fr)" },
-        { label: "Bevindingen", track: "minmax(8rem, 0.8fr)", numeric: true },
+        { label: "Element", track: "minmax(8rem, 1fr)" },
+        { label: "Bevindingen", track: "minmax(10rem, 2fr)" },
       ],
-      evaluation.criteria.map((criterion) => ({
-        cells: [
-          { html: criterionLink(criterion) },
-          criterion.level,
-          { html: textInline(`${OUTCOME_SYMBOL[derived.shown[criterion.id]!]} ${attr(derived.outcomeLabel[derived.shown[criterion.id]!])}`, { size: "sm", weight: "medium", color: TEXT_COLOR[derived.shown[criterion.id]!] === "secondary" ? undefined : TEXT_COLOR[derived.shown[criterion.id]!] }) },
-          derived.briefs[criterion.id]!.establishedNl,
-          String(criterion.findings.length),
-        ],
-      })),
+      vendor.elements.map((element) => ({ cells: [{ html: `<code>${attr(element.tag)}</code>` }, { html: stack(element.findingIds.map((id) => cellLink(`#${id}`, id)).join(""), { layout: "wrap", gap: 8 }) }] })),
     ),
-    spacer(40),
-  ];
-  const quietCriteria = evaluation.criteria.filter((criterion) => quiet.has(criterion.id));
-  if (quietCriteria.length > 0) {
-    parts.push(
-      title(REPORT_TEXT.quietTitle, 3, 3),
-      spacer(8),
-      rich(`<p>${attr(REPORT_TEXT.quietIntro)}</p>`),
-      spacer(16),
-      table(
-        REPORT_TEXT.quietTitle,
-        [
-          { label: "Criterium", track: "minmax(9rem, 2fr)" },
-          { label: "Niveau", track: "minmax(3rem, 0.5fr)" },
-          { label: "Uitkomst", track: "minmax(7rem, 1fr)" },
-          { label: "Toelichting", track: "minmax(12rem, 4fr)" },
-        ],
-        quietCriteria.map((criterion) => ({ id: ID.criterion(criterion.id), cells: [{ html: criterionLink(criterion, ID.appendix(criterion.id)) }, criterion.level, outcomeLabel(criterion.outcome, derived), criterion.summaryNl] })),
-      ),
-      spacer(48),
-    );
-  }
-  for (const principle of groupCriteria(evaluation.criteria.filter((criterion) => !quiet.has(criterion.id)), 1)) {
-    parts.push(title(`${principle.key} ${principle.name}`, 3, 3), spacer(24));
-    for (const guideline of groupCriteria(principle.criteria, 2)) {
-      parts.push(title(`Richtlijn ${guideline.key} ${guideline.name}`, 4, 5, { color: undefined }), spacer(16));
-      for (const criterion of guideline.criteria) parts.push(criterionBlock(criterion, context));
-    }
-  }
-  return parts.join("");
+  ].join("");
 }
 
 function byComponent(context: Context): string {
@@ -1427,7 +1140,7 @@ function byPage(context: Context): string {
   evaluation.sample.items.forEach((item, index) => {
     const label = labels[index]!;
     const pageTitle = item.title || "(geen titel)";
-    // Defects in the order of the work list, or findings in an evaluation without defects.
+    // Defects in the order of their chapter, or findings in an evaluation without defects.
     const here: { id: string; titleNl: string; severity: string; findingIds: string[] }[] = grouped
       ? derived.defects!.byPage[label]!.map((id) => defects.get(id)!).map((defect) => ({ id: defect.id, titleNl: defect.titleNl, severity: defect.severity, findingIds: defect.findingIds }))
       : [...findings.values()].filter((finding) => finding.locations.some((location) => location.page === label)).map((finding) => ({ id: finding.id, titleNl: finding.titleNl, severity: finding.severity, findingIds: [finding.id] }));
@@ -1449,7 +1162,7 @@ function byPage(context: Context): string {
       .map((entry, order) => ({ ...entry, n: order + 1 }));
     const unplaced = here.filter((entry) => !placed.some((other) => other.id === entry.id));
     const row = (entry: { id: string; titleNl: string; severity: string }): string => `${link(`#${entry.id}`, inline(entry.titleNl))} <small>(ernst ${attr(entry.severity)})</small>`;
-    parts.push(title(`${label} ${pageTitle}`, 3, 4, { id: `pagina-${label}`, "supporting-text": item.url }), spacer(16));
+    parts.push(title(`${label} ${pageTitle}`, 4, 5, { id: `pagina-${label}`, "supporting-text": item.url }), spacer(16));
     if (shot && placed.length > 0) {
       const pictures = shot.parts.map((picture, partIndex) => ({ picture, marks: placed.filter((entry) => entry.partIndex === partIndex) })).filter((entry) => entry.marks.length > 0);
       pictures.forEach(({ picture, marks }, at) => {
@@ -1477,12 +1190,12 @@ function reliability({ evaluation, derived }: Context): string {
   const gate = evaluation.chain?.gate;
   return rich(
     [
-      `<p>${inline(derived.chain.honestNl)}</p>`,
-      `<h3 id="nauwkeurigheid">${attr(REPORT_TEXT.versionAccuracy)}</h3><p>${inline(derived.versionAccuracyNl)}</p>`,
-      derived.chain.stepsNl.length > 0 ? `<h3 id="werkwijze">Werkwijze</h3>${list(derived.chain.stepsNl.map((step) => `<strong>${attr(step.nameNl)}.</strong> ${inline(step.textNl)}`), true)}` : "",
+      `<h4 id="nauwkeurigheid">${attr(REPORT_TEXT.versionAccuracy)}</h4><p>${inline(derived.versionAccuracyNl)}</p>`,
+      derived.chain.stepsNl.length > 0 ? `<h4 id="werkwijze">Werkwijze</h4>${list(derived.chain.stepsNl.map((step) => `<strong>${attr(step.nameNl)}.</strong> ${inline(step.textNl)}`), true)}` : "",
       `<p>${inline(derived.disagreementNl)}</p>`,
       gate && gate.acceptedNl.length + gate.limitationsNl.length > 0 ? `<p>Wat de bewijspoort heeft vastgesteld:</p>${list([...gate.acceptedNl, ...gate.limitationsNl].map(inline))}` : "",
       derived.defects ? `<p>${inline(derived.defects.mergeNl)}</p><p>${inline(derived.defects.severityNl)}</p>` : "",
+      derived.defects && derived.weighing ? `<p>${inline(derived.weighing.limitsNl)}</p>` : "",
       derived.generalLimitationsNl.length > 0 ? `<p>Beperkingen van dit onderzoek:</p>${list(derived.generalLimitationsNl.map(inline))}` : "",
       derived.procedureLimitations > 0 ? `<p>Bij ${derived.procedureLimitations === 1 ? "1 criterium" : `${derived.procedureLimitations} criteria`} heeft de procedure een eigen beperking. ${attr(REPORT_TEXT.procedureLimits)}</p>` : "",
     ].join(""),
@@ -1497,8 +1210,26 @@ function keyCheck({ derived }: Context): string {
 
 // ---------------------------------------------------------------- appendices
 
+/** A finding in appendix A: in full, or for one that a card describes only what the card leaves out. */
+function findingDetail(finding: ReportFinding, derived: ReportDerived, pictures: CutoutPictures): string {
+  const detail = derived.details[finding.id]!;
+  const labels = REPORT_TEXT.card;
+  const cutout = detail.onCard ? "" : picture(finding.id, pictures);
+  const head = [
+    `${detail.onCard ? "" : `<span id="${attr(finding.id)}"></span>`}${subhead(plain(`${REPORT_TEXT.detail.finding} ${finding.id}: ${finding.titleNl}`), 4)}`,
+    list([...(derived.defects || detail.onCard ? [`${attr(REPORT_TEXT.detail.onCard)}: ${link(`#${detail.cardId}`, attr(detail.cardId))}`] : []), ...detail.factsNl.map(([name, value]) => `${attr(name)}: ${inline(value)}`), ...(detail.movedNl ? [inline(detail.movedNl)] : [])]),
+  ].join("");
+  const rest = [
+    detail.wrongNl ? `<p>${attr(labels.wrong)}: ${inline(detail.wrongNl)}</p>` : "",
+    detail.whoNl.length > 0 ? `<p>${attr(labels.who)}: ${detail.whoNl.map(inline).join(" ")}</p>` : "",
+    detail.fixNl ? `<p>${attr(labels.fix)}: ${inline(detail.fixNl)}</p>` : "",
+    detail.places.length > 0 ? `<p>${attr(REPORT_TEXT.detail.places)}:</p>${list(placeItems(detail.places, derived))}` : "",
+  ].join("");
+  return [rich(head, { spacing: "tight" }), ...(cutout ? [spacer(12), cutout, spacer(12)] : []), rich(rest, { spacing: "tight" })].join("");
+}
+
 function appendixEntry(criterion: CriterionResult, context: Context): string {
-  const { derived, quiet } = context;
+  const { derived, pictures } = context;
   const brief = derived.briefs[criterion.id]!;
   const chain = derived.chain;
   const observations = criterion.observations.map((observation, index) => {
@@ -1520,15 +1251,17 @@ function appendixEntry(criterion: CriterionResult, context: Context): string {
     criterion.procedure?.limitsNl ? `<p>Beperking van de procedure: ${inline(criterion.procedure.limitsNl)}</p>` : "",
     block(REPORT_TEXT.investigate.appendix, brief.toolboxPointsNl),
     block(REPORT_TEXT.investigate.limits, brief.limitsNl),
-    brief.openNl ? `<p>Open: ${attr(brief.openNl)}, zie ${link(`#${ID.open(criterion.id)}`, attr(REPORT_TEXT.openLink))}.</p>` : "",
+    brief.openListedNl ? `<p>Open: ${attr(brief.openListedNl)}, zie ${link(`#${ID.open(criterion.id)}`, attr(REPORT_TEXT.openLink))}.</p>` : "",
   ].join("");
   return [
     title(`${criterion.id} ${criterion.titleNl}`, 3, 4, { id: ID.appendix(criterion.id) }),
     spacer(8),
     tags([outcomeTag(derived.shown[criterion.id]!, derived)]),
     spacer(8),
-    quiet.has(criterion.id) ? criterionFacts(criterion, brief, false) : "",
-    text(link(`#${ID.criterion(criterion.id)}`, "Terug naar het resultaat"), { size: "sm" }),
+    criterionFacts(criterion),
+    spacer(12),
+    rich(`<p>${inline(criterion.summaryNl)}</p><p>Zekerheid: ${inline(brief.certaintyNl)}</p>${brief.coverageNl ? `<p>${attr(REPORT_TEXT.measured)}: ${inline(brief.coverageNl)}</p>` : ""}`, { spacing: "tight" }),
+    ...criterion.findings.flatMap((finding) => [spacer(12), findingDetail(finding, derived, pictures)]),
     spacer(12),
     rich(html, { spacing: "tight" }),
     spacer(40),
@@ -1539,7 +1272,41 @@ function appendixA(context: Context): string {
   return [rich(`<p>${attr(REPORT_TEXT.appendixIntro)}</p>`), spacer(32), ...context.evaluation.criteria.map((criterion) => appendixEntry(criterion, context))].join("");
 }
 
-function appendixB({ evaluation, derived }: Context): string {
+/** The chapters of an appendix, each under a heading of its own. */
+const parts = (chapters: Chapter[]): string => chapters.map((item) => [title(item.titleNl, 3, 3, { id: item.id }), spacer(12), item.body].join("")).join(spacer(48));
+
+function appendixB(context: Context): string {
+  const { evaluation, derived } = context;
+  const { notSent } = derived.todo.investigate;
+  return parts([
+    ...(evaluation.site.descriptionNl ? [{ id: "over-deze-website", titleNl: "Over deze website", body: rich(paragraphs(evaluation.site.descriptionNl)) }] : []),
+    { id: "onderzoeksgegevens", titleNl: "Onderzoeksgegevens", body: evaluationFacts(context) },
+    { id: "status", titleNl: REPORT_TEXT.statusMeaning, body: rich(derived.meaningNl.map((paragraph) => `<p>${inline(paragraph)}</p>`).join("")) },
+    ...(notSent ? [{ id: "versturen", titleNl: REPORT_TEXT.investigate.howToSend, body: rich(`<p>${attr(notSent.declarationNl)} <code>${attr(notSent.flags)}</code></p><p>${inline(notSent.originNl)}</p>`) }] : []),
+    { id: "scope", titleNl: "Scope", body: scope(context) },
+    { id: "basisniveau", titleNl: "Basisniveau van ondersteuning", body: baseline(context) },
+    { id: "steekproef", titleNl: "Steekproef", body: sample(context) },
+    { id: "gereedschap", titleNl: "Gereedschap", body: tools(context) },
+    { id: "betrouwbaarheid", titleNl: "Betrouwbaarheid en beperkingen", body: reliability(context) },
+    ...(derived.keyCheck ? [{ id: "sleutel", titleNl: derived.keyCheck.titleNl, body: keyCheck(context) }] : []),
+    { id: "herleidbaarheid", titleNl: "Herleidbaarheid", body: traceability(context) },
+  ]);
+}
+
+/** The same defects ordered in other ways: per core task and group, per element of the vendor, per component and per page. */
+function appendixC(context: Context): string {
+  const vendor = byVendor(context);
+  return [
+    ...(context.derived.defects && context.derived.weighing ? [weighingTables(context)] : []),
+    ...(vendor ? [vendor] : []),
+    parts([
+      { id: "per-onderdeel", titleNl: "Bevindingen per onderdeel", body: byComponent(context) },
+      { id: "per-pagina", titleNl: context.derived.defects ? "Gebreken per pagina" : "Bevindingen per pagina", body: byPage(context) },
+    ]),
+  ].join(spacer(48));
+}
+
+function traceability({ evaluation, derived }: Context): string {
   const short = (hash: string | null | undefined): Cell => (hash ? { html: `<code>${attr(hash.slice(0, 8))}</code>` } : "geen");
   const withFinish = evaluation.criteria.some((criterion) => criterion.rounds.finish !== undefined);
   return [
@@ -1576,32 +1343,11 @@ function appendixB({ evaluation, derived }: Context): string {
   ].join("");
 }
 
-function appendixC({ derived }: Context): string {
+function appendixD({ derived }: Context): string {
   const data = derived.rechecks!;
   return rich(
     `<p>${attr(REPORT_TEXT.rechecks.intro)}</p>${list(data.entries.map((entry) => `<span id="${attr(entry.anchor)}"></span><strong>${inline(entry.titleNl)}</strong> (${link(`#${entry.findingId}`, attr(entry.findingId))}), ${attr(entry.criterion)}: <strong>${attr(entry.outcome)}</strong>${list(entry.linesNl.map(inline))}`))}${data.notesNl.map((note) => `<p>${inline(note)}</p>`).join("")}`,
   );
-}
-
-/** One sheet for the rest of every card: the script moves the hidden part of a card into it and back. */
-function detailSheet(): string {
-  return el({
-    tag: "nldd-sheet",
-    attrs: { id: "detail", placement: "right", width: "560px" },
-    children: el({
-      tag: "nldd-page",
-      // Without a sticky header the bar scrolls away with the content and never takes over the title.
-      attrs: { "sticky-header": true },
-      children: [
-        // The bar cuts its title off on one line; the full title is a heading at the top of the
-        // content that wraps (WCAG 1.4.12), and the bar takes it over once it scrolls away.
-        el({ tag: "nldd-top-title-bar", attrs: { slot: "header", id: "detail-titel", text: "Meer over dit gebrek", "dismiss-text": "Sluit", "heading-level": 2, "collapse-anchor": "detail-kop" } }),
-        // A Tab stop of its own: the sheet often holds more text than fits and nothing else in it takes focus,
-        // so without it the keys that scroll move the page behind the sheet (WCAG 2.1.1).
-        el({ tag: "nldd-simple-section", attrs: { id: "detail-inhoud", tabindex: 0, role: "region", "aria-label": "Meer over dit gebrek" }, children: title("Meer over dit gebrek", 2, 4, { slot: "header", id: "detail-kop" }) }),
-      ].join(""),
-    }),
-  });
 }
 
 // ---------------------------------------------------------------- the report's own
@@ -1618,10 +1364,6 @@ const OWN_CSS = [
   "nldd-sidebar-section[collapsed] #inhoud-kop { display: none; }",
   "/* nldd-lint-disable-next-line stylesheet-no-own -- nldd-rich-text breekt een lang woord zonder spatie (een hash, een adres) nog niet af, en dan wordt de pagina bij ruimere tekstafstand breder dan een smal scherm */",
   "nldd-rich-text :is(dd, dt, p, li) { overflow-wrap: anywhere; }",
-  "/* nldd-lint-disable-next-line stylesheet-no-own -- nldd-page leest zijn schuifstand voordat nldd-sheet er is en neemt dan die van nldd-shell over; dan schuift in het venster niets */",
-  "#detail > nldd-page { --context-scroll-mode: nested; }",
-  "/* nldd-lint-disable-next-line stylesheet-no-own -- de inhoud van het venster is een eigen Tab-stop en krijgt de focusring van het designsysteem, binnen de rand omdat het venster afsnijdt */",
-  "#detail-inhoud:focus-visible { outline: var(--semantics-focus-ring-outline); outline-offset: -4px; }",
 ].join("\n");
 
 /**
@@ -1672,56 +1414,13 @@ const OWN_SCRIPT = `(() => {
   // A popover inside the section fires a bubbling "open" too: only the section itself counts.
   section.addEventListener("open", (event) => { if (event.target === section) openButton.expanded = true; });
   section.addEventListener("close", () => { openButton.expanded = false; });
-  // "Meer" on a card: the hidden rest of the card goes into the sheet, and back when the sheet closes.
-  const sheet = document.getElementById("detail");
-  const sheetBar = document.getElementById("detail-titel");
-  const sheetBody = document.getElementById("detail-inhoud");
-  const sheetHeading = document.getElementById("detail-kop");
-  let shown = null;
-  const putBack = () => {
-    if (!shown) return;
-    shown.details.hidden = true;
-    for (const heading of shown.details.querySelectorAll("[data-level]")) heading.setAttribute("aria-level", heading.dataset.level);
-    shown.placeholder.replaceWith(shown.details);
-    shown.button.expanded = false;
-    shown = null;
-  };
-  document.addEventListener("click", (event) => {
-    const button = event.composedPath().find((node) => node instanceof Element && node.id && node.id.startsWith("meer-"));
-    const details = button && document.getElementById("details-" + button.id.slice(5));
-    if (!details) return;
-    putBack();
-    const placeholder = document.createComment("");
-    details.before(placeholder);
-    sheetBody.append(details);
-    // In the sheet the labels sit under its title, an h2.
-    for (const heading of details.querySelectorAll("[data-level]")) heading.setAttribute("aria-level", "3");
-    details.hidden = false;
-    const heading = button.closest("nldd-card")?.querySelector("nldd-title, [data-title]");
-    if (heading) {
-      sheetBar.text = sheetHeading.text = heading.getAttribute("text") || heading.dataset.title;
-      sheetBody.setAttribute("aria-label", sheetHeading.text);
-    }
-    shown = { details, placeholder, button };
-    button.expanded = true;
-    sheet.show();
-  });
-  sheet.addEventListener("close", () => {
-    const button = shown && shown.button;
-    putBack();
-    if (button) button.focus();
-  });
-  const allDetails = () => [...document.querySelectorAll('[id^="details-"]')];
   let before = null;
   window.addEventListener("beforeprint", () => {
-    if (shown) { putBack(); sheet.hide(); }
     before = panels.map((panel) => panel.hidden);
     for (const panel of panels) panel.hidden = false;
-    for (const details of allDetails()) details.hidden = false;
   });
   window.addEventListener("afterprint", () => {
     if (before) panels.forEach((panel, index) => { panel.hidden = before[index]; });
-    for (const details of allDetails()) details.hidden = true;
     before = null;
   });
 })();`;

@@ -8,8 +8,8 @@
 
 #let evaluation = json(sys.inputs.evaluation)
 #let derived = json(bytes(sys.inputs.derived))
-// "short" leaves appendix A out: the same report without its largest part. A reference to
-// the appendix is then plain text, so the short report has no link that leads nowhere.
+// "short" is the main part alone: the same report without its appendices. A reference to
+// something in an appendix is then plain text, so the short report has no link that leads nowhere.
 #let short = sys.inputs.at("part", default: "full") == "short"
 #let t = derived.text
 #let chain = derived.chain
@@ -24,11 +24,11 @@
 #let findings = criteria.map(c => c.findings).flatten()
 // Findings grouped into things to repair; absent in an evaluation from before that step existed.
 #let grouping = derived.defects
-// Who each finding and each defect hinders and at which core task; none when the step that weighs the findings did not run.
+// Who each group is stopped by and at which core task; none when the step that weighs the findings did not run.
 #let weighing = derived.weighing
-#let defects = evaluation.at("defects", default: ())
-#let defect-by-id = defects.fold((:), (acc, defect) => {
-  acc.insert(defect.id, defect)
+#let cards = derived.cards
+#let card-by-id = cards.fold((:), (acc, card) => {
+  acc.insert(card.id, card)
   acc
 })
 #let measured-states = evaluation.at("measuredStates", default: (:))
@@ -38,16 +38,6 @@
 #let page-labels = derived.pageLabels
 // The documents of the sample; none when the site has no documents.
 #let documents = derived.at("documents", default: none)
-#let page-title = page-labels.zip(sample-items).fold((:), (acc, pair) => {
-  acc.insert(pair.at(0), pair.at(1).title)
-  acc
-})
-#let page-title = if documents == none { page-title } else {
-  documents.rows.fold(page-title, (acc, row) => {
-    acc.insert(row.label, row.title)
-    acc
-  })
-}
 
 // ---------------------------------------------------------------- identity
 
@@ -154,18 +144,10 @@
   }))#h(0.25em)#text(weight: 600, upper(level.first()) + level.slice(1))]
 
 #let eyebrow(body) = text(size: 8.5pt, weight: 600, fill: muted, body)
-// The facts of a finding under its title: a label with its value on a row of its own, so each is found at a glance.
-#let card-facts(rows) = {
-  set text(size: 9pt)
-  grid(
-    columns: (auto, 1fr),
-    column-gutter: 10pt,
-    row-gutter: 4.5pt,
-    ..rows.filter(row => row != none).map(((name, value)) => (eyebrow(name), value)).flatten(),
-  )
-}
-
-#let finding-link(finding) = link(label(finding.id), mono(finding.id, size: 0.86em))
+// The short report describes only the main finding of each defect; the others are in appendix A.
+#let on-card = cards.map(card => card.findingId)
+#let finding-ref(id, body) = if short and id not in on-card { body } else { link(label(id), body) }
+#let finding-link(finding) = finding-ref(finding.id, mono(finding.id, size: 0.86em))
 #let criterion-link(id, body) = link(label("sc-" + id), body)
 #let capitalise(value) = upper(value.first()) + value.slice(1)
 #let or-none(value, fallback) = if value == none or value == "" { fallback } else { value }
@@ -208,8 +190,6 @@
 
 #let plain-list(items) = list(..items.map(item => [#prose(item)]))
 
-// The other criteria a defect breaks, each linked to its result.
-#let also-criteria(defect) = [#lower(t.defect.also) #defect.alsoCriteria.map(id => criterion-link(id, id)).join(", ")]
 
 // ---------------------------------------------------------------- document
 
@@ -319,10 +299,8 @@
     set text(size: 9pt)
     let tally = derived.tally.at("2.2")
     derived.outcomeOrder.map(outcome => box[#mark(outcome, fill: ink)#h(0.4em)#text(weight: 700, number-width: "tabular", str(tally.at(outcome))) #outcome-label(outcome)]).join(h(14pt))
-    if grouping != none {
-      v(7pt)
-      text(weight: 700, upper(grouping.countsNl.first()) + grouping.countsNl.slice(1))
-    }
+    v(7pt)
+    text(weight: 700, derived.cardsNl)
   }
   v(12pt)
   text(size: 11pt, weight: 700, status-line.headingNl)
@@ -368,7 +346,7 @@
     v(1fr)
     title({
       set par(leading: 14pt)
-      text(size: 13pt, weight: 600, t.title + if short { ", " + t.shortVersion + " zonder bijlage A" } else { "" })
+      text(size: 13pt, weight: 600, t.title + if short { ", " + t.shortVersion + " zonder bijlagen" } else { "" })
       linebreak()
       text(size: if site.name.len() > 28 { 32pt } else { 44pt }, weight: 800, tracking: -0.02em, site.name)
     })
@@ -397,35 +375,8 @@
 
 // ---------------------------------------------------------------- summary
 
-#let score-table(version) = {
-  let relevant = criteria.filter(c => version in c.versions)
-  let tally = derived.tally.at(version)
-  let number(value, weight: 400) = text(weight: weight, fill: if value == 0 { muted } else { ink }, str(value))
-  table(
-    // The outcome with the long name gets a wider column; the others make room for it.
-    columns: (1fr,) + (if "nothingFound" in derived.outcomeOrder { derived.outcomeOrder.map(outcome => if outcome == "nothingFound" { 29mm } else { 18mm }) } else { (21mm,) * 5 }) + (14mm,),
-    inset: (x: 5pt, y: 3.8pt),
-    align: (x, y) => if x == 0 { left + top } else { right + top },
-    table.header(
-      th[WCAG #version, niveau A en AA],
-      ..derived.outcomeOrder.map(outcome => th-right[#mark(outcome)#h(0.35em)#outcome-label(outcome)]),
-      th-right[Totaal],
-    ),
-    ..group-criteria(relevant, 1).map(principle => (
-      [#principle.key #principle.name],
-      ..derived.outcomeOrder.map(outcome => number(principle.criteria.filter(c => shown(c) == outcome).len())),
-      number(principle.criteria.len()),
-    )).flatten(),
-    ..(
-      [Totaal],
-      ..derived.outcomeOrder.map(outcome => number(tally.at(outcome), weight: 700)),
-      number(tally.total, weight: 700),
-    ).map(cell => table.cell(stroke: (top: 0.9pt + ink, bottom: none), text(weight: 700, cell))),
-  )
-}
-
 #pagebreak(weak: true)
-= Samenvatting
+= #t.chapter.summary
 
 // A summary written for the leadership opens the report; without one the sentence loep makes itself does.
 #let executive = derived.at("executive", default: none)
@@ -488,200 +439,105 @@
   ]
 
   #if weighing.notStoppedNl != none { par(weighing.notStoppedNl) }
-
-  #par(weighing.limitsNl)
 ]
 
-#if grouping != none [Het onderzoek vond #grouping.countsNl.]
+#derived.cardsNl
 
-// ---------------------------------------------------------------- overview of the defects
+// ---------------------------------------------------------------- the defects
 
-#let count-cell(value) = text(fill: if value == 0 { muted } else { ink }, str(value))
-
-= #t.defectsOverview
-
-#if grouping != none and weighing != none [
-  // What stops a group at a core task stands above; here what a group can not use beside the tasks.
-  #if weighing.beside != none [
-    == #t.weighing.beside
-
-    #table(
-      columns: (1fr, 24mm, 27mm),
-      inset: (x: 5pt, y: 3.8pt),
-      table.header(th[Gebrek], th[Criterium], th[Pagina's]),
-      ..weighing.beside.defectIds.map(id => defect-by-id.at(id)).map(defect => (
-        link(label(defect.id), text(weight: 600, defect.titleNl)),
-        {
-          criterion-link(defect.mainCriterion, defect.mainCriterion)
-          if defect.alsoCriteria.len() > 0 { text(size: 8.5pt, fill: muted)[\ #also-criteria(defect)] }
-        },
-        grouping.pagesNl.at(defect.id),
-      )).flatten(),
-    )
-    #text(size: 9pt, fill: muted, weighing.beside.noteNl)
-  ]
-
-  == #t.weighing.perTask
-
-  #weighing.tasksIntroNl
-
-  #table(
-    columns: (1fr, 22mm, 18mm, 16mm),
-    inset: (x: 5pt, y: 3.8pt),
-    align: (x, y) => if x == 0 { left + top } else { right + top },
-    table.header(th(t.weighing.taskColumns.at(0)), ..t.weighing.taskColumns.slice(1).map(th-right)),
-    ..weighing.tasks.map(row => (row.taskNl, ..row.counts.map(count-cell))).flatten(),
-  )
-
-  == #t.weighing.perGroup
-
-  #t.weighing.perGroupIntro
-
-  #list(..t.weighing.consequences.enumerate().map(((index, meaning)) => [#t.weighing.columns.at(index + 1): #meaning]))
-
-  #t.weighing.perGroupNote
-
-  #table(
-    columns: (1fr, 20mm, 26mm, 24mm, 22mm),
-    inset: (x: 5pt, y: 3.8pt),
-    align: (x, y) => if x == 0 { left + top } else { right + top },
-    table.header(th(t.weighing.columns.at(0)), ..t.weighing.columns.slice(1).map(th-right)),
-    ..weighing.groups.map(row => (row.groupNl, count-cell(row.cannot), count-cell(row.detour), count-cell(row.effort), if row.open == none [] else { count-cell(row.open) })).flatten(),
-  )
-] else if grouping != none [
-  == Zwaarste gebreken
-
-  #{
-    let top = grouping.topIds.map(id => defect-by-id.at(id))
-    if top.len() == 0 [Er zijn geen gebreken.] else {
-      table(
-        columns: (auto, 1fr, 24mm, 27mm),
-        inset: (x: 5pt, y: 3.8pt),
-        table.header(th[Ernst], th[Gebrek], th[Criterium], th[Pagina's]),
-        ..top.map(defect => (
-          severity(defect.severity),
-          link(label(defect.id), text(weight: 600, defect.titleNl)),
-          {
-            criterion-link(defect.mainCriterion, defect.mainCriterion)
-            if defect.alsoCriteria.len() > 0 { text(size: 8.5pt, fill: muted)[\ #also-criteria(defect)] }
-          },
-          grouping.pagesNl.at(defect.id),
-        )).flatten(),
-      )
-      text(size: 9pt, fill: muted, grouping.topNoteNl)
-    }
+// The piece of a screenshot with the element of the finding outlined, at half a point per pixel; nothing when there is none.
+#let cutout-of(id) = {
+  let cut = cutouts.at(id, default: none)
+  if cut != none {
+    block(above: 9pt, below: 9pt, breakable: false, image(cut.path, alt: cut.altNl, width: calc.min(cut.width * 0.5, 400) * 1pt))
   }
-] else [
-  == Zwaarste bevindingen
-
-  #{
-    let top = derived.topFindingIds.map(id => findings.find(f => f.id == id))
-    if top.len() == 0 [Er zijn geen bevindingen.] else {
-      table(
-        columns: (auto, 1fr, auto, 30%),
-        inset: (x: 5pt, y: 3.8pt),
-        table.header(th[Ernst], th[Bevinding], th[Criterium], th[Pagina's]),
-        ..top.map(finding => (
-          severity(finding.severity),
-          link(label(finding.id), text(weight: 600, finding.titleNl)),
-          criterion-link(finding.criterion, finding.criterion),
-          finding.pagesAffected,
-        )).flatten(),
-      )
-      text(size: 9pt, fill: muted, derived.topFindingsNoteNl)
-    }
-  }
-]
-
-== Wat betekent dit
-
-#{
-  set text(size: 10pt)
-  set par(leading: 0.62em)
-  for paragraph in derived.meaningNl { block(above: 11pt, below: 11pt, prose(paragraph)) }
 }
 
-// ---------------------------------------------------------------- what next
+// Places: the page by name and address, the words of the page, and the spot as recorded.
+#let place-list(places) = list(..places.map(place => {
+  let page = derived.pageNames.at(place.page, default: none)
+  text(weight: 700, number-width: "tabular", place.page)
+  if page != none [ #link(page.url, or-none(page.titleNl, "(geen titel)"))]
+  [: ]
+  if place.wordsNl != "" [#place.wordsNl, ]
+  where-text(place.where)
+}))
 
-#let intro-toolbox = t.investigate.toolboxIntro
-// A reference to the entry of a criterion in appendix A.
-#let appendix-ref(id) = appendix-link(id)[bijlage A]
+#let also-criteria(card) = [raakt ook #card.alsoCriteria.map(id => criterion-link(id, id)).join(", ")]
 
+// A defect: what is wrong, who suffers, what to do and where. What else is known about it is in appendix A.
+#let defect-card(card) = keep(limit: 130mm, above: 12pt, block(width: 100%, fill: panel, radius: 4pt, inset: 12pt, {
+  let part(name, body) = (text(size: 9pt, weight: 700, name), body)
+  block(breakable: false, sticky: true, below: 10pt, {
+    show heading.where(level: 3): it => block(above: 0pt, below: 7pt, text(size: 12pt, weight: 700, fill: ink, it.body))
+    [#heading(level: 3, outlined: false, bookmarked: true, card.titleNl) #label(card.id)]
+    set text(size: 9pt)
+    severity(card.severity)
+    [ · Eigenaar: #card.owner · Criterium #criterion-link(card.criterion, card.criterion)]
+    if card.alsoCriteria.len() > 0 [, #also-criteria(card)]
+    [ · Pagina's: #card.pagesNl]
+    if card.taskNl != none [ · #t.weighing.task: #card.taskNl]
+    [ · ]
+    if card.findingId == card.id { id-text(card.id, size: 0.95em) } else [#id-text(card.id, size: 0.95em) #label(card.findingId)]
+  })
+  cutout-of(card.findingId)
+  set text(size: 10pt)
+  set par(leading: 0.6em)
+  grid(
+    columns: (25mm, 1fr),
+    column-gutter: 4mm,
+    row-gutter: 9pt,
+    ..part(t.card.wrong, prose(card.wrongNl)),
+    ..part(t.card.who, prose(card.whoNl)),
+    ..part(t.card.fix, prose(card.fixNl)),
+    ..part(t.card.where, {
+      set text(size: 9pt)
+      place-list(card.places)
+      if card.morePlacesNl != none { par(card.morePlacesNl) }
+    }),
+  )
+  if card.others.len() > 0 {
+    block(above: 9pt, below: 0pt, text(size: 9pt)[#t.card.also #card.others.map(other => [#other.criterion: #finding-ref(other.id, prose(other.titleNl))]).join("; ").#if card.severityFromNl != none [ #card.severityFromNl]])
+  }
+}))
 
 #pagebreak(weak: true)
-= Wat nu
-
-#t.todoIntro
-
-== Oplossen
+#if grouping != none [= #t.chapter.defects] else [= #t.chapter.findings]
 
 #if derived.todo.person.len() > 0 [
-  === #t.personFailed
+  == #t.personFailed
 
   #par(t.personFailedIntro)
-  #plain-list(derived.todo.person.map(item => [#criterion-link(item.criterion, item.criterion): #item.textNl]))
+  #list(..derived.todo.person.map(item => [#criterion-link(item.criterion, item.criterion): #prose(item.textNl)]))
 ]
 
-#if derived.todo.fix.len() == 0 [Er zijn geen bevindingen om op te lossen.] else if grouping != none {
-  par(t.defectIntro)
-  block(sticky: true, par(t.adviceNote))
+#if cards.len() == 0 { par(t.noDefects) } else {
+  if grouping != none { block(sticky: true, par(t.defectIntro)) }
   table(
-    columns: (auto, auto, 1fr, 24mm, 27mm),
-    table.header(th[Eigenaar], th[Ernst], th[Gebrek], th[Criterium], th[Pagina's]),
-    ..grouping.fix.map(group => (
-      table.cell(rowspan: group.defectIds.len(), breakable: true, text(weight: 700, capitalise(group.owner))),
-      ..group.defectIds.map(id => defect-by-id.at(id)).map(defect => (
-        severity(defect.severity),
-        {
-          [#link(label(defect.mainFindingId), text(weight: 600, defect.titleNl)) #label(defect.id)]
-          linebreak()
-          set text(size: 8.5pt, fill: muted)
-          id-text(defect.id)
-          if defect.findingIds.len() > 1 [ · #defect.findingIds.len() bevindingen: #defect.findingIds.map(id => link(label(id), id-text(id))).join(", ")]
-          let weighed = if weighing == none { none } else { weighing.ofDefect.at(defect.id, default: none) }
-          if weighed != none {
-            linebreak()
-            weighed.whoNl
-            if weighed.taskNl != none [ #t.weighing.task: #weighed.taskNl.]
-          }
-        },
-        {
-          criterion-link(defect.mainCriterion, defect.mainCriterion)
-          if defect.alsoCriteria.len() > 0 { text(size: 8.5pt, fill: muted)[\ #also-criteria(defect)] }
-        },
-        grouping.pagesNl.at(defect.id),
-      )).flatten(),
+    columns: (1fr, auto, auto, 24mm, 27mm),
+    inset: (x: 5pt, y: 4.5pt),
+    table.header(if grouping != none { th[Gebrek] } else { th[Bevinding] }, th[Ernst], th[Eigenaar], th[Criterium], th[Pagina's]),
+    ..cards.map(card => (
+      link(label(card.id), text(weight: 600, card.titleNl)),
+      severity(card.severity),
+      card.owner,
+      {
+        criterion-link(card.criterion, card.criterion)
+        if card.alsoCriteria.len() > 0 { text(size: 8.5pt, fill: muted)[\ #also-criteria(card)] }
+      },
+      card.pagesNl,
     )).flatten(),
   )
-} else {
-  par(t.fixIntro)
-  block(sticky: true, par(t.adviceNote))
-  table(
-    columns: (auto, auto, 1fr, auto),
-    table.header(th[Eigenaar], th[Ernst], th[Bevinding], th[Criterium]),
-    ..derived.todo.fix.map(group => (
-      table.cell(rowspan: group.findingIds.len(), breakable: true, text(weight: 700, capitalise(group.owner))),
-      ..group.findingIds.map(id => findings.find(f => f.id == id)).map(finding => (
-        severity(finding.severity),
-        link(label(finding.id), text(weight: 600, finding.titleNl)),
-        criterion-link(finding.criterion, finding.criterion),
-      )).flatten(),
-    )).flatten(),
-  )
+  par(t.adviceNote)
+  for (index, card) in cards.enumerate() {
+    if index == 0 or cards.at(index - 1).severity != card.severity { heading(level: 2, derived.severityHeadingNl.at(card.severity)) }
+    defect-card(card)
+  }
 }
 
-#if derived.todo.vendor != none and derived.todo.vendor.elements.len() > 0 [
-  == Raakt een component van #derived.todo.vendor.nameNl
+// ---------------------------------------------------------------- what is still open
 
-  #block(sticky: true, par(t.vendorIntro))
-  #table(
-    columns: (34%, 1fr),
-    table.header(th[Element], th[Bevindingen]),
-    ..derived.todo.vendor.elements.map(element => (mono(element.tag, size: 8.8pt), element.findingIds.map(id => link(label(id), id-text(id))).join(", "))).flatten(),
-  )
-]
-
-== Nog uitzoeken
+= #t.chapter.investigate
 
 #let open-points = derived.todo.investigate
 // The criterion an open point belongs to, with its outcome; the first time it stands in the list, links to its open points land here.
@@ -691,49 +547,34 @@
   if item.anchor [#name #label("open-" + criterion.id)] else { name }
   [ #text(fill: muted)[(#item.outcomeNl)]]
 }
-// What waits only for permission to send: its own part, with the one declaration that would have let the evaluation send.
+// What waits only for permission to send; how to give it is in appendix B.
 #let not-sent = open-points.at("notSent", default: none)
 #let open-groups = (
-  (t.investigate.owner, (t.investigate.ownerIntro,), open-points.owner),
+  (t.investigate.owner, t.investigate.ownerIntro, open-points.owner),
   // Places passed on to a failed criterion that nobody ruled on: work for whoever repairs it.
-  (t.investigate.toCheck, (t.investigate.toCheckIntro,), open-points.at("toCheck", default: ())),
-  ..if not-sent != none { ((not-sent.at("headingNl", default: t.investigate.notSent), (not-sent.at("introNl", default: t.investigate.notSentIntro), [#not-sent.declarationNl #mono(not-sent.flags)], not-sent.originNl), not-sent.items),) },
+  (t.investigate.toCheck, t.investigate.toCheckIntro, open-points.toCheck),
+  ..if not-sent != none { ((not-sent.at("headingNl", default: t.investigate.notSent), not-sent.at("introNl", default: t.investigate.notSentIntro), not-sent.items),) },
   // A part of the site that did not load: in full, because each point says what and when.
-  (t.investigate.unreachable, (t.investigate.unreachableIntro,), open-points.at("unreachable", default: ())),
-  (t.investigate.unsorted, (t.investigate.unsortedIntro,), open-points.unsorted),
-)
-#if open-groups.map(group => group.at(2).len()).sum() + open-points.toolbox.len() == 0 [Er zijn geen open punten.] else {
-  par(t.investigateIntro)
-  for (title, intro, items) in open-groups {
-    if items.len() > 0 {
-      // Over the full width: these lists are long, and a narrow column would double their length.
-      heading(level: 3, title)
-      set text(size: 9.5pt)
-      set par(leading: 0.55em)
-      for paragraph in intro { par(paragraph) }
-      for item in items {
-        block(above: 11pt, below: 6pt, sticky: true, width: 100%, stroke: (top: 0.5pt + hairline), inset: (top: 5pt), open-head(item))
-        plain-list(item.pointsNl)
-      }
-    }
-  }
-  if open-points.toolbox.len() > 0 {
-    heading(level: 3, t.investigate.toolbox)
-    set text(size: 9.5pt)
-    set par(leading: 0.55em)
-    block(sticky: true, par(intro-toolbox))
-    table(
-      // The kind of point can be a long account of the coverage: it gets the room, not the name.
-      columns: (34%, auto, 1fr),
-      table.header(th[Criterium], th[Punten], th[Soort]),
-      ..open-points.toolbox.map(item => (open-head(item), [#item.countNl, zie #appendix-ref(item.criterion)], [#item.kindsNl#if item.coverageNl != none [\ #t.measured: #item.coverageNl]])).flatten(),
-    )
+  (t.investigate.unreachable, t.investigate.unreachableIntro, open-points.unreachable),
+  (t.investigate.unsorted, t.investigate.unsortedIntro, open-points.unsorted),
+).filter(group => group.at(2).len() > 0)
+#if open-groups.len() == 0 and open-points.toolboxNl == none [Er zijn geen open punten.]
+#for (title, intro, items) in open-groups {
+  heading(level: 2, title)
+  par(intro)
+  // Over the full width: these lists are long, and a narrow column would double their length.
+  set text(size: 9.5pt)
+  set par(leading: 0.55em)
+  for item in items {
+    block(above: 11pt, below: 6pt, sticky: true, width: 100%, stroke: (top: 0.5pt + hairline), inset: (top: 5pt), open-head(item))
+    plain-list(item.pointsNl)
   }
 }
+#if open-points.toolboxNl != none { par(open-points.toolboxNl) }
 
 // A recommendation is no part of an outcome: its own part, after everything that is wrong or open.
 #if derived.recommendations.len() > 0 [
-  == #t.recommendations
+  = #t.recommendations
 
   #par(t.recommendationsIntro)
   #for item in derived.recommendations {
@@ -772,7 +613,7 @@
     })
     if row.remeasured.len() > 0 {
       set text(size: 9.5pt)
-      par[#t.measures.remeasured.lead: #row.remeasured.map(entry => link(label(entry.anchor), id-text(entry.findingId, size: 0.95em))).join(", "). #t.measures.remeasured.clause]
+      par[#t.measures.remeasured.lead: #row.remeasured.map(entry => { let id = id-text(entry.findingId, size: 0.95em); if short { id } else { link(label(entry.anchor), id) } }).join(", "). #t.measures.remeasured.clause]
     }
     if row.linesNl.len() > 0 {
       set text(size: 9.5pt)
@@ -782,375 +623,192 @@
   #par(text(size: 9pt, fill: muted, measures.layerNl))
 ]
 
-// ---------------------------------------------------------------- findings, regrouped
+// ---------------------------------------------------------------- the outcome per criterion
 
-= Bevindingen per onderdeel
+= #t.chapter.criteria
 
-#if findings.len() == 0 [Er zijn geen bevindingen.] else {
-  // The introduction stays with its table, so the heading does not stand alone at the foot of a page.
-  block(sticky: true, par(t.componentIntro))
-  let groups = (:)
-  let names = (:)
-  let loose = ()
-  for finding in findings {
-    if finding.component == none or finding.component.trim() == "" {
-      loose.push(finding)
-    } else {
-      let key = lower(finding.component).replace(regex("\s+"), " ").trim()
-      if key not in groups {
-        groups.insert(key, ())
-        names.insert(key, finding.component.trim())
-      }
-      groups.at(key).push(finding)
-    }
-  }
-  // A name that starts with an element of the site, such as nldd-card, keeps that element as it is written.
-  let elements = findings.map(finding => finding.at("vendorTags", default: ())).flatten()
-  let section-name(name) = if name.split(" ").first() in elements { name } else { capitalise(name) }
-  let sections = groups.keys().sorted().map(key => (name: section-name(names.at(key)), items: groups.at(key)))
-  if loose.len() > 0 { sections.push((name: "Zonder onderdeel", items: loose)) }
-  table(
-    columns: (34%, 1fr),
-    table.header(th[Onderdeel], th[Bevindingen]),
-    ..sections.map(section => (text(weight: 700, section.name), section.items.map(finding => finding-link(finding)).join(", "))).flatten(),
-  )
-}
-
-#if grouping != none [= Gebreken per pagina] else [= Bevindingen per pagina]
-
-#if findings.len() == 0 [Er zijn geen bevindingen.] else {
-  block(sticky: true, par(if grouping != none { t.defectPageIntro } else { t.pageIntro }))
-  table(
-    columns: (auto, 40%, 1fr),
-    table.header(th[Nr.], th[Pagina], if grouping != none { th[Gebreken] } else { th[Bevindingen] }),
-    ..sample-items.enumerate().map(((index, item)) => {
-      let page-label = page-labels.at(index)
-      let here = if grouping != none {
-        grouping.byPage.at(page-label).map(id => link(label(id), defect-by-id.at(id).titleNl))
-      } else {
-        findings.filter(finding => finding.locations.any(location => location.page == page-label)).map(finding => link(label(finding.id), finding.titleNl))
-      }
-      (
-        text(weight: 700, page-label),
-        text(weight: 600, or-none(item.title, "(geen titel)")),
-        if here.len() == 0 { text(fill: muted, if grouping != none [Geen gebrek met een plek op deze pagina.] else [Geen bevinding met een plek op deze pagina.]) } else { here.join(linebreak()) },
-      )
-    }).flatten(),
-    ..(if documents == none { () } else {
-      documents.rows.map(row => (
-        text(weight: 700, row.label),
-        text(weight: 600, row.title),
-        if row.here.len() > 0 { row.here.map(entry => link(label(entry.id), entry.titleNl)).join(linebreak()) } else if row.statusNl.starts-with("Ingelezen") { text(fill: muted, if grouping != none [Geen gebrek met een plek in dit document.] else [Geen bevinding met een plek in dit document.]) } else { text(fill: muted, row.statusNl) },
-      )).flatten()
-    }),
-  )
-}
-
-// ---------------------------------------------------------------- results
-
-#pagebreak(weak: true)
-= Resultaten per criterium
-
-// How the criteria came out per principle, before each of them.
-#score-table("2.2")
-#score-table("2.1")
-#text(size: 9pt, fill: muted, derived.scoreNoteNl)
-
-#block(sticky: true, par(t.overviewIntro))
+#let count-cell(value) = text(fill: if value == 0 { muted } else { ink }, str(value))
 
 #table(
-  // Fixed widths for the outcome and who established it: as auto columns their longest text
-  // took the width of the criterion's name.
-  columns: (auto, 1fr, auto, 43mm, 21mm, auto),
+  // The outcome with the long name gets a wider column; the others make room for it.
+  columns: (1fr,) + (if "nothingFound" in derived.outcomeOrder { derived.outcomeOrder.map(outcome => if outcome == "nothingFound" { 29mm } else { 18mm }) } else { (21mm,) * 5 }) + (14mm,),
+  inset: (x: 5pt, y: 3.8pt),
+  align: (x, y) => if x == 0 { left + top } else { right + top },
+  table.header(
+    th[Niveau A en AA],
+    ..derived.outcomeOrder.map(outcome => th-right[#mark(outcome)#h(0.35em)#outcome-label(outcome)]),
+    th-right[Totaal],
+  ),
+  ..("2.2", "2.1").map(version => (
+    [WCAG #version],
+    ..derived.outcomeOrder.map(outcome => count-cell(derived.tally.at(version).at(outcome))),
+    count-cell(derived.tally.at(version).total),
+  )).flatten(),
+)
+#text(size: 9pt, fill: muted, derived.scoreNoteNl)
+
+// What stands next to an outcome: the defects behind a failure, that a person established it, and in one line what is still open.
+#let outcome-note(criterion) = {
+  let brief = derived.briefs.at(criterion.id)
+  let notes = criterion.findings.map(finding => derived.details.at(finding.id).cardId).dedup().map(id => link(label(id), card-by-id.at(id).titleNl))
+  if criterion.at("established", default: none) != none and criterion.established.by == "person" { notes.push(t.personFound) }
+  if brief.openWhyNl != none { notes.push(if brief.openListedNl != none { link(label("open-" + criterion.id), brief.openWhyNl) } else { brief.openWhyNl }) }
+  notes.join(linebreak())
+}
+
+#table(
+  // Fixed widths for the name and the outcome: as auto columns their longest text took the room of the note.
+  columns: (50mm, auto, 34mm, 1fr),
   inset: (x: 5pt, y: 4pt),
-  align: (x, y) => if x == 5 { right + top } else { left + top },
-  table.header(th[Nr.], th[Criterium], th[Niveau], th[Uitkomst], th(t.establishedBy), th-right[Bevindingen]),
+  table.header(th[Criterium], th[Niveau], th[Uitkomst], th[Toelichting]),
   ..criteria.map(criterion => (
-    criterion-link(criterion.id, criterion.id),
-    {
-      show link: set text(fill: ink)
-      show link: it => it.body
-      criterion-link(criterion.id, criterion.titleNl)
-    },
+    [#appendix-link(criterion.id)[#criterion.id #criterion.titleNl] #label("sc-" + criterion.id)],
     criterion.level,
     badge-cell(shown(criterion)),
-    text(size: 8.8pt, derived.briefs.at(criterion.id).establishedNl),
-    text(fill: if criterion.findings.len() == 0 { muted } else { ink }, weight: if criterion.findings.len() == 0 { 400 } else { 700 }, str(criterion.findings.len())),
+    text(size: 9pt, outcome-note(criterion)),
   )).flatten(),
 )
 
+// ---------------------------------------------------------------- about the evaluation
+
+= #t.chapter.about
+
+#for paragraph in derived.aboutNl { par(paragraph) }
+
+// The short report says where the appendices are; the full report has them here.
+#if short { callout(fill: panel, bar: ink, t.appendixApart) } else [
+
+#pagebreak(weak: true)
+= #t.chapter.appendixA <bijlage-a>
+
+#callout(fill: panel, bar: ink, t.appendixIntro)
+
 #let version-note(criterion) = if "2.2" not in criterion.versions { "Alleen in WCAG 2.1" } else if "2.1" not in criterion.versions { "Nieuw in WCAG 2.2" } else { none }
-#let round-label(outcome) = if outcome == none { text(fill: muted, "Geen oordeel") } else { badge(outcome, weight: 400) }
-
-// The piece of a screenshot with the element of the finding outlined, at half a point per pixel; nothing when there is none.
-#let cutout-of(finding) = {
-  let cut = cutouts.at(finding.id, default: none)
-  if cut != none {
-    block(above: 9pt, below: 2pt, breakable: false, image(cut.path, alt: cut.altNl, width: calc.min(cut.width * 0.5, 400) * 1pt))
-  }
-}
-
-// Who a finding hinders. When the findings were weighed: per group what happens, and why that gives this severity.
-#let weighed-of(finding) = if weighing == none { none } else { weighing.ofFinding.at(finding.id, default: none) }
-#let who(finding) = {
-  let weighed = weighed-of(finding)
-  if weighed == none { prose(finding.impactNl) } else {
-    if weighed.groups.len() == 0 { par(t.weighing.noGroup) }
-    for group in if weighed.groups.len() > 0 { weighed.groups } else { weighed.unaffected } { par[#group.leadNl #prose(group.textNl)] }
-    par(prose(weighed.reasonNl))
-    if weighed.unsureNl != none { par(prose(weighed.unsureNl)) }
-  }
-}
-// The same in running text, for a card that is set close.
-#let who-inline(finding) = {
-  let weighed = weighed-of(finding)
-  if weighed == none { prose(finding.impactNl) } else {
-    if weighed.groups.len() == 0 [#t.weighing.noGroup ]
-    (if weighed.groups.len() > 0 { weighed.groups } else { weighed.unaffected }).map(group => [#group.leadNl #prose(group.textNl)]).join(" ")
-    [ #prose(weighed.reasonNl)]
-    if weighed.unsureNl != none [ #prose(weighed.unsureNl)]
-  }
-}
-
-// A finding whose defect is filed under another criterion: the same facts as a full card, set closer together.
-#let compact-card(finding, place, lead: none) = {
-  let defect = defect-by-id.at(place.defectId)
-  let check = finding.at("verification", default: none)
-  let part(name, body) = block(above: 5pt, below: 0pt)[#text(weight: 700, name + ":") #body]
-  keep({
-    if lead != none { block(above: 0pt, below: 8pt, sticky: true, lead) }
-    block(width: 100%, stroke: (left: 3pt + hairline), inset: (left: 11pt, right: 0pt, y: 5pt), {
-      grid(
-        columns: (1fr, auto),
-        align: (left + top, right + top),
-        mono(finding.id, size: 8.5pt, fill: muted),
-        text(size: 9pt, severity(finding.severity)),
-      )
-      show heading.where(level: 5): it => block(above: 6pt, below: 6pt, text(size: 10.5pt, weight: 700, it.body))
-      [#heading(level: 5, finding.titleNl) #label(finding.id)]
-      card-facts((
-        ("Eigenaar", finding.owner),
-        if finding.at("vendorTags", default: ()).len() > 0 { ("Raakt", finding.vendorTags.join(", ")) },
-        ("Onderdeel", or-none(finding.component, "geen")),
-        ("Pagina's", finding.pagesAffected),
-        if weighed-of(finding) != none { (t.weighing.task, weighed-of(finding).taskNl) },
-        (t.defect.label, link(label(defect.id), id-text(defect.id, size: 0.95em))),
-        (t.defect.main, [#criterion-link(defect.mainCriterion, defect.mainCriterion), zie #link(label(defect.mainFindingId), id-text(defect.mainFindingId, size: 0.95em))]),
-        if check != none { (t.defect.check, chain.verification.at(check.status)) },
-      ))
-      set text(size: 9.5pt)
-      part("Wat is er mis", prose(finding.observedNl))
-      part("Wie heeft er last van", who-inline(finding))
-      part("Oplossing", prose(finding.fixNl))
-      for location in finding.locations {
-        // Words of the page first: a heading and a text can be searched for in any source.
-        let words = (
-          if location.at("heading", default: none) != none { [onder de kop “#location.heading”] },
-          if location.at("text", default: none) != none { [bij “#location.text”] },
-        ).filter(word => word != none)
-        part("Waar", [#location.page #page-title.at(location.page, default: ""): #if words.len() > 0 [#words.join(", "), ]#where-text(location.where)])
-      }
-      cutout-of(finding)
-    })
-  }, limit: 95mm, above: if lead != none { 14pt } else { 10pt })
-}
-
-#let finding-card(finding, lead: none) = {
-  // A tall card may continue on the next page, but only between its parts.
-  let card = block(width: 100%, fill: panel, radius: 4pt, inset: 12pt, {
-    block(breakable: false, sticky: true, below: 11pt, {
-      grid(
-        columns: (1fr, auto),
-        align: (left + top, right + top),
-        mono(finding.id, size: 8.5pt, fill: muted),
-        text(size: 9pt, severity(finding.severity)),
-      )
-      show heading.where(level: 5): it => block(above: 7pt, below: 8pt, text(size: 12pt, weight: 700, it.body))
-      [#heading(level: 5, finding.titleNl) #label(finding.id)]
-      // Which defect the finding belongs to, and under which criterion that defect is filed.
-      let place = if grouping == none { none } else { grouping.ofFinding.at(finding.id, default: none) }
-      let defect = if place == none { none } else { defect-by-id.at(place.defectId) }
-      let check = finding.at("verification", default: none)
-      card-facts((
-        ("Eigenaar", finding.owner),
-        if finding.at("vendorTags", default: ()).len() > 0 { ("Raakt", finding.vendorTags.join(", ")) },
-        ("Onderdeel", or-none(finding.component, "geen")),
-        ("Pagina's", finding.pagesAffected),
-        if weighed-of(finding) != none { (t.weighing.task, weighed-of(finding).taskNl) },
-        if defect != none { (t.defect.label, link(label(defect.id), id-text(defect.id, size: 0.95em))) },
-        if place != none and place.role == "main" { (t.defect.main, [dit criterium]) },
-        if place != none and place.role == "main" { (t.defect.also, if defect.alsoCriteria.len() > 0 { defect.alsoCriteria.map(id => criterion-link(id, id)).join(", ") } else [geen ander criterium]) },
-        if place != none and place.role == "other" { (t.defect.main, [#criterion-link(defect.mainCriterion, defect.mainCriterion), zie #link(label(defect.mainFindingId), id-text(defect.mainFindingId, size: 0.95em))]) },
-        if check != none { (t.defect.check, chain.verification.at(check.status)) },
-      ))
-    })
-    cutout-of(finding)
-    if weighed-of(finding) == none {
-      keep(limit: 110mm, grid(
-        columns: (1fr, 1fr),
-        column-gutter: 8mm,
-        [
-          #heading(level: 6, outlined: false)[Wat is er mis]
-          #prose(finding.observedNl)
-        ],
-        [
-          #heading(level: 6, outlined: false)[Wie heeft er last van]
-          #who(finding)
-        ],
-      ))
-    } else {
-      // With an account per group the right column is much longer than the left: under each other the card breaks between its parts.
-      keep(limit: 110mm, [
-        #heading(level: 6, outlined: false)[Wat is er mis]
-        #prose(finding.observedNl)
-      ])
-      keep(limit: 110mm, above: 11pt, [
-        #heading(level: 6, outlined: false)[Wie heeft er last van]
-        #who(finding)
-      ])
-    }
-    keep(limit: 110mm, above: 11pt, block(width: 100%, fill: white, stroke: (left: 3pt + accent), radius: (right: 3pt), inset: (x: 11pt, top: 2pt, bottom: 10pt), [
-      #heading(level: 6, outlined: false)[Oplossing]
-      #prose(finding.fixNl)
-    ]))
-    keep(limit: 70mm, {
-      heading(level: 6, outlined: false)[Waar]
-      for location in finding.locations {
-        block(above: 5pt, below: 0pt, breakable: false, grid(
-          columns: (auto, 1fr),
-          column-gutter: 8pt,
-          text(size: 9pt, weight: 700, number-width: "tabular", location.page),
-          {
-            let name = page-title.at(location.page, default: "")
-            if name != "" {
-              text(size: 9pt, name)
-              linebreak()
-            }
-            // Words of the page first: a heading and a text can be searched for in any source.
-            let heading = location.at("heading", default: none)
-            let around = location.at("text", default: none)
-            if heading != none or around != none {
-              text(size: 9pt, (
-                if heading != none { [onder de kop “#heading”] },
-                if around != none { [bij “#around”] },
-              ).filter(part => part != none).join(", "))
-              linebreak()
-            }
-            where-text(location.where)
-          },
-        ))
-      }
-    })
-  })
-  keep({
-    if lead != none { block(above: 0pt, below: 8pt, sticky: true, lead) }
-    card
-  }, limit: 95mm, above: if lead != none { 14pt } else { 10pt })
-}
 
 // Level, clause, version and the explanation of W3C: what is fixed about a criterion.
 #let criterion-facts(criterion) = {
-  [Niveau #criterion.level]
-  [ · EN 301 549: #criterion.en301549]
+  [Niveau #criterion.level · EN 301 549: #criterion.en301549]
   let note = version-note(criterion)
   if note != none [ · #note]
   [ · ]
   link(criterion.understandingUrl)[Uitleg van dit criterium bij W3C]
 }
 
-// The open points of a criterion stand once, in the work list; everywhere else a line points there.
-#let open-ref(criterion) = [#derived.briefs.at(criterion.id).openNl, zie #link(label("open-" + criterion.id), t.openLink).]
-
-// The criterion in the main part: outcome, summary, how firm the verdict is and where its
-// open points are, then the findings. The full reasoning is in appendix A.
-#let criterion-section(criterion) = {
-  let brief = derived.briefs.at(criterion.id)
-  let head = {
-    line(length: 100%, stroke: 0.9pt + ink)
-    v(-3pt)
-    show heading.where(level: 4): it => text(size: 12.5pt, weight: 700, it.body)
-    grid(
-      columns: (1fr, auto),
-      column-gutter: 6mm,
-      align: (left + top, right + top),
-      [#heading(level: 4)[#criterion.id #criterion.titleNl] #label("sc-" + criterion.id)],
-      badge(shown(criterion), weight: 700),
+// A finding in full, or for one that a card describes only what the card leaves out.
+#let finding-detail(finding) = {
+  let detail = derived.details.at(finding.id)
+  let label-text(body) = text(weight: 700, body)
+  block(above: 8pt, below: 8pt, fill: panel, inset: 6pt, width: 100%, {
+    let name = label-text[#t.detail.finding #finding.id: #finding.titleNl]
+    par(if detail.onCard { name } else [#name #label(finding.id)])
+    list(
+      ..if grouping != none or detail.onCard { ([#t.detail.onCard: #link(label(detail.cardId), id-text(detail.cardId, size: 0.95em))],) },
+      ..detail.factsNl.map(((name, value)) => [#name: #prose(value)]),
+      ..if detail.movedNl != none { (prose(detail.movedNl),) },
     )
-    v(-4pt)
-    block(below: 8pt, text(size: 9pt, fill: muted, {
-      criterion-facts(criterion)
-      [ · ]
-      appendix-link(criterion.id)[Onderbouwing in bijlage A]
-      if brief.observationsNl != none [ #box[(#brief.observationsNl)]]
-    }))
-    prose(criterion.summaryNl)
-    block(above: 9pt, below: 0pt, {
-      set text(size: 9.5pt)
-      grid(
-        columns: (auto, 1fr),
-        column-gutter: 4mm,
-        row-gutter: 5pt,
-        eyebrow[Zekerheid], brief.certaintyNl,
-        ..if brief.coverageNl != none { (eyebrow(t.measured), brief.coverageNl) },
-        ..if brief.openNl != none { (eyebrow[Open], open-ref(criterion)) },
-        ..if brief.limitsCountNl != none { (eyebrow[Beperking], [#brief.limitsCountNl van dit onderzoek, de uitkomst hangt er niet van af; zie bijlage A]) },
-      )
+    if not detail.onCard { cutout-of(finding.id) }
+    if detail.wrongNl != none { par[#label-text[#t.card.wrong:] #prose(detail.wrongNl)] }
+    if detail.whoNl.len() > 0 { par[#label-text[#t.card.who:] #detail.whoNl.map(prose).join(" ")] }
+    if detail.fixNl != none { par[#label-text[#t.card.fix:] #prose(detail.fixNl)] }
+    if detail.places.len() > 0 {
+      par(label-text[#t.detail.places:])
+      place-list(detail.places)
+    }
+  })
+}
+
+// Reference material: smaller, tighter, in two columns.
+#let appendix-entry(criterion) = {
+  let label-text(body) = text(weight: 700, body)
+  [#heading(level: 2, outlined: false, bookmarked: true)[#criterion.id #criterion.titleNl] #label("bijlage-" + criterion.id)]
+  // Heading, outcome and facts stay with the first observation, so no heading is left at the foot of a column.
+  block(above: 4pt, below: 6pt, sticky: true)[#badge(shown(criterion)) #h(4pt) #link(label("sc-" + criterion.id))[Terug naar de uitkomst]]
+  block(sticky: true, par(text(fill: muted, criterion-facts(criterion))))
+  par(prose(criterion.summaryNl))
+  let brief = derived.briefs.at(criterion.id)
+  par[#label-text[Zekerheid:] #brief.certaintyNl]
+  if brief.coverageNl != none { par[#label-text[#t.measured:] #brief.coverageNl] }
+  for finding in criterion.findings { finding-detail(finding) }
+  for (index, observation) in criterion.observations.enumerate() {
+    // What the place came to stands first, in words; a place from before verdicts said so has none.
+    let place = derived.briefs.at(criterion.id).placesNl.at(index, default: none)
+    block(above: 7pt, below: 7pt, stroke: (left: 1.2pt + hairline), inset: (left: 6pt), {
+      if place != none {
+        par[#label-text[#(index + 1). #t.ruling.outcome:] #place.labelNl#if place.findingId != none [, #t.ruling.seeFinding #link(label(place.findingId), id-text(place.findingId, size: 0.95em))]]
+        par[#label-text[Onderzocht:] #prose(observation.checkedNl)]
+      } else {
+        par[#label-text[#(index + 1). Onderzocht:] #prose(observation.checkedNl)]
+      }
+      par[#label-text[Hoe:] #prose(observation.howNl)]
+      par[#label-text[Waargenomen:] #prose(observation.observedNl)]
+      par[#label-text[Bewijs:] #observation.evidence.map(reference => mono(reference, size: 7.4pt)).join(", ")]
     })
   }
-  // With findings, the head does not stay behind at the foot of a page while its findings start on the next.
-  keep(head, above: 18pt, sticky: criterion.findings.len() > 0)
-
-  for (index, finding) in criterion.findings.enumerate() {
-    let lead = if index == 0 { text(size: 9pt, weight: 700)[Bevindingen (#criterion.findings.len())] }
-    let place = if grouping == none { none } else { grouping.ofFinding.at(finding.id, default: none) }
-    if place != none and place.compact { compact-card(finding, place, lead: lead) } else { finding-card(finding, lead: lead) }
+  par[#label-text[Oordeel:] #derived.briefs.at(criterion.id).roundsNl]
+  if derived.briefs.at(criterion.id).answersNl.len() > 0 {
+    par(label-text[#t.answers:])
+    plain-list(derived.briefs.at(criterion.id).answersNl)
   }
+  if derived.briefs.at(criterion.id).beforeNl.len() > 0 {
+    par(label-text[#t.before:])
+    plain-list(derived.briefs.at(criterion.id).beforeNl)
+  }
+  if criterion.challengeNl != none { par[#label-text[#chain.challengeLabel:] #prose(criterion.challengeNl)] }
+  if criterion.droppedNl.len() > 0 {
+    par(label-text[#chain.droppedLabel:])
+    plain-list(criterion.droppedNl)
+  }
+  if derived.briefs.at(criterion.id).loopsNl.len() > 0 {
+    par(label-text[#t.loops:])
+    plain-list(derived.briefs.at(criterion.id).loopsNl)
+  }
+  par({
+    label-text[Grondslag: ]
+    if criterion.rule != none [beslisregel #criterion.rule, ]
+    if criterion.procedure != none [procedure versie #criterion.procedure.version (#criterion.procedure.class).] else [geen procedure vastgelegd.]
+  })
+  if criterion.procedure != none and criterion.procedure.limitsNl != none {
+    par[#label-text[Beperking van de procedure:] #criterion.procedure.limitsNl]
+  }
+  let later = derived.briefs.at(criterion.id).toolboxPointsNl
+  if later.len() > 0 {
+    par(label-text[#t.investigate.appendix:])
+    plain-list(later)
+  }
+  let limits = derived.briefs.at(criterion.id).limitsNl
+  if limits.len() > 0 {
+    par(label-text[#t.investigate.limits:])
+    plain-list(limits)
+  }
+  // The open points for the owner stand once, in their own chapter; here a line points there.
+  if brief.openListedNl != none { par[#label-text[Open:] #brief.openListedNl, zie #link(label("open-" + criterion.id), t.openLink).] }
 }
 
-// Criteria with nothing to act on and nothing to look into: one row each, no block of their own.
-#let quiet = criteria.filter(criterion => criterion.id in derived.quiet)
-#if quiet.len() > 0 [
-  == #t.quietTitle
-
-  #block(sticky: true, par(t.quietIntro))
-
-  #table(
-    columns: (24%, auto, 40mm, 1fr),
-    inset: (x: 5pt, y: 4pt),
-    table.header(th[Criterium], th[Niveau], th[Uitkomst], th[Toelichting]),
-    ..quiet.map(criterion => (
-      [#appendix-link(criterion.id)[#criterion.id #criterion.titleNl] #label("sc-" + criterion.id)],
-      criterion.level,
-      badge-cell(criterion.outcome),
-      text(size: 9.5pt, prose(criterion.summaryNl)),
-    )).flatten(),
-  )
-]
-
-#for principle in group-criteria(criteria.filter(criterion => criterion.id not in derived.quiet), 1) {
-  // The blocks are read one at a time, so they can be set a little tighter than running text.
-  set text(size: 10pt)
-  set par(leading: 0.62em)
-  heading(level: 2)[#principle.key #principle.name]
-  for guideline in group-criteria(principle.criteria, 2) {
-    heading(level: 3)[Richtlijn #guideline.key #guideline.name]
-    for criterion in guideline.criteria { criterion-section(criterion) }
-  }
+#{
+  set text(size: 8.5pt)
+  set par(leading: 0.52em, spacing: 0.5em)
+  set list(spacing: 0.5em, body-indent: 5pt)
+  show heading.where(level: 2): it => block(above: 12pt, below: 0pt, sticky: true, stroke: (top: 0.7pt + ink), inset: (top: 5pt), width: 100%, text(size: 9.5pt, weight: 700, fill: ink, it.body))
+  columns(2, gutter: 7mm, for criterion in criteria { appendix-entry(criterion) })
 }
+
+// ---------------------------------------------------------------- how the evaluation was made
+
+#pagebreak(weak: true)
+= #t.chapter.appendixB
 
 // ---------------------------------------------------------------- about the site
 
 // What the site is: it opens the account of how the evaluation was made.
 #if site.at("descriptionNl", default: none) != none [
-  = Over deze website
+  == Over deze website
 
   #for paragraph in site.descriptionNl.split(regex("\n\s*\n")) { par(paragraph) }
 ]
 
 // ---------------------------------------------------------------- facts
 
-#pagebreak(weak: true)
-= Onderzoeksgegevens
+== Onderzoeksgegevens
 
 #facts(
   ("Site", site.name),
@@ -1177,31 +835,43 @@
 )
 
 #if evaluation.method.deviationsNl.len() > 0 [
-  == Afwijkingen van de methode
+  === Afwijkingen van de methode
   #plain-list(evaluation.method.deviationsNl)
 ]
 
-= Scope
+== #t.statusMeaning
+
+#for paragraph in derived.meaningNl { par(prose(paragraph)) }
+
+#if not-sent != none [
+  == #t.investigate.howToSend
+
+  #not-sent.declarationNl #mono(not-sent.flags)
+
+  #not-sent.originNl
+]
+
+== Scope
 
 #grid(
   columns: (1fr, 1fr),
   column-gutter: 10mm,
   [
-    #heading(level: 2, outlined: false)[Binnen de scope]
+    #heading(level: 3, outlined: false)[Binnen de scope]
     #plain-list(evaluation.scope.includedNl)
   ],
   [
-    #heading(level: 2, outlined: false)[Buiten de scope]
+    #heading(level: 3, outlined: false)[Buiten de scope]
     #if evaluation.scope.excludedNl.len() > 0 { plain-list(evaluation.scope.excludedNl) } else [Niets uitgesloten.]
   ],
 )
 
 #if derived.scopeFramesNl.len() > 0 [
-  #heading(level: 2, outlined: false)[#t.scopeFrames]
+  #heading(level: 3, outlined: false)[#t.scopeFrames]
   #plain-list(derived.scopeFramesNl)
 ]
 
-= Basisniveau van ondersteuning
+== Basisniveau van ondersteuning
 
 #facts(
   (
@@ -1229,7 +899,7 @@
 
 // ---------------------------------------------------------------- sample
 
-= Steekproef
+== Steekproef
 
 #evaluation.sample.note
 
@@ -1266,7 +936,7 @@
 )
 
 #if evaluation.sample.at("pageTypes", default: none) != none [
-  == Paginatypen
+  === Paginatypen
 
   #t.samplePageTypes
 
@@ -1290,7 +960,7 @@
 ]
 
 #if documents != none [
-  == Documenten
+  === Documenten
 
   #facts(..documents.factsNl.map(pair => (pair.at(0), pair.at(1))))
 
@@ -1315,7 +985,7 @@
 
 // ---------------------------------------------------------------- tools
 
-= Gereedschap
+== Gereedschap
 
 #{
   let toolchain = evaluation.toolchain
@@ -1371,16 +1041,14 @@
 
 // ---------------------------------------------------------------- reliability
 
-= Betrouwbaarheid en beperkingen
+== Betrouwbaarheid en beperkingen
 
-#callout(chain.honestNl)
-
-== #t.versionAccuracy
+=== #t.versionAccuracy
 
 #derived.versionAccuracyNl
 
 #if chain.stepsNl.len() > 0 [
-  == Werkwijze
+  === Werkwijze
   #enum(..chain.stepsNl.map(step => [#text(weight: 700, step.nameNl + ".") #step.textNl]))
 ]
 
@@ -1398,8 +1066,10 @@
 
 #if grouping != none { grouping.severityNl }
 
+#if grouping != none and weighing != none { weighing.limitsNl }
+
 #if derived.generalLimitationsNl.len() > 0 [
-  == Beperkingen van dit onderzoek
+  === Beperkingen van dit onderzoek
   #plain-list(derived.generalLimitationsNl)
 ]
 
@@ -1412,7 +1082,7 @@
 #{
   let check = derived.at("keyCheck", default: none)
   if check != none [
-    = #check.titleNl
+    == #check.titleNl
     Deze site is een testsite van loep: de gebreken erin zijn met opzet aangebracht, en de sleutel noemt ze. Zo staat deze uitkomst ernaast.
     #for line in check.linesNl [
       #par(line)
@@ -1423,92 +1093,7 @@
 
 // ---------------------------------------------------------------- traceability
 
-// The short report names the appendix and says where it is; the full report has it here.
-#if short [
-  #pagebreak(weak: true)
-  = Bijlage A: onderbouwing per criterium
-
-  #callout(fill: panel, bar: ink, t.appendixApart)
-] else [
-#pagebreak(weak: true)
-= Bijlage A: onderbouwing per criterium <bijlage-a>
-
-#callout(fill: panel, bar: ink, t.appendixIntro)
-
-// Reference material: smaller, tighter, in two columns.
-#let appendix-entry(criterion) = {
-  let label-text(body) = text(weight: 700, body)
-  [#heading(level: 2, outlined: false, bookmarked: true)[#criterion.id #criterion.titleNl] #label("bijlage-" + criterion.id)]
-  // Heading, outcome and facts stay with the first observation, so no heading is left at the foot of a column.
-  block(above: 4pt, below: 6pt, sticky: true)[#badge(shown(criterion)) #h(4pt) #link(label("sc-" + criterion.id))[Terug naar het resultaat]]
-  // A criterion without a block in the main part has its fixed facts here.
-  if criterion.id in derived.quiet { block(sticky: true, par(text(fill: muted, criterion-facts(criterion)))) }
-  for (index, observation) in criterion.observations.enumerate() {
-    // What the place came to stands first, in words; a place from before verdicts said so has none.
-    let place = derived.briefs.at(criterion.id).placesNl.at(index, default: none)
-    block(above: 7pt, below: 7pt, stroke: (left: 1.2pt + hairline), inset: (left: 6pt), {
-      if place != none {
-        par[#label-text[#(index + 1). #t.ruling.outcome:] #place.labelNl#if place.findingId != none [, #t.ruling.seeFinding #link(label(place.findingId), id-text(place.findingId, size: 0.95em))]]
-        par[#label-text[Onderzocht:] #prose(observation.checkedNl)]
-      } else {
-        par[#label-text[#(index + 1). Onderzocht:] #prose(observation.checkedNl)]
-      }
-      par[#label-text[Hoe:] #prose(observation.howNl)]
-      par[#label-text[Waargenomen:] #prose(observation.observedNl)]
-      par[#label-text[Bewijs:] #observation.evidence.map(reference => mono(reference, size: 7.4pt)).join(", ")]
-    })
-  }
-  par[#label-text[Oordeel:] #derived.briefs.at(criterion.id).roundsNl]
-  if derived.briefs.at(criterion.id).answersNl.len() > 0 {
-    par(label-text[#t.answers:])
-    plain-list(derived.briefs.at(criterion.id).answersNl)
-  }
-  if derived.briefs.at(criterion.id).beforeNl.len() > 0 {
-    par(label-text[#t.before:])
-    plain-list(derived.briefs.at(criterion.id).beforeNl)
-  }
-  if criterion.challengeNl != none { par[#label-text[#chain.challengeLabel:] #prose(criterion.challengeNl)] }
-  if criterion.droppedNl.len() > 0 {
-    par(label-text[#chain.droppedLabel:])
-    plain-list(criterion.droppedNl)
-  }
-  if derived.briefs.at(criterion.id).loopsNl.len() > 0 {
-    par(label-text[#t.loops:])
-    plain-list(derived.briefs.at(criterion.id).loopsNl)
-  }
-  par({
-    label-text[Grondslag: ]
-    if criterion.rule != none [beslisregel #criterion.rule, ]
-    if criterion.procedure != none [procedure versie #criterion.procedure.version (#criterion.procedure.class).] else [geen procedure vastgelegd.]
-  })
-  if criterion.procedure != none and criterion.procedure.limitsNl != none {
-    par[#label-text[Beperking van de procedure:] #criterion.procedure.limitsNl]
-  }
-  let later = derived.briefs.at(criterion.id).toolboxPointsNl
-  if later.len() > 0 {
-    par(label-text[#t.investigate.appendix:])
-    plain-list(later)
-  }
-  let limits = derived.briefs.at(criterion.id).limitsNl
-  if limits.len() > 0 {
-    par(label-text[#t.investigate.limits:])
-    plain-list(limits)
-  }
-  if derived.briefs.at(criterion.id).openNl != none { par[#label-text[Open:] #open-ref(criterion)] }
-}
-
-#{
-  set text(size: 8.5pt)
-  set par(leading: 0.52em, spacing: 0.5em)
-  set list(spacing: 0.5em, body-indent: 5pt)
-  show heading.where(level: 2): it => block(above: 12pt, below: 0pt, sticky: true, stroke: (top: 0.7pt + ink), inset: (top: 5pt), width: 100%, text(size: 9.5pt, weight: 700, fill: ink, it.body))
-  columns(2, gutter: 7mm, for criterion in criteria { appendix-entry(criterion) })
-}
-]
-
-// In the short report appendix A is only a note: appendix B follows on the same page, not after a nearly empty one.
-#if not short { pagebreak(weak: true) }
-= Bijlage B: herleidbaarheid
+== Herleidbaarheid
 
 #t.traceIntro
 
@@ -1536,9 +1121,117 @@
   )).flatten(),
 )
 
+// ---------------------------------------------------------------- the same defects, ordered in other ways
+
+#pagebreak(weak: true)
+= #t.chapter.appendixC
+
+#if grouping != none and weighing != none [
+  == #t.weighing.perTask
+
+  #weighing.tasksIntroNl
+
+  #table(
+    columns: (1fr, 22mm, 18mm, 16mm),
+    inset: (x: 5pt, y: 3.8pt),
+    align: (x, y) => if x == 0 { left + top } else { right + top },
+    table.header(th(t.weighing.taskColumns.at(0)), ..t.weighing.taskColumns.slice(1).map(th-right)),
+    ..weighing.tasks.map(row => (row.taskNl, ..row.counts.map(count-cell))).flatten(),
+  )
+
+  == #t.weighing.perGroup
+
+  #t.weighing.perGroupIntro
+
+  #list(..t.weighing.consequences.enumerate().map(((index, meaning)) => [#t.weighing.columns.at(index + 1): #meaning]))
+
+  #t.weighing.perGroupNote
+
+  #table(
+    columns: (1fr, 20mm, 26mm, 24mm, 22mm),
+    inset: (x: 5pt, y: 3.8pt),
+    align: (x, y) => if x == 0 { left + top } else { right + top },
+    table.header(th(t.weighing.columns.at(0)), ..t.weighing.columns.slice(1).map(th-right)),
+    ..weighing.groups.map(row => (row.groupNl, count-cell(row.cannot), count-cell(row.detour), count-cell(row.effort), if row.open == none [] else { count-cell(row.open) })).flatten(),
+  )
+]
+
+#if derived.todo.vendor != none and derived.todo.vendor.elements.len() > 0 [
+  == Raakt een component van #derived.todo.vendor.nameNl
+
+  #block(sticky: true, par(t.vendorIntro))
+  #table(
+    columns: (34%, 1fr),
+    table.header(th[Element], th[Bevindingen]),
+    ..derived.todo.vendor.elements.map(element => (mono(element.tag, size: 8.8pt), element.findingIds.map(id => finding-ref(id, id-text(id))).join(", "))).flatten(),
+  )
+]
+
+== Bevindingen per onderdeel
+
+#if findings.len() == 0 [Er zijn geen bevindingen.] else {
+  // The introduction stays with its table, so the heading does not stand alone at the foot of a page.
+  block(sticky: true, par(t.componentIntro))
+  let groups = (:)
+  let names = (:)
+  let loose = ()
+  for finding in findings {
+    if finding.component == none or finding.component.trim() == "" {
+      loose.push(finding)
+    } else {
+      let key = lower(finding.component).replace(regex("\s+"), " ").trim()
+      if key not in groups {
+        groups.insert(key, ())
+        names.insert(key, finding.component.trim())
+      }
+      groups.at(key).push(finding)
+    }
+  }
+  // A name that starts with an element of the site, such as nldd-card, keeps that element as it is written.
+  let elements = findings.map(finding => finding.at("vendorTags", default: ())).flatten()
+  let section-name(name) = if name.split(" ").first() in elements { name } else { capitalise(name) }
+  let sections = groups.keys().sorted().map(key => (name: section-name(names.at(key)), items: groups.at(key)))
+  if loose.len() > 0 { sections.push((name: "Zonder onderdeel", items: loose)) }
+  table(
+    columns: (34%, 1fr),
+    table.header(th[Onderdeel], th[Bevindingen]),
+    ..sections.map(section => (text(weight: 700, section.name), section.items.map(finding => finding-link(finding)).join(", "))).flatten(),
+  )
+}
+
+#if grouping != none [== Gebreken per pagina] else [== Bevindingen per pagina]
+
+#if findings.len() == 0 [Er zijn geen bevindingen.] else {
+  block(sticky: true, par(if grouping != none { t.defectPageIntro } else { t.pageIntro }))
+  table(
+    columns: (auto, 40%, 1fr),
+    table.header(th[Nr.], th[Pagina], if grouping != none { th[Gebreken] } else { th[Bevindingen] }),
+    ..sample-items.enumerate().map(((index, item)) => {
+      let page-label = page-labels.at(index)
+      let here = if grouping != none {
+        grouping.byPage.at(page-label).map(id => link(label(id), card-by-id.at(id).titleNl))
+      } else {
+        findings.filter(finding => finding.locations.any(location => location.page == page-label)).map(finding => link(label(finding.id), finding.titleNl))
+      }
+      (
+        text(weight: 700, page-label),
+        text(weight: 600, or-none(item.title, "(geen titel)")),
+        if here.len() == 0 { text(fill: muted, if grouping != none [Geen gebrek met een plek op deze pagina.] else [Geen bevinding met een plek op deze pagina.]) } else { here.join(linebreak()) },
+      )
+    }).flatten(),
+    ..(if documents == none { () } else {
+      documents.rows.map(row => (
+        text(weight: 700, row.label),
+        text(weight: 600, row.title),
+        if row.here.len() > 0 { row.here.map(entry => link(label(entry.id), entry.titleNl)).join(linebreak()) } else if row.statusNl.starts-with("Ingelezen") { text(fill: muted, if grouping != none [Geen gebrek met een plek in dit document.] else [Geen bevinding met een plek in dit document.]) } else { text(fill: muted, row.statusNl) },
+      )).flatten()
+    }),
+  )
+}
+
 // ---------------------------------------------------------------- rechecks
 
-// Appendix C: the rechecks of findings after the evaluation, only in a signed report. Outside the seal and the signature.
+// Appendix D: the rechecks of findings after the evaluation, only in a signed report. Outside the seal and the signature.
 #let rechecks = derived.at("rechecks", default: none)
 #if rechecks != none [
   #pagebreak(weak: true)
@@ -1558,4 +1251,5 @@
     plain-list(entry.linesNl)
   }
   #for note in rechecks.notesNl { par(text(size: 9pt, fill: muted, note)) }
+]
 ]
