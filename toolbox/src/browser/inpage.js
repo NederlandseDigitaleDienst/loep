@@ -1577,6 +1577,60 @@
     return `${count}:${hash}`;
   }
 
+  /**
+   * Takes the focus off the field that has it, before another control is pressed: a field that is checked
+   * when it is left shows its message then, and that is not what the press does (WCAG 2.5.2, #973).
+   * A field that belongs to the control keeps it: its own, or one whose list closes when it is left.
+   * Gives the field back when its focus was taken, to put it back if the control went away with it.
+   */
+  function leaveField(element) {
+    const field = deepActiveElement();
+    if (!field?.matches?.(ENTRY) || field === element || [...(field.labels ?? [])].some((label) => isComposedAncestor(label, element))) return null;
+    if (field.getAttribute("aria-expanded") === "true" || element.closest("[role=listbox],[role=option],[role=dialog]") !== field.closest("[role=listbox],[role=option],[role=dialog]")) return null;
+    field.blur();
+    return field;
+  }
+
+  const DRAWN_CONTENT = "img,svg,canvas,video,audio,iframe,object,embed,picture,meter,progress,[aria-label],[role=img],[role=meter],[role=progressbar],[role=slider],[role=scrollbar]";
+
+  /**
+   * What there is to read, see or operate past the edge of the window the page scrolls to, the left one on a page from right to left:
+   * text, a control or a picture, not a surface without content. A white strip drawn by ::before makes a
+   * page scroll sideways and hides nothing (#974). At most `max` elements.
+   */
+  function contentPastEdge(edge, max = 5) {
+    const found = [];
+    const toLeft = [document.documentElement, document.body].some((root) => getComputedStyle(root).direction === "rtl");
+    const past = (rect) => rect.width > 0 && rect.height > 0 && (toLeft ? rect.left < -1 : rect.right > edge + 1);
+    for (const element of deepElements(document.body)) {
+      if (found.length >= max) break;
+      if (!isVisible(element) || visuallyHidden(element)) continue;
+      const rects = [];
+      if (element.matches(INTERACTIVE) || element.matches(DRAWN_CONTENT)) rects.push(element.getBoundingClientRect());
+      for (const node of element.childNodes) {
+        if (node.nodeType !== Node.TEXT_NODE || !node.nodeValue.trim()) continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        rects.push(...range.getClientRects());
+      }
+      if (getComputedStyle(element).backgroundImage.includes("url(")) rects.push(element.getBoundingClientRect());
+      // Where a pseudo-element with a word, a glyph or a picture stands cannot be read, so its element counts as soon as that sticks out.
+      for (const pseudo of ["::before", "::after"]) {
+        const { content, backgroundImage } = getComputedStyle(element, pseudo);
+        if (["none", "normal"].includes(content)) continue;
+        if (content.replace(/["\s]/g, "") !== "" || backgroundImage.includes("url(")) rects.push(element.getBoundingClientRect());
+      }
+      const out = rects.find(past);
+      if (!out) continue;
+      const x = toLeft ? Math.min(-2, out.right - 1) : Math.max(edge + 1, out.left);
+      const layer = pinnedBox(element);
+      // A closed menu that is fixed beside the window does not come nearer when the page scrolls.
+      if (layer && getComputedStyle(layer).position === "fixed") continue;
+      if (cutOffAt(element, x, (out.top + out.bottom) / 2) === null) found.push(describe(element));
+    }
+    return found;
+  }
+
   function overflowReport() {
     const viewportWidth = document.documentElement.clientWidth;
     const scrollWidth = Math.max(document.documentElement.scrollWidth, document.body.scrollWidth);
@@ -1602,7 +1656,11 @@
         });
       }
     }
-    return { viewportWidth, scrollWidth, horizontalScroll: scrollWidth > viewportWidth + 1, offenders: offenders.slice(0, 50), clipped: clipped.slice(0, 50) };
+    // A page that scrolls sideways to nothing asks nobody to scroll: the width is reported, the scroll is not.
+    const wider = scrollWidth > viewportWidth + 1;
+    const pastEdge = wider ? contentPastEdge(viewportWidth) : [];
+    const horizontalScroll = pastEdge.length > 0;
+    return { viewportWidth, scrollWidth, horizontalScroll, ...(horizontalScroll ? { pastEdge } : wider ? { scrollsToNothing: true } : {}), offenders: offenders.slice(0, 50), clipped: clipped.slice(0, 50) };
   }
 
   // Fixed and sticky layers. One implementation for what lies under them (`overlays`), for the text
@@ -1945,6 +2003,93 @@
     });
   }
 
+  /** Whether an element stands in a box that scrolls sideways, such as a row of cards. */
+  function scrollsSideways(element) {
+    for (let current = composedParent(element); current && current !== document.body && current !== document.documentElement; current = composedParent(current)) {
+      if (current.scrollWidth > current.clientWidth + 1 && ["auto", "scroll", "overlay"].includes(getComputedStyle(current).overflowX)) return true;
+    }
+    return false;
+  }
+
+  /** At most this many scroll positions are tried to find one where a target is not covered. */
+  const UNCOVER_PLACES = 12;
+
+  /**
+   * Which targets have something else painted over them at every point that is looked at, so nobody can
+   * point at them now: the links of the page behind an open menu. With `scroll` a target is only covered
+   * when it is so at each scroll position tried, of the window and of the box it stands in; without it, only
+   * where nothing around it scrolls. A target outside the window or scrolled out of the box it stands in is
+   * not known to be covered, and not counted.
+   */
+  function coveredTargets(elements, scroll) {
+    const room = scrollRoom();
+    if (!scroll && room > 0) return new Set();
+    /** "free", "covered", or null when no point of the target could be looked at. */
+    const stateOf = (element) => {
+      const shown = drawnBy(element) ?? shownAs(element) ?? element;
+      const labels = [...(element.labels ?? [])];
+      let covered = false;
+      // A link that runs over two lines is looked at on each of them.
+      for (const rect of shown.getClientRects()) {
+        for (const [across, down] of TARGET_POINTS) {
+          const x = rect.left + rect.width * across;
+          const y = rect.top + rect.height * down;
+          if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight || cutOffAt(shown, x, y)) continue;
+          const painted = paintedAt(x, y);
+          if (painted === null) continue;
+          // What lies around the target does not lie over it, and its label is part of it.
+          if ([element, shown, ...labels].some((part) => isComposedAncestor(part, painted)) || isComposedAncestor(painted, element)) return "free";
+          covered = true;
+        }
+      }
+      return covered ? "covered" : null;
+    };
+    const states = elements.map(stateOf);
+    if (scroll && room > 0) {
+      const top = window.scrollY;
+      const wanted = new Map();
+      states.forEach((state, index) => {
+        if (state === "free") return;
+        const rect = (shownAs(elements[index]) ?? elements[index]).getBoundingClientRect();
+        const from = Math.max(0, Math.ceil(rect.bottom + top - innerHeight));
+        const to = Math.min(room, Math.floor(rect.top + top));
+        const places = pinnedBox(elements[index]) ? scrollPlaces(0, room, UNCOVER_PLACES) : scrollPlaces(from, to, UNCOVER_PLACES);
+        for (const place of places) wanted.set(place, [...(wanted.get(place) ?? []), index]);
+      });
+      atScrollPlaces([...wanted.keys()].sort((a, b) => a - b), (_reached, place) => {
+        for (const index of wanted.get(place)) if (states[index] !== "free") states[index] = stateOf(elements[index]) ?? states[index];
+      });
+    }
+    // An app shell or a panel scrolls in a box of its own: there the target can come out from under a bar too.
+    const inBoxes = new Map();
+    states.forEach((state, index) => {
+      if (state !== "covered") return;
+      if (scrollsSideways(elements[index])) states[index] = null;
+      const box = innerScroller(elements[index]);
+      if (box) inBoxes.set(box, [...(inBoxes.get(box) ?? []), index]);
+    });
+    for (const [box, indexes] of inBoxes) {
+      if (!scroll) {
+        for (const index of indexes) states[index] = null;
+        continue;
+      }
+      const was = box.scrollTop;
+      const end = box.scrollHeight - box.clientHeight;
+      const frame = box.getBoundingClientRect();
+      const wanted = indexes.flatMap((index) => {
+        const rect = (shownAs(elements[index]) ?? elements[index]).getBoundingClientRect();
+        return scrollPlaces(Math.max(0, Math.ceil(was + rect.bottom - frame.bottom)), Math.min(end, Math.floor(was + rect.top - frame.top)), UNCOVER_PLACES).map((place) => ({ place, index }));
+      });
+      for (const { place, index } of wanted.sort((a, b) => a.place - b.place)) {
+        if (states[index] !== "covered") continue;
+        if (Math.round(box.scrollTop) !== place) box.scrollTo({ left: box.scrollLeft, top: place, behavior: "instant" });
+        if (stateOf(elements[index]) === "free") states[index] = "free";
+      }
+      box.scrollTo({ left: box.scrollLeft, top: was, behavior: "instant" });
+    }
+    return new Set(elements.filter((_element, index) => states[index] === "covered"));
+  }
+
   /** WCAG 2.5.8: a target smaller than this in width or height needs room around it (instruments/target.ts). */
   const MINIMUM_TARGET_PX = 24;
 
@@ -1959,6 +2104,9 @@
    * (`pinned`). A target inside another target in another layer, such as a fixed button in a
    * focusable wrapper around the whole page, says which (`inside`, indexes into the list).
    *
+   * A target that something else lies over entirely (`coveredTargets`) has `covered`: it cannot be
+   * pointed at in this state, so it is no target here and no neighbour of one (#982).
+   *
    * With `followScroll`, and when some target is in a fixed or sticky box, each small target is looked
    * at again at up to 48 scroll positions of its own: those where it stands whole in the window. At
    * each, `scroll.places` has whether it is painted on top (`onTop`), its own box when it moves with a
@@ -1970,6 +2118,7 @@
     const elements = deepQueryAll(INTERACTIVE).filter((element) => shownAs(element) !== null && !member(element, "disabled"));
     const layers = elements.map(pinnedBox);
     const indexOf = new Map(elements.map((element, index) => [element, index]));
+    const covered = coveredTargets(elements, followScroll);
     const measured = elements.map((element, index) => {
       const rect = shownAs(element).getBoundingClientRect();
       const entry = { ...describe(element), width: Math.round(rect.width * 10) / 10, height: Math.round(rect.height * 10) / 10, inlineInText: inlineInText(element, lines) };
@@ -1981,6 +2130,7 @@
         if (other !== undefined && layers[other] !== layer) inside.push(other);
       }
       if (inside.length > 0) entry.inside = inside;
+      if (covered.has(element)) entry.covered = true;
       return entry;
     });
     if (!followScroll || layers.every((layer) => layer === null)) return measured;
@@ -1988,7 +2138,7 @@
     const room = scrollRoom();
     if (room === 0) return measured;
     const scrollY = Math.round(window.scrollY);
-    const small = measured.map((entry, index) => (!entry.inlineInText && (entry.width < MINIMUM_TARGET_PX || entry.height < MINIMUM_TARGET_PX) ? index : -1)).filter((index) => index >= 0);
+    const small = measured.map((entry, index) => (!entry.covered && !entry.inlineInText && (entry.width < MINIMUM_TARGET_PX || entry.height < MINIMUM_TARGET_PX) ? index : -1)).filter((index) => index >= 0);
     // The positions of each small target: from top to end for one in a layer, those where it stands whole in the window otherwise.
     const own = new Map();
     for (const index of small) {
@@ -2138,23 +2288,250 @@
       .filter((src) => /^https?:/.test(src));
   }
 
+  /** Text fields and lists to choose from: a ring around such a field and its own buttons belongs to the field. */
+  const ENTRY =
+    "input:not([type=hidden],[type=checkbox],[type=radio],[type=range],[type=file],[type=button],[type=submit],[type=reset],[type=image],[type=color]),select,textarea," +
+    '[contenteditable=""],[contenteditable=true],[role=combobox],[role=textbox],[role=searchbox],[role=spinbutton]';
+  /** The surroundings that show the focus of an element take at most this share of the window, lie at most this many levels up and hold at most this many buttons beside a field. */
+  const GROUND_SHARE = 1 / 3;
+  const GROUND_LEVELS = 8;
+  const GROUND_BUTTONS = 3;
+  /** At most this many elements are compared with and without focus. */
+  const GROUND_PARTS = 60;
+
+  const windowRect = (rect) => ({ x: Math.round(rect.left), y: Math.round(rect.top), width: Math.round(rect.right) - Math.round(rect.left), height: Math.round(rect.bottom) - Math.round(rect.top) });
+
+  /**
+   * Whether a point of the window lies outside a box around the element that scrolls ("scrolls") or cuts
+   * off ("cuts") what sticks out of it: what is painted there does not lie over the element. Null when it does not.
+   */
+  function cutOffAt(element, x, y) {
+    // A fixed element is not cut off by the boxes around it, an absolute one only by those from its containing block on.
+    let position = getComputedStyle(element).position;
+    for (let current = composedParent(element); current && current !== document.body && current !== document.documentElement; current = composedParent(current)) {
+      if (position === "fixed") return null;
+      const style = getComputedStyle(current);
+      if (position === "absolute" && style.position === "static" && style.transform === "none") continue;
+      if (style.overflowX !== "visible" || style.overflowY !== "visible") {
+        const rect = current.getBoundingClientRect();
+        if (x < rect.left || x >= rect.right || y < rect.top || y >= rect.bottom) return [style.overflowX, style.overflowY].some((value) => value === "auto" || value === "scroll") ? "scrolls" : "cuts";
+      }
+      position = style.position;
+    }
+    return null;
+  }
+
+  /**
+   * The box in the window in which an element is painted: its own, and that of what is in it when that
+   * stands outside its own box, such as a button of 0 by 0 around a pictogram with a place of its own.
+   * Null when nothing of it is painted.
+   */
+  function drawnRect(element) {
+    const shown = drawnBy(element) ?? shownAs(element);
+    const rects = shown ? [shown.getBoundingClientRect()] : [];
+    // An element with a box of its own is that box; an inline element can hold something higher than its line.
+    if (!shown || getComputedStyle(element).display === "inline") {
+      let count = 0;
+      for (const inner of deepElements(element)) {
+        if (inner === element || !isVisible(inner)) continue;
+        if (++count > GROUND_PARTS) break;
+        const rect = inner.getBoundingClientRect();
+        if (rect.width > 1 && rect.height > 1 && !cutOffAt(inner, rect.left + rect.width / 2, rect.top + rect.height / 2)) rects.push(rect);
+      }
+    }
+    if (rects.length === 0) return null;
+    return { left: Math.min(...rects.map((rect) => rect.left)), top: Math.min(...rects.map((rect) => rect.top)), right: Math.max(...rects.map((rect) => rect.right)), bottom: Math.max(...rects.map((rect) => rect.bottom)) };
+  }
+
+  const isTabStop = (element) => element.tabIndex >= 0 && element.matches(INTERACTIVE) && !member(element, "disabled") && element.checkVisibility({ visibilityProperty: true });
+
+  /**
+   * The largest box around an element that belongs to it alone: no other Tab stop stands in it, so what
+   * changes there with focus says that this element has it. A card with one link, the control of a list
+   * around its invisible field, the label of a checkbox. Around a field its own few buttons may stand too.
+   */
+  function focusGround(element) {
+    const entry = element.matches(ENTRY);
+    let ground = element;
+    let level = 0;
+    for (let current = composedParent(element); current && current !== document.body && current !== document.documentElement && level < GROUND_LEVELS; current = composedParent(current)) {
+      level++;
+      const rect = current.getBoundingClientRect();
+      if (rect.width * rect.height > innerWidth * innerHeight * GROUND_SHARE || isTabStop(current)) break;
+      let buttons = 0;
+      let shared = false;
+      for (const other of deepElements(current)) {
+        if (other === element || !isTabStop(other)) continue;
+        if (entry && other.matches("button,[role=button],[type=button],[type=submit]") && ++buttons <= GROUND_BUTTONS) continue;
+        shared = true;
+        break;
+      }
+      if (shared) break;
+      ground = current;
+    }
+    return ground;
+  }
+
+  /**
+   * Bring the transitions and the animations with an end that run on an element, around it or in its
+   * surroundings to that end, as a screenshot of the toolbox does too. A skip link that slides into the
+   * window in half a second otherwise still stands outside it when its place is read (#981).
+   */
+  function finishMotion(element) {
+    const ground = focusGround(element);
+    const roots = new Set([document]);
+    for (let root = element.getRootNode(); root instanceof ShadowRoot; root = root.host.getRootNode()) roots.add(root);
+    if (element.shadowRoot) roots.add(element.shadowRoot);
+    // The end of one can start another: a colour that is inherited changes in what is inside after it changed outside.
+    for (let round = 0; round < 3; round++) {
+      let finished = 0;
+      for (const root of roots) {
+        for (const animation of root.getAnimations()) {
+          const target = animation.effect?.target;
+          if (!target || animation.playState !== "running" || !(isComposedAncestor(target, element) || isComposedAncestor(ground, target))) continue;
+          if (!Number.isFinite(animation.effect.getComputedTiming().endTime)) continue;
+          try {
+            animation.finish();
+            finished++;
+          } catch {
+            // Without a speed there is no end to go to.
+          }
+        }
+      }
+      if (finished === 0) return;
+    }
+  }
+
+  const LOOK = [
+    "outline-style", "outline-width", "outline-color", "outline-offset", "box-shadow", "background-color", "background-image", "background-size", "background-position", "color", "fill", "stroke", "filter",
+    "border-top-color", "border-right-color", "border-bottom-color", "border-left-color", "border-top-width", "border-right-width", "border-bottom-width", "border-left-width",
+    "border-top-style", "border-right-style", "border-bottom-style", "border-left-style", "text-decoration-line", "text-decoration-color", "text-decoration-thickness", "font-weight", "opacity", "visibility", "transform",
+  ];
+
+  const look = (part) => {
+    const read = (pseudo, names) => {
+      const style = getComputedStyle(part, pseudo);
+      return pseudo && ["none", "normal"].includes(style.content) ? "" : names.map((name) => style.getPropertyValue(name)).join(";");
+    };
+    // The line under a link is often a pseudo-element that grows.
+    const drawn = [...LOOK, "display", "content", "width", "height"];
+    return [read(null, LOOK), read("::before", drawn), read("::after", drawn)].join("|");
+  };
+
+  /** Where an element with a number is painted in the window now: to check that it stood still while a picture was taken. */
+  function windowBox(ref) {
+    const element = registered(ref);
+    return element?.isConnected ? windowRect(drawnRect(element) ?? element.getBoundingClientRect()) : null;
+  }
+
+  /** Per element number the parts of the first reading of `focusLook`, and how far each box around the element was scrolled then. */
+  const looksKept = new Map();
+
+  const sameBoxes = (first, second) => ["x", "y", "width", "height"].every((side) => Math.abs(first[side] - second[side]) <= 1);
+
+  /** How a part looks and stands now. */
+  const reading = (part) => ({ part, look: look(part), box: windowRect(part.getBoundingClientRect()), visible: isVisible(part) });
+
+  /**
+   * Whether an element that is not to be seen without focus comes into sight alone: with a skip link you see
+   * where focus is because the link appears, with a submenu of three links you do not, as all three appear.
+   */
+  function appearsAlone(element) {
+    const awayNow = (part) => {
+      if (!part.checkVisibility({ visibilityProperty: true, contentVisibilityAuto: true, opacityProperty: true }) || visuallyHidden(part)) return true;
+      const rect = part.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0 && (rect.right <= 0 || rect.bottom <= 0 || rect.left >= innerWidth || rect.top >= innerHeight);
+    };
+    let root = element;
+    for (let current = composedParent(element); current && current !== document.body && current !== document.documentElement && awayNow(current); current = composedParent(current)) root = current;
+    for (const other of deepElements(root)) if (other !== element && other.tabIndex >= 0 && other.matches(INTERACTIVE) && !member(other, "disabled")) return false;
+    return true;
+  }
+
+  /**
+   * How an element and its surroundings (`focusGround`) stand in the window now. Asked twice: with focus
+   * and then without. The first time it says how large a picture has to be to show all of it (`around`)
+   * and keeps the look of each part; the second time (`again`) it says which parts outside the element look
+   * different (`changed`) while they stand in the same place and are painted both times. The boxes around
+   * the element are scrolled back to where they were the first time, so the two are of the same place.
+   */
+  function focusLook(ref, again = false) {
+    const element = registered(ref);
+    if (!element?.isConnected) return null;
+    if (again) {
+      for (const { box, left, top } of looksKept.get(ref)?.scrolled ?? []) if (box.scrollLeft !== left || box.scrollTop !== top) box.scrollTo({ left, top, behavior: "instant" });
+    }
+    finishMotion(element);
+    const drawn = drawnRect(element);
+    const now = {
+      box: windowRect(drawn ?? element.getBoundingClientRect()),
+      // Clipped to a pixel it is on the page, and nobody sees it.
+      hidden: drawn === null || (!drawnBy(element) && visuallyHidden(element)),
+      // A field that is checked when it loses focus changes for another reason than focus.
+      invalid: element.getAttribute("aria-invalid") === "true" || element.matches(":user-invalid"),
+    };
+    if (!again) {
+      const ground = focusGround(element);
+      const chosen = new Set([element]);
+      for (let current = element; current !== ground; ) chosen.add((current = composedParent(current)));
+      for (const inside of [element, ground]) {
+        for (const part of deepElements(inside)) {
+          if (chosen.size >= GROUND_PARTS) break;
+          chosen.add(part);
+        }
+      }
+      const scrolled = [];
+      for (let current = composedParent(element); current && current !== document.documentElement; current = composedParent(current)) {
+        if (current.scrollWidth > current.clientWidth || current.scrollHeight > current.clientHeight) scrolled.push({ box: current, left: current.scrollLeft, top: current.scrollTop });
+      }
+      looksKept.set(ref, { parts: [...chosen].map(reading), scrolled });
+      return { ...now, around: isVisible(ground) ? windowRect(ground.getBoundingClientRect()) : now.box };
+    }
+    const changed = [];
+    for (const before of looksKept.get(ref)?.parts ?? []) {
+      if (!before.part.isConnected || isComposedAncestor(element, before.part)) continue;
+      const after = reading(before.part);
+      if (after.look !== before.look && sameBoxes(before.box, after.box) && before.visible && after.visible) changed.push({ path: path(before.part), box: before.box });
+    }
+    return { ...now, alone: appearsAlone(element), changed };
+  }
+
+  /**
+   * Which of the parts that `focusLook` gave as changed look as they did the first time, now that the element
+   * has focus once more. A border that turned red because the field was left stays red, and is no focus indicator.
+   */
+  function looksOfFocus(ref) {
+    const element = registered(ref);
+    if (!element?.isConnected) return [];
+    finishMotion(element);
+    return (looksKept.get(ref)?.parts ?? []).filter((before) => before.part.isConnected && reading(before.part).look === before.look).map((before) => path(before.part).join(" >>> "));
+  }
+
   function focusState() {
     const element = deepActiveElement();
     if (!element || element === document.body || element === document.documentElement) return null;
+    finishMotion(element);
     const style = getComputedStyle(element);
-    const rect = element.getBoundingClientRect();
-    const centre = [rect.x + rect.width / 2, rect.y + rect.height / 2];
-    let top = document.elementFromPoint(centre[0], centre[1]);
-    for (let inner = top?.shadowRoot?.elementFromPoint(centre[0], centre[1]); inner && inner !== top; inner = top.shadowRoot?.elementFromPoint(centre[0], centre[1])) {
-      top = inner;
-    }
-    // Something else is painted over the centre of the focused element (WCAG 2.4.11).
-    const covered = top !== null && top !== element && !isComposedAncestor(element, top) && !isComposedAncestor(top, element);
+    const drawn = drawnRect(element);
+    const rect = drawn ?? element.getBoundingClientRect();
+    const centre = [(rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2];
+    const top = paintedAt(centre[0], centre[1]);
+    // Something else is painted over the centre of the focused element (WCAG 2.4.11). What draws the control for an
+    // element that is not painted itself, such as the box of a checkbox or the text of a list, does not lie over it.
+    const self = isVisible(element) && !visuallyHidden(element) ? element : focusGround(element);
+    const own = [self, shownAs(element), drawnBy(element), ...(element.labels ?? [])].filter(Boolean);
+    const covered = top !== null && !own.some((part) => isComposedAncestor(part, top)) && !isComposedAncestor(top, element) && !cutOffAt(element, centre[0], centre[1]);
+    const described = describe(element);
+    // A link in a closed panel of height 0: focus is on it, and nobody sees it. A field can be drawn by something else.
+    const parent = composedParent(element);
+    const tuckedAway = parent !== null && !element.matches("input,select,textarea") && visuallyHidden(parent);
+    const viewportBox = windowRect(rect);
     return {
-      ...describe(element),
+      ...described,
+      ...(drawn ? { visible: !tuckedAway, box: { ...viewportBox, x: Math.round(rect.left + window.scrollX), y: Math.round(rect.top + window.scrollY) } } : {}),
       scroll: [window.scrollX, window.scrollY],
       inViewport: rect.bottom > 0 && rect.right > 0 && rect.top < innerHeight && rect.left < innerWidth,
-      viewportBox: { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) },
+      viewportBox,
       outline: `${style.outlineStyle} ${style.outlineWidth} ${style.outlineColor}`,
       outlineOffset: style.outlineOffset,
       boxShadow: style.boxShadow,
@@ -2184,14 +2561,6 @@
     for (let root = outer.getRootNode(); root instanceof ShadowRoot; root = outer.getRootNode()) outer = root.host;
     const following = outer.nextElementSibling;
     return { href, target: id === null ? null : named ? brief(named) : { missing: id }, following: following ? brief(following) : null };
-  }
-
-  /** Where a registered element is painted now, and whether it is painted at all: to check that a screenshot clip shows it. */
-  function paintedBox(ref) {
-    const element = registered(ref);
-    if (!element) return null;
-    const rect = element.getBoundingClientRect();
-    return { visible: isVisible(element), viewportBox: { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) } };
   }
 
   function isComposedAncestor(ancestor, element) {
@@ -3841,6 +4210,31 @@
     return found.map((element) => ({ ...describe(element), ...hoverKind(element, styles) }));
   }
 
+  /** How much higher than a field the box around it may be to be its boundary: room for padding and a border, not for a label above it. */
+  const ENCLOSURE_ROOM = 32;
+
+  /**
+   * The elements around a field that can draw its boundary, from the inside out: a search field without a
+   * border in a box with one. Such a box belongs to this field alone, apart from a few buttons, closes
+   * around it and is filled by it for at least half of its width: a bar across the page is no boundary of a field in it.
+   */
+  function enclosuresOf(element) {
+    if (!element.matches(ENTRY) || !isVisible(element)) return [];
+    const found = [];
+    const own = element.getBoundingClientRect();
+    const ground = focusGround(element);
+    for (let current = element; current !== ground; ) {
+      current = composedParent(current);
+      const rect = current.getBoundingClientRect();
+      if (rect.height > own.height + ENCLOSURE_ROOM || rect.width > own.width * 2) break;
+      if (!isVisible(current) || rect.left > own.left || rect.right < own.right || rect.top > own.top || rect.bottom < own.bottom) continue;
+      const style = getComputedStyle(current);
+      const bordered = ["Top", "Right", "Bottom", "Left"].every((side) => style[`border${side}Style`] !== "none" && Number.parseFloat(style[`border${side}Width`]) > 0 && toRgba(style[`border${side}Color`])[3] > 0);
+      if (bordered || toRgba(style.backgroundColor)[3] > 0) found.push({ box: box(current), path: path(current) });
+    }
+    return found;
+  }
+
   /** The controls whose boundary is measured for contrast (WCAG 1.4.11), each with the box of what draws it. */
   function boundaryTargets() {
     return deepQueryAll(INTERACTIVE)
@@ -3851,7 +4245,9 @@
         // A slider the browser draws is recognised by its thumb, which a line across its box does not find (#804). Clipped away, the page draws it.
         if (element.matches("input[type=range]")) return visuallyHidden(element) ? { ...describe(element), customSlider: true } : { ...describe(element), slider: true };
         // A slider the page draws: its box can hold the track as well as the thumb, so the thumb is looked for (#806).
-        return element.matches("[role=slider]") ? { ...describe(element), customSlider: true } : describe(element);
+        if (element.matches("[role=slider]")) return { ...describe(element), customSlider: true };
+        const enclosures = enclosuresOf(element);
+        return { ...describe(element), ...(enclosures.length > 0 ? { enclosures } : {}) };
       });
   }
 
@@ -4343,7 +4739,11 @@
     clipboardWrites,
     fullscreenState,
     clickables,
-    paintedBox,
+    focusLook,
+    windowBox,
+    looksOfFocus,
+    leaveField,
+    cutOffAt,
     settingControls,
     bodyText,
     frameSources,

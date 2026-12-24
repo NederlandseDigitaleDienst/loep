@@ -1,0 +1,1 @@
+De focusmeting (2.4.3, 2.4.7) kijkt ook naar het onderdeel dat de focus toont als het element zelf niet te zien is: een zichtbaar pictogram in een knop zonder eigen afmeting, het vak om een veld of een kaart om een link. Bij 2.5.2 haalt de proef eerst de focus uit een invoerveld, zodat een melding bij het verlaten van dat veld niet meer als gevolg van het indrukken telt. (#973)

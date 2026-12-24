@@ -313,13 +313,13 @@ async function closeWithOwnControl(page: Page, ref: number, triggerRef: number, 
 /** Contrast, target size and a short Tab walk in a dialog that no state of the site model covers: no other probe looks there. */
 async function measureUnknownDialog(page: Page, ref: number, startAt: string[] | null, outDir: string, slug: string): Promise<UnknownDialogMeasurements> {
   const inside = (chains: string[][]): Promise<boolean[]> => call<boolean[]>(page, "pathsWithin", ref, chains);
-  type Target = Described & { width: number; height: number; inlineInText: boolean };
+  type Target = Described & { width: number; height: number; inlineInText: boolean; covered?: true };
   const targets: UnknownDialogMeasurements["targets"] = await (async () => {
     const all = await call<Target[]>(page, "targetSizes");
     const within = await inside(all.map((target) => target.path));
     const own = all.filter((_target, index) => within[index]);
     const small = own
-      .filter((target) => !target.inlineInText && (target.width < MINIMUM_TARGET || target.height < MINIMUM_TARGET))
+      .filter((target) => !target.covered && !target.inlineInText && (target.width < MINIMUM_TARGET || target.height < MINIMUM_TARGET))
       .slice(0, UNKNOWN_DIALOG_ROWS)
       .map((target) => {
         const close = tooClose(target, all);

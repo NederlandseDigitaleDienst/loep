@@ -4,7 +4,7 @@ import { regionScreenshot } from "../browser/screenshot.ts";
 import { agreementLine, measuredBy, type Measured, type MethodFailure, type MethodResult } from "../instruments/methods.ts";
 import { chromiumBackgrounds, CONTRAST_RULES, computedContrast, contrastSummary, engineOpinions, focusStyles, ownMethod, styleChange, TARGET_RULES, verdictDifferences, withoutOpinion, type EngineOpinion, type Verdict } from "../instruments/methods/element.ts";
 import { detectLanguages, languageDifferences, languagePieces, languageVerdicts, markKnownLanguages, type LanguagePiece } from "../instruments/methods/lang.ts";
-import { apiMotion, changedBetween, pixelMotion } from "../instruments/methods/motion.ts";
+import { apiMotion, pixelMotion } from "../instruments/methods/motion.ts";
 import { overflowGeometryAtSize, textSpacing } from "../instruments/overflow.ts";
 import { groupAnswers, markKnownNames, nameDifferences, namesOf, sayName, type NameAnswer } from "../instruments/methods/names.ts";
 import { fileAsShown, imageTextContrast, pointedContrast, type ImageTextAnswer, type ImageTextLine, type PointedAnswer } from "../instruments/methods/imagetext.ts";
@@ -735,7 +735,7 @@ export const focusWith = (raw: Handler, single: Handler): Handler => async (cont
   const before = await focusStyles(page, place).catch(() => null);
   const started = Date.now();
   const pixels = await raw(context, args, options);
-  const measuredPixels = pixels.result as { focusable: boolean; focusPixelShare: number | null };
+  const measuredPixels = pixels.result as { focusable: boolean; focusPixelShare: number | null; appearsOnFocus?: true };
   const methods: MethodResult[] = [await ownMethod("pixel-diff", browsers, pixels.result, Date.now() - started)];
   const failed: MethodFailure[] = [];
   if (!measuredPixels.focusable) {
@@ -762,21 +762,10 @@ export const focusWith = (raw: Handler, single: Handler): Handler => async (cont
     const changed = [...Object.keys(change.changed), ...change.ancestors.map((ancestor) => `${short(ancestor.where, 40)}: ${ancestor.changed.join(", ")}`), ...change.generated];
     if (seen !== change.visibleChange) differences.push(seen ? `pixel-diff ziet verandering (${Math.round(measuredPixels.focusPixelShare * 10000) / 10000}); style-change vindt geen gewijzigde stijl` : `pixel-diff ziet geen verandering; style-change vindt gewijzigde stijl: ${short(changed.join(", "), 160)}`);
   }
-  // An element that only shows when it has focus, such as a skip link, has no place to compare without focus. It is measured as what appears.
-  const appearing: Record<string, unknown> = {};
-  if (measuredPixels.focusPixelShare === null) {
-    const stop = { ref: context.target!.ref, path: context.target!.path, tag: context.target!.tag, text: context.target!.text, inViewport: true, coveredBy: null, focusPixelShare: null, indicatorRatio: null, focusNotMeasured: "x" } as WalkStop;
-    await measureAppearing(context, stop).catch(() => undefined);
-    if (stop.appearsOnFocus) {
-      // The instrument leaves focus on the element; so does this.
-      await page.evaluate((chain) => (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLElement | null } }).__loep.resolve(chain)?.focus(), context.target!.path).catch(() => undefined);
-      Object.assign(appearing, { pixelShare: stop.focusPixelShare, appearsOnFocus: true, notMeasured: undefined, note: "het element is alleen te zien als het focus heeft; gemeten is wat er dan verschijnt, zonder contrast van een indicator" });
-      (pixels.result as { appearsOnFocus?: boolean; appearingPixelShare?: number | null }).appearsOnFocus = true;
-      (pixels.result as { appearingPixelShare?: number | null }).appearingPixelShare = stop.focusPixelShare;
-    }
-  }
+  // An element that only shows when it has focus, such as a skip link: what is compared is what appeared.
+  const appearing = measuredPixels.appearsOnFocus ? { appearsOnFocus: true, note: "het element is alleen te zien als het focus heeft; gemeten is wat er dan verschijnt, zonder contrast van een indicator" } : {};
   // Pixels that could not be compared (the element moved, or is covered) are no opinion about the indicator.
-  const noOpinion = measuredPixels.focusPixelShare === null && !appearing.appearsOnFocus ? ["pixel-diff: kon de beelden niet vergelijken"] : [];
+  const noOpinion = measuredPixels.focusPixelShare === null ? ["pixel-diff: kon de beelden niet vergelijken"] : [];
   const measured = measuredBy(methods, differences, { failed, noOpinion });
   return { result: measured, print: { ...pixels.print, ...appearing, ...methodLines(measured), ...(differences.length > 0 ? { disagree: differences } : {}), ...(noOpinion.length > 0 ? { noOpinion } : {}) } };
 };
@@ -871,39 +860,13 @@ interface WalkStop {
   focusNotMeasured?: string;
   focusScreenshot?: string;
   scroll?: [number, number];
-  /** Set by the checks after the walk. */
+  appearsOnFocus?: true;
+  indicatorOn?: string;
+  /** Set by the check after the walk. */
   coveredWhere?: string;
-  appearsOnFocus?: boolean;
 }
 
-/**
- * A stop that only shows when it has focus, such as a skip link, has no place to compare
- * without focus. It is measured the other way round: a picture of where it is with focus,
- * and of the same spot once focus is gone.
- */
-async function measureAppearing(context: Context, stop: WalkStop): Promise<void> {
-  const { page } = context.surface;
-  await page.keyboard.press("Shift");
-  const box = await page.evaluate((chain) => {
-    const element = (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLElement | null } }).__loep.resolve(chain);
-    if (!element) return null;
-    element.focus();
-    const rect = element.getBoundingClientRect();
-    return rect.width > 0 && rect.height > 0 && rect.top >= 0 && rect.left >= 0 && rect.bottom <= innerHeight && rect.right <= innerWidth ? { x: Math.max(0, Math.floor(rect.x) - 4), y: Math.max(0, Math.floor(rect.y) - 4), width: Math.ceil(rect.width) + 8, height: Math.ceil(rect.height) + 8 } : null;
-  }, stop.path);
-  if (!box) return;
-  const withFocus = PNG.sync.read(await page.screenshot({ clip: box, animations: "disabled" }));
-  await page.evaluate(() => (window as unknown as { __loep: { deepActiveElement: () => HTMLElement | null } }).__loep.deepActiveElement()?.blur());
-  const without = PNG.sync.read(await page.screenshot({ clip: box, animations: "disabled" }));
-  const { changed } = changedBetween(without, withFocus);
-  // Nothing appears: then this is not an element that shows on focus, and what the walk said about it stands.
-  if (changed === 0) return;
-  stop.focusPixelShare = Math.round((changed / (withFocus.width * withFocus.height)) * 10000) / 10000;
-  stop.appearsOnFocus = true;
-  delete stop.focusNotMeasured;
-}
-
-/** After the walk: say for every stop without a visible change whether something lies over it, and measure the stops that only appear on focus. */
+/** After the walk: say for every stop without a visible change whether something lies over it. */
 async function completeWalk(context: Context, stops: WalkStop[]): Promise<void> {
   const { page } = context.surface;
   await ensureHelpers(page);
@@ -912,7 +875,6 @@ async function completeWalk(context: Context, stops: WalkStop[]): Promise<void> 
       stop.coveredWhere = stop.coveredBy.join(" >>> ");
       continue;
     }
-    if (stop.focusNotMeasured && stop.path.length > 0) await measureAppearing(context, stop).catch(() => undefined);
     if (stop.focusPixelShare !== null && stop.focusPixelShare > 0) continue;
     const cover = await page
       .evaluate(([place, scroll]) => (window as unknown as { __loepm: { coverOf: (place: string, scroll: [number, number] | null) => string | null } }).__loepm.coverOf(place as string, scroll as [number, number] | null), [where(stop.path), stop.scroll ?? null] as const)
@@ -926,7 +888,7 @@ function stopLine(stop: WalkStop): string {
     ? "niet te beoordelen"
     : stop.focusPixelShare === null
       ? `niet gemeten${stop.focusNotMeasured ? ` (${short(stop.focusNotMeasured, 50)})` : ""}`
-      : `${Math.round(stop.focusPixelShare * 10000) / 10000}${stop.indicatorRatio !== null ? ` ${stop.indicatorRatio}:1` : ""}${stop.appearsOnFocus ? " (verschijnt bij focus)" : ""}`;
+      : `${Math.round(stop.focusPixelShare * 10000) / 10000}${stop.indicatorRatio !== null ? ` ${stop.indicatorRatio}:1` : ""}${stop.appearsOnFocus ? " (verschijnt bij focus)" : ""}${stop.indicatorOn ? ` (te zien op ${short(stop.indicatorOn, 50)})` : ""}`;
   // A field has no text of its own; its place in the page says which one it is.
   const label = stop.text.trim() ? stop.text.slice(0, 40) : stop.ariaLabel?.trim() ? `(aria-label: ${stop.ariaLabel.trim().slice(0, 40)})` : `(${short(stop.path.at(-1)?.split(" > ").slice(-2).join(" > ") ?? "geen tekst", 50)})`;
   // The number of the picture of this stop in the directory of the walk; `sheet` uses the same numbers.

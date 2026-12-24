@@ -1,4 +1,4 @@
-import type { Page } from "playwright";
+import type { ElementHandle, Page } from "playwright";
 import { call } from "../browser/call.ts";
 import type { States } from "../lib/rundata.ts";
 import type { Described } from "./activate.ts";
@@ -89,6 +89,29 @@ const ACTED: ChangeAspect[] = ["url", "dialogs", "text", "states", "scroll", "fu
 const PAUSE_MS = 350;
 
 /**
+ * Take the focus out of a field before a control is pressed, and wait. The press would do that too, and
+ * the message a field shows when it is left is not what the control does. Where the control goes away
+ * with the focus, as a suggestion under a search field, the field gets its focus back.
+ */
+export async function leaveFieldFirst(page: Page, control: ElementHandle<Node> | null): Promise<void> {
+  if (!control) return;
+  type Library = { __loep: { leaveField: (element: Element) => HTMLElement | null; isVisible: (element: Element) => boolean } };
+  const field = await control.evaluateHandle((element) => (window as unknown as Library).__loep.leaveField(element as Element));
+  if (!field.asElement()) return;
+  await page.waitForTimeout(PAUSE_MS);
+  const kept = await control.evaluate((element) => element.isConnected && (window as unknown as Library).__loep.isVisible(element as Element)).catch(() => true); // empty: the page went elsewhere, and the reading of the press says so
+  if (kept) return;
+  // A list that comes with what is typed only comes back when the field says that it was typed in.
+  await field
+    .evaluate((element) => {
+      element!.focus({ preventScroll: true });
+      element!.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true }));
+    })
+    .catch(() => undefined);
+  await page.waitForTimeout(PAUSE_MS);
+}
+
+/**
  * Press the pointer down on a control that listens for a down-event, look, then move away
  * and release, and look again. A control that already acts on the press, in a way that is
  * still there after the pointer was released elsewhere, gives the user no way to back out
@@ -96,6 +119,7 @@ const PAUSE_MS = 350;
  * dialogs, scrolling and the address. Null when the control is gone.
  */
 export async function probeDownEvent(page: Page, target: Described & Partial<Pick<DownTarget, "kind" | "via">>, options: { label: string; listening: Set<string> }): Promise<NonNullable<States["downEvents"]>[number] | null> {
+  await leaveFieldFirst(page, (await page.evaluateHandle((chain) => (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLElement | null } }).__loep.resolve(chain), target.path)).asElement());
   const box = await page.evaluate((chain) => {
     const element = (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLElement | null } }).__loep.resolve(chain);
     if (!element) return null;

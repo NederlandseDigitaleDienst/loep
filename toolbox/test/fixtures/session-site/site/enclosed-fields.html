@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="nl">
+<head><meta charset="utf-8"><title>Rand om het veld - Testsite sessie</title>
+<style>
+  body { font: 16px/1.4 sans-serif; background: #fff; }
+  input { border: 0; background: #fff; height: 30px; width: 220px; padding: 4px; }
+  .box { display: inline-flex; padding: 4px; margin: 20px; }
+  .clear { border: 2px solid #767676; }
+  .faint { border: 1px solid #e8e8e8; }
+  .panel { border: 2px solid #767676; padding: 40px; width: 800px; }
+  .bar { border: 2px solid #767676; width: 900px; padding: 4px; }
+</style></head>
+<body>
+<h1>Velden</h1>
+<div class="box clear" id="around"><input id="enclosed" aria-label="Zoeken"><button type="button">Zoek</button></div>
+<div class="box faint"><input id="faint" aria-label="Naam"></div>
+<div class="panel"><input id="in-panel" aria-label="Plaats"></div>
+<div class="bar"><input id="in-bar" aria-label="Straat"></div>
+<div class="box clear"><input id="first-of-two" aria-label="Van"><input id="second-of-two" aria-label="Tot"></div>
+<div style="height: 1500px"></div>
+<div class="box clear" id="around-low"><input id="low" aria-label="Verder naar onderen"></div>
+</body>
+</html>
