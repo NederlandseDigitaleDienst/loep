@@ -3,6 +3,7 @@
  * hand could leave one out, and the gate then let a run through without its documents (#598 holds
  * such a run back; this takes the cause away). Each command stays as it is and can still be run alone.
  */
+import { whenSiteAnswers } from "../session/blockade.ts";
 import { collect } from "./collect.ts";
 import { contrast } from "./contrast.ts";
 import { documents } from "./documents.ts";
@@ -19,8 +20,10 @@ export interface SweepOptions {
   only?: string | undefined;
 }
 
-/** One command of the sweep. Returns what it says when it is done, one line each. */
-export async function sweepStep(step: SweepStep, options: SweepOptions): Promise<string[]> {
+/** One command of the sweep, which waits while the site is down or refuses the run. Returns what it says when it is done, one line each. */
+export const sweepStep = (step: SweepStep, options: SweepOptions): Promise<string[]> => whenSiteAnswers(() => runStep(step, options));
+
+async function runStep(step: SweepStep, options: SweepOptions): Promise<string[]> {
   const { run, fresh } = options;
   const atOnce = options.atOnce ? { atOnce: options.atOnce } : {};
   if (step === "collect") {

@@ -8,6 +8,7 @@ import { confirmLogin, firstLineOf, INPAGE_PATH, launchBrowser, loadSampled, new
 import { readJson, writeJson } from "../lib/canonical.ts";
 import { RUN_FILES, writeEvidence } from "../lib/evidence-files.ts";
 import { LoginExpired } from "../lib/login.ts";
+import { SiteUnavailable } from "../session/blockade.ts";
 import { stepStart, writeManifest } from "../lib/manifest.ts";
 import { hoverFocusContrast, hoverFocusKey, pageContrast, type PageContrast } from "../instruments/contrast.ts";
 import { forcedColoursProbe } from "../instruments/forced.ts";
@@ -144,7 +145,7 @@ async function contrastRecorded(runDir: string, options: { fresh?: boolean; atOn
             own.results.push(await sayingItRuns(`contrast ${nr + 1}/${total} ${what}`, () => retryOnce(what, measureOnce, crowd)));
             process.stderr.write(progressLine("contrast", null, nr, total, `${what} ${Date.now() - started}ms`));
           } catch (error) {
-            if (error instanceof LoginExpired) throw error;
+            if (error instanceof LoginExpired || error instanceof SiteUnavailable) throw error;
             // A page that fails twice is left out and named; the rest of the pages are measured.
             forget();
             own.notMeasured.push({ url: item.url, slug: item.slug, scheme, width: viewport?.width ?? null, reasonNl: firstLineOf(error) });
@@ -160,8 +161,8 @@ async function contrastRecorded(runDir: string, options: { fresh?: boolean; atOn
       await withSpacing({ ...settings, atOnce }, () => inOrder(passes.length, atOnce, pass, (index) => sweep.absorb(scopes[index]!)));
       await confirmLogin(browser);
     } catch (error) {
-      // A session that ran out: what was measured until then is kept, and the next run measures the rest.
-      if (error instanceof LoginExpired) {
+      // A session that ran out, or a site that is down: what was measured until then is kept, and the next run measures the rest.
+      if (error instanceof LoginExpired || error instanceof SiteUnavailable) {
         await writeEvidence(runDir, RUN_FILES, "contrast", results());
         await writeJson(join(runDir, CONTRAST_STAMP), { pages: now });
       }

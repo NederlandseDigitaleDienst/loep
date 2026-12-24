@@ -18,7 +18,7 @@ import { canonicalJson, pageLabels, readJson, sha256 } from "../lib/canonical.ts
 import { evidencePath, MEDIA_FILES, RUN_FILES, writeEvidence } from "../lib/evidence-files.ts";
 import { LISTEN_LIMITS } from "../lib/listen-limits.ts";
 import { refuseUnderSeal } from "../lib/seal.ts";
-import { LONGEST_FAILURE_PAUSE_SECONDS, runBlockade } from "../session/blockade.ts";
+import { runBlockade } from "../session/blockade.ts";
 import { guardedDownload, scopeForRun, type Guard } from "../session/safety.ts";
 import type { SiteStates } from "./modelsweep.ts";
 import type { Sample } from "./sample.ts";
@@ -273,7 +273,7 @@ export async function listenToRunMedia(runDir: string, options: { fresh?: boolea
     const blockade = runBlockade()?.blockade;
     const referer = entry.seenOn[0]?.url ?? null;
     const fetch: FetchFile = async (url, to, limit) => {
-      await blockade?.pause(url, LONGEST_FAILURE_PAUSE_SECONDS);
+      await blockade?.pauseInSweep(url);
       return guardedDownload(scope!, guard, url, to, { ...limit, ...(referer ? { headers: async () => ({ referer }) } : {}), blockade });
     };
     const work = await mkdtemp(join(tmpdir(), "loep-listen-"));

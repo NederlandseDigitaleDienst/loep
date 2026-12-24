@@ -24,7 +24,7 @@ import { ProgressFile } from "../lib/progress.ts";
 import { copy, note, reachedCap, TracedSet, Units, type TracedStore, type UnitsFile } from "../lib/units.ts";
 import { DELEGATING, DOWN_EVENTS, downEventTargets, downKind, probeDownEvent, type DownTarget } from "../instruments/pointer.ts";
 import { MAX_SETTINGS, probeSettings, watchWrites } from "../instruments/settings.ts";
-import { OriginBlocked } from "../session/blockade.ts";
+import { OriginBlocked, SiteUnavailable, throwIfSiteUnavailable } from "../session/blockade.ts";
 import { holds } from "../session/recipe.ts";
 import type { Surface } from "../session/surface.ts";
 import { ModelSweep, type StateOpener } from "./modelsweep.ts";
@@ -226,8 +226,9 @@ const settingsFull = (seen: Set<string>) => (cap: number): boolean => reachedCap
 async function withinTime<T>(page: string, step: string, fallback: T, work: () => Promise<T>, limitMs = STEP_TIMEOUT_MS, stop?: StepStop): Promise<T> {
   const outcome = await sayingItRuns(`states ${page} ${step}`, () => limited(limitMs, work, stop));
   if (outcome.ok) return outcome.value;
-  // A session that ran out is no step that was skipped: the command stops.
+  // A session that ran out, or a site that is down, is no step that was skipped: the command stops.
   throwIfLoginExpired();
+  throwIfSiteUnavailable();
   lane().skipped.push({ page, step: `${step}: ${outcome.reason}` });
   process.stderr.write(`states ${page} ${step} overgeslagen: ${outcome.reason}\n`);
   return fallback;
@@ -272,7 +273,8 @@ async function freshPage(context: BrowserContext, data: PageData): Promise<Page>
     }
   }).catch((error: Error) => {
     throwIfLoginExpired();
-    if (error instanceof LoginExpired) throw error;
+    throwIfSiteUnavailable();
+    if (error instanceof LoginExpired || error instanceof SiteUnavailable) throw error;
     throw new PageNotLoaded(error instanceof OriginBlocked ? error.message : `de pagina laadde ook bij de tweede poging niet (${firstLineOf(error)})`);
   });
   if (placement) {
@@ -311,6 +313,7 @@ async function inWindow<T>(data: PageData, probeNl: string, fallback: T, work: (
     return await work();
   } catch (error) {
     throwIfLoginExpired();
+    throwIfSiteUnavailable();
     const reason = firstLineOf(error);
     const { skipped: skippedSteps, windows } = lane();
     if (!data.item.embeddedOn?.length) {

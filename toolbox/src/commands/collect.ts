@@ -8,6 +8,7 @@ import { call } from "../browser/call.ts";
 import { wholePageScreenshot, type ScreenshotClip } from "../browser/screenshot.ts";
 import { confirmLogin, firstLineOf, INPAGE_PATH, launchBrowser, loadSampled, measureLoaded, newContext, PageContexts, RENDERING, retryOnce, withinPageTime, type ColorScheme, type ContextOptions } from "../browser/session.ts";
 import { LoginExpired } from "../lib/login.ts";
+import { SiteUnavailable } from "../session/blockade.ts";
 import { readJson, sha256, writeFileAtomic, writeJson } from "../lib/canonical.ts";
 import { evidencePath, PAGE_FILES, PAGE_PROBES, writeEvidence } from "../lib/evidence-files.ts";
 import { enginesToRetry, runEngines, type EngineRun } from "../lib/engines.ts";
@@ -360,8 +361,8 @@ async function collectPage(browser: Browser, entry: SampleItem, runDir: string, 
           summary.paste = { fields: probe.fields.length, arrived: probe.fields.filter((field) => field.arrived === true).length, refused: probe.fields.filter((field) => field.arrived === false).length };
         });
       } catch (error) {
-        // A session that ran out, or a browser that is gone, is no failure of the paste: it stops the page as everywhere else.
-        if (error instanceof LoginExpired || !browser.isConnected()) throw error;
+        // A session that ran out, a site that is down, or a browser that is gone, is no failure of the paste: it stops the page as everywhere else.
+        if (error instanceof LoginExpired || error instanceof SiteUnavailable || !browser.isConnected()) throw error;
         const reason = (error as Error).message.split("\n")[0]!;
         summary.paste = { failedNl: reason };
         process.stderr.write(`${entry.url}: paste niet gemeten: ${reason}\n`);
@@ -490,8 +491,8 @@ async function collectRecorded(options: CollectOptions): Promise<void> {
             const summary = await sayingItRuns(`collect ${index + 1}/${pages.length} ${entry.url}`, () => retryOnce(entry.url, measureOnce, crowd));
             return { summary, key, noted, reused: false, reason, started, scope };
           } catch (error) {
-            // A session that ran out, or a browser that is gone, stops the sweep: every page after it would fail the same way.
-            if (error instanceof LoginExpired || !browser.isConnected()) throw error;
+            // A session that ran out, a site that is down, or a browser that is gone, stops the sweep: every page after it would fail the same way.
+            if (error instanceof LoginExpired || error instanceof SiteUnavailable || !browser.isConnected()) throw error;
             // One page that fails twice does not stop the sweep: its facts say why, and the gate names it as a gap.
             const failed = firstLineOf(error);
             await noteFailed(options.run, entry, failed);

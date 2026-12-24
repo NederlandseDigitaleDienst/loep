@@ -797,10 +797,12 @@ async function main(): Promise<void> {
       const counted = (count: number): string => `${count} ${count === 1 ? "gat" : "gaten"}`;
       const tasksNl = `${result.review.tasks.map((part) => part.task).join(", ")}${result.review.tasks.length > 1 ? " (één agent per opdracht)" : ""}`;
       const forSweep = result.gaps.filter((gap) => gap.fixedBy === "sweep").length;
+      const { gaveNoAnswer } = await import("./lib/no-answer.ts");
+      const waitNl = result.gaps.some((gap) => gap.fixedBy === "sweep" && gaveNoAnswer(String(gap.measured?.collectError ?? ""))) ? "Een deel van de pagina's kreeg geen antwoord van de site: wacht eerst een kwartier, want meteen opnieuw meten vraagt meer van een site die al niet antwoordt. " : "";
       const verdict = {
         proceed: "bewijs voldoende",
         review: result.review.imagesNotSeen ? `de beelden zijn niet bekeken: ${result.review.imagesNotSeen}` : result.gaps.length === 0 ? `vaste controles voldoende; de beelden zijn nog niet bekeken: ${tasksNl}` : `${counted(result.gaps.length)} in de vaste controles voor de verkenner; eerst de beelden bekijken, zodat de verkenner alle gaten in één keer krijgt: ${tasksNl}`,
-        sweep: `bewijs onvoldoende: een nieuwe veegronde kan ${forSweep} van de ${counted(result.gaps.length)} sluiten, want daar mislukte of ontbreekt een meting. Draai sweep opnieuw (collect, contrast, states en documents) en daarna gate; dat kost geen terugkeer naar de verkenner (nog ${result.resweepsLeft} keer opnieuw meten na deze verkenning)`,
+        sweep: `bewijs onvoldoende: een nieuwe veegronde kan ${forSweep} van de ${counted(result.gaps.length)} sluiten, want daar mislukte of ontbreekt een meting. ${waitNl}Draai sweep opnieuw (collect, contrast, states en documents) en daarna gate; dat kost geen terugkeer naar de verkenner (nog ${result.resweepsLeft} keer opnieuw meten na deze verkenning)`,
         explore: `bewijs onvoldoende: ${counted(result.gaps.length)}${result.stage === "deterministic" ? " in de vaste controles" : ""}; nog ${result.returnsLeft} keer terug naar de verkenner`,
         stop: `bewijs onvoldoende: ${counted(result.gaps.length)}${result.stage === "deterministic" ? " in de vaste controles" : ""}; ${result.exploreTime?.spent ? "de tijd voor de verkenning is op" : `de run is ${MAX_RETURNS_TO_EXPLORER} keer terug geweest naar de verkenner`}, en er valt niets te beoordelen: de site weigert de run, of meer dan de helft van de steekproef laadde niet. Er komt geen beoordeling`,
       }[result.next!];

@@ -9,7 +9,7 @@ import { DOCUMENT_FILES, RUN_FILES, writeEvidence } from "../lib/evidence-files.
 import { BeyondLimit, BINARY_REASON_NL, charsetOf, documentDir, documentKind, emptyFacts, kindOfContent, NOT_READ_REASON_NL, originalPath, READ_KINDS, type DocumentFacts, type SampleDocument } from "../lib/documents.ts";
 import { stepStart, writeManifest } from "../lib/manifest.ts";
 import { refuseUnderSeal } from "../lib/seal.ts";
-import { LONGEST_FAILURE_PAUSE_SECONDS, runBlockade } from "../session/blockade.ts";
+import { runBlockade } from "../session/blockade.ts";
 import { guardedDownload, scopeForRun, type Guard, type Scope } from "../session/safety.ts";
 import { listenToRunMedia } from "./listen-media.ts";
 import type { Sample } from "./sample.ts";
@@ -115,7 +115,7 @@ async function fetchAndMeasure(runDir: string, found: SampleDocument, scope: Sco
   const file = join(runDir, originalPath(document));
   // A pause is waited out first; an origin that refused the evaluation is not asked.
   const blockade = runBlockade()?.blockade;
-  await blockade?.pause(document.url, LONGEST_FAILURE_PAUSE_SECONDS);
+  await blockade?.pauseInSweep(document.url);
   // A document measured before is asked for on condition: a server that knows it did not change sends nothing.
   const validators = earlier && (earlier.stamp.etag || earlier.stamp.lastModified) ? { etag: earlier.stamp.etag, lastModified: earlier.stamp.lastModified } : undefined;
   const fetched = await guardedDownload(scope, guard, document.url, file, { resourceType: "document", maxBytes: MAX_DOCUMENT_BYTES + 1, timeoutMs: DOWNLOAD_MS, blockade, ...(validators ? { ifUnchanged: validators } : {}) });
