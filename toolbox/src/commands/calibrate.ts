@@ -9,7 +9,8 @@ import { homedir } from "node:os";
 import { extname, join, normalize, relative, sep } from "node:path";
 import { parseArgs, promisify } from "node:util";
 import type { Browser, Page } from "playwright";
-import { INPAGE_PATH, launchBrowser, loadPage, newContext } from "../browser/session.ts";
+import { openContext, openTab, PAGE_LIMITS_MS, tryPages, withPages } from "../browser/open.ts";
+import { launchBrowser, loadPage } from "../browser/session.ts";
 import { pageContrast } from "../instruments/contrast.ts";
 import { withinTime } from "../instruments/limit.ts";
 import { ensureHelpers, inCapsule, packageSource } from "../instruments/methods/capsule.ts";
@@ -310,72 +311,67 @@ async function languageAnswers(page: Page, browsers: BrowserVersions, wanted: st
 /** Open one test case and measure it with everything that can say something about it. */
 async function measurePage(browser: Browser, url: string, origin: string, wanted: Wanted): Promise<Measured> {
   const browsers: BrowserVersions = { chromium: browser.version() };
-  const context = await newContext(browser, { writes: null });
+  const context = await openContext(browser, { writes: null });
   const measured: Measured = { engines: {}, own: {}, seen: {}, refused: 0 };
-  try {
-    await context.addInitScript({ path: INPAGE_PATH });
-    const page = await context.newPage();
-    let navigations = 0;
-    // Nothing leaves this machine: a test case that names a file elsewhere does not get it. And the page stays the
-    // page: a test case that sends the visitor on after a while is measured as it was served.
-    await context.route("**/*", (route) => {
-      const request = route.request();
-      if (!request.url().startsWith(`${origin}/`)) {
-        measured.refused++;
-        return request.isNavigationRequest() ? route.fulfill({ status: 204, body: "" }) : route.abort("blockedbyclient");
-      }
-      if (request.isNavigationRequest() && request.frame() === page.mainFrame() && ++navigations > 1) return route.fulfill({ status: 204, body: "" });
-      return route.fallback();
-    });
-    await context.routeWebSocket(/.*/, (socket) => {
+  const page = await openTab(context);
+  let navigations = 0;
+  // Nothing leaves this machine: a test case that names a file elsewhere does not get it. And the page stays the
+  // page: a test case that sends the visitor on after a while is measured as it was served.
+  await context.route("**/*", (route) => {
+    const request = route.request();
+    if (!request.url().startsWith(`${origin}/`)) {
       measured.refused++;
-      void socket.close();
-    });
-    try {
-      await loadPage(page, url);
-    } catch (error) {
-      measured.loadError = (error as Error).message.split("\n")[0]!;
-      return measured;
+      return request.isNavigationRequest() ? route.fulfill({ status: 204, body: "" }) : route.abort("blockedbyclient");
     }
-    const rules = await runRuleEngines(page, browsers);
-    for (const method of rules.methods) {
-      const engine = engineOf(method);
-      measured.seen[engine] = Object.fromEntries(Object.entries(method.result.rules).map(([rule, info]) => [rule, { act: info.act, criteria: info.criteria, ...(info.title ? { title: info.title } : {}) }]));
-      measured.engines[engine] = {};
-    }
-    for (const failure of rules.failed) measured.engines[engineOf(failure)] = failure.reason;
-    // What an engine itself does not count as a violation is left out, as the toolbox does everywhere.
-    const perEngine = new Map<EngineId, Map<string, Said[]>>();
-    for (const finding of allFindings(rules)) {
-      const perRule = perEngine.get(finding.engine) ?? new Map<string, Said[]>();
-      perEngine.set(finding.engine, perRule);
-      perRule.set(finding.rule, [...(perRule.get(finding.rule) ?? []), finding.outcome]);
-    }
-    for (const [engine, perRule] of perEngine) measured.engines[engine] = Object.fromEntries([...perRule].map(([rule, outcomes]) => [rule, strongest(outcomes)]));
-
-    const own = async (ids: string[], acts: string[], work: () => Promise<Record<string, Record<string, Answer>>>): Promise<void> => {
-      const limited = await withinTime(60_000, work);
-      for (const id of ids) measured.own[id] = limited.ok ? (limited.value[id] ?? {}) : Object.fromEntries(acts.map((act) => [act, "error" as const]));
-    };
-    const nameRules = OWN_MAPPINGS.filter((mapping) => mapping.kind === "name");
-    if (wanted.names) {
-      await own(NAME_METHODS, nameRules.map((mapping) => mapping.act), async () => {
-        const elements = await namedElements(page, browsers);
-        return Object.fromEntries(NAME_METHODS.map((id) => [id, Object.fromEntries(nameRules.map((mapping) => [mapping.act, nameSaid(elements, mapping, id)]))]));
-      });
-    }
-    if (wanted.language.length > 0) await own(LANGUAGE_METHODS, wanted.language, () => languageAnswers(page, browsers, wanted.language));
-    // Last: the contrast measurement presses Tab to see text that only shows with focus.
-    if (wanted.contrast) {
-      await own(CONTRAST_METHODS, ["afw4f7"], async () => {
-        const outcomes = (await pageContrast(page, { moveSliders: false })).measurements.map((entry) => (entry.outcome === "exempt" ? "inapplicable" : entry.outcome));
-        return { pixels: { afw4f7: strongest(outcomes) } };
-      });
-    }
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame() && ++navigations > 1) return route.fulfill({ status: 204, body: "" });
+    return route.fallback();
+  });
+  await context.routeWebSocket(/.*/, (socket) => {
+    measured.refused++;
+    void socket.close();
+  });
+  try {
+    await loadPage(page, url);
+  } catch (error) {
+    measured.loadError = (error as Error).message.split("\n")[0]!;
     return measured;
-  } finally {
-    await context.close().catch(() => undefined);
   }
+  const rules = await runRuleEngines(page, browsers);
+  for (const method of rules.methods) {
+    const engine = engineOf(method);
+    measured.seen[engine] = Object.fromEntries(Object.entries(method.result.rules).map(([rule, info]) => [rule, { act: info.act, criteria: info.criteria, ...(info.title ? { title: info.title } : {}) }]));
+    measured.engines[engine] = {};
+  }
+  for (const failure of rules.failed) measured.engines[engineOf(failure)] = failure.reason;
+  // What an engine itself does not count as a violation is left out, as the toolbox does everywhere.
+  const perEngine = new Map<EngineId, Map<string, Said[]>>();
+  for (const finding of allFindings(rules)) {
+    const perRule = perEngine.get(finding.engine) ?? new Map<string, Said[]>();
+    perEngine.set(finding.engine, perRule);
+    perRule.set(finding.rule, [...(perRule.get(finding.rule) ?? []), finding.outcome]);
+  }
+  for (const [engine, perRule] of perEngine) measured.engines[engine] = Object.fromEntries([...perRule].map(([rule, outcomes]) => [rule, strongest(outcomes)]));
+
+  const own = async (ids: string[], acts: string[], work: () => Promise<Record<string, Record<string, Answer>>>): Promise<void> => {
+    const limited = await withinTime(60_000, work);
+    for (const id of ids) measured.own[id] = limited.ok ? (limited.value[id] ?? {}) : Object.fromEntries(acts.map((act) => [act, "error" as const]));
+  };
+  const nameRules = OWN_MAPPINGS.filter((mapping) => mapping.kind === "name");
+  if (wanted.names) {
+    await own(NAME_METHODS, nameRules.map((mapping) => mapping.act), async () => {
+      const elements = await namedElements(page, browsers);
+      return Object.fromEntries(NAME_METHODS.map((id) => [id, Object.fromEntries(nameRules.map((mapping) => [mapping.act, nameSaid(elements, mapping, id)]))]));
+    });
+  }
+  if (wanted.language.length > 0) await own(LANGUAGE_METHODS, wanted.language, () => languageAnswers(page, browsers, wanted.language));
+  // Last: the contrast measurement presses Tab to see text that only shows with focus.
+  if (wanted.contrast) {
+    await own(CONTRAST_METHODS, ["afw4f7"], async () => {
+      const outcomes = (await pageContrast(page, { moveSliders: false })).measurements.map((entry) => (entry.outcome === "exempt" ? "inapplicable" : entry.outcome));
+      return { pixels: { afw4f7: strongest(outcomes) } };
+    });
+  }
+  return measured;
 }
 
 /** What an engine says about a rule it ran, and every rule the engines ran: the same list a rule register reads. */
@@ -408,9 +404,7 @@ export async function runCalibration(options: CalibrateOptions): Promise<{ repor
   let refused = 0;
   let statics: { axe: Record<string, string[]>; ibm: Catalogue };
   try {
-    const context = await newContext(browser, { writes: null });
-    statics = await staticCatalogues(await context.newPage());
-    await context.close();
+    statics = await withPages(PAGE_LIMITS_MS.calibrate, async () => staticCatalogues(await openTab(await openContext(browser, { writes: null, bare: true }))));
     // One page can be a test case of more than one rule: it is measured once, with everything any of its rules asks for.
     const wantedOf = new Map<string, { path: string; wanted: Wanted }>();
     for (const testcase of testcases) {
@@ -428,7 +422,7 @@ export async function runCalibration(options: CalibrateOptions): Promise<{ repor
       for (let next = queue.shift(); next; next = queue.shift()) {
         const [id, entry] = next;
         const began = Date.now();
-        const limited = await withinTime(PAGE_LIMIT_MS, () => measurePage(browser, server.urlOf(entry.path), server.origin, entry.wanted));
+        const limited = await tryPages(PAGE_LIMITS_MS.calibrate, () => measurePage(browser, server.urlOf(entry.path), server.origin, entry.wanted));
         if (Date.now() - began > SLOW_PAGE_MS) log(`${entry.path}: ${Math.round((Date.now() - began) / 1000)} seconden${limited.ok ? "" : `, ${limited.reason}`}`);
         if (limited.ok) {
           const { seen: found, refused: blocked, ...measurement } = limited.value;

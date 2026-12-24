@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { scan, tooMany } from "../scripts/empty-catch.ts";
+import { emptyCatches, tooMany } from "../scripts/empty-catch.ts";
+import { inSources } from "../scripts/source-files.ts";
 import { tempDir } from "./temp-dir.ts";
 
 /** The check in `just check` that refuses a failure turned into an empty outcome (#180). */
@@ -34,7 +35,7 @@ test("the check finds every failure that becomes empty, and leaves what says why
     mkdirSync(join(dir, "src"));
     writeFileSync(join(dir, "src", "places.ts"), SOURCE);
     writeFileSync(join(dir, "tsconfig.json"), JSON.stringify({ compilerOptions: { target: "es2023", module: "nodenext", strict: true, noEmit: true, types: [] }, include: ["src"] }));
-    const found = scan(join(dir, "src"), join(dir, "tsconfig.json"), dir);
+    const found = inSources(emptyCatches, join(dir, "src"), join(dir, "tsconfig.json"), dir);
     assert.deepEqual(found.map((entry) => /R\d/.exec(entry.text)?.[0] ?? entry.text), ["R1", "R2", "R3", "R4", "R5", "R6"]);
     assert.deepEqual(tooMany(found, { "src/places.ts": 6 }), []);
     const problems = tooMany(found, { "src/places.ts": 5 });
