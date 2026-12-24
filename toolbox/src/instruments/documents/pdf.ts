@@ -53,17 +53,25 @@ async function pictureShare(pdf: string, page: number): Promise<number | null> {
   return Math.min(1, filled);
 }
 
+/** Without a picture on the page, this many recognised words have to be missing from its text layer: recognition misreads a word of an ordinary title now and then. */
+const DRAWN_WORDS = 4;
+
 /**
- * Whether a page is a picture of text only: there is a picture on it, and most of what
- * recognition reads is not in the text layer. A title page or a divider with few words in its
- * text layer is no scan, and neither is an empty page (#982).
+ * Whether a page is a picture of text only: most of what recognition reads on it is not in the
+ * text layer. A title page or a divider with few words in its text layer is no scan, neither with
+ * a logo on it, and neither is an empty page (#982). Text drawn as lines or as a pattern is one
+ * without any picture in the file. Null when a picture fills the page and recognition read at
+ * most one word, as in a scan that lies on its side: then nobody knows.
  */
-export function isScan(page: { textLayer: string; recognised: { hasText: boolean; text: string }; pictureShare: number }): boolean {
-  if (page.pictureShare === 0 || !page.recognised.hasText) return false;
-  if (page.textLayer.trim() === "") return true;
-  const missing = notSpoken(page.recognised.text, [{ from: 0, to: 0, text: page.textLayer }]).length;
+export function isScan(page: { textLayer: string; recognised: { hasText: boolean; text: string }; pictureShare: number }): boolean | null {
+  if (page.recognised.hasText && page.textLayer.trim() === "") return true;
+  const covered = page.pictureShare >= SCAN_COVERS;
   const read = notSpoken(page.recognised.text, []).length;
-  return page.pictureShare >= SCAN_COVERS && missing * 2 > read;
+  const missing = notSpoken(page.recognised.text, [{ from: 0, to: 0, text: page.textLayer }]).length;
+  // One word is no reading either: a stray stroke is read as a digit.
+  if (covered && page.recognised.text.trim() !== "" && (read === 0 || (read === 1 && missing === 1))) return null;
+  if (!page.recognised.hasText) return false;
+  return missing * 2 > read && (covered || (page.pictureShare === 0 && missing >= DRAWN_WORDS));
 }
 /** The first pages that are rendered as a picture for whoever judges the document. */
 export const PREVIEW_PAGES = 3;

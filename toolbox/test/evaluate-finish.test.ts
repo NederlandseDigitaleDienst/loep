@@ -17,6 +17,7 @@ import { render } from "../src/commands/render.ts";
 import { sample, type Sample } from "../src/commands/sample.ts";
 import { states } from "../src/commands/states.ts";
 import { readJson, sha256File, writeJson } from "../src/lib/canonical.ts";
+import { emptyFacts } from "../src/lib/documents.ts";
 import type { Evaluation } from "../src/lib/evaluation.ts";
 import type { Manifest } from "../src/lib/manifest.ts";
 import type { Verdict } from "../src/lib/verdict.ts";
@@ -92,6 +93,7 @@ test("evaluate on a run with a finishing round: its verdict is the outcome, what
     documents: [{ label: "D01", url: OLD_PDF, kind: "pdf", slug: "jaarverslag-2003", reason: "alle documenten", linkedFrom: [], bytes: 1000, lastModified: "2004-05-13T10:00:00.000Z" }],
     documentPopulation: { onSite: 1, byKind: { pdf: 1 }, elsewhere: 0, notChosen: 0, notChosenByKind: {} },
   });
+  write(join("documents", "jaarverslag-2003", "facts.json"), { ...emptyFacts("D01", OLD_PDF, "pdf", "read", null), title: "Jaarverslag 2003", pages: 1 });
   await collect({ run });
   // The other two stages of the sweep: without them `tasks` refuses a judgment (#765).
   await contrast(run, { atOnce: 2 });

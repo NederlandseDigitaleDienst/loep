@@ -7,7 +7,7 @@ import { findingCutout, type CutoutContext } from "../lib/cutout.ts";
 import { join } from "node:path";
 import { approvedReads, frameStanding, type AcceptedGapDecider } from "../lib/sitemodel.ts";
 import { readJson, sha256File } from "../lib/canonical.ts";
-import { aiGeneratedMark, allCriteriaSorted, carryFindingIds, ESTABLISHED_BY_NL, evaluationHash, idsAcrossVersionsNl, knownCommit, measuredWithProblems, OUTCOME_LABEL, markVendor, openCriteria, openPointsInFailedNl, resolveCriterion, summarise, TRIAL_NAME, versionAccuracyProblems, type BrowserUse, type CriterionInput, type CriterionResult, type Evaluation, type PointAnswer, type RoundVerdicts, type VersionAccuracy } from "../lib/evaluation.ts";
+import { CARRIED_KEY, aiGeneratedMark, allCriteriaSorted, carryFindingIds, ESTABLISHED_BY_NL, evaluationHash, idsAcrossVersionsNl, knownCommit, measuredWithProblems, OUTCOME_LABEL, markVendor, openCriteria, openPointsInFailedNl, resolveCriterion, summarise, TRIAL_NAME, versionAccuracyProblems, type BrowserUse, type CriterionInput, type CriterionResult, type Evaluation, type PointAnswer, type RoundVerdicts, type VersionAccuracy } from "../lib/evaluation.ts";
 import { matchFindings, sideOf } from "../lib/difference.ts";
 import { keyCheckDeviates, keyCheckFor, keyCheckLinesNl } from "../lib/keycheck.ts";
 import { documentScopeNl, evaluationDocuments, omittedByPageLimit, siteDocuments } from "../lib/documents.ts";
@@ -36,7 +36,8 @@ import { readEvaluation, signatureIsCurrent, writeEvaluation } from "./sign.ts";
 import { mergeInto } from "./merge.ts";
 import { summaryInto, summaryLineNl } from "./summarize.ts";
 import { weighInto, weighingLineNl } from "./weigh.ts";
-import { countingVerdict, loadAnswers, neededDocuments } from "./answer.ts";
+import { neededDocuments } from "../lib/exemption.ts";
+import { countingVerdict, loadAnswers } from "./answer.ts";
 import { instrumentVerdictIsCurrent, isInstrumentRun, loadInstrumentIndex, crossLoops, loadObservations, NO_TASKS_NL, skippedForOutage, strandedFindings, unruledCrossPoints, type InstrumentTask, type MeasuredRecords } from "./instrument-tasks.ts";
 
 export interface EvaluateOptions {
@@ -184,7 +185,7 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
   const watch = stopSessionWatch(options.run);
   // Documents: what was found, what was read and what was not, and which are under the exemption for old office files.
   const population = run.sample.documentPopulation;
-  const documents = population ? evaluationDocuments(run.documents ?? [], population, procedures.filter((procedure) => procedure.evidence.includes("documents")).map((procedure) => procedure.id), await neededDocuments(options.run)) : null;
+  const documents = population ? evaluationDocuments(run.documents ?? [], population, procedures.filter((procedure) => procedure.evidence.includes("documents")).map((procedure) => procedure.id), neededDocuments(options.run)) : null;
   const exemptDocuments = new Map((documents?.items ?? []).flatMap((item): [string, string][] => (item.exempt ? [[item.label, item.lastModified!]] : [])));
   const criteria: CriterionResult[] = [];
   const rejected: string[] = [];
@@ -227,7 +228,9 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
       const checks = counted.verification?.findings ?? [];
       const repeats = counted.finish?.findings ?? [];
       for (const finding of [...resolved.findings, ...(resolved.exemptFindings ?? [])]) {
-        const key = finding.key;
+        // One the verifier confirmed stands next to the verdict of a finishing round that judged the rest (#964).
+        const carried = finding.key?.startsWith(CARRIED_KEY) ?? false;
+        const key = carried ? finding.key!.slice(CARRIED_KEY.length) : finding.key;
         const targets = new Map<string, { page: string; path: string[]; state: string | null }>();
         for (const ref of finding.evidence) {
           const record = observations.records.get(ref);
@@ -241,11 +244,11 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
         if (cutout) finding.cutout = cutout;
         // A moved finding was not verified at this criterion: what happened to it, `moved` says (#817).
         if (finding.moved) continue;
-        const check = checks.find((entry) => entry.key === key);
+        const check = (carried ? (verdicts.final?.verification?.findings ?? []) : checks).find((entry) => entry.key === key);
         const repeat = repeats.find((entry) => entry.key === key);
         // After the finishing round no verifier comes: its agent showed the finding twice itself, and the report says so.
         // A finding the verifier added itself has been seen once, by the verifier: nobody reproduced it.
-        finding.verification = counted.finish ? { status: "repeated", evidence: repeat?.repeated ?? [] } : check?.reproduced ? { status: "reproduced", evidence: check.evidence } : { status: "unverified", evidence: [] };
+        finding.verification = counted.finish && !carried ? { status: "repeated", evidence: repeat?.repeated ?? [] } : check?.reproduced ? { status: "reproduced", evidence: check.evidence } : { status: "unverified", evidence: [] };
       }
     }
     // Which elements of the vendor a finding touches. Where it is does not say whose fault it is, so the owner stays

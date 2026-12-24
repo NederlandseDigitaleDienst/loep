@@ -715,7 +715,7 @@ function roundsLine(criterion: CriterionResult): string {
   const { a, final, finish } = criterion.rounds;
   const by = criterion.established?.by ?? "verification";
   // Without the documents under the exemption the outcome is another than that of the round: then no round gave the final word (#964).
-  const spared = (criterion.exemptFindings ?? []).length > 0 && criterion.outcome !== "failed";
+  const spared = (criterion.exemptFindings ?? []).length > 0 && (finish ?? final) === "failed" && criterion.outcome !== "failed";
   const last = spared ? "met de oude documenten erbij" : "tevens eindoordeel";
   const parts = [`Eerste beoordeling: ${roundName(a)}.`, `Controle${by === "verification" ? `, ${last}` : ""}: ${roundName(final)}.`];
   if (finish !== undefined) parts.push(`Aanvullende meting${by === "finishing" ? `, ${last}` : ""}: ${roundName(finish)}.`);

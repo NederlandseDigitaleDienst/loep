@@ -14,7 +14,7 @@ import { inventory, probeDocument, type Inventory } from "../src/commands/invent
 import { buildSample, chooseDocuments, DOCUMENT_CENSUS_LIMIT, withDocuments } from "../src/commands/sample.ts";
 import { measureOffice } from "../src/instruments/documents/office.ts";
 import { flattenNestedMarkedContent, type MarkedStack } from "../src/instruments/documents/marked-content.ts";
-import { buildStructure, compareOrder, linksOf, measurePdf, parseStructText, type TagNode } from "../src/instruments/documents/pdf.ts";
+import { buildStructure, compareOrder, isScan, linksOf, measurePdf, parseStructText, type TagNode } from "../src/instruments/documents/pdf.ts";
 import { readMarkdown } from "../src/instruments/documents/text.ts";
 import { openZip, parseXml } from "../src/instruments/documents/zipxml.ts";
 import { readJson, writeJson } from "../src/lib/canonical.ts";
@@ -23,6 +23,7 @@ import { render } from "../src/commands/render.ts";
 import { canonicalJson } from "../src/lib/canonical.ts";
 import { compareEvaluations } from "../src/lib/difference.ts";
 import { type CriterionInput, resolveCriterion } from "../src/lib/evaluation.ts";
+import { pointsToFinish } from "../src/commands/instrument-tasks.ts";
 import { mergeFindings } from "../src/lib/defects.ts";
 import { documentDir, documentKind, documentScopeNl, evaluationDocuments, kindOfContent, kindOfContentType, loadDocuments, REDIRECTS_ELSEWHERE_NL, type DocumentFacts, type EvaluationDocuments, type InventoryDocument, type SampleDocument } from "../src/lib/documents.ts";
 import { renderHtml } from "../src/lib/report-html.ts";
@@ -570,6 +571,16 @@ test("a page with little text is a scan only when a picture on it holds words th
   assert.deepEqual(facts.pdf.pageText.map((page) => page.scanOnly), [false, false, false, true, true], JSON.stringify(facts.pdf.pageText));
   assert.deepEqual(facts.pdf.scanPages, [4, 5]);
   assert.ok(facts.pdf.pageText[2]!.notInTextLayer!.length > 0, "the words of the logo are named for the judge");
+});
+
+test("text drawn without a picture is a scan too, and a page filled by a picture nobody could read is not called ordinary text (#982)", () => {
+  const page = (textLayer: string, text: string, pictureShare: number): boolean | null => isScan({ textLayer, recognised: { hasText: text.length > 4, text }, pictureShare });
+  assert.equal(page("", "Besluit over de subsidie voor scholen", 0), true, "no text layer, and the words are lines or a pattern");
+  assert.equal(page("12", "Besluit over de subsidie voor scholen", 0), true);
+  assert.equal(page("Jaarverslag 2003", "Jaarvers1ag 2003", 0), false, "one misread word does not make a title page a scan");
+  assert.equal(page("Jaarverslag 2003", "Jaarverslag 2003 Gemeente Voorbeeld aan zee", 0.06), false, "a logo above a title");
+  assert.equal(page("12", "a b |l ~ zz 1", 1), null, "a scan on its side gives only fragments");
+  assert.equal(page("", "", 1), false, "a photo");
 });
 
 test("a file that is no PDF gives a reason", { skip: NEEDS_PDF_TOOLS }, async () => {
@@ -1383,41 +1394,50 @@ test("a document whose address redirects to another host is counted elsewhere, n
 
 const onDocument = (key: string, pages: string[], pagesAffected = pages.join(", ")): Finding => ({ key, titleNl: `Scan zonder tekst ${key}`, observedNl: "De titelpagina is een scan.", impactNl: "Slechtzienden kunnen de letters niet scherp vergroten.", fixNl: "Maak de pdf opnieuw met echte tekst.", severity: "midden", owner: "content", component: null, locations: pages.map((page) => ({ page, where: "pagina 1" })), pagesAffected, evidence: ["images"] });
 const place = (ruling: "noIssue" | "finding", finding?: string): Verdict["observations"][number] => ({ checkedNl: "De pagina's en documenten van de steekproef", howNl: "Bekeken", observedNl: "Wat er staat", evidence: ["images"], ruling, ...(finding ? { finding } : {}) });
-const judged = (findings: Finding[], more: Partial<Verdict> = {}, exemptDocuments: CriterionInput["exemptDocuments"] = new Map([["D01", "2004-05-13T10:00:00.000Z"]])) => {
-  const verdict: Verdict = { criterion: "1.4.5", outcome: "failed", rule: "R1", summaryNl: "De titelpagina van het jaarverslag is een scan.", observations: [place("noIssue"), ...findings.map((finding) => place("finding", finding.key))], findings, ...more };
-  return resolveCriterion({ criterion: criterionById("1.4.5")!, verdicts: { a: verdict, final: verdict }, procedure: null, provenance: { dossierSha256: null, verdictSha256: {} }, exemptDocuments }, "X");
-};
+const OLD = new Map([["D01", "2004-05-13T10:00:00.000Z"]]);
+const verdictOf = (findings: Finding[], more: Partial<Verdict> = {}): Verdict => ({ criterion: "1.4.5", outcome: findings.length > 0 ? "failed" : "passed", rule: "R1", summaryNl: findings.length > 0 ? "De titelpagina van het jaarverslag is een scan." : "Op de pagina's staat geen tekst in een afbeelding.", observations: [place("noIssue"), ...findings.map((finding) => place("finding", finding.key))], findings, ...more });
+const resolvedWith = (rounds: { final: Verdict; finish?: Verdict }, more: Partial<CriterionInput> = {}) =>
+  resolveCriterion({ criterion: criterionById("1.4.5")!, verdicts: { a: rounds.final, ...rounds }, procedure: null, provenance: { dossierSha256: null, verdictSha256: {} }, exemptDocuments: OLD, ...more }, "X");
+const judged = (findings: Finding[], more: Partial<Verdict> = {}, exemptDocuments: CriterionInput["exemptDocuments"] = OLD) => resolvedWith({ final: verdictOf(findings, more) }, { exemptDocuments });
 
-test("a criterion that fails only on a document from before the exemption date passes, and says so (#964)", () => {
+test("a criterion that fails only on an old document does not fail, and does not pass before somebody judged the rest (#964)", () => {
   const result = judged([onDocument("F1", ["D01"])]);
-  assert.deepEqual([result.outcome, result.findings.length, result.exemptFindings?.map((finding) => finding.key), result.rule], ["passed", 0, ["F1"], null]);
-  assert.match(result.summaryNl, /^Voldoet\. Dit criterium zou alleen afvallen op een document van voor 23 september 2018 \(D01, 13 mei 2004\)\./);
-  assert.match(result.summaryNl, /De titelpagina van het jaarverslag is een scan\.$/);
+  assert.deepEqual([result.outcome, result.findings.length, result.exemptFindings?.map((finding) => finding.key), result.rule], ["cantTell", 0, ["F1"], null]);
+  assert.match(result.summaryNl, /^Eén bevinding telt niet mee: ze staat alleen op een document van voor 23 september 2018 \(D01, 13 mei 2004\), en de wet zondert zulke bestanden uit .* Of de rest van de site voldoet, is niet nagegaan\./);
+  assert.match(result.missingNl[0]!, /^veegronde mist: het oordeel rust alleen op D01/);
+  // That point is for a finishing round, not for the owner of the site.
+  assert.equal(pointsToFinish({ round: "final", verdict: verdictOf([onDocument("F1", ["D01"])]) }, null, false, OLD)?.length, 1);
+  assert.equal(pointsToFinish({ round: "final", verdict: verdictOf([onDocument("F1", ["D01"])]) }), null, "without the exemption a failed criterion needs no such round");
+  assert.equal(pointsToFinish({ round: "final", verdict: verdictOf([onDocument("F1", ["D01"]), onDocument("F2", ["P02"])]) }, null, false, OLD), null);
   // Without the exemption, as for a document without a date, it fails as before.
   const counts = judged([onDocument("F1", ["D01"])], {}, new Map());
   assert.deepEqual([counts.outcome, counts.findings.length, counts.exemptFindings], ["failed", 1, undefined]);
 });
 
+test("the finishing round gives the outcome of the rest, and the finding on the old document stays with it (#964)", () => {
+  const rounds = { final: verdictOf([onDocument("F1", ["D01"])]), finish: verdictOf([], { finish: { points: [], coverageNl: "Alle paginatypen, breed en smal.", findings: [] } }) };
+  const result = resolvedWith(rounds);
+  assert.deepEqual([result.outcome, result.findings.length, result.exemptFindings?.map((finding) => finding.key)], ["passed", 0, ["controle/F1"]]);
+  assert.match(result.summaryNl, /^Eén bevinding telt niet mee: .* Op de pagina's staat geen tekst in een afbeelding\.$/);
+  // The owner says later that the document is needed: the finding counts again, without a new round.
+  const needed = resolvedWith(rounds, { exemptDocuments: new Map() });
+  assert.deepEqual([needed.outcome, needed.findings.map((finding) => finding.key), needed.exemptFindings], ["failed", ["controle/F1"], undefined]);
+  assert.match(needed.summaryNl, /^Voldoet niet: de controle vond een gebrek in een document dat volgens de eigenaar nodig is/);
+});
+
 test("a finding that also lies elsewhere counts, and so does every other finding of the criterion (#964)", () => {
-  for (const finding of [onDocument("F1", ["D01", "P02"]), onDocument("F1", ["D01", "D02"]), onDocument("F1", ["D01"], "D01 en P03")]) assert.deepEqual([judged([finding]).outcome, judged([finding]).exemptFindings], ["failed", undefined], finding.pagesAffected);
+  for (const finding of [onDocument("F1", ["D01", "P02"]), onDocument("F1", ["D01", "D02"]), onDocument("F1", ["D01"], "D01 en P03"), onDocument("F1", ["D01"], "D01 t/m D05"), onDocument("F1", ["D01"], "alle 12 pdf-bestanden"), onDocument("F1", ["D01"], "op elke pagina van de site")]) assert.deepEqual([judged([finding]).outcome, judged([finding]).exemptFindings], ["failed", undefined], finding.pagesAffected);
+  assert.equal(judged([onDocument("F1", ["D01"], "pagina 1 van D01")]).exemptFindings?.length, 1);
   const both = judged([onDocument("F1", ["D01"]), onDocument("F2", ["P02"])]);
   assert.deepEqual([both.outcome, both.findings.map((finding) => finding.key), both.exemptFindings?.map((finding) => finding.key), both.rule], ["failed", ["F2"], ["F1"], "R1"]);
 });
 
-test("without the old document a criterion passes only on what the round saw: open points and an empty record leave it open (#964)", () => {
-  const missing = "budget op: de tweede pagina is niet bekeken.";
-  assert.deepEqual([judged([onDocument("F1", ["D01"])], { missingNl: [missing] }).outcome, judged([onDocument("F1", ["D01"])], { missingNl: [missing] }).missingNl], ["cantTell", [missing]]);
-  const bare = judged([onDocument("F1", ["D01"])], { observations: [place("finding", "F1")] });
-  assert.equal(bare.outcome, "cantTell");
-  assert.match(bare.missingNl[0]!, /^veegronde mist: .* niets over de rest van de site/);
-});
-
 test("only an office file with a date before the exemption is exempt, unless a person said it is needed (#964)", () => {
   const item = (label: string, kind: SampleDocument["kind"], lastModified: string | null): SampleDocument => ({ label, url: `https://a.test/${label}`, kind, slug: label, reason: "", linkedFrom: [], bytes: null, lastModified });
-  const items = [item("D01", "pdf", "2018-09-22T23:59:59.000Z"), item("D02", "pdf", "2018-09-23T00:00:00.000Z"), item("D03", "pdf", null), item("D04", "image", "2010-01-01T00:00:00.000Z"), item("D05", "docx", "2010-01-01T00:00:00.000Z")];
+  const items = [item("D01", "pdf", "2018-09-22T23:59:59.000Z"), item("D02", "pdf", "2018-09-23T00:00:00.000Z"), item("D03", "pdf", null), item("D04", "image", "2010-01-01T00:00:00.000Z"), item("D05", "docx", "2010-01-01T00:00:00.000Z"), item("D06", "pdf", "1970-01-01T00:00:00.000Z")];
   const said = { didNl: "Hoort bij een lopende vergunning.", role: "Eigenaar", answeredAt: "2026-12-24T10:00:00.000Z" };
   const documents = evaluationDocuments(items.map((entry) => ({ label: entry.label, item: entry, dir: "", facts: null })), REPORTED, [], new Map([["https://a.test/D05", said]]));
-  assert.deepEqual(documents.items.map((entry) => [entry.label, entry.exempt ?? false, entry.needed?.role ?? null]), [["D01", true, null], ["D02", false, null], ["D03", false, null], ["D04", false, null], ["D05", false, "Eigenaar"]]);
+  assert.deepEqual(documents.items.map((entry) => [entry.label, entry.exempt ?? false, entry.needed?.role ?? null]), [["D01", true, null], ["D02", false, null], ["D03", false, null], ["D04", false, null], ["D05", false, "Eigenaar"], ["D06", false, null]], "a date from before the web is a placeholder of the server");
 });
 
 test("the report shows a finding under the exemption with its document and date, apart from what counts (#964)", () => {
@@ -1426,17 +1446,17 @@ test("the report shows a finding under the exemption with its document and date,
   evaluation.documents = { ...REPORTED, items: [old] };
   const at = evaluation.criteria.findIndex((criterion) => criterion.id === "1.4.5");
   const before = { ...evaluation, criteria: evaluation.criteria.map((criterion, index) => (index === at ? judged([onDocument("F1", ["D01"])], {}, new Map()) : criterion)) };
-  evaluation.criteria[at] = judged([onDocument("F1", ["D01"])]);
-  const id = evaluation.criteria[at]!.exemptFindings![0]!.id;
+  // Another judge words the place another way: the document is the same.
+  evaluation.criteria[at] = judged([{ ...onDocument("F1", ["D01"]), locations: [{ page: "D01", where: "de titelpagina" }] }]);
   const derived = deriveReport(evaluation);
   assert.ok(!derived.quiet.includes("1.4.5"), "the criterion keeps its block, or nobody reads why it passes");
-  assert.match(derived.briefs["1.4.5"]!.roundsNl, /Controle, met de oude documenten erbij: Voldoet niet\. Zonder wat onder de uitzondering voor oude documenten valt: Voldoet\./);
+  assert.match(derived.briefs["1.4.5"]!.roundsNl, /Controle, met de oude documenten erbij: Voldoet niet\. Zonder wat onder de uitzondering voor oude documenten valt: Kan niet bepalen\./);
   for (const text of [renderMarkdown(evaluation), renderHtml(evaluation)]) {
     assert.match(text, /Telt niet mee: op een document van voor 23 september 2018/);
     assert.match(text, /Document: D01 Jaarverslag 2003, volgens de server van 13 mei 2004\./);
     assert.match(text, /1 bevinding, telt niet mee door de uitzondering voor oude documenten\./);
   }
   // A finding that is no longer counted is not called solved without saying why.
-  const gone = compareEvaluations(before, evaluation).resolved.find((entry) => entry.id === id)!;
+  const gone = compareEvaluations(before, evaluation).resolved.find((entry) => entry.criterion === "1.4.5")!;
   assert.match(gone.examinedNl!, /het document viel nu onder de uitzondering voor oude kantoorbestanden/);
 });

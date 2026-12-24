@@ -1,3 +1,4 @@
+import { asksForTheRest, onlyOnExempt, type ExemptDocuments } from "./exemption.ts";
 import { aboutPlace, observationContradictions, type Contradiction, type DossierContradiction } from "./contradictions.ts";
 import { budgetOutPointNl, writeOriginsNl, writeOriginsOf } from "./writes.ts";
 
@@ -1519,6 +1520,8 @@ export interface FinishContext extends InstrumentContext {
   session: string;
   /** The points that stood open, as the task lists them, in that order. */
   openPoints: string[];
+  /** The documents under the exemption for old office files; absent when there are none. */
+  exempt?: ExemptDocuments;
 }
 
 /**
@@ -1595,6 +1598,13 @@ export function validateFinish(input: unknown, context: FinishContext): string[]
     checkRefs(entry.evidence, at);
   });
   for (const entry of points) if (!(Number.isInteger(entry?.point) && entry.point >= 1 && entry.point <= context.openPoints.length)) problems.push(`finish.points: the task has no point ${String(entry?.point)}`);
+
+  // Asked to judge what is left without the old documents, a finding on those alone answers another question (#964).
+  if (asksForTheRest(context.openPoints)) {
+    (Array.isArray(verdict.findings) ? verdict.findings : []).forEach((finding, position) => {
+      if (onlyOnExempt(finding, context.exempt)) problems.push(`findings[${position}]: it lies only on a document under the exemption for old office files, and that finding is already kept. Leave it out and judge the criterion on everything else`);
+    });
+  }
 
   if (!isText(finish.coverageNl, 20)) problems.push('finish.coverageNl: say where was measured, with counts, such as "gemeten op 18 van de 18 paginatypen, breed en op 320 pixels, en in 5 geopende onderdelen"');
 

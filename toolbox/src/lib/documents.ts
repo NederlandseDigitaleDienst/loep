@@ -518,9 +518,12 @@ export const EXEMPTION_DATE_NL = "23 september 2018";
 /** The exemption is for office file formats, pdf among them: not for a picture or plain text, which a browser shows itself. */
 const OFFICE_KINDS: readonly DocumentKind[] = ["pdf", "docx", "odt", "rtf", "pptx", "odp", "xlsx", "ods", "doc", "xls", "ppt"];
 
+/** A date before there were documents on the web is a placeholder of the server, such as 1 January 1970: no date. */
+const FIRST_PLAUSIBLE_DATE = "1995-01-01";
+
 /** Whether the server dates this document before the date of the exemption. Without a date it is never exempt: then nobody knows. */
 export const exemptByDate = (document: { kind: DocumentKind; lastModified: string | null }): boolean =>
-  document.lastModified !== null && document.lastModified.slice(0, 10) < EXEMPTION_DATE && OFFICE_KINDS.includes(document.kind);
+  document.lastModified !== null && document.lastModified.slice(0, 10) >= FIRST_PLAUSIBLE_DATE && document.lastModified.slice(0, 10) < EXEMPTION_DATE && OFFICE_KINDS.includes(document.kind);
 
 /** That an old document is needed for a running process, as a person recorded it with `audit answer --document`. The name stays in the run. */
 export interface NeededDocument {

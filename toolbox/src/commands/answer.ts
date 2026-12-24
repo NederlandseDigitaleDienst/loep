@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { readJson, sha256File, writeJson } from "../lib/canonical.ts";
 import { processTerminal, recordStatement, type RecordingFlags, type Terminal } from "../lib/recorded.ts";
 import { ANSWER_OUTCOMES, type AnswerOutcome, OUTCOME_LABEL, type PointAnswer } from "../lib/evaluation.ts";
-import { exemptByDate, EXEMPTION_DATE_NL, type NeededDocument, type SampleDocument } from "../lib/documents.ts";
+import { exemptByDate, EXEMPTION_DATE_NL, type SampleDocument } from "../lib/documents.ts";
+import { DOCUMENT_CHOICES, exemptDocumentsOf, NEEDED_DOCUMENTS_FILE, storedDocuments, type DocumentChoice, type StoredDocumentAnswer } from "../lib/exemption.ts";
 import { openPoint, type Verdict } from "../lib/verdict.ts";
 import { instrumentVerdictIsCurrent, isInstrumentRun, loadInstrumentIndex, loadObservations, NO_TASKS_NL, pointsToFinish, skipped, standingVerdict, type InstrumentTask } from "./instrument-tasks.ts";
 
@@ -23,7 +24,7 @@ export const ANSWERS_DIR = "antwoorden";
 const answersFile = (criterion: string): string => join(ANSWERS_DIR, `${criterion}.json`);
 
 /** Said before a name is asked for and after it is stored, so nobody finds their name somewhere they did not expect. */
-export const ANSWER_PRIVACY_NL = `de naam staat alleen in de map ${ANSWERS_DIR} van de run; evaluation.json, het rapport en de verklaring noemen alleen de functie. Het bestand valt onder het zegel. Wie de map van de run deelt of publiceert, deelt ook de naam`;
+export const ANSWER_PRIVACY_NL = `de naam staat alleen in ${ANSWERS_DIR}/ in de map van de run; evaluation.json, het rapport en de verklaring noemen alleen de functie. Het bestand valt onder het zegel. Wie de map van de run deelt of publiceert, deelt ook de naam`;
 
 const MIN_DID = 20;
 
@@ -106,7 +107,7 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
   const missing = counting.verdict.missingNl ?? [];
   if (counting.verdict.outcome !== "cantTell" || missing.length === 0) throw new Error(`criterium ${options.criterion} heeft de uitkomst "${OUTCOME_LABEL[counting.verdict.outcome]}" en geen open punt om te beantwoorden`);
   // What the evaluation itself left open is first for the finishing round: a person answers what no instrument could.
-  const finishing = counting.round === "final" && pointsToFinish(await standingVerdict(options.run, task, observations)) !== null;
+  const finishing = counting.round === "final" && pointsToFinish(await standingVerdict(options.run, task, observations), null, false, exemptDocumentsOf(options.run)) !== null;
   const givenUp = task.finish ? skipped(options.run, task.finish.output) : false;
   if (finishing && !givenUp) throw new Error(`criterium ${options.criterion} bleef open door het onderzoek zelf en heeft nog geen afmaakronde gehad: draai tasks en pending, en laat de afmaakronde eerst meten wat een instrument kan meten`);
 
@@ -155,33 +156,6 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
  * says about it is kept next to the answers, and holds for the document under every criterion.
  */
 
-/** Where the run keeps which old documents are needed for a running process. */
-const DOCUMENTS_FILE = join(ANSWERS_DIR, "documenten.json");
-
-export const DOCUMENT_CHOICES = ["needed", "exempt"] as const;
-export type DocumentChoice = (typeof DOCUMENT_CHOICES)[number];
-
-interface StoredDocumentAnswer extends NeededDocument {
-  label: string;
-  /** What the answer belongs to: the label is only its place in the sample. */
-  url: string;
-  outcome: DocumentChoice;
-  name: string;
-  confirmationNl?: string;
-  summaryNl?: string;
-}
-
-const storedDocuments = async (runDir: string): Promise<StoredDocumentAnswer[]> => {
-  const path = join(runDir, DOCUMENTS_FILE);
-  return existsSync(path) ? ((await readJson<{ answers?: StoredDocumentAnswer[] }>(path)).answers ?? []) : [];
-};
-
-/** The old documents a person said are needed for a running process, by address and without the names: what an evaluation may carry. */
-export async function neededDocuments(runDir: string): Promise<Map<string, NeededDocument>> {
-  const needed = (await storedDocuments(runDir)).filter((entry) => entry.outcome === "needed");
-  return new Map(needed.map(({ url, didNl, role, answeredAt, recordedVia }) => [url, { didNl, role, answeredAt, ...(recordedVia ? { recordedVia } : {}) }]));
-}
-
 export interface AnswerDocumentOptions extends Pick<AnswerOptions, "did" | "outcome" | "name" | "role" | "terminal">, RecordingFlags {
   run: string;
   /** The label of the document ("D03"). */
@@ -204,7 +178,7 @@ export async function answerDocument(options: AnswerDocumentOptions): Promise<{ 
   const recording = await recordStatement("answer", options, shownNl, options.terminal ?? processTerminal());
   const entry: StoredDocumentAnswer = { label: document.label, url: document.url, outcome, didNl, role: options.role.trim(), name: options.name.trim(), answeredAt: new Date().toISOString(), ...recording };
   // A second answer about the same document takes the place of the first.
-  const answers = [...(await storedDocuments(options.run)).filter((earlier) => earlier.url !== document.url), entry].sort((a, b) => a.label.localeCompare(b.label));
-  await writeJson(join(options.run, DOCUMENTS_FILE), { answers });
-  return { written: DOCUMENTS_FILE, label: document.label, outcome };
+  const answers = [...storedDocuments(options.run).filter((earlier) => earlier.url !== document.url), entry].sort((a, b) => a.label.localeCompare(b.label));
+  await writeJson(join(options.run, NEEDED_DOCUMENTS_FILE), { answers });
+  return { written: NEEDED_DOCUMENTS_FILE, label: document.label, outcome };
 }
