@@ -2,7 +2,8 @@ import { existsSync, rmSync } from "node:fs";
 import { announceSiteOrigins } from "../lib/login.ts";
 import { join } from "node:path";
 import type { BrowserContext, Page, Response } from "playwright";
-import { confirmLogin, INPAGE_PATH, launchBrowser, loadPage, newContext, withinPageTime } from "../browser/session.ts";
+import { confirmLogin, openContext, openTab, PAGE_LIMITS_MS, withPages } from "../browser/open.ts";
+import { launchBrowser, loadPage } from "../browser/session.ts";
 import type { SettleNote } from "../browser/settle.ts";
 import { readJson, sha256, slugForUrl, writeFileAtomic, writeJson } from "../lib/canonical.ts";
 import { countByKind, documentKind, isImageFile, kindOfContentType, REDIRECTS_ELSEWHERE_NL, startedDownload, type DocumentKind, type DocumentTotals, type InventoryDocument } from "../lib/documents.ts";
@@ -661,8 +662,6 @@ function linksWithText(page: Page): Promise<Anchor[]> {
 /** Documents asked for their size and date; beyond this they are recorded without. */
 export const MAX_DOCUMENT_PROBES = 300;
 const PROBE_TIMEOUT_MS = 8000;
-/** Loading and reading one page, counted by Node: twice the wait for a navigation and for settling, with a login, and room to read. */
-const PAGE_LIMIT_MS = 4 * 60_000;
 
 /** What one HEAD request says about a document. `redirectsTo` is the address outside the site its address redirects to: then it is no document of the site. */
 export type DocumentProbe = Pick<InventoryDocument, "bytes" | "lastModified" | "contentType" | "status" | "notAsked"> & { redirectsTo?: string };
@@ -810,7 +809,10 @@ async function inspect(page: Page, url: string, mayBeDocument: boolean, offered:
   };
 }
 
-export async function inventory(options: InventoryOptions): Promise<Inventory> {
+/** The pages of a site and what each of them is, found by its sitemap and by following links. */
+export const inventory = (options: InventoryOptions): Promise<Inventory> => withPages(null, () => crawl(options));
+
+async function crawl(options: InventoryOptions): Promise<Inventory> {
   const startedAt = stepStart();
   // The origins of the site: the one of the start address first, then each further one given (--also-origin).
   const origins = originsOfRun(options.baseUrl, options.alsoOrigins);
@@ -900,8 +902,7 @@ export async function inventory(options: InventoryOptions): Promise<Inventory> {
 
   const browser = await launchBrowser();
   const browserVersion = browser.version();
-  const context: BrowserContext = await newContext(browser);
-  await context.addInitScript({ path: INPAGE_PATH });
+  const context = await openContext(browser);
   // A frame below an excluded path is not loaded with the page that embeds it: the loop counts its address.
   if (excludedPaths.length > 0) {
     await context.route("**/*", (route) => {
@@ -913,7 +914,7 @@ export async function inventory(options: InventoryOptions): Promise<Inventory> {
   let readsOfPage: Map<string, number> | null = null;
   // A tab that counts those reads. A page that failed gets a fresh tab, which counts them too.
   const newTab = async (): Promise<Page> => {
-    const tab = await context.newPage();
+    const tab = await openTab(context);
     tab.on("response", (response) => {
       if (readsOfPage === null) return;
       const elsewhere = contentReadOutside(response, origins);
@@ -1044,7 +1045,7 @@ export async function inventory(options: InventoryOptions): Promise<Inventory> {
       try {
         const tab = page;
         readsOfPage = reads;
-        const result = await withinPageTime(PAGE_LIMIT_MS, () => inspect(tab, next, !missingPages.includes(next), downloads.has(next), origins), () => tab.close()).finally(() => {
+        const result = await withPages(PAGE_LIMITS_MS.inventory, () => inspect(tab, next, !missingPages.includes(next), downloads.has(next), origins), tab).finally(() => {
           readsOfPage = null;
         });
         if ("document" in result) {
