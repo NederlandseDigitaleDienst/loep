@@ -2,9 +2,10 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Browser, BrowserContext, Page } from "playwright";
+import type { Browser, Page } from "playwright";
 import { call } from "../browser/call.ts";
-import { INPAGE_PATH, launchBrowser, newContext } from "../browser/session.ts";
+import { openContext, openTab, PAGE_LIMITS_MS, tryPages, withPages } from "../browser/open.ts";
+import { launchBrowser } from "../browser/session.ts";
 import { cliArgs } from "../lib/commands.ts";
 import { Blockade } from "../session/blockade.ts";
 import { IDLE_SESSION_FILE, landingFellBack, LOGIN_SESSION_FILE, loggedOutReasonNl, markOf, passwordFieldShows, readLoginFile, siteOriginOfRun, type LoginMark, type LoginSession } from "../lib/login.ts";
@@ -173,14 +174,8 @@ export function stopSessionWatch(runDir: string): SessionWatch | null {
 }
 
 /** Whether the session still holds, from a fresh context with the cookies the session file had: why not, or null. */
-async function sessionHolds(browser: Browser, runDir: string, state: LoginSession["storageState"], mark: LoginMark): Promise<string | null> {
-  const context = await newContext(browser, { storageState: state, runDir });
-  try {
-    return await landingFellBack(await context.newPage(), mark);
-  } finally {
-    await context.close().catch(() => undefined);
-  }
-}
+const sessionHolds = (browser: Browser, runDir: string, state: LoginSession["storageState"], mark: LoginMark): Promise<string | null> =>
+  withPages(PAGE_LIMITS_MS.login, async () => landingFellBack(await openTab(await openContext(browser, { storageState: state, runDir, bare: true })), mark));
 
 /** What the tab that is left alone shows now that looks like a warning, or null. */
 async function warningIn(page: Page): Promise<string | null> {
@@ -193,7 +188,9 @@ async function warningIn(page: Page): Promise<string | null> {
 }
 
 /** Run the watch in this process until the session ran out, it is told to stop, or the limit passes. */
-export async function watchSession(runDir: string, options: WatchOptions = {}): Promise<SessionWatch> {
+export const watchSession = (runDir: string, options: WatchOptions = {}): Promise<SessionWatch> => withPages(null, () => watching(runDir, options));
+
+async function watching(runDir: string, options: WatchOptions): Promise<SessionWatch> {
   const minuteMs = options.minuteMs ?? 60_000;
   const gaps = options.gapsMinutes ?? DEFAULT_GAPS_MINUTES;
   const maxHours = options.maxHours ?? DEFAULT_MAX_HOURS;
@@ -219,13 +216,10 @@ export async function watchSession(runDir: string, options: WatchOptions = {}): 
   const minutes = (ms: number): number => Math.round((ms / minuteMs) * 10) / 10;
 
   let browser: Browser | null = null;
-  let tab: BrowserContext | null = null;
   try {
     browser = await launchBrowser();
-    tab = await newContext(browser, { storageState: idle.storageState, runDir });
-    await tab.addInitScript({ path: INPAGE_PATH });
-    const page = await tab.newPage();
-    const opened = await landingFellBack(page, mark);
+    const page = await openTab(await openContext(browser, { storageState: idle.storageState, runDir }));
+    const opened = await withPages(PAGE_LIMITS_MS.login, () => landingFellBack(page, mark), page);
     if (opened) {
       watch = { ...watch, status: "failed", reasonNl: `de tweede sessie was bij de start al niet geldig: ${opened}. Laat een mens opnieuw inloggen met loep audit login --run <run> --idle` };
       writeWatch(runDir, watch);
@@ -248,9 +242,18 @@ export async function watchSession(runDir: string, options: WatchOptions = {}): 
       // Until the check: look at the tab now and then, in the page only.
       while (Date.now() < due && !told()) {
         await new Promise((resolve) => setTimeout(resolve, Math.min(lookMs, Math.max(0, due - Date.now()))));
-        const warning = watch.warning ? null : await warningIn(page);
-        const fellBack = loggedOutReasonNl(mark, { asked: mark.landingUrl, final: page.url(), passwordField: await passwordFieldShows(page) });
-        const look = await screenshot(`look-${String(shot++ % 1000).padStart(3, "0")}.png`);
+        const looked = await tryPages(PAGE_LIMITS_MS.look, async () => {
+          const warning = watch.warning ? null : await warningIn(page);
+          const fellBack = loggedOutReasonNl(mark, { asked: mark.landingUrl, final: page.url(), passwordField: await passwordFieldShows(page) });
+          return { warning, fellBack, look: await screenshot(`look-${String(shot++ % 1000).padStart(3, "0")}.png`) };
+        });
+        if (!looked.ok) {
+          // The tab does not answer now: the session is still checked, in a context of its own.
+          if (looked.error) throw looked.error;
+          process.stderr.write(`${new Date().toISOString()} het tabblad gaf geen beeld: ${looked.reason}\n`);
+          continue;
+        }
+        const { warning, fellBack, look } = looked.value;
         if (warning && !fellBack) watch = { ...watch, warning: { at: new Date().toISOString(), minutesAfterStart: minutes(Date.now() - startedAt), textNl: warning, screenshot: look } };
         if (!fellBack) lastLook = look ?? lastLook;
         writeWatch(runDir, watch);
@@ -299,7 +302,6 @@ export async function watchSession(runDir: string, options: WatchOptions = {}): 
   } catch (error) {
     watch = { ...watch, status: "failed", reasonNl: `de proef liep vast: ${(error as Error).message.split("\n")[0]}` };
   } finally {
-    await tab?.close().catch(() => undefined);
     await browser?.close().catch(() => undefined);
     process.off("SIGTERM", stop);
     process.off("SIGINT", stop);
