@@ -142,7 +142,7 @@ export async function mediaOfRun(runDir: string): Promise<MediaOfRun[]> {
       const src = stream ? (element.frame ?? at.url) : source;
       if (src === null) continue;
       const where = element.path.join(" >>> ");
-      const facts = element.listen ? { ...element.listen, src: null } : null;
+      const facts = element.listen ? { ...element.listen, src: null, seconds: Math.round(element.durationSeconds ?? 0) } : null;
       // The same empty player on every page of a site is one row.
       const id = waiting ? `${new URL(src).origin} ${where}` : stream ? `${src} ${where} ${facts ? canonicalJson(facts) : `${at.page} ${at.state}`}` : src;
       const place: MediaPlace = { ...at, where, frame: element.frame, autoplay: element.attributes.autoplay, loop: element.loop, muted: element.muted, controls: element.attributes.controls };

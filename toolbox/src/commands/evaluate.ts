@@ -135,10 +135,10 @@ export async function gatherVerdicts(runDir: string, task: InstrumentTask, obser
   if (verdicts.finish && earlierFinish && existsSync(join(runDir, earlierFinish))) verdicts.finishBefore = await readJson<Verdict>(join(runDir, earlierFinish));
   const { answers, stale } = await loadAnswers(runDir, task.criterion, await countingVerdict(runDir, task, observations));
   if (stale > 0) rejected.push(`${task.criterion}/answer: ${stale} given to an earlier verdict`);
-  // What the agent of the verdict that counts was told about a point outside the scope stands in its task.
+  // What the agent of the verdict that counts was told about a point outside the scope stands in its task. Without it nobody knows, and the point keeps the criterion open.
   const counting = verdicts.finish ? task.finish : task.verify;
   const told = counting && existsSync(join(runDir, counting.prompt)) ? readFileSync(join(runDir, counting.prompt), "utf8") : null;
-  return { verdicts, hashes, answers, rejected, ...(told !== null && !OUTSIDE_HOLDS_NOTHING_NL.test(told) ? { outsideHeldOpen: true } : {}) };
+  return { verdicts, hashes, answers, rejected, ...(counting && (told === null || !OUTSIDE_HOLDS_NOTHING_NL.test(told)) ? { outsideHeldOpen: true } : {}) };
 }
 
 /** The name of the trial on the evaluation that is in the run, or undefined. */

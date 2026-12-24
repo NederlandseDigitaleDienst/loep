@@ -321,10 +321,13 @@ export function outsideScopePointProblems(missingNl: unknown, inScope: (url: str
     const sending = addresses.find((address) => writesHeldBack.has(webOriginOf(address) ?? ""));
     if (sending !== undefined) return [`missingNl[${position}]: loep held back a message or another request that could change something to ${sending}, so what stays unseen there waits for sending, not for another scope. Write "${NOT_SENT}:" with the press that sent it in its attempts, or "proef werkte niet:" when the page sent it by itself while it loaded`];
     const outside = addresses.filter((address) => !inScope(address));
-    const part = outside.length > 0 && outside.every((address) => loaded.has(new URL(webOriginOf(address) ?? "http://-").hostname) && !refused.has(webOriginOf(address) ?? "")) ? outside[0] : undefined;
+    // One such address next to a real one would take what it says off the list with it.
+    const part = outside.find((address) => loaded.has(new URL(webOriginOf(address) ?? "http://-").hostname) && !refused.has(webOriginOf(address) ?? ""));
     if (part !== undefined) return [`missingNl[${position}]: the pages loaded what they show from ${part}, and loep refused nothing there: that is part of the page, so "${OUTSIDE_SCOPE}:" does not fit. Measure it, or give the point the kind of why that did not work, with its attempts`];
-    if (addresses.length === 0 || outside.length > 0) return [];
-    return [`missingNl[${position}]: ${addresses[0]} is in the scope of this run (session start lists it under scope), so "${OUTSIDE_SCOPE}:" does not fit. Write "proef werkte niet:" when the toolbox held it back or could not reach it, and "${UNREACHABLE}:" when the part itself did not load, each with its attempts`];
+    const within = addresses.find((address) => inScope(address));
+    if (within !== undefined && outside.length > 0) return [`missingNl[${position}]: ${within} is in the scope of this run and ${outside[0]} is not. A point "${OUTSIDE_SCOPE}:" keeps nothing open, so it is about what lies outside alone: name the page by its label (P03), and give what is missing inside the scope a point of its own, of the kind that fits`];
+    if (within === undefined) return [];
+    return [`missingNl[${position}]: ${within} is in the scope of this run (session start lists it under scope), so "${OUTSIDE_SCOPE}:" does not fit. Write "proef werkte niet:" when the toolbox held it back or could not reach it, and "${UNREACHABLE}:" when the part itself did not load, each with its attempts`];
   });
 }
 

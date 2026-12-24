@@ -17,6 +17,7 @@ import { frameAsPage } from "./frame.ts";
 import { holdsConnection, holdsFrame } from "./hold.ts";
 import { gotoEnd, ONWARD_HEADER, onwardPage, passOnwardPage, REFUSED_ANSWER } from "./onward.ts";
 import { boundaryForContext, markInsideBoundary, shieldedFetch, shieldOf } from "./boundary.ts";
+import { privateFromPublicSite } from "../lib/origins.ts";
 import { answerWorkerScript, asksWorkerScript, socketWantedBy, watchWorkers } from "./workers.ts";
 import { scriptsInFlight, trackRequests, waitForQuietNetwork, type SettleNote } from "./settle.ts";
 
@@ -694,6 +695,8 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
     if (method === "GET" || method === "HEAD") {
       // A part of the site the run leaves out (inventory --exclude-path): the sweep opens no page there, as a session does not.
       if (scope && route.request().isNavigationRequest() && excludedPageNl(scope, route.request().url()) !== null) return refuse();
+      // An address in a local network is no part of a site on the internet, and does not open here either (see `readsOutside`).
+      if (scope && privateFromPublicSite(route.request().url(), (scope.siteHosts ?? scope.hosts).map((host) => `https://${host}`))) return refuse();
       // A window of another party is in the scope, but is that other party: only a read of the site itself goes without asking whether it carries a secret of the run.
       if (scope && !onSite(scope, route.request().url())) return refuseLeaving(route, context, scope).then((refused) => (refused ? undefined : openRead(route)));
       return openRead(route);

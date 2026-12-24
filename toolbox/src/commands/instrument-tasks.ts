@@ -1808,10 +1808,10 @@ function hostsLoaded(runDir: string): Set<string> {
   return new Set(files.flatMap((name) => Object.keys((JSON.parse(readFileSync(join(dir, name), "utf8")) as { outsideScopeLoaded?: Record<string, number> }).outsideScopeLoaded ?? {})));
 }
 
-/** The origins loep refused a page, a window or something else because they are outside the scope. */
+/** The origins loep refused something of a page because they are outside the scope. A link that was not followed is none of it: that says nothing about what stands on the page. */
 function originsRefused(records: Iterable<unknown>): Set<string> {
-  const entries = [...records].flatMap((record) => (record as { blocked?: { kind: string; url: string }[] }).blocked ?? []);
-  return new Set(entries.filter((entry) => entry.kind === "scope").flatMap((entry) => webOriginOf(entry.url.split(" ")[0]!) ?? []));
+  const entries = [...records].flatMap((record) => (record as { blocked?: { kind: string; url: string; resourceType?: string }[] }).blocked ?? []);
+  return new Set(entries.filter((entry) => entry.kind === "scope" && entry.resourceType !== "document").flatMap((entry) => webOriginOf(entry.url.split(" ")[0]!) ?? []));
 }
 
 /** The origins a session held a message or another request that could change something back from. A search that no rule covers waits for a read request, and is left out. */

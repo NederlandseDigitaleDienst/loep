@@ -100,7 +100,7 @@ interface InPage {
 
 /** The whole name of a button that plays this film. "Speel de quiz" and "Start aanvraag" start something else, and a bare "Start" says too little. */
 const FILM = "(?:(?:de|deze|het|dit|the|this) )?(?:video|film|filmpje|movie|audio|podcast|fragment|geluidsfragment)";
-export const PLAY_NAME = new RegExp(`^\\W*(?:${FILM} (?:afspelen|starten|beluisteren|play)|(?:afspelen|play)(?: ${FILM})?|(?:speel|start|beluister|luister naar) ${FILM}(?: af)?|speel af)\\W*(?:\\(\\w\\)\\W*)?(?:[:,–-].*)?$`, "i");
+export const PLAY_NAME = new RegExp(`^\\W*(?:${FILM} (?:afspelen|starten|beluisteren|play)|(?:afspelen|play)(?: ${FILM})?|(?:speel|start|beluister|luister naar) ${FILM}(?: af)?|speel af)\\W*(?:\\(\\w\\)\\W*)?$`, "i");
 
 /** Start the player and make the recorder ready. Runs in the page. Nothing is heard: the sound is recorded all the same. */
 function prepare(page: Page, path: string[]): Promise<{ ok: true; filmSeconds: number } | { ok: false; reason: string }> {
@@ -125,6 +125,7 @@ function prepare(page: Page, path: string[]): Promise<{ ok: true; filmSeconds: n
         player.loop = before.loop;
         player.muted = before.muted;
         player.playbackRate = before.playbackRate;
+        if (player.currentTime !== before.currentTime && Number.isFinite(player.duration)) player.currentTime = before.currentTime;
         return { ok: false, reason };
       };
       player.addEventListener("encrypted", () => (encrypted = true), { once: true });
@@ -143,7 +144,7 @@ function prepare(page: Page, path: string[]): Promise<{ ok: true; filmSeconds: n
         // A click in a link goes somewhere, and one in a form may send it: neither is a way to start a film.
         const pressable = (button: HTMLElement): boolean => {
           const box = button.getBoundingClientRect();
-          return !inside(button, "a[href],form,[inert]") && box.width > 0 && box.height > 0 && getComputedStyle(button).visibility === "visible" && !button.matches(":disabled,[aria-disabled=true]") && !(button as HTMLButtonElement).form;
+          return !inside(button, "a[href],area,form,summary,[role=link],[inert]") && box.width > 0 && box.height > 0 && getComputedStyle(button).visibility === "visible" && !button.matches(":disabled,[aria-disabled=true]") && !(button as HTMLButtonElement).form;
         };
         const nameOf = (button: HTMLElement): string => (button.getAttribute("aria-label") || button.textContent?.trim() || button.title || "").replace(/\s+/g, " ").trim();
         const buttons: HTMLElement[] = [];
@@ -153,10 +154,12 @@ function prepare(page: Page, path: string[]): Promise<{ ok: true; filmSeconds: n
           buttons.push(...[...around.querySelectorAll<HTMLElement>("button,[role=button]")].filter((button) => isPlay.test(nameOf(button)) && pressable(button)));
           if (around instanceof Element && around.matches("main,[role=main],article,section,form,body")) break;
         }
+        const address = location.href;
         for (const target of [...(pressable(player) ? [player as HTMLElement] : []), ...buttons.slice(0, 2)]) {
           target.click();
-          if (await until(fed, 2500)) break;
+          if (await until(() => fed() || location.href !== address, 2500)) break;
         }
+        if (location.href !== address) return giveUp("de druk op afspelen bracht de pagina op een ander adres");
         if (!fed()) return giveUp("de speler gaf het element geen beeld of geluid, ook niet na een druk op afspelen");
       }
       // Loading may have set the sound again.
@@ -232,6 +235,7 @@ function record(page: Page, moment: { from: number; seconds: number }): Promise<
       const parts: { from: number; to: number; inFile: number }[] = [];
       let opened: { at: number; from: number } | null = null;
       let last = { at: performance.now(), time: player.currentTime };
+      let skipped = 0;
       const close = (): void => {
         if (!opened) return;
         if (recorder.state === "recording") {
@@ -262,7 +266,18 @@ function record(page: Page, moment: { from: number; seconds: number }): Promise<
           else recorder.resume();
           opened = { at: performance.now(), from: player.currentTime };
         } else if (!plays && opened) close();
-        if (opened) last = { at: performance.now(), time: player.currentTime };
+        if (opened) {
+          // The film and the clock go equally fast. A player that jumps by itself, or plays faster, leaves out what it passes.
+          const now = { at: performance.now(), time: player.currentTime };
+          const ahead = now.time - opened.from - (now.at - opened.at) / 1000;
+          if (Math.abs(ahead) > 0.5) {
+            if (last.time > opened.from) parts.push({ from: opened.from, to: last.time, inFile: state.recorded });
+            state.recorded += (now.at - opened.at) / 1000;
+            skipped += Math.max(0, ahead);
+            opened = { at: now.at, from: now.time };
+          }
+          last = now;
+        }
         if (player.paused) await resume();
         await tick();
       }
@@ -273,8 +288,15 @@ function record(page: Page, moment: { from: number; seconds: number }): Promise<
       if (atEnd) for (const until = performance.now() + 3000; same() && player.ended && performance.now() < until; ) await tick();
       if (!same()) return { parts, reason: elseNl, ended: true };
       if (ended) return { parts, reason: `op ${clock(last.time)} brak de browser het opnemen af`, ended };
+      if (parts.length === 0) return { parts, reason: `op ${clock(start)} stond de speler stil`, ended };
       const missing = Math.min(start + seconds, source.duration) - last.time;
-      return { parts, reason: parts.length === 0 ? `op ${clock(start)} stond de speler stil` : missing > 1 ? `vanaf ${clock(last.time)} kwam er ${Math.round(missing)} seconden niet: de speler bleef steken` : null, ended };
+      const reasons = [
+        // A jump to somewhere in a long film may land a little further on; a film that is recorded from its beginning misses that beginning.
+        ...(from === 0 && start > 1 ? [`de eerste ${Math.round(start)} seconden: de speler begon verderop`] : []),
+        ...(skipped > 0 ? [`${Math.max(1, Math.round(skipped))} seconden vanaf ${clock(start)}: de speler sprong vooruit of speelde versneld`] : []),
+        ...(missing > 1 ? [`${Math.round(missing)} seconden vanaf ${clock(last.time)}: de speler bleef steken`] : []),
+      ];
+      return { parts, reason: reasons.join("; ") || null, ended };
     },
     [moment, SEEK_MS] as const,
   );
@@ -398,6 +420,7 @@ async function recordHeld(page: Page, path: string[], to: string, pictureAt: (in
       }
     }
     recording.whole = wanted.length === 1 && recording.missedNl.length === 0 && recording.moments.reduce((sum, moment) => sum + moment.to - moment.from, 0) >= recording.filmSeconds - 1;
+    if (wanted.length === 1 && !recording.whole && recording.missedNl.length === 0) recording.missedNl.push("een deel van de stream");
     // Read while the text tracks are still on: their lines are then there.
     const facts = await elementFactsIn(page, path);
     const { bytes, contentType } = await finish(page);

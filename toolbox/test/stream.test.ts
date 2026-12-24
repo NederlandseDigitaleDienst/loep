@@ -113,6 +113,8 @@ test("a press on play is no press on a link, in a form, on a hidden button or on
     `<section><a href="/contact.html" ${count}><video id="film"></video></a></section>`,
     `<section><video id="film"></video><a href="/contact.html"><button ${count}>Afspelen</button></a></section>`,
     `<section><video id="film"></video><form action="/contact.html"><button ${count}>Afspelen</button></form></section>`,
+    `<section><div role="link" ${count}><video id="film"></video></div></section>`,
+    `<section><video id="film"></video><button ${count}>Play - bestel nu</button><button ${count}>Speel af: verstuur aanvraag</button></section>`,
     `<section><video id="film"></video><button hidden ${count}>Afspelen</button><button disabled ${count}>Afspelen</button></section>`,
     `<section><video id="film"></video><button ${count}>Speel de quiz</button><button ${count}>Start aanvraag</button><button ${count}>Play Store</button></section>`,
     `<section><div><video id="film"></video></div><div><video></video><button ${count}>Afspelen</button></div></section>`,
@@ -127,8 +129,8 @@ test("a press on play is no press on a link, in a form, on a hidden button or on
       await page.context().close();
     }
   }
-  for (const name of ["Afspelen", "Speel af", "Play", "Play (k)", "Video afspelen: de bouw", "Speel de video af", "Play Video"]) assert.match(name, PLAY_NAME);
-  for (const name of ["Speel", "Start", "Speel het lied", "Speel de quiz", "Afspelen van de quiz", "Playlist"]) assert.doesNotMatch(name, PLAY_NAME);
+  for (const name of ["Afspelen", "Speel af", "Play", "Play (k)", "Video afspelen", "Speel de video af", "Play Video"]) assert.match(name, PLAY_NAME);
+  for (const name of ["Speel", "Start", "Speel het lied", "Speel de quiz", "Afspelen van de quiz", "Playlist", "Afspelen: koop een kaartje"]) assert.doesNotMatch(name, PLAY_NAME);
 });
 
 test("a press on play sends nothing and leaves the page where it is, also in a shadow root", async () => {
@@ -217,6 +219,32 @@ test("a player that goes on with something else gives no whole film", async () =
     } finally {
       await page.context().close();
     }
+  }
+});
+
+test("a film that skips, speeds up or starts further on is not called whole", async () => {
+  // Each does by itself what a player does that skips an intro, or a gap in what it loaded.
+  const ways: [string, RegExp, number][] = [
+    ["let klaar = false; film.addEventListener('timeupdate', () => { if (!klaar && film.currentTime > 2) { klaar = true; film.currentTime = 6; } })", /4 seconden vanaf 0:00: de speler sprong vooruit/, 5],
+    ["film.addEventListener('ratechange', () => { if (film.playbackRate !== 2) film.playbackRate = 2; }); film.playbackRate = 2", /speelde versneld/, 9],
+    ["film.addEventListener('seeking', () => { if (film.currentTime < 3) film.currentTime = 3; })", /de eerste 3 seconden: de speler begon verderop/, 6],
+  ];
+  const results = await Promise.all(
+    ways.map(async ([script, missed, measured], index) => {
+      const page = await kijkpunt();
+      try {
+        await page.evaluate((code) => void (new Function("film", code) as (film: HTMLVideoElement) => void)(document.querySelector("video")!), script);
+        return { missed, measured, recorded: await recordMedia(page, ["#film"], join(root, `sprong-${index}.webm`), (n) => join(root, `sprong-${index}-${n}.png`)) };
+      } finally {
+        await page.context().close();
+      }
+    }),
+  );
+  for (const { missed, measured, recorded } of results) {
+    assert.ok(recorded.ok, JSON.stringify(recorded));
+    assert.equal(recorded.recording.whole, false, JSON.stringify(recorded.recording));
+    assert.match(recorded.recording.missedNl.join(), missed);
+    if (measured < 9) assert.ok(Math.abs(recorded.recording.moments.reduce((sum, moment) => sum + moment.to - moment.from, 0) - measured) < 1.2, JSON.stringify(recorded.recording));
   }
 });
 
