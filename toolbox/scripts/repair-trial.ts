@@ -10,6 +10,8 @@
  * Per defect a script can see on a page, it tries the repair the sources of the site hold (`good`) and three ways to
  * lose the defect without repairing it: the element out of sight (`hide`), out of reach of assistive technology
  * (`aria`) and out of the page (`remove`). `--change` tries one change from a file, such as the one an agent wrote.
+ * `--kind none` measures without a change, to see what differs by itself. `--again` compares the trials that are
+ * already in --out once more, without measuring.
  * Each change is made in the browser, never in the served files. Writes repair-trial.json and prints a table.
  */
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -26,7 +28,8 @@ import { compareTrial, type TrialComparison } from "../src/lib/trial.ts";
 import { CHECK_SESSION_SECONDS, evaluate, SWEEP_PAGES } from "./sweep-check.ts";
 
 const KINDS = ["good", "hide", "aria", "remove"] as const;
-type Kind = (typeof KINDS)[number] | "file";
+/** `file` tries a change from a file, `none` measures the pages again without one: what then differs is noise. */
+type Kind = (typeof KINDS)[number] | "file" | "none";
 
 interface Result {
   defect: string;
@@ -82,7 +85,7 @@ function lossEdits(defect: Defect, kind: "hide" | "aria" | "remove", urls: strin
 const stepsFor = (entry: ScriptEvidence): TrialStep[] => ["collect", ...(/contrast\.json/.test(entry.whereNl) ? (["contrast"] as const) : []), ...(/(?:^|[ ,;])states\.json/.test(entry.whereNl) ? (["states"] as const) : [])];
 
 async function main(): Promise<void> {
-  const { values } = parseArgs({ options: { base: { type: "string" }, out: { type: "string" }, kind: { type: "string" }, only: { type: "string", multiple: true }, change: { type: "string" }, "at-once": { type: "string", default: "3" } } });
+  const { values } = parseArgs({ options: { base: { type: "string" }, out: { type: "string" }, kind: { type: "string" }, only: { type: "string", multiple: true }, change: { type: "string" }, "at-once": { type: "string", default: "3" }, again: { type: "boolean", default: false } } });
   if (!values.base || !values.out) throw new Error("geef --base <run van Lindewaard> en --out <map>");
   const { base, out } = values as { base: string; out: string };
   const kinds: Kind[] = values.change ? ["file"] : ((values.kind?.split(",") ?? [...KINDS]) as Kind[]);
@@ -108,18 +111,22 @@ async function main(): Promise<void> {
         const paths = (entry.pages ?? (defect.pages[0] === "*" ? ["/"] : defect.pages)).filter((path) => SWEEP_PAGES.includes(path));
         const urls = paths.map((path) => `${site}${path}`);
         const result: Result = { defect: defect.id, criterion: defect.criterion, kind, gone: null, comparison: null, seconds: 0 };
-        const change: Change | string = values.change
+        const change: Change | string = kind === "none"
+          ? { schema: CHANGE_SCHEMA, titleNl: "geen wijziging", edits: [] }
+          : values.change
           ? parseChange(readFileSync(values.change, "utf8"), values.change)
           : ((edits) => (typeof edits === "string" ? edits : { schema: CHANGE_SCHEMA, titleNl: `${defect.id}, ${kind}`, edits }))(kind === "good" ? goodEdits(defect, { site, thirdParty }) : lossEdits(defect, kind as "hide", urls));
         if (typeof change === "string") result.noteNl = change;
         else {
           const run = join(out, `${defect.id}-${kind}`);
-          rmSync(run, { recursive: true, force: true });
+          if (!values.again) rmSync(run, { recursive: true, force: true });
           try {
             // A page the change is not asked for on these pages (the style of another page) has no edit here.
             const own = { ...change, edits: change.edits.filter((edit) => urls.includes(edit.url) || !/\/$|\.html$|onderzoek$/.test(edit.url)) };
-            await trialRun(base, run, urls, own);
-            await measureTrial(run, { steps: stepsFor(entry) });
+            if (!values.again) {
+              await trialRun(base, run, urls, kind === "none" ? null : own);
+              await measureTrial(run, { steps: stepsFor(entry) });
+            }
             result.comparison = compareTrial(base, run, own);
             const row = (await evaluate({ defect: run }, paths)).find((candidate) => candidate.defect === defect.id);
             if (!["niet toegepast", "niet gemeten"].includes(result.comparison.outcome)) result.gone = row?.found === false;

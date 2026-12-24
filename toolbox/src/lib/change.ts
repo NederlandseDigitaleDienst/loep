@@ -5,7 +5,7 @@
  * a real repair. The site itself is never asked for anything it was not asked for already, and nothing is sent to it.
  *
  * A run with `change.json` in its folder is a trial. Every browser context of that run gets the change (see
- * `newContext`), and such a run is no evaluation: `refuseTrial` keeps it out of a verdict, a report and a seal.
+ * `newContext`), and such a run is no evaluation: `trialRefusalNl` keeps it out of a verdict, a report and a seal.
  */
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";

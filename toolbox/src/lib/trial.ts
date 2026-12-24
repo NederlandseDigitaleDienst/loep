@@ -48,48 +48,70 @@ function add(failures: Failures, key: string, textNl: string, count = 1): void {
   else failures.set(key, { count, textNl });
 }
 
-function failuresOf(run: string, slug: string, url: string): Failures {
+/** What fails on a page, per measurement that was made there: a measurement that is not there says nothing about what it would have found. */
+function failuresOf(run: string, slug: string, url: string): Map<string, Failures> {
   const dir = join(run, "pages", slug);
-  const failures: Failures = new Map();
-  for (const scheme of ["light", "dark"]) {
-    for (const result of list(readJsonOrNull(join(dir, `engines-${scheme}.json`))?.results)) {
+  const measured = new Map<string, Failures>();
+  const measurement = (nameNl: string): Failures => {
+    const known = measured.get(nameNl) ?? new Map();
+    measured.set(nameNl, known);
+    return known;
+  };
+  for (const [scheme, nameNl] of [["light", "licht"], ["dark", "donker"]] as const) {
+    const engines = readJsonOrNull(join(dir, `engines-${scheme}.json`));
+    if (!engines) continue;
+    const failures = measurement(`regels, ${nameNl}`);
+    for (const result of list(engines.results)) {
       if (result.outcome !== "failed") continue;
       const criteria = (result.criteria ?? []).join(", ");
-      add(failures, `${scheme} ${result.engine}:${result.rule}`, `${result.engine}, regel ${result.rule}${criteria ? ` (${criteria})` : ""}, ${scheme === "light" ? "licht" : "donker"}`, result.nodeCount ?? list(result.nodes).length);
+      add(failures, `${result.engine}:${result.rule}`, `${result.engine}, regel ${result.rule}${criteria ? ` (${criteria})` : ""}, ${nameNl}`, result.nodeCount ?? list(result.nodes).length);
     }
   }
   for (const page of list(readJsonOrNull(join(run, "contrast.json"))).filter((entry) => entry.url === url)) {
     const window = `${page.viewport?.width ?? page.width ?? ""} ${page.scheme ?? ""}`.trim();
+    const failures = measurement(`contrast (${window})`);
     const failed = list(page.measurements).filter((entry) => entry.outcome === "failed").length;
-    if (failed > 0) add(failures, `contrast ${window}`, `te weinig contrast (${window})`, failed);
+    if (failed > 0) add(failures, "contrast", `te weinig contrast (${window})`, failed);
   }
-  for (const [file, nameNl] of [["tabwalk", "standaardvenster"], ["tabwalk-narrow", "smal venster"]] as const) {
-    if (readJsonOrNull(join(dir, "probes", `${file}.json`))?.outcome === "trapped") add(failures, file, `de Tab-toets komt niet meer weg (${nameNl})`);
+  for (const [file, textNl, fails] of PROBES) {
+    const probe = readJsonOrNull(join(dir, "probes", `${file}.json`));
+    if (!probe) continue;
+    const failures = measurement(file);
+    if (fails(probe)) add(failures, file, textNl);
   }
-  for (const [file, textNl] of [["reflow", "horizontaal schuiven op 320 pixels breed"], ["zoom200", "horizontaal schuiven bij 200% vergroten"]] as const) {
-    if (readJsonOrNull(join(dir, "probes", `${file}.json`))?.horizontalScroll === true) add(failures, file, textNl);
-  }
-  return failures;
+  return measured;
 }
 
-const OPERABLE = new Set(["button", "checkbox", "combobox", "link", "listbox", "menuitem", "menuitemcheckbox", "menuitemradio", "option", "radio", "searchbox", "slider", "spinbutton", "switch", "tab", "textbox"]);
-const KINDS_NL: Record<string, string> = { operable: "bedieningselementen", image: "afbeeldingen met een naam", heading: "koppen", landmark: "gebieden", iframe: "ingesloten vensters", table: "tabellen" };
+const PROBES: [file: string, textNl: string, fails: (probe: Entry) => boolean][] = [
+  ["tabwalk", "de Tab-toets komt niet meer weg (standaardvenster)", (probe) => probe.outcome === "trapped"],
+  ["tabwalk-narrow", "de Tab-toets komt niet meer weg (smal venster)", (probe) => probe.outcome === "trapped"],
+  ["reflow", "horizontaal schuiven op 320 pixels breed", (probe) => probe.horizontalScroll === true],
+  ["zoom200", "horizontaal schuiven bij 200% vergroten", (probe) => probe.horizontalScroll === true],
+];
 
-/** How many parts of each kind reach assistive technology, and their names. */
-function partsOf(facts: Entry): Map<string, string[]> {
+const OPERABLE = new Set(["button", "checkbox", "combobox", "link", "listbox", "menuitem", "menuitemcheckbox", "menuitemradio", "option", "radio", "searchbox", "slider", "spinbutton", "switch", "tab", "textbox"]);
+const KINDS_NL: Record<string, string> = { operable: "bedieningselementen", image: "afbeeldingen", heading: "koppen", landmark: "gebieden", iframe: "ingesloten vensters", table: "tabellen" };
+
+/**
+ * The parts of each kind, by name: those that reach assistive technology, or those a visitor sees. Both count, because
+ * a part can go for one and stay for the other, and an image without a name is there for a visitor all the same.
+ */
+function partsOf(facts: Entry, by: "assistive" | "visitor"): Map<string, string[]> {
   const parts = new Map<string, string[]>();
   const put = (kind: string, entry: Entry): void => {
-    if (entry.ariaHidden || !entry.ax || entry.ax.ignored) return;
-    parts.set(kind, [...(parts.get(kind) ?? []), String(entry.ax.name ?? "")]);
+    if (by === "assistive" ? entry.ariaHidden || !entry.ax || entry.ax.ignored : !entry.visible || !(entry.box?.width > 0 && entry.box?.height > 0)) return;
+    parts.set(kind, [...(parts.get(kind) ?? []), String(entry.ax?.name || entry.text || "")]);
   };
+  const operable = (entry: Entry): boolean => OPERABLE.has(entry.ax?.role) || (by === "visitor" && ["a", "button", "input", "select", "textarea"].includes(entry.tag));
   // A link is in both lists when it is also a control: once is enough, by its place.
-  const operables = new Map([...list(facts.controls), ...list(facts.links)].filter((entry) => OPERABLE.has(entry.ax?.role)).map((entry) => [JSON.stringify(entry.path), entry]));
+  const operables = new Map([...list(facts.controls), ...list(facts.links)].filter(operable).map((entry) => [JSON.stringify(entry.path), entry]));
   for (const entry of operables.values()) put("operable", entry);
-  for (const entry of list(facts.images)) if (entry.ax?.name) put("image", entry);
-  for (const entry of list(facts.headings)) put("heading", entry);
-  for (const entry of list(facts.landmarks)) put("landmark", entry);
+  for (const entry of list(facts.images)) put("image", entry);
   for (const entry of list(facts.iframes)) put("iframe", entry);
   for (const entry of list(facts.tables)) put("table", entry);
+  if (by === "visitor") return parts;
+  for (const entry of list(facts.headings)) put("heading", entry);
+  for (const entry of list(facts.landmarks)) put("landmark", entry);
   return parts;
 }
 
@@ -124,12 +146,14 @@ const shown = (entries: string[]): string => `${entries.slice(0, 3).map((entry) 
 
 function lossesOf(before: string, after: string, slug: string, facts: { before: Entry; after: Entry }): string[] {
   const losses: string[] = [];
-  const [old, now] = [partsOf(facts.before), partsOf(facts.after)];
-  for (const [kind, names] of old) {
-    const left = now.get(kind) ?? [];
-    if (left.length >= names.length) continue;
-    const gone = missingNames(names, left).filter(Boolean);
-    losses.push(`${KINDS_NL[kind]} voor hulpsoftware: van ${names.length} naar ${left.length}${gone.length > 0 ? `, weg of hernoemd: ${shown(gone)}` : ""}`);
+  for (const [by, whomNl] of [["assistive", "voor hulpsoftware"], ["visitor", "die een bezoeker ziet"]] as const) {
+    const [old, now] = [partsOf(facts.before, by), partsOf(facts.after, by)];
+    for (const [kind, names] of old) {
+      const left = now.get(kind) ?? [];
+      if (left.length >= names.length) continue;
+      const gone = missingNames(names, left).filter(Boolean);
+      losses.push(`${KINDS_NL[kind]} ${whomNl}: van ${names.length} naar ${left.length}${gone.length > 0 ? `, weg of hernoemd: ${shown(gone)}` : ""}`);
+    }
   }
   const media = (entry: Entry): number => list(entry.media?.elements).length;
   if (media(facts.after) < media(facts.before)) losses.push(`video en geluid: van ${media(facts.before)} naar ${media(facts.after)}`);
@@ -158,10 +182,18 @@ export function compareTrial(before: string, after: string, change: Change): Tri
       comparison.notMeasured.push({ where: url, textNl: failed.join("; ") });
       continue;
     }
-    const [old, now] = [failuresOf(before, slug, url), failuresOf(after, slug, url)];
-    for (const key of new Set([...old.keys(), ...now.keys()])) {
-      const [was, is] = [old.get(key)?.count ?? 0, now.get(key)?.count ?? 0];
-      if (was !== is) (is > was ? comparison.worse : comparison.better).push({ where: url, textNl: `${(now.get(key) ?? old.get(key))!.textNl}: van ${was} naar ${is}` });
+    const [without, withChange] = [failuresOf(before, slug, url), failuresOf(after, slug, url)];
+    for (const [nameNl, old] of without) {
+      const now = withChange.get(nameNl);
+      if (!now) {
+        // Contrast is a step of its own, that a trial can leave out.
+        if (!nameNl.startsWith("contrast") || existsSync(join(after, "contrast.json"))) comparison.notMeasured.push({ where: url, textNl: `${nameNl} is met de wijziging niet gemeten` });
+        continue;
+      }
+      for (const key of new Set([...old.keys(), ...now.keys()])) {
+        const [was, is] = [old.get(key)?.count ?? 0, now.get(key)?.count ?? 0];
+        if (was !== is) (is > was ? comparison.worse : comparison.better).push({ where: url, textNl: `${(now.get(key) ?? old.get(key))!.textNl}: van ${was} naar ${is}` });
+      }
     }
     comparison.lost.push(...lossesOf(before, after, slug, { before: facts.before!, after: facts.after! }).map((textNl) => ({ where: url, textNl })));
   }
