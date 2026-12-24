@@ -672,8 +672,10 @@ export interface States {
     pagesExamined: number;
     keysPressed: string[];
     reactions: { page: string; key: string; change: string; details?: Change }[];
+    /** Changes that fell together with a key and did not come back when it was pressed again: no reaction to the key. Absent in older runs, where such a change can be among the reactions. */
+    unattributed?: { page: string; key: string; change: string; reasonNl: string }[];
     /** Only in a run with a site model: the same keys in each state of the model, opened by its recipe. Absent in older runs. */
-    states?: { state: string; examined: boolean; reasonNl: string | null; /** Where focus was after opening; in a text field it was taken out first. */ focusAfterOpening: string | null; focusTakenOutOfTextField: boolean; keysPressed: number; reactions: { key: string; change: string }[]; /** Keys left when the probe stopped after many reactions. */ keysNotPressed?: string[] }[];
+    states?: { state: string; examined: boolean; reasonNl: string | null; /** Where focus was after opening; in a text field it was taken out first. */ focusAfterOpening: string | null; focusTakenOutOfTextField: boolean; keysPressed: number; reactions: { key: string; change: string }[]; unattributed?: { key: string; change: string; reasonNl: string }[]; /** Keys left when the probe stopped after many reactions. */ keysNotPressed?: string[] }[];
   };
   /** `state` is set for what was found in a state of the site model, `viewport` for what was found in the narrow window. */
   hover: { page: string; control: string; newContent: string; trigger: "hover" | "focus"; dismissedByEscape: boolean | null; staysWhenPointerMovesOntoIt: boolean | null; staysUnknownNl?: string; screenshot: string | null; state?: string; viewport?: "smal" }[];

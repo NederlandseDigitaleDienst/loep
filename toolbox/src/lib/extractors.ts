@@ -10,7 +10,7 @@ import { requestVerdict } from "./sendrefusals.ts";
 import { writesAsDeclared } from "./writes.ts";
 import { acceptedGapFor, frameStanding, NOT_OPENED_ON_PAGE_TYPE } from "./sitemodel.ts";
 import { enginesWithoutResult, type EngineOutcome } from "./engines.ts";
-import { REGULAR_PATH, type ChoiceGroup, type Clickable, type DialogState, type Element, type Facts, type FormErrorState, type PageData, type RunData, type SkipLinkAim, type StructureCandidates, type TabStop } from "./rundata.ts";
+import { REGULAR_PATH, type ChoiceGroup, type Clickable, type DialogState, type Element, type Facts, type FormErrorState, type PageData, type RunData, type SkipLinkAim, type StructureCandidates, type TabStop, type States } from "./rundata.ts";
 import { isNotMeasured, measuredOr, type NotMeasured } from "./not-measured.ts";
 import { documents } from "./document-evidence.ts";
 import { listening } from "./listening-evidence.ts";
@@ -3529,7 +3529,19 @@ function afterFilledSubmit(run: RunData): Record<string, unknown> {
 }
 
 /** Reactions to single printable keys pressed with focus on the page body. */
-export const singleKeys: Extractor = (run) => (run.states ? { examined: true, method: "Op elke pagina zijn, met de focus op de pagina zelf, alle letters, cijfers en gangbare leestekens één voor één ingedrukt. Elke reactie is vastgelegd: tekst die verschijnt of verdwijnt, een statusmelding, een toestand die wisselt (uitgeklapt, ingedrukt, aangevinkt, waarde), een dialoog, focus, scrollpositie of adres. Tekst die vanzelf verandert, zoals een klok, telt niet. Na elke reactie is verder gegaan op een verse pagina. In een run met een sitemodel zijn dezelfde toetsen ook ingedrukt in elke toestand uit dat model (`states`): elk onderdeel en proces zoals het recept het opent, en elke blokkade één keer. De focus blijft waar ze na het openen staat; staat ze in een invoerveld, dan is ze er eerst uit gehaald, omdat een letter daar invoer is en geen sneltoets. Na een reactie is de toestand opnieuw geopend voor de overige toetsen.", pagesExamined: run.states.singleKeys.pagesExamined, keysPressed: run.states.singleKeys.keysPressed, reactions: run.states.singleKeys.reactions.map(({ details: _details, ...reaction }) => reaction), states: run.siteModel ? (run.states.singleKeys.states ?? { examined: false, note: "In de toestanden van het sitemodel zijn in deze run geen toetsen ingedrukt." }) : { examined: false, note: "Deze run heeft geen sitemodel; er zijn geen toestanden om toetsen in te drukken." }, ...blockedStepsField(run, ["keys", "keysInStates"]) } : NOT_EXAMINED);
+/** Per page and reason: how often the page changed at a key that did not cause it, with the first few. */
+function unattributedRows(changes: NonNullable<States["singleKeys"]["unattributed"]>): { page: string; reasonNl: string; count: number; examples: { key: string; change: string }[] }[] {
+  const rows = new Map<string, { page: string; reasonNl: string; count: number; examples: { key: string; change: string }[] }>();
+  for (const { page, reasonNl, key, change } of changes) {
+    const row = rows.get(`${page}|${reasonNl}`) ?? { page, reasonNl, count: 0, examples: [] };
+    rows.set(`${page}|${reasonNl}`, row);
+    row.count++;
+    if (row.examples.length < 3 && !row.examples.some((example) => example.change === change)) row.examples.push({ key, change });
+  }
+  return [...rows.values()];
+}
+
+export const singleKeys: Extractor = (run) => (run.states ? { examined: true, method: "Op elke pagina zijn, met de focus op de pagina zelf, alle letters, cijfers en gangbare leestekens één voor één ingedrukt. Elke reactie is vastgelegd: tekst die verschijnt of verdwijnt, een statusmelding, een toestand die wisselt (uitgeklapt, ingedrukt, aangevinkt, waarde), een dialoog, focus, scrollpositie of adres. Een reactie telt pas als ze terugkomt: de toets is vanaf een verse pagina nog drie keer ingedrukt, elk na een andere tijd wachten, en wat in die wachttijd ook veranderde telt niet. Een klok, een blok dat vanzelf doorschuift of een melding die na een tijd verschijnt, staat daarom niet bij de reacties. Wat samenviel met een toets en niet terugkwam, staat in `notFromAKey`. Na elke reactie is verder gegaan op een verse pagina. In een run met een sitemodel zijn dezelfde toetsen ook ingedrukt in elke toestand uit dat model (`states`): elk onderdeel en proces zoals het recept het opent, en elke blokkade één keer. De focus blijft waar ze na het openen staat; staat ze in een invoerveld, dan is ze er eerst uit gehaald, omdat een letter daar invoer is en geen sneltoets. Na een reactie is de toestand opnieuw geopend voor de overige toetsen.", pagesExamined: run.states.singleKeys.pagesExamined, keysPressed: run.states.singleKeys.keysPressed, reactions: run.states.singleKeys.reactions.map(({ details: _details, ...reaction }) => reaction), ...(run.states.singleKeys.unattributed?.length ? { notFromAKey: unattributedRows(run.states.singleKeys.unattributed) } : {}), states: run.siteModel ? (run.states.singleKeys.states?.map(({ unattributed, ...state }) => ({ ...state, ...(unattributed?.length ? { notFromAKey: unattributedRows(unattributed.map((entry) => ({ page: state.state, ...entry }))).map(({ page: _state, ...row }) => row) } : {}) })) ?? { examined: false, note: "In de toestanden van het sitemodel zijn in deze run geen toetsen ingedrukt." }) : { examined: false, note: "Deze run heeft geen sitemodel; er zijn geen toestanden om toetsen in te drukken." }, ...blockedStepsField(run, ["keys", "keysInStates"]) } : NOT_EXAMINED);
 
 const HOVER_METHOD_ALL = "Elk uniek bedieningselement op alle pagina's is met de muis aangewezen en met het toetsenbord gefocust. Verscheen er nieuwe content, dan is vastgelegd of Escape die sluit en of die blijft staan als de muis erop komt.";
 const HOVER_METHOD_KINDS =

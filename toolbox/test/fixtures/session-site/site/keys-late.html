@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="nl">
+  <head>
+    <meta charset="utf-8" />
+    <title>Sneltoetsen die even duren</title>
+  </head>
+  <body>
+    <h1>Sneltoetsen die even duren</h1>
+    <!-- The chat comes a while after the c, when the probe already pressed the next keys. The overview needs two keys: g and then h. -->
+    <p id="chat" hidden>Chat met ons</p>
+    <p id="overview" hidden>Overzicht van al uw zaken</p>
+    <script>
+      let last = "";
+      document.addEventListener("keydown", (event) => {
+        if (event.key === "c") setTimeout(() => (document.getElementById("chat").hidden = false), 300);
+        if (event.key === "h" && last === "g") document.getElementById("overview").hidden = false;
+        last = event.key;
+      });
+    </script>
+  </body>
+</html>
