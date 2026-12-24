@@ -532,7 +532,7 @@ export const readsAllowedNl = (rules: readonly ReadText[]): string | null => {
   const extra = rules.filter((rule) => rule.fixed && rule.extra);
   const parts = [
     ...(model.length > 0
-      ? [`${model.length === 1 ? "één adres is" : `${model.length} adressen zijn`} toegelaten voor leesverzoeken: ${model.map(readNl).join("; ")}. Een verzoek daarheen ging alleen door als loep de body herkende als zoekvraag aan die dienst; elk ander verzoek dat iets kan wijzigen is tegengehouden`]
+      ? [`${model.length === 1 ? "één adres is" : `${model.length} adressen zijn`} toegelaten voor leesverzoeken: ${model.map(readNl).join("; ")}. Een verzoek daarheen ging alleen door als loep de body herkende als zoekvraag aan die dienst; elk ander verzoek dat iets kan wijzigen is tegengehouden, behalve als de site dat via een gewone link doet`]
       : []),
     ...(fixed.length > 0 ? [`${fixed.length === 1 ? "één vaste leesregel van loep liet" : `${fixed.length} vaste leesregels van loep lieten`} verzoeken door van een ingesloten speler of venster: ${fixed.map(readNl).join("; ")}`] : []),
     ...(environment.length > 0 ? [`${environment.length === 1 ? "één vaste leesregel van loep voor de testomgeving liet" : `${environment.length} vaste leesregels van loep voor de testomgeving lieten`} verzoeken door naar een verklaarde origin van de testomgeving, zonder dat ze van het budget voor versturen afgingen: ${environment.map(readNl).join("; ")}`] : []),

@@ -1448,7 +1448,7 @@ test("an evaluation is described as it was made: a judge and a verifier, both wi
   assert.ok(!markdown.includes("Leesverzoeken:"));
   const searched = withInstruments();
   searched.chain!.reads = [{ method: "POST", origin: "https://zoek.example.nl", path: "/multi_search", service: "typesense", reasonNl: "Het zoekveld stuurt de zoekvraag naar de zoekdienst." }];
-  assert.ok(renderMarkdown(searched).includes("- Leesverzoeken: één adres is toegelaten voor leesverzoeken: POST https://zoek.example.nl/multi\\_search, zoekvraag aan Typesense (Het zoekveld stuurt de zoekvraag naar de zoekdienst). Een verzoek daarheen ging alleen door als loep de body herkende als zoekvraag aan die dienst; elk ander verzoek dat iets kan wijzigen is tegengehouden."), renderMarkdown(searched).split("\n").find((line) => line.includes("Leesverzoeken")));
+  assert.ok(renderMarkdown(searched).includes("- Leesverzoeken: één adres is toegelaten voor leesverzoeken: POST https://zoek.example.nl/multi\\_search, zoekvraag aan Typesense (Het zoekveld stuurt de zoekvraag naar de zoekdienst). Een verzoek daarheen ging alleen door als loep de body herkende als zoekvraag aan die dienst; elk ander verzoek dat iets kan wijzigen is tegengehouden, behalve als de site dat via een gewone link doet."), renderMarkdown(searched).split("\n").find((line) => line.includes("Leesverzoeken")));
   // The rule engines are the tools, by name and version; the rest gathers evidence.
   assert.ok(markdown.includes("Hulpmiddelen in de zin van de methode zijn de regel-engines axe-core 4.13.0 en Alfa 0.119.0: zij draaien op elke pagina van de steekproef."));
   assert.ok(markdown.includes("Bij 1 criterium kwam de controle op een andere uitkomst dan de eerste beoordeling"));
