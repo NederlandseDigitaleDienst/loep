@@ -3,13 +3,13 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { chromium, type Page } from "playwright";
 import { RENDERING } from "../browser/session.ts";
-import { IDLE_SESSION_FILE, LOGIN_SESSION_FILE, landingFellBack, loggedOutReasonNl, loginRefusalNl, samePage as samePageAs, settledUrl, loginSessionProblems, markOf, passwordFieldShows, readLoginFile, siteOriginOfRun, storeLoginSession, writeLoginFile, type LoginMark, type LoginSession } from "../lib/login.ts";
+import { IDLE_SESSION_FILE, LOGIN_SESSION_FILE, landingFellBack, loggedOutReasonNl, loginForRun, loginRefusalNl, samePage as samePageAs, settledUrl, loginSessionProblems, markOf, passwordFieldShows, readLoginFile, siteOriginOfRun, storeLoginSession, writeLoginFile, type LoginMark, type LoginSession } from "../lib/login.ts";
 import { isLocalHost, writesForRun } from "../lib/writes.ts";
 
 export interface LoginOptions {
   /** The run that gets the session. Left out, the session is only written to `out`. */
   run?: string | undefined;
-  /** The login page. Left out, the address the inventory of the run started on. */
+  /** The login page. Left out, the page pointed at in the login before, or else the address the inventory of the run started on. */
   url?: string | undefined;
   /** The role of the test account, in free words; never the name of a person. */
   role?: string | undefined;
@@ -133,7 +133,12 @@ async function loginScreen(page: Page, mark: LoginMark): Promise<boolean> {
 
 export async function login(options: LoginOptions): Promise<LoggedIn> {
   const say = options.say ?? ((line: string): void => void process.stderr.write(`${line}\n`));
-  const role = options.role?.trim() || null;
+  const given = options.role?.trim() || null;
+  const before = options.run ? loginForRun(options.run) : null;
+  // A new login in a run keeps the role of the one before it when nobody names a role: the tasks and the dossiers
+  // name the role, and leaving it out would make every verdict that is already there lapse.
+  const known = before?.role ?? null;
+  const role = given ?? known;
   if (role && /@/.test(role)) throw new Error("--role is een rol, zoals \"aanvrager\" of \"beheerder\": geen e-mailadres of gebruikersnaam. De rol komt in het rapport");
   if (!options.run && !options.out) throw new Error("login needs --run <run>, or --out <file> to write the session for another machine");
 
@@ -141,7 +146,7 @@ export async function login(options: LoginOptions): Promise<LoggedIn> {
     if (!options.run) throw new Error("login --from <bestand> zet een sessie in een run: geef ook --run <run>");
     const read = readLoginFile(options.from, siteOriginOfRun(options.run));
     refuseForRun(options.run, read.origin, say);
-    const session: LoginSession = { ...read, role: role ?? read.role };
+    const session: LoginSession = { ...read, role: given ?? read.role ?? known };
     const target = join(options.run, options.idle ? IDLE_SESSION_FILE : LOGIN_SESSION_FILE);
     if (options.idle) writeLoginFile(target, session);
     else await storeLoginSession(options.run, session);
@@ -150,7 +155,9 @@ export async function login(options: LoginOptions): Promise<LoggedIn> {
   }
 
   const inventoryPath = options.run ? join(options.run, "inventory.json") : null;
-  const start = options.url ?? (inventoryPath && existsSync(inventoryPath) ? (JSON.parse(readFileSync(inventoryPath, "utf8")) as { baseUrl: string }).baseUrl : undefined);
+  // The page the person pointed at the time before: without a session the site itself sends the browser on to its login,
+  // also when another party logs in. The login page noted then has no query, and at such a party it leads nowhere.
+  const start = options.url ?? before?.landingUrl ?? (inventoryPath && existsSync(inventoryPath) ? (JSON.parse(readFileSync(inventoryPath, "utf8")) as { baseUrl: string }).baseUrl : undefined);
   if (!start) throw new Error("login needs --url <inlogpagina>: de run heeft nog geen inventaris waar het adres uit te halen is");
   if (!/^https?:\/\//.test(start)) throw new Error(`--url verwacht een adres met http:// of https://, niet "${start}"`);
   for (const line of LOGIN_WARNING_NL) say(line);
@@ -189,7 +196,7 @@ export async function login(options: LoginOptions): Promise<LoggedIn> {
     if (!/^https?:/.test(landingUrl)) throw new Error(`het venster toont geen pagina van een site (${landingUrl}); er is niets bewaard`);
     const origin = new URL(landingUrl).origin;
     refuseForRun(options.run, origin, () => undefined);
-    let mark: LoginMark = { origin, loginUrl: loginUrl ?? withoutQuery(start), landingUrl, role, loggedInAt: new Date().toISOString() };
+    let mark: LoginMark = { origin, loginUrl: loginUrl ?? (options.url ? undefined : before?.loginUrl) ?? withoutQuery(start), landingUrl, role, loggedInAt: new Date().toISOString() };
     if (await passwordFieldShows(page)) throw new Error(`op de aangewezen pagina (${landingUrl}) staat een wachtwoordveld: dat is het inlogscherm, of een pagina waaraan niet te zien is dat je bent ingelogd. Er is niets bewaard. Log in, ga naar een pagina zonder wachtwoordveld en probeer het opnieuw`);
     if (loggedOutReasonNl(mark, { asked: "about:blank", final: landingUrl, passwordField: false })) throw new Error(`de aangewezen pagina is de inlogpagina zelf (${landingUrl}). Er is niets bewaard. Log in en ga naar een pagina die alleen ingelogd te zien is`);
     const storageState = await context.storageState();

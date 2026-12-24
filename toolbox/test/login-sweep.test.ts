@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { startFixture, type FixtureServer } from "../fixtures/serve.ts";
@@ -17,7 +17,7 @@ import { canonicalJson, readJson, sha256File, writeJson } from "../src/lib/canon
 import { LOGIN_SESSION_FILE, LoginExpired, loginForRun, loginNl, NOT_LOGGED_IN_NL, runLoginState, setRunLogin } from "../src/lib/login.ts";
 import type { Manifest } from "../src/lib/manifest.ts";
 import { pageStampPath } from "../src/lib/sweepstamp.ts";
-import { readBlockades } from "../src/session/blockade.ts";
+import { loginExpiredNl, readBlockades } from "../src/session/blockade.ts";
 import { Daemon, type Response } from "../src/session/daemon.ts";
 import { scopeForRun } from "../src/session/safety.ts";
 import { ACCOUNT } from "../fixtures/account.ts";
@@ -99,13 +99,30 @@ test("a session of an agent starts logged in, refuses to log out and stops when 
     assert.equal(fixture.logouts(), 0);
     assert.equal((await command("open", [`${origin}/mijn/`])).ok, true, "and the session still holds");
 
+    // A page that is not there is no login that ran out.
+    await command("open", [`${origin}/bestaat-niet.html`]);
+    const notes = () => readBlockades(dir).filter((entry) => entry.reason === "login");
+    assert.deepEqual(notes(), []);
+
     fixture.expireSessions();
     const late = await command("open", [`${origin}/mijn/aanvragen.html`]);
     assert.equal(late.ok, false);
     assert.match(errorOf(late), /de inlogsessie is verlopen: .*\/mijn\/aanvragen\.html viel terug op het inlogscherm \(de site leidde om naar de inlogpagina\).*loep audit login --run/);
     assert.deepEqual(readBlockades(dir).filter((entry) => entry.reason === "refused"), [], "a session that ran out is no firewall");
+    // The run knows it now, once, also for the sessions that come after it; the agent hears what to answer.
+    assert.equal(notes().length, 1);
+    const again = await command("open", [`${origin}/`]);
+    assert.match(String((again.print as { blockade?: string }).blockade), /antwoord alleen met "de inlogsessie is verlopen"/);
+    assert.equal(notes().length, 1);
+    const last = readdirSync(join(dir, "observations", "a")).filter((name) => /^\d+\.json$/.test(name)).sort().at(-1)!;
+    assert.deepEqual((await readJson<{ blocked: { kind: string }[] }>(join(dir, "observations", "a", last))).blocked.map((entry) => entry.kind), ["login"]);
+    assert.match((await loginExpiredNl(dir))!, /^de inlogsessie is verlopen: .* Wat al gemeten en beoordeeld is, blijft staan\. Start geen agents\. Laat een mens opnieuw inloggen met loep audit login --run /);
+    assert.equal(notes()[0]!.back, undefined, "asking does not end it");
+    assert.ok(!JSON.stringify(readBlockades(dir)).includes(tokenOf(join(dir, LOGIN_SESSION_FILE))), "no value of the session in the note");
     // A new login is picked up by the process that is running: no restart.
     await logIn({ run: dir });
+    assert.equal(await loginExpiredNl(dir), null, "the page behind the login opens again");
+    assert.ok(notes()[0]!.back);
     assert.equal((await command("open", [`${origin}/mijn/aanvragen.html`])).ok, true);
     await logIn({ run });
   } finally {

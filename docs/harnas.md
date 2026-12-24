@@ -231,14 +231,18 @@ Wat je weglaat vraagt loep als je aan een terminal zit, ook of de site achter ee
 
 Een wachtwoord hoort hier niet in. Wat je met `--login-page` en `--login-role` vastlegt is waar de inlog staat en in welke rol je test, niet hoe je binnenkomt.
 
-Het inloggen zelf gebeurt aan het begin van de run, en twee keer: een keer voor de meting en een keer voor de proef op de sessie. loep opent daarvoor een browservenster op de machine waar je zit, jij typt de gegevens van het testaccount in dat venster, en loep bewaart alleen de sessie die overblijft. Het wachtwoord ziet loep nooit. De regie kan dat niet zelf, want een `claude -p` heeft geen venster: hij stopt en zet de twee commando's in `vraag.md`. Jij draait ze:
+Het inloggen zelf gebeurt aan het begin van de run, en opnieuw als de inlogsessie onderweg verloopt. Aan het begin is dat twee keer: een keer voor de meting en een keer voor de proef op de sessie. loep opent daarvoor een browservenster op de machine waar je zit, jij typt de gegevens van het testaccount in dat venster, en loep bewaart alleen de sessie die overblijft. Het wachtwoord ziet loep nooit. De regie kan dat niet zelf, want een `claude -p` heeft geen venster: hij stopt en zet de twee commando's in `vraag.md`. Jij draait ze:
 
 ```
 loep audit login <site>            # de meting
 loep audit login <site> --idle     # de proef op de sessie
 ```
 
-Daarna gaat de run verder met `loep resume <site>`. Typ je de inlog liever niet bij elke run opnieuw, bewaar de sessie dan buiten de run: `loep audit login <site> --out ~/onderzoeken/secrets/<site>-sessie.json`, en daarna `loep audit login <site> --from ~/onderzoeken/secrets/<site>-sessie.json`.
+Daarna gaat de run verder met `loep resume <site>`.
+
+Verloopt de inlogsessie tijdens de run, dan start loep geen nieuwe agents en staat in `vraag.md` alleen het eerste commando. Log opnieuw in met `loep audit login <site>` en ga verder met `loep resume <site>`. Wat al klaar was, blijft staan.
+
+Typ je de inlog liever niet bij elke run opnieuw, bewaar de sessie dan buiten de run: `loep audit login <site> --out ~/onderzoeken/secrets/<site>-sessie.json`, en daarna `loep audit login <site> --from ~/onderzoeken/secrets/<site>-sessie.json`.
 
 Elke stap die een run vraagt neemt in plaats van `--run <run>` ook de site zelf: `loep audit login voorbeeld.nl` zoekt de run van die site op. Dat is wat je typt als de regie om een mens stopt; in `vraag.md` staat dezelfde stap voluit, met de run erin.
 

@@ -36,6 +36,7 @@ test/inventory-resume.test.ts
 test/listen-sweep.test.ts
 test/listen.test.ts
 test/login-client-redirect.test.ts
+test/login-party.test.ts
 test/login-sweep.test.ts
 test/login.test.ts
 test/long-page.test.ts

@@ -286,12 +286,8 @@ export interface HintContext {
   permission: WritePermission | null;
 }
 
-/** What the person types to log in again, with the login page and the role of the run. */
-export const loginAgainNl = (hints: Pick<HintContext, "runDir" | "mark">): string =>
-  `loep audit login --run ${hints.runDir} --url ${hints.mark.loginUrl}${hints.mark.role ? ` --role ${shellQuoted(hints.mark.role)}` : ""}`;
-
-/** A word for a POSIX shell that stays as it is: in single quotes, where nothing expands, with a single quote closed and escaped. */
-export const shellQuoted = (text: string): string => `'${text.replaceAll("'", "'\\''")}'`;
+/** What the person types to log in again: `login` takes the page and the role of the login before. */
+export const loginAgainNl = (hints: Pick<HintContext, "runDir">): string => `loep audit login --run ${hints.runDir}`;
 
 /**
  * Where the inventory of a run starts: the address of its inventory, once there is one. Before that, the inventory has to

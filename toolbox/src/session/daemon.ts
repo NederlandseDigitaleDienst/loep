@@ -556,7 +556,7 @@ export class Daemon {
             ? `${heldBack.reasonNl}. Er is niets verstuurd: haal de waarneming aan van de verzending die er al was (de veegronde of een eerdere sessie van dit criterium). Is wat je zoekt daar niet te zien, schrijf het dan als open punt: "${budgetOutPointNl(sending)}: <wat er pas na versturen te zien was>"`
             : `${heldBack.reasonNl ?? "te kort na de vorige verzending"}. Er is niets verstuurd: kijk of een eerdere waarneming of de veegronde laat zien wat je zoekt, en doe de handeling anders op dat moment opnieuw`;
     }
-    const refusedByBlockade = blocked.find((entry) => entry.kind === "blockade");
+    const refusedByBlockade = blocked.find((entry) => entry.kind === "blockade" || entry.kind === "login");
     if (blockades.length > 0 || refusedByBlockade) print.blockade = blockades.length > 0 ? blockades.map(refusalNl).join(". ") : refusedByBlockade!.reasonNl;
     if (observation.popups.length > 0) print.popups = observation.popups;
     if (observation.alerts.length > 0) print.alerts = observation.alerts.map((alert) => `${alert.type}: ${alert.message.slice(0, 80)}`);

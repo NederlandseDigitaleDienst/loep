@@ -24,7 +24,7 @@ import { stepStart, writeManifest } from "../lib/manifest.ts";
 import { loadAllProcedures, type Procedure } from "../lib/procedures.ts";
 import { fill, readTemplate } from "../lib/templates.ts";
 import { imagesNotSeen, imagesNotSeenIn, imagesNotSeenNl, IMAGES_NOT_SEEN_PROBLEM_NL } from "../lib/images-not-seen.ts";
-import { endOf, readBlockades, siteGivenUpNl, siteOutageNl, sitePauseNl, siteRefusalNl } from "../session/blockade.ts";
+import { endOf, loginExpiredNl, readBlockades, siteGivenUpNl, siteOutageNl, sitePauseNl, siteRefusalNl } from "../session/blockade.ts";
 import { loadRun, type RunData } from "../lib/rundata.ts";
 import { dossierContradictions } from "../lib/contradictions.ts";
 import { pagesWithMeasurements } from "../lib/row-nature.ts";
@@ -306,7 +306,7 @@ function sessionWorked(runDir: string, name: string): boolean {
   };
   const files = observationFilesOf(runDir, name);
   const last = files.length > 0 ? recordOf(files.at(-1)!) : null;
-  if ((last?.blockades ?? []).length > 0 || (last?.blocked ?? []).some((entry) => entry.kind === "blockade")) return false;
+  if ((last?.blockades ?? []).length > 0 || (last?.blocked ?? []).some((entry) => entry.kind === "blockade" || entry.kind === "login")) return false;
   const file = sessionFileOf(runDir, name);
   if (file) return (file.commands ?? 0) > 0;
   // No session file: the records tell, and a record of a command that only asks where things stand says nothing.
@@ -316,8 +316,8 @@ function sessionWorked(runDir: string, name: string): boolean {
   });
 }
 
-/** The blockades after which loep tells an agent to stop and answer that the site has an outage or refuses the run. */
-const STOPPING_BLOCKADES: ReadonlySet<string> = new Set(["outage", "refused"]);
+/** The blockades after which loep tells an agent to stop and answer that the site has an outage, refuses the run, or that the login ran out. */
+const STOPPING_BLOCKADES: ReadonlySet<string> = new Set(["outage", "refused", "login"]);
 
 /**
  * Whether the last command a session measured with ran into an outage or a refusal of the site, as the
@@ -342,6 +342,7 @@ function sessionSawBlockade(runDir: string, name: string): boolean {
   // A request the blockade refused names no reason: the newest entry of its origin at that moment in blockades.json does.
   const entries = readBlockades(runDir);
   return (last?.blocked ?? []).some((refused) => {
+    if (refused.kind === "login") return true;
     if (refused.kind !== "blockade" || !refused.url || !refused.at) return false;
     let origin: string;
     try {
@@ -1397,6 +1398,8 @@ export interface InstrumentPending {
   siteGivenUp?: string;
   /** The site asked for less traffic and its pause is not over yet (`blockades.json`): no agent starts until then. Absent when there is no such pause. */
   sitePause?: string;
+  /** The login session of the run ran out (`blockades.json`): no agent starts until a person logged in again. Absent while it holds, in a run without a login, and once nothing is left to measure. */
+  loginExpired?: string;
   /** The budget for sending is about to run out, or on this machine without a share kept: has run out. Whoever leads asks the person whether it may be raised (`writes`). */
   sendingLow?: string;
   /** The sweep of this round is not complete: no agent may start, because what it writes changes the candidates and the dossier (#765). */
@@ -1413,10 +1416,10 @@ export interface InstrumentPending {
  * paths, so the agent that reads it out has nothing long to copy. The workflow derives each path from
  * its id, as `TASK_FILES` does.
  */
-export function briefPending(pending: InstrumentPending): { phase: InstrumentPending["phase"]; siteOutage?: string; siteRefusal?: string; siteGivenUp?: string; sitePause?: string; sendingLow?: string; sweepIncomplete?: string; imagesNotSeen?: string; again?: string[] } & Record<Phase, { id: string; attempts: number; stalled?: number }[]> {
+export function briefPending(pending: InstrumentPending): { phase: InstrumentPending["phase"]; siteOutage?: string; siteRefusal?: string; siteGivenUp?: string; sitePause?: string; loginExpired?: string; sendingLow?: string; sweepIncomplete?: string; imagesNotSeen?: string; again?: string[] } & Record<Phase, { id: string; attempts: number; stalled?: number }[]> {
   const brief = (list: { pageType?: string; criterion?: string; attempts: number; stalled?: number }[]): { id: string; attempts: number; stalled?: number }[] =>
     list.map((entry) => ({ id: entry.pageType ?? entry.criterion!, attempts: entry.attempts, ...(entry.stalled ? { stalled: entry.stalled } : {}) }));
-  return { phase: pending.phase, walks: brief(pending.walks), judges: brief(pending.judges), verifiers: brief(pending.verifiers), finishers: brief(pending.finishers), ...(pending.siteOutage ? { siteOutage: pending.siteOutage } : {}), ...(pending.siteRefusal ? { siteRefusal: pending.siteRefusal } : {}), ...(pending.siteGivenUp ? { siteGivenUp: pending.siteGivenUp } : {}), ...(pending.sitePause ? { sitePause: pending.sitePause } : {}), ...(pending.again ? { again: pending.again } : {}), ...(pending.sendingLow ? { sendingLow: pending.sendingLow } : {}), ...(pending.sweepIncomplete ? { sweepIncomplete: pending.sweepIncomplete } : {}), ...(pending.imagesNotSeen ? { imagesNotSeen: pending.imagesNotSeen } : {}) };
+  return { phase: pending.phase, walks: brief(pending.walks), judges: brief(pending.judges), verifiers: brief(pending.verifiers), finishers: brief(pending.finishers), ...(pending.siteOutage ? { siteOutage: pending.siteOutage } : {}), ...(pending.siteRefusal ? { siteRefusal: pending.siteRefusal } : {}), ...(pending.siteGivenUp ? { siteGivenUp: pending.siteGivenUp } : {}), ...(pending.sitePause ? { sitePause: pending.sitePause } : {}), ...(pending.loginExpired ? { loginExpired: pending.loginExpired } : {}), ...(pending.again ? { again: pending.again } : {}), ...(pending.sendingLow ? { sendingLow: pending.sendingLow } : {}), ...(pending.sweepIncomplete ? { sweepIncomplete: pending.sweepIncomplete } : {}), ...(pending.imagesNotSeen ? { imagesNotSeen: pending.imagesNotSeen } : {}) };
 }
 
 /**
@@ -1429,7 +1432,8 @@ export function briefPending(pending: InstrumentPending): { phase: InstrumentPen
 async function againAfterOutage(runDir: string, index: InstrumentIndex, observations: ReturnType<typeof loadObservations>, waiting: boolean): Promise<string[]> {
   // A pause or an outage that still runs: `pending` says so, and no round starts.
   if (waiting) return [];
-  const entries = readBlockades(runDir);
+  // A login that ran out is no site that did not answer: no point "niet bereikbaar" rests on it, so it neither gives nor holds back a round.
+  const entries = readBlockades(runDir).filter((entry) => entry.reason !== "login");
   // An origin the run may ask nothing for the rest of it gives no round either; a pause that is over does not hold it back.
   if (entries.some((entry) => !entry.back && endOf(entry) === null)) return [];
   const back = Math.max(
@@ -1529,7 +1533,10 @@ export async function instrumentPending(runDir: string, options: { run?: RunData
   const siteGivenUp = siteGivenUpNl(runDir);
   const siteOutage = siteGivenUp || siteRefusal ? null : await siteOutageNl(runDir);
   const sitePause = siteGivenUp || siteRefusal || siteOutage ? null : sitePauseNl(runDir);
+  // Asked only when an agent would start, and never while the site itself is not asked anything.
+  const loginNl = async (): Promise<string | null> => (siteGivenUp || siteRefusal || siteOutage || sitePause ? null : loginExpiredNl(runDir));
   if (sweepNl) {
+    const loginExpired = await loginNl();
     return {
       flow: INSTRUMENT_FLOW,
       phase: "walks",
@@ -1538,7 +1545,7 @@ export async function instrumentPending(runDir: string, options: { run?: RunData
       verifiers: [],
       finishers: [],
       skipped: [],
-      ...(siteRefusal ? { siteRefusal } : siteOutage ? { siteOutage } : sitePause ? { sitePause } : {}),
+      ...(siteRefusal ? { siteRefusal } : siteOutage ? { siteOutage } : sitePause ? { sitePause } : loginExpired ? { loginExpired } : {}),
       sweepIncomplete: sweepNl,
       noteNl: `${sweepNl}. Start de werkstroom opnieuw als de veegronde klaar is`,
     };
@@ -1641,6 +1648,7 @@ export async function instrumentPending(runDir: string, options: { run?: RunData
   const afterOutage = phase === "done" ? await againAfterOutage(runDir, index, observations, siteGivenUp !== null || siteRefusal !== null || siteOutage !== null || sitePause !== null) : [];
   const handedOver = phase === "done" ? (await againForHandover(runDir, index, observations)).filter((id) => !afterOutage.includes(id)) : [];
   const again = [...afterOutage, ...handedOver];
+  const loginExpired = phase === "done" && again.length === 0 ? null : await loginNl();
   const permission = phase === "done" ? null : writesForRun(runDir);
   // Each grant of the run on its own: the chat that was declared can run low while the local site has plenty.
   const budgets = permission ? grantsOf(permission).map((grant) => ({ grant, budget: writeBudget(runDir, permission, undefined, undefined, grant.origin) })) : [];
@@ -1661,7 +1669,7 @@ export async function instrumentPending(runDir: string, options: { run?: RunData
     verifiers: phase === "verifiers" ? bySize(verifiers, "verify") : [],
     finishers: bySize(finishers, "finish"),
     skipped: given,
-    ...(siteGivenUp ? { siteGivenUp, noteNl: `${siteGivenUp}. ${emptyNl}${noteNl}` } : siteRefusal ? { siteRefusal, noteNl: `${siteRefusal}. ${emptyNl}${noteNl}` } : siteOutage ? { siteOutage, noteNl: `${siteOutage}. ${emptyNl}${noteNl}` } : sitePause ? { sitePause, noteNl: `${sitePause}. ${emptyNl}${noteNl}` } : { noteNl: `${emptyNl}${noteNl}${againNl}` }),
+    ...(siteGivenUp ? { siteGivenUp, noteNl: `${siteGivenUp}. ${emptyNl}${noteNl}` } : siteRefusal ? { siteRefusal, noteNl: `${siteRefusal}. ${emptyNl}${noteNl}` } : siteOutage ? { siteOutage, noteNl: `${siteOutage}. ${emptyNl}${noteNl}` } : sitePause ? { sitePause, noteNl: `${sitePause}. ${emptyNl}${noteNl}` } : loginExpired ? { loginExpired, noteNl: `${loginExpired}. ${emptyNl}${noteNl}${againNl}` } : { noteNl: `${emptyNl}${noteNl}${againNl}` }),
     ...(again.length > 0 ? { again } : {}),
     ...(sendingLow ? { sendingLow } : {}),
   };

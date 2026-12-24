@@ -6,6 +6,7 @@ import type { Browser, BrowserContext, Page } from "playwright";
 import { call } from "../browser/call.ts";
 import { INPAGE_PATH, launchBrowser, newContext } from "../browser/session.ts";
 import { cliArgs } from "../lib/commands.ts";
+import { Blockade } from "../session/blockade.ts";
 import { IDLE_SESSION_FILE, landingFellBack, LOGIN_SESSION_FILE, loggedOutReasonNl, markOf, passwordFieldShows, readLoginFile, siteOriginOfRun, type LoginMark, type LoginSession } from "../lib/login.ts";
 
 /**
@@ -284,6 +285,8 @@ export async function watchSession(runDir: string, options: WatchOptions = {}): 
         ...(mainAlive === false && !watch.mainSessionExpiredAt ? { mainSessionExpiredAt: check.at } : {}),
         ...(reason === null ? { longestQuietAliveMinutes: Math.max(watch.longestQuietAliveMinutes ?? 0, quiet) } : {}),
       };
+      // The same note a session of an agent makes: `pending` reads it, and no agent starts until a person logged in again.
+      if (mainAlive === false) new Blockade(runDir).loginExpired();
       if (mainAlive === false) process.stderr.write(`${check.at} de sessie van de meting is verlopen; een stap die nu mislukt, mislukt daardoor. Laat een mens opnieuw inloggen met loep audit login --run ${runDir}\n`);
       if (reason !== null) {
         const loggedIn = Date.parse(idle.loggedInAt);

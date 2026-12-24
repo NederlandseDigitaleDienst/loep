@@ -49,7 +49,7 @@ function sendingNl(site: Site): string {
 function loginNl(site: Site, run: string): string {
   if (!site.login) return "geen: de site heeft geen inlog die erbij hoort.";
   const role = site.login.role === "" ? "de rol van het testaccount" : `"${site.login.role}"`;
-  return `de site staat achter een inlog op ${site.login.page}. De gebruiker logt zelf in, twee keer (de meting en de sessieproef), op een machine met een scherm: stop daarvoor en zet de commando's in vraag.md, eerst \`${cliCall(toolboxCli, "login", "--run", run, "--url", site.login.page, "--role", role)}\`, daarna hetzelfde met --idle. Vraag het testaccount en nooit een echt account, en geen wachtwoord.`;
+  return `de site staat achter een inlog op ${site.login.page}. De gebruiker logt zelf in, twee keer (de meting en de sessieproef), op een machine met een scherm: stop daarvoor en zet de commando's in vraag.md, eerst \`${cliCall(toolboxCli, "login", "--run", run, "--url", site.login.page, "--role", role)}\`, daarna hetzelfde met --idle. Vraag het testaccount en nooit een echt account, en geen wachtwoord. Zegt loep later dat de inlogsessie is verlopen, stop dan weer en zet alleen het eerste commando in vraag.md; draai na het inloggen waves opnieuw.`;
 }
 
 function mailboxNl(site: Site): string {

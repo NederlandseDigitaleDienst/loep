@@ -14,8 +14,9 @@ export interface BlockadeEntry {
    * `429`: the site answered "too many requests". `failures`: navigations to it failed again and again while other origins loaded.
    * `outage`: navigations to it failed again and again and nothing else of the site loaded meanwhile: the site, or the connection of this machine, is down.
    * `refused`: the site answered navigations with 401 or 403 after it had served pages: a firewall or bot filter refuses the run.
+   * `login`: the login session of the run ran out. The site still answers, so no request is refused for it; the run waits for a person who logs in again.
    */
-  reason: "429" | "failures" | "outage" | "refused";
+  reason: "429" | "failures" | "outage" | "refused" | "login";
   at: string;
   /** Until when requests are refused: the pause of this entry. Null for the rest of the run, which only a 429 on a navigation causes, and only after the pauses together are spent. */
   until: string | null;
@@ -143,8 +144,8 @@ export function endOf(entry: BlockadeEntry): number | null {
   return entry.reason === "failures" ? Date.parse(entry.at) + FAILURE_PAUSE_SECONDS * 1000 : null;
 }
 
-/** That an entry refuses for the rest of the run. */
-export const isLasting = (entry: BlockadeEntry): boolean => endOf(entry) === null;
+/** That an entry refuses for the rest of the run. A login that ran out has no end of its own either, but it refuses nothing and ends when a person logs in. */
+export const isLasting = (entry: BlockadeEntry): boolean => entry.reason !== "login" && endOf(entry) === null;
 
 /** The origin of an address, with a socket counted as its http(s) twin; null for an address without one. */
 function originOf(url: string): string | null {
@@ -181,8 +182,12 @@ const whyNl = (entry: BlockadeEntry): string =>
 /** What an agent does during an outage: it is no point "niet bereikbaar", and the task comes back. */
 export const OUTAGE_STOP_NL = 'Dit is geen "niet bereikbaar" en geen bevinding: meet niet verder, schrijf geen oordeel, stop je sessie en antwoord alleen met "storing van de site". De opdracht komt terug als de site weer antwoordt';
 
+/** What an agent does when the login session of the run ran out: nothing was measured, and the task comes back after a new login. */
+export const LOGIN_STOP_NL = 'Dit is geen "niet bereikbaar" en geen bevinding: meet niet verder, schrijf geen oordeel en geen open punt, stop je sessie en antwoord alleen met "de inlogsessie is verlopen". De opdracht komt terug als een mens opnieuw heeft ingelogd';
+
 /** Why a request to a blocked origin is refused, and what the agent writes about what it could not measure. */
 export function refusalNl(entry: BlockadeEntry): string {
+  if (entry.reason === "login") return `de inlogsessie voor ${entry.origin} is verlopen. ${LOGIN_STOP_NL}`;
   const why = whyNl(entry);
   const end = endOf(entry);
   if (entry.reason === "outage" && end !== null && end <= Date.now()) return `${why}. De pauze is om: loep kijkt nu met één bezoek in de browser of de site terug is. Wacht een minuut en doe dit dan opnieuw`;
@@ -237,6 +242,8 @@ export const refusedRunNl = (entry: BlockadeEntry): string =>
 export function newestPerOrigin(entries: readonly BlockadeEntry[]): Set<BlockadeEntry> {
   const latest = new Map<string, BlockadeEntry>();
   for (const entry of entries) {
+    // A login that ran out says nothing about whether the site refuses the run.
+    if (entry.reason === "login") continue;
     const known = latest.get(entry.origin);
     if (!known || entry.at > known.at) latest.set(entry.origin, entry);
   }
@@ -260,6 +267,8 @@ export function blockadesNl(runDir: string): string[] {
   const entries = readBlockades(runDir);
   const newest = newestPerOrigin(entries);
   for (const entry of entries) {
+    // A login that ran out is no limitation of its own: the run waited for a new one, and what stayed open stands with its criterion.
+    if (entry.reason === "login") continue;
     // A lasting refusal that the site allowed again after a new login, or that a newer refusal superseded, is no lasting
     // one: it falls in with the refusals below.
     if (isLasting(entry) && !entry.back && (entry.reason !== "refused" || newest.has(entry))) lasting.set(entry.origin, lasting.get(entry.origin) ?? entry);
@@ -365,6 +374,22 @@ export function sitePauseNl(runDir: string, now = Date.now()): string | null {
   const until = Math.max(...running.map((entry) => endOf(entry)!));
   const origins = [...new Set(running.map((entry) => entry.origin))].join(", ");
   return `de site vroeg om minder verkeer: ${origins} antwoordde met 429 (te veel verzoeken). loep vraagt de site niets tot ${new Date(until).toTimeString().slice(0, 8)} en gaat daarna weer verder. Start geen agents en draai pending na die tijd opnieuw`;
+}
+
+/** Whether the login session of a run holds now: true or false, or null when the site gave no answer that says so. */
+export type LoginCheck = (runDir: string) => Promise<boolean | null>;
+
+/**
+ * What `pending` says while the login session of the run ran out: no agent starts until a person logged
+ * in again. The entry alone is not enough: the page the person pointed at is opened once more with the
+ * session the run has now, so a new login, or a site that sent the browser to its login screen by
+ * mistake, ends the pause. loep never logs in itself. Null for a run without a login and while the session holds.
+ */
+export async function loginExpiredNl(runDir: string, holds?: LoginCheck): Promise<string | null> {
+  if (!existsSync(join(runDir, BLOCKADES_FILE))) return null;
+  const expired = await new Blockade(runDir).expiredLogin(holds);
+  if (!expired) return null;
+  return `de inlogsessie is verlopen: ${expired.origin} toont sinds ${expired.at.slice(0, 10)} ${timeOfDay(expired.at)} het inlogscherm in plaats van de pagina's achter de inlog. Wat al gemeten en beoordeeld is, blijft staan. Start geen agents. Laat een mens opnieuw inloggen met loep audit login --run ${runDir} en draai pending daarna opnieuw. Komt deze melding direct na een nieuwe inlog terug, log dan niet nog eens in: loep kan de bewaarde sessie op deze site niet gebruiken`;
 }
 
 /**
@@ -532,7 +557,8 @@ export class Blockade {
     const now = this.now();
     const active = this.entries.filter((entry) => {
       const end = endOf(entry);
-      return entry.origin === origin && !entry.back && (end === null || end > now);
+      // After a login that ran out the site still answers, and its public pages can be measured: nothing is refused for it.
+      return entry.reason !== "login" && entry.origin === origin && !entry.back && (end === null || end > now);
     });
     // `pending` names a refusal before an outage; the reason a caller hears says the same.
     const refusing = active.find((entry) => entry.reason === "refused") ?? active[0];
@@ -655,6 +681,46 @@ export class Blockade {
    */
   private reloggedSince(entry: BlockadeEntry): boolean {
     return this.loginCovers(entry.origin) && Date.parse(entry.at) < this.loggedInAt();
+  }
+
+  /** The login that ran out and that nothing ended yet, or null. */
+  private openLogin(): BlockadeEntry | null {
+    const latest = this.entries.filter((entry) => entry.reason === "login").sort((a, b) => a.at.localeCompare(b.at)).at(-1);
+    return latest && !latest.back ? latest : null;
+  }
+
+  /**
+   * The login session of the run ran out: the page the person pointed at when logging in fell back to the
+   * login screen. Noted once, until a person logs in again. Returns the entry that holds, or null for a run without a login.
+   */
+  loginExpired(): BlockadeEntry | null {
+    const login = loginForRun(this.runDir);
+    if (!login) return null;
+    this.sync();
+    const open = this.openLogin();
+    if (open && Date.parse(open.at) >= Date.parse(login.loggedInAt)) return open;
+    // A person logged in since, and that session ran out as well.
+    if (open) open.back = login.loggedInAt;
+    this.note({ origin: login.origin, reason: "login", at: new Date(this.now()).toISOString(), until: null, url: login.landingUrl.slice(0, 300) });
+    return this.openLogin();
+  }
+
+  /** The login that ran out, after one look whether the session the run has now holds; null when it does, or when none ran out. */
+  async expiredLogin(holds: LoginCheck = async (runDir) => (await import("./probe.ts")).loginHolds(runDir)): Promise<BlockadeEntry | null> {
+    this.sync();
+    const open = this.openLogin();
+    if (!open) return null;
+    const answer = await holds(this.runDir).catch(() => null);
+    this.sync();
+    if (answer === true) {
+      // Read again: another process may have written while the page was opening.
+      const now = this.openLogin();
+      if (now) this.answered(now);
+      return null;
+    }
+    // The site gave no answer: a login from after the entry gets the benefit of the doubt, and an outage is for the sessions to notice.
+    if (answer === null) return Date.parse(open.at) < this.loggedInAt() ? null : open;
+    return this.loginExpired();
   }
 
   private noteRefusal(origin: string, url: string, status: number | undefined): void {
