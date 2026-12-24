@@ -299,15 +299,21 @@ export function decodeMedia(file: string, work: string, places: ListenPlaces, br
   );
 }
 
-/** How a stream was measured, for whoever judges: whole, or which moments. */
-export function sampledInNl(recording: RecordingRecord): string {
+/** Subtitles that reach this far into a film give the words of all of it: a film ends with music or a logo. */
+const WORDS_KNOWN_SHARE = 0.9;
+
+/**
+ * How a stream was measured, for whoever judges: whole, or which moments. `wordsKnown` says whether subtitles
+ * give the words outside those moments; null when nothing is said there, as in a stream without a sound track.
+ */
+export function sampledInNl(recording: RecordingRecord, wordsKnown: boolean | null): string {
   const clock = (value: number): string => `${Math.floor(value / 60)}:${String(Math.floor(value % 60)).padStart(2, "0")}`;
   const stretches = recording.moments.map((moment) => `${clock(moment.from)}-${clock(moment.to)}`).join(", ");
   const measured = Math.round(recording.moments.reduce((sum, moment) => sum + moment.to - moment.from, 0));
   const how = recording.whole
     ? "de hele stream is opgenomen terwijl hij speelde"
     : `steekproef: van ${clock(recording.filmSeconds)} is ${measured} seconden opgenomen terwijl de stream speelde, op ${stretches}`;
-  return [how, ...(recording.missedNl.length > 0 ? [`niet opgenomen: ${recording.missedNl.join("; ")}`] : []), ...recording.notesNl].join("; ");
+  return [how, ...(recording.missedNl.length > 0 ? [`niet opgenomen: ${recording.missedNl.join("; ")}`] : []), ...recording.notesNl, ...(recording.whole || wordsKnown === null ? [] : [wordsKnown ? "de woorden buiten die momenten zijn bekend uit de ondertitels" : "wat daarbuiten wordt gezegd of getoond, is niet bekend en telt niet als ontbrekend"])].join("; ");
 }
 
 const stamp = (value: number): string => `${String(Math.floor(value / 3600)).padStart(2, "0")}:${String(Math.floor(value / 60) % 60).padStart(2, "0")}:${(value % 60).toFixed(3).padStart(6, "0")}`;
@@ -352,8 +358,6 @@ export interface PartlyHeard {
 export const partialNl = (partial: PartlyHeard): string => `gedeeltelijk beluisterd, tot ${minutes(partial.heardUntilSeconds)}${partial.durationSeconds !== null ? ` van ${minutes(partial.durationSeconds)}` : ""}${partial.wordsKnown ? "; de woorden daarna zijn bekend uit de ondertitels" : "; wat daarna wordt gezegd of getoond, is niet bekend en telt niet als ontbrekend"}`;
 /** Tracks whose words are those that are spoken; a track with descriptions or chapters is not. */
 const WORDS_OF_SPEECH = new Set(["captions", "subtitles", LINKED_SUBTITLES]);
-/** Subtitles that reach this far into a file give the words of all of it: a film ends with music or a logo. */
-const WORDS_KNOWN_SHARE = 0.9;
 
 export interface BurnedIn {
   /** Pictures taken while somebody speaks, of which the text was read. */
@@ -426,6 +430,8 @@ export interface Listening {
   /** What was left out by a limit or by time. A recording of moments is no cut: `sampledNl` says which moments it holds. */
   cut: string[];
   sampledNl: string | null;
+  /** For a recording of moments: whether subtitles give the words outside them, null without a sound track. Undefined for a file or a whole stream. */
+  wordsKnown?: boolean | null;
   nearby: { text: string; href: string }[];
   /** The result as an observation or the run keeps it. */
   result: Record<string, unknown>;
@@ -501,14 +507,19 @@ export function weighListening(input: { facts: ElementFacts; tracks: Ran<TrackRe
   // What is said outside the part that was heard (after it, or between the moments of a recording), as subtitles in the spoken language give it. A sound between brackets is not said.
   const spokenLanguage = heard ? (heard.detected ?? heard.language).slice(0, 2).toLowerCase() : null;
   const inSpokenLanguage = (language: string | null): boolean => !language || spokenLanguage === null || language.slice(0, 2).toLowerCase() === spokenLanguage;
-  const unheard = (cue: Timed): boolean => (recording ? !recording.whole && !recording.moments.some((moment) => cue.to > moment.from && cue.from < moment.to) : heardUntil !== null && cue.to > heardUntil);
-  const written = [...pageTracks.filter((track) => WORDS_OF_SPEECH.has(track.kind) || followsSpoken(track)), ...(decoded?.embedded ?? [])]
-    .filter((track) => inSpokenLanguage(track.language))
+  const unheard = (cue: Timed): boolean => (recording ? !recording.whole && !recording.moments.some((moment) => cue.from >= moment.from && cue.to <= moment.to) : heardUntil !== null && cue.to > heardUntil);
+  // Of a recording of moments only subtitles count that give the speech of those moments and run to the end of the film (#505).
+  const sampled = recording !== undefined && !recording.whole;
+  const givesFilm = (cues: Timed[]): boolean => sampled && speaks && Math.max(0, ...cues.map((cue) => cue.to)) >= WORDS_KNOWN_SHARE * recording.filmSeconds && (compareCaptions(heard.segments, cues, recording).coverage ?? 0) >= SPEECH_MARGIN;
+  const spokenTracks = [...pageTracks.filter((track) => WORDS_OF_SPEECH.has(track.kind) || followsSpoken(track)), ...(decoded?.embedded ?? [])]
+    .filter((track) => inSpokenLanguage(track.language) && (!sampled || givesFilm(track.cues ?? [])));
+  const written = spokenTracks
     .flatMap((track) => track.cues ?? [])
     .filter(unheard)
     .map((cue) => ({ ...cue, text: cue.text.replace(/\[[^\]]*\]|\([^)]*\)/g, " ") }))
     .filter((cue) => words(cue.text).length > 0);
   const partial: PartlyHeard | null = heardUntil === null ? null : { heardUntilSeconds: heardUntil, durationSeconds: known?.durationSeconds ?? null, wordsKnown: known?.durationSeconds != null && written.length > 0 && Math.max(...written.map((cue) => cue.to)) >= WORDS_KNOWN_SHARE * known.durationSeconds };
+  const wordsKnown = !sampled ? undefined : known?.audio.length === 0 ? null : spokenTracks.length > 0;
   const pictures: StillRead[] = (decoded?.stills ?? []).map((still) => ({ ...still, said: heard ? saidAt(heard.segments, still.atSeconds) : null, notSpoken: heard && still.text ? notSpoken(still.text, [...heard.segments, ...written]) : null, followsSpeech: heard ? followsSpeech(still, heard.segments) : null }));
   const burnedIn = burnedInOf(pictures);
   const cut = [
@@ -516,7 +527,7 @@ export function weighListening(input: { facts: ElementFacts; tracks: Ran<TrackRe
     ...(!recording && (known?.durationSeconds ?? 0) > MAX_MEDIA_SECONDS ? [`alleen de eerste ${MAX_MEDIA_SECONDS / 60} minuten van ${Math.round(known!.durationSeconds! / 60)} beluisterd en bekeken`] : []),
     ...(partial ? [partialNl(partial)] : []),
   ];
-  const sampledNl = recording ? sampledInNl(recording) : null;
+  const sampledNl = recording ? sampledInNl(recording, wordsKnown ?? null) : null;
   const result = {
     ...measured,
     element: { tag: facts.tag, src: facts.src, sources: facts.sources, lang: facts.lang },
@@ -537,7 +548,7 @@ export function weighListening(input: { facts: ElementFacts; tracks: Ran<TrackRe
     margins: { speech: SPEECH_MARGIN, offsetSeconds: OFFSET_MARGIN_SECONDS },
   };
   const nearby = facts.section.links.filter((link) => ALTERNATIVE_LINK.test(link.text));
-  return { measured, differences, heard, decoded, known, pageTracks, comparisons, best, onPage, otherSound, inSilence, unreliable, pictures, burnedIn, partial, cut, sampledNl, nearby, result };
+  return { measured, differences, heard, decoded, known, pageTracks, comparisons, best, onPage, otherSound, inSilence, unreliable, pictures, burnedIn, partial, cut, sampledNl, ...(wordsKnown === undefined ? {} : { wordsKnown }), nearby, result };
 }
 
 /** A temporary directory for the copy of one file, and where its files go. */

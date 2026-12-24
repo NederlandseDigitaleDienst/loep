@@ -266,6 +266,8 @@ test("a stream without a length is not recorded, as a live broadcast", async () 
   }
 });
 
+const observationOf = (run: string, id: string) => JSON.parse(readFileSync(join(run, "observations", id.replace(/-\d+$/, ""), `${id.match(/\d+$/)![0]}.json`), "utf8"));
+
 test("media --listen records a stream in an embedded player and measures it as a file", async (context) => {
   if (!(await binary("ffmpeg")).available) return context.skip("geen ffmpeg op deze machine");
   const speech = await whisperOrNone();
@@ -284,17 +286,25 @@ test("media --listen records a stream in an embedded player and measures it as a
       await loep("open", [`${origin}/nieuws/nieuwe-fietsenstalling.html`]);
       const found = (await loep("find", ["css:video"])).found as string[];
       assert.equal(found.length, 1, JSON.stringify(found));
-      const print = await loep("media", [found[0]!.split(" ")[0]!], { listen: true, wait: true });
+      const first = await loep("media", [found[0]!.split(" ")[0]!], { listen: true, wait: true });
+      // On a busy machine whisper runs on past the time one command may take: then the rest comes with wait, as the answer says.
+      let print = first;
+      let last = first;
+      for (let turn = 0; print.pending !== undefined && turn < 5; turn++) {
+        last = await loep("wait");
+        print = (last.completed as Record<string, Record<string, unknown>>)[String(first.id)] ?? print;
+      }
+      assert.equal(print.pending, undefined, JSON.stringify(print));
       assert.equal(print.notRead, undefined, JSON.stringify(print));
       assert.match(String(print.media), /^video \d+(\.\d+)?s; beeld vp8 .*geluid opus/);
       assert.equal(print.stream, "de hele stream is opgenomen terwijl hij speelde");
       assert.equal((print.player as string[]).length, 1);
       assert.match(String(print.tracks), tracks, origin);
-      const [session, nr] = [String(print.id).replace(/-\d+$/, ""), String(print.id).match(/\d+$/)![0]];
-      const record = JSON.parse(readFileSync(join(run, "observations", session, `${nr}.json`), "utf8"));
-      assert.equal(record.result.file.recording.whole, true);
-      assert.ok(record.result.file.bytes > 10_000);
-      assert.ok(record.result.stills.length > 1, "the picture was looked at");
+      const record = observationOf(run, String(first.id));
+      const result = print === first ? record.result : observationOf(run, String(last.id)).result.completed.find((entry: { completes: string }) => entry.completes === first.id).result;
+      assert.equal(result.file.recording.whole, true);
+      assert.ok(result.file.bytes > 10_000);
+      assert.ok(result.stills.length > 1, "the picture was looked at");
       if (speech) assert.match(String(print.speech), /woorden/, JSON.stringify(print));
       assert.ok(record.images.some((image: { path: string }) => image.path.endsWith("-speler-1.png")));
     }
