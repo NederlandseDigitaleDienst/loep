@@ -322,7 +322,7 @@ for (const [name, kind, bytes, words] of [
       assert.equal((print.links as unknown[]).length, 1);
       assert.equal(print.pagina, undefined, "no page number to quote in a finding");
     }
-    await assert.rejects(lookAt(run, "0"), /--page moet een nummer zijn/);
+    await assert.rejects(lookAt(run, "0"), /--page moet een heel getal vanaf 1 zijn/);
     const overview = await documentOutcome(run, ["D01"], {}, new Images(run, "observations/main/0002"));
     assert.match(String(overview.print.note), /met --page 1 zie je de tekst van het hele document/);
   });
@@ -346,8 +346,22 @@ test("document --page on slides and sheets shows only that one, and one that is 
 });
 
 test("document --page on a text file keeps what comes after a line of its own that starts with ===", async () => {
-  const run = await runWithDocument("kijk.txt", "text", Buffer.from("Inleiding\n=== Tarieven\nZone A kost 3 euro.\n"));
-  assert.match(String((await lookAt(run, "1")).text), /Inleiding\n=== Tarieven\nZone A kost 3 euro\./);
+  const run = await runWithDocument("kijk.txt", "text", Buffer.from("Inleiding\n=== Tarieven\nZone A kost 3 euro.\n=== pagina 2\nZone B is gratis.\n"));
+  assert.match(String((await lookAt(run, "1")).text), /Inleiding\n=== Tarieven\nZone A kost 3 euro\.\n=== pagina 2\nZone B is gratis\./);
+});
+
+test("document --page on the last slide or page leaves out the alternatives of the whole document", async () => {
+  const slides = await runWithDocument("alternatief.pptx", "pptx", PPTX);
+  assert.match(readFileSync(join(slides, "documents", "alternatief.pptx", "text.txt"), "utf8"), /=== tekstalternatieven ===\nLijn die stijgt/);
+  assert.equal((await lookAt(slides, "2")).text, "=== dia 2 ===\nEen dia zonder titel\n[afbeelding: geen tekstalternatief]");
+});
+
+test("document --page on the last page of a PDF leaves out the alternatives of the whole document", { skip: NEEDS_PDF_TOOLS }, async () => {
+  const run = await runWithDocument("alternatief.pdf", "pdf", readFileSync(join(FIXTURES, "tagged.pdf")));
+  assert.match(readFileSync(join(run, "documents", "alternatief.pdf", "text.txt"), "utf8"), /=== tekstalternatieven ===\nStaafdiagram/);
+  const text = String((await lookAt(run, "2")).text);
+  assert.match(text, /This paragraph is in English\./);
+  assert.doesNotMatch(text, /tekstalternatieven|Staafdiagram/);
 });
 
 test("a presentation: a title per slide, the reading order and the pictures", async () => {

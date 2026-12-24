@@ -12,9 +12,9 @@ const MAX_TAG_LINES = 200;
 const LOOK_DPI = 100;
 const NO_OFFICE_PICTURE = "geen beeld: van een kantoorbestand wordt geen pagina getekend";
 
-/** The parts of text.txt that belong to one page, slide or sheet. Only a heading loep wrote starts a part: a text file can have lines of its own that begin with "=== ". */
+/** The parts of text.txt that belong to one page, slide or sheet. Only a heading loep wrote starts a part, not a line of the document that begins with "=== "; the alternatives of the whole document are a part of their own and belong to no page. */
 export function sectionsOf(text: string, page: number): string[] {
-  return text.split(/^(?==== (?:pagina|dia|blad) \d)/m).filter((section) => new RegExp(`^=== (?:pagina|dia|blad) ${page}\\b`).test(section));
+  return text.split(/^(?==== (?:(?:pagina|dia|blad) \d|tekstalternatieven ===))/m).filter((section) => new RegExp(`^=== (?:pagina|dia|blad) ${page}\\b`).test(section));
 }
 
 /** The lines of the tag tree that are on one page, each with the tags above it so the place in the tree shows. */
@@ -66,7 +66,8 @@ export async function documentOutcome(runDir: string, args: string[], options: O
 
   if (options.page !== undefined) {
     const page = Number(options.page);
-    if (flows && Number.isInteger(page) && page >= 1) {
+    if (flows) {
+      if (!Number.isInteger(page) || page < 1) throw new UsageError("--page moet een heel getal vanaf 1 zijn");
       const note = "dit soort bestand heeft geen pagina-indeling: dit is het hele document, welk paginanummer je ook vraagt";
       const { headings, images: pictures, tables, links, fields } = facts;
       return {
@@ -86,7 +87,8 @@ export async function documentOutcome(runDir: string, args: string[], options: O
       };
     }
     if (!Number.isInteger(page) || page < 1 || (facts.pages !== null && page > facts.pages)) throw new UsageError(`--page moet een nummer zijn van 1 tot ${facts.pages ?? "het aantal pagina's"}`);
-    const sections = sectionsOf(text, page);
+    // A text file is one page: a line of its own that looks like a page heading starts nothing.
+    const sections = facts.plain ? [text] : sectionsOf(text, page);
     const tags = tree ? tagsOfPage(tree, page) : [];
     let image: string | null = null;
     let imageNote: string | null = null;
