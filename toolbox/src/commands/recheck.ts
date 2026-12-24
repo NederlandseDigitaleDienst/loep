@@ -1,17 +1,15 @@
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { pageLabels, readJson, sha256, sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
 import type { Evaluation, ReportFinding } from "../lib/evaluation.ts";
-import { agentLoginNl, LOGIN_SESSION_FILE, loginForRun, RUN_SECRETS_FILE } from "../lib/login.ts";
+import { agentLoginNl } from "../lib/login.ts";
 import { stepStart, toolboxVersion, writeManifest } from "../lib/manifest.ts";
 import { loadAllProcedures } from "../lib/procedures.ts";
-import { EXTRA_FIXED_READS_FILE, readsForRun } from "../lib/reads.ts";
 import { dateNl, deriveRechecks, rechecksMarkdownLines, REPORT_TEXT } from "../lib/report-markdown.ts";
-import { SITE_CHECK_FILE, SITE_MODEL_FILE } from "../lib/sitemodel.ts";
+import { prepareSideRun } from "../lib/side-run.ts";
 import { readTemplate } from "../lib/templates.ts";
 import { canonicalCommand, LOOK_COMMANDS, MEASURE_COMMANDS, OBSERVATION_ID, sessionOfObservation } from "../lib/verdict.ts";
 import { criterionById } from "../lib/wcag.ts";
-import { testEnvironmentsForRun } from "../lib/writes.ts";
 import { makeWorkDir } from "../lib/workdir.ts";
 import { cliCall } from "../lib/commands.ts";
 import { loadObservations } from "./instrument-tasks.ts";
@@ -38,8 +36,6 @@ const ORDER = "opdracht.json";
 const TASK = "opdracht.md";
 const OUTPUT = "uitkomst.json";
 const STAMP = "uitkomst.stamp.json";
-/** What a session needs of the run to find the site, its pages by label and its saved states, and the extra fixed read rules of a test server on this machine. */
-const COPIED_FILES = ["inventory.json", "sample.json", SITE_MODEL_FILE, SITE_CHECK_FILE, EXTRA_FIXED_READS_FILE];
 const SHOWING = new Set<string>([...LOOK_COMMANDS, ...MEASURE_COMMANDS]);
 
 /** Where the defect was seen during the evaluation: the page, the window and whether a state had to be made first. */
@@ -169,18 +165,7 @@ export async function recheck(runDir: string, what: { finding?: string | undefin
   const workspace = resolve(runDir, dir);
   if (existsSync(workspace)) throw new Error(`${dir} bestaat al; wacht een seconde en probeer het opnieuw`);
   mkdirSync(workspace, { recursive: true });
-  for (const name of COPIED_FILES) if (existsSync(join(runDir, name))) copyFileSync(join(runDir, name), join(workspace, name));
-  if (existsSync(join(runDir, "recipes"))) cpSync(join(runDir, "recipes"), join(workspace, "recipes"), { recursive: true });
-  // The session of a person who logged in is used where it lies, never copied: it is a secret.
-  // The secrets of the run hold here too: the same register, not a copy of it.
-  for (const name of [LOGIN_SESSION_FILE, RUN_SECRETS_FILE]) if (existsSync(join(runDir, name))) symlinkSync(relative(workspace, resolve(runDir, name)), join(workspace, name));
-  const login = loginForRun(runDir);
-  const reads = readsForRun(runDir);
-  // Its own manifest: the toolbox of today, the login and the read requests of the run, and no permission to send.
-  // A site behind a login is only opened when a person declared it a test environment. That declaration was made for
-  // this run and goes along, as the origins alone: without the name, and without permission to send (#988).
-  const testEnvironments = login ? testEnvironmentsForRun(runDir) : [];
-  await writeJson(join(workspace, "manifest.json"), { steps: [], ...(login ? { login } : {}), ...(testEnvironments.length > 0 ? { testEnvironments } : {}), ...(reads.length > 0 ? { reads } : {}) });
+  const { login } = await prepareSideRun(runDir, workspace);
   await writeManifest(workspace, { command: "recheck", startedAt, target, findings: findings.map((finding) => finding.id) });
 
   const records = loadObservations(runDir).records as unknown as Map<string, RecordLike>;
