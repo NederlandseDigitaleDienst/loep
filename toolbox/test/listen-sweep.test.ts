@@ -5,11 +5,12 @@ import { after, before, test } from "node:test";
 import type { Browser } from "playwright";
 import { startFixture, type FixtureServer } from "../fixtures/serve.ts";
 import { INPAGE_PATH, launchBrowser, loadSampled } from "../src/browser/session.ts";
-import { burnedIn, listenToRunMedia, overlayWords, type Listened, type ListenedFile } from "../src/commands/listen-media.ts";
-import { weighListening } from "../src/instruments/listen-media.ts";
+import { listenToRunMedia, overlayWords, type Listened, type ListenedFile } from "../src/commands/listen-media.ts";
+import { burnedInOf, likelyBurnedIn, weighListening } from "../src/instruments/listen-media.ts";
 import { collectFacts } from "../src/instruments/facts.ts";
 import { binary, methodById } from "../src/instruments/methods/registry.ts";
 import { listening } from "../src/lib/listening-evidence.ts";
+import { followsSpeech, saidAt, type Timed } from "../src/instruments/methods/listen.ts";
 import type { RunData } from "../src/lib/rundata.ts";
 import { tempDir } from "./temp-dir.ts";
 
@@ -81,7 +82,7 @@ test("the sweep listens to every media file once, and the dossiers of 1.2.1, 1.2
   const gesprek = fileOf(rowsOf(lindewaard, "1.2.1"), "gesprek.ogg");
   assert.ok(gesprek && gesprek.signalsNl!.length === 1 && /^spraak \(\d+ woorden\) waarvan \d+% in de tekst rond het element staat/.test(gesprek.signalsNl![0]!), JSON.stringify(gesprek));
   const ondertitels = fileOf(rowsOf(lindewaard, "1.2.2"), "raadsvergadering.webm");
-  assert.ok(ondertitels && ondertitels.signalsNl!.some((signal) => /het element heeft geen ondertitels$/.test(signal)), JSON.stringify(ondertitels));
+  assert.ok(ondertitels && ondertitels.signalsNl!.some((signal) => /het element heeft geen ondertitels\. Dat tekstherkenning/.test(signal)), JSON.stringify(ondertitels));
   for (const criterion of ["1.2.3", "1.2.5"]) {
     const video = fileOf(rowsOf(lindewaard, criterion), "raadsvergadering.webm");
     assert.ok(video && video.signalsNl!.some((signal) => /^kandidaat: op .* tekst in beeld .* aangenomen.*\. Open het beeld \(media\/.*\.png\)/.test(signal)), `${criterion}: ${JSON.stringify(video)}`);
@@ -152,9 +153,21 @@ test("words that stay while the picture changes are an overlay, a slide shown th
   assert.deepEqual([...overlayWords(["Gemeentelogo Welkom", "Gemeentelogo Agenda", "Gemeentelogo Stemming", null])].sort(), ["gemeentelogo"]);
   // Two of three stills is more than half.
   assert.deepEqual([...overlayWords(["NOS Stemming", "NOS Agenda", "Begroting"])], ["nos"]);
-  assert.equal(burnedIn([{ text: "Welkom bij de raadsvergadering", said: "Welkom bij de raadsvergadering" }, { text: "De raad stemt in met de begroting", said: "De raad stemt in met de begroting" }, { text: "Agenda", said: "Goedemiddag allemaal" }]), true);
-  assert.equal(burnedIn([{ text: "Raadsvergadering 12 maart Agenda Opening Begroting", said: "Welkom bij de raads vergadering van donderdag, de raad stemt vandaag over de begroting." }]), false);
-  assert.equal(burnedIn([]), false);
+  const still = (atSeconds: number, text: string, lowerText = "") => ({ atSeconds, image: `${atSeconds}.png`, text, lowerText });
+  const seenIn = (stills: ReturnType<typeof still>[], speech: Timed[]) => burnedInOf(stills.map((entry) => ({ ...entry, said: saidAt(speech, entry.atSeconds), followsSpeech: followsSpeech(entry, speech) })));
+  const speech = [{ from: 0, to: 4, text: "Welkom bij de raadsvergadering" }, { from: 6, to: 16, text: "De raad stemt in met de begroting voor volgend jaar en daarna spreken wij over het nieuwe zwembad" }, { from: 19, to: 22, text: "Goedemiddag allemaal" }];
+  // Subtitles anywhere in the picture, read from the whole of it.
+  assert.equal(likelyBurnedIn(seenIn([still(2, "Welkom bij de raadsvergadering"), still(20, "Goedemiddag allemaal"), still(10, "Agenda")], speech)), true);
+  // A small line that only the reading of the lowest quarter finds, and that is a part of a longer piece of speech (#966).
+  const small = seenIn([still(2, "02.15.07", "Welkom bij de raadsvergadering"), still(8, "", "De raad stemt in met de begroting"), still(14, "", "daarna spreken wij over het nieuwe zwembad"), still(20, "", "")], speech);
+  assert.deepEqual([small?.duringSpeech, small?.withLine, small?.followSpeech], [4, 3, 3]);
+  assert.equal(likelyBurnedIn(small), true);
+  // A name in a title bar is a line, and says nothing of what is said.
+  const names = seenIn([still(2, "", "Wethouder van financiën"), still(8, "", "Wethouder van financiën")], speech);
+  assert.deepEqual([names?.withLine, names?.followSpeech, likelyBurnedIn(names)], [2, 0, false]);
+  // A slide that is read out keeps its line: that is no subtitle.
+  assert.equal(likelyBurnedIn(seenIn([still(7, "", "De raad stemt in met de begroting"), still(12, "", "De raad stemt in met de begroting")], speech)), false);
+  assert.equal(seenIn([still(40, "Einde")], speech), null, "nothing is said there");
 });
 
 test("a subtitle track that could not be read is said as such, not as missing subtitles (#859)", async () => {
@@ -173,7 +186,10 @@ test("the dossier of 1.2.2 turns missing subtitles into burned-in ones when the 
   const seen = { page: "P01", state: null, url: "https://voorbeeld.example/", viewport: null, where: "main > video", frame: null, autoplay: false, loop: false, muted: false, controls: true };
   const file = (extra: Partial<ListenedFile>): ListenedFile => ({ src: "https://voorbeeld.example/raad.webm", tag: "video", seenOn: [seen], status: "listened", key: "k", picture: true, soundTrack: true, speechPresent: true, speech: { words: 20, language: "nl", detected: "nl", start: "Welkom" }, elementLanguage: "nl", languageDiffers: false, captionTracks: 0, descriptionTracks: 0, subtitlesInFile: 0, shownNotSpoken: [], ...extra });
   const signals = (row: ListenedFile, criterion = "1.2.2"): string[] => rowsOf({ version: 1, method: "", limits: {} as Listened["limits"], files: [row] }, criterion)[0]!.signalsNl!;
-  assert.deepEqual(signals(file({ disagree: ["whisper hoort spraak (20 woorden); het element heeft geen ondertitels"] })), ["whisper hoort spraak (20 woorden); het element heeft geen ondertitels"]);
+  // Nothing read in the pictures is no proof that they hold no subtitles (#966).
+  assert.match(signals(file({ disagree: ["whisper hoort spraak (20 woorden); het element heeft geen ondertitels"] }))[0]!, /^whisper hoort spraak \(20 woorden\); het element heeft geen ondertitels\. Dat tekstherkenning geen ondertitelregel las, bewijst niet dat er geen is: open de beelden/);
+  const partly = { duringSpeech: 6, withLine: 3, followSpeech: 2, lines: [] };
+  assert.match(signals(file({ burnedIn: partly, disagree: ["whisper hoort spraak (20 woorden); het element heeft geen ondertitels"] }))[0]!, /^mogelijk ingebrande ondertitels op een deel van de beelden.*op 3 van de 6 beelden.*2 van de 6 beelden tonen wat er dan gezegd wordt/);
   assert.match(signals(file({ burnedInLikely: true, disagree: ["whisper hoort spraak (20 woorden); het element heeft geen ondertitels"] }))[0]!, /^mogelijk ingebrande ondertitels: .* Open de beelden/);
   const unread = file({ captionTracks: 1, disagree: ["ondertitelspoor niet gelezen: captions nl, de server antwoordt met 404"] });
   assert.deepEqual(signals(unread), []);

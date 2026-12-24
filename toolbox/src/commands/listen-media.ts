@@ -9,7 +9,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { decodeMedia, fetchMediaFile, FFMPEG_LIMIT_MS, hearMedia, languageOf, MAX_MEDIA_BYTES, MEDIA_DOWNLOAD_MS, MIN_SPEECH_WORDS, readTracks, SPEECH_MARGIN, weighListening, WHISPER_LIMIT_MS, workFile, type ElementFacts, type FetchFile, type Listening, type ListenPlaces } from "../instruments/listen-media.ts";
+import { decodeMedia, fetchMediaFile, FFMPEG_LIMIT_MS, hearMedia, languageOf, likelyBurnedIn, MAX_MEDIA_BYTES, MEDIA_DOWNLOAD_MS, MIN_SPEECH_WORDS, readTracks, SPEECH_MARGIN, weighListening, WHISPER_LIMIT_MS, workFile, type ElementFacts, type FetchFile, type Listening, type ListenPlaces, type BurnedIn } from "../instruments/listen-media.ts";
 import type { MediaElement, MediaReport } from "../instruments/media.ts";
 import { agreementLine } from "../instruments/methods.ts";
 import { MAX_MEDIA_SECONDS, notSpoken, words } from "../instruments/methods/listen.ts";
@@ -24,7 +24,7 @@ import type { SiteStates } from "./modelsweep.ts";
 import type { Sample } from "./sample.ts";
 
 /** Raise when what a row holds or how it is measured changes: a row of another version is listened to again. */
-export const LISTEN_VERSION = 1;
+export const LISTEN_VERSION = 2;
 export const LISTENED_FILE = RUN_FILES.mediaListened.file;
 
 export { LISTEN_LIMITS };
@@ -76,6 +76,8 @@ export interface ListenedFile {
   overlayWords?: string[];
   /** Most stills show the words that are said at that moment: subtitles may be burned into the picture. */
   burnedInLikely?: boolean;
+  /** The pictures taken while somebody speaks, and what was read in the lowest quarter of each: whether subtitles are burned in. Null when no picture was read or nothing is said. */
+  burnedIn?: BurnedIn | null;
   flashesPerSecond?: number | null;
   cut?: string[];
   disagree?: string[];
@@ -145,7 +147,7 @@ function sourceOf(element: MediaElement, pageUrl: string | null): string | null 
 
 /** The row of one file that was listened to: what the dossiers need, short. */
 export function listenedRow(base: Pick<ListenedFile, "src" | "tag" | "seenOn" | "key">, facts: ElementFacts, listening: Listening, files: { transcript: string | null; result: string }): ListenedFile {
-  const { heard, decoded, known, pageTracks, best, onPage, otherSound, pictures, cut, nearby, measured, differences, result } = listening;
+  const { heard, decoded, known, pageTracks, best, onPage, otherSound, pictures, burnedIn, cut, nearby, measured, differences, result } = listening;
   const notRead = typeof result.notRead === "string" ? result.notRead : null;
   if (notRead) return { ...base, status: "notRead", reasonNl: notRead, result: files.result };
   const sectionAsSpeech = [...(heard?.segments ?? []), { from: 0, to: 0, text: facts.section.text }];
@@ -182,7 +184,8 @@ export function listenedRow(base: Pick<ListenedFile, "src" | "tag" | "seenOn" | 
     ...(nearby.length > 0 ? { linksNearby: nearby.slice(0, 3) } : {}),
     shownNotSpoken: shown,
     ...(overlay.size > 0 ? { overlayWords: [...overlay].slice(0, 12) } : {}),
-    burnedInLikely: burnedIn(pictures),
+    burnedInLikely: likelyBurnedIn(burnedIn),
+    burnedIn,
     flashesPerSecond: decoded?.flashes?.quarterOfPicture.perSecond ?? null,
     ...(cut.length > 0 ? { cut } : {}),
     ...(differences.length > 0 ? { disagree: differences } : {}),
@@ -192,9 +195,6 @@ export function listenedRow(base: Pick<ListenedFile, "src" | "tag" | "seenOn" | 
     result: files.result,
   };
 }
-
-/** At least this share of what is said at a still must be in its picture for the still to show what is said. */
-const BURNED_IN_SHARE = 0.6;
 
 /**
  * Words that stay in the pictures while the rest changes: a logo, a watermark, a fixed bar. Stills
@@ -208,17 +208,6 @@ export function overlayWords(texts: (string | null)[]): Set<string> {
   const count = new Map<string, number>();
   for (const text of pictures) for (const word of new Set(words(text))) count.set(word, (count.get(word) ?? 0) + 1);
   return new Set([...count].filter(([, n]) => n >= pictures.length - 1).map(([word]) => word));
-}
-
-/** Whether most stills show the words said at that moment: subtitles burned into the picture. */
-export function burnedIn(pictures: { text: string | null; said: string | null }[]): boolean {
-  const compared = pictures.filter((still) => still.text && still.said);
-  if (compared.length === 0) return false;
-  const showing = compared.filter((still) => {
-    const said = [...new Set(words(still.said!).filter((word) => word.length >= 3))];
-    return said.length > 0 && 1 - notSpoken(still.said!, [{ from: 0, to: 0, text: still.text! }]).length / said.length >= BURNED_IN_SHARE;
-  });
-  return showing.length > compared.length / 2;
 }
 
 /** A cut that came from time, not from the file: fetching or a tool ran out of it, so another sweep may get further. */

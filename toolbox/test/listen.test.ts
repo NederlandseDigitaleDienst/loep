@@ -5,7 +5,7 @@ import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { startFixture, type FixtureServer } from "../fixtures/serve.ts";
-import { compareSpeech, countFlashes, nearly, notSpoken, parseWebVtt, pictureOf, probeMedia, saidAt, soundOf, soundWithoutSpeech, stillTimes, words } from "../src/instruments/methods/listen.ts";
+import { compareSpeech, countFlashes, nearly, notSpoken, parseWebVtt, pictureOf, probeMedia, saidAt, soundOf, soundWithoutSpeech, stills, stillTimes, followsSpeech, words } from "../src/instruments/methods/listen.ts";
 import { binary, binaryCommand, modelOf, modelSha256, whisperModel } from "../src/instruments/methods/registry.ts";
 import { Daemon } from "../src/session/daemon.ts";
 import { SPEECH_MARGIN } from "../src/session/media-command.ts";
@@ -133,6 +133,10 @@ test("flashes are counted per part of the picture in the busiest second", () => 
 test("still pictures follow the changes of scene and fill what is left", () => {
   assert.deepEqual(stillTimes(12, [], 8), [0.5, 3.4, 6.3, 9.2]);
   assert.deepEqual(stillTimes(12, [4, 8], 8), [0.5, 4.3, 6.3, 8.3]);
+  // A moment between two sentences moves to the sound next to it, and stays in its scene.
+  assert.deepEqual(stillTimes(12, [], 8, [{ from: 3, to: 3.8 }]), [0.5, 2.5, 6.3, 9.2]);
+  assert.deepEqual(stillTimes(12, [4, 8], 8, [{ from: 7.9, to: 8.7 }]), [0.5, 4.3, 6.3, 9.2]);
+  assert.deepEqual(stillTimes(12, [], 8, [{ from: 0, to: 12 }]), stillTimes(12, [], 8));
   const many = stillTimes(600, Array.from({ length: 40 }, (_, index) => 10 + index * 14), 8);
   assert.equal(many.length, 8);
   assert.deepEqual(many, [...many].sort((a, b) => a - b));
@@ -188,6 +192,25 @@ test("ffmpeg reads the tracks, the silence and the flashes of a file it made its
     assert.ok(seen.flashes.quarterOfPicture.perSecond >= 5, JSON.stringify(seen.flashes));
     assert.equal((await pictureOf(calm, dir)).flashes.anyPart.perSecond, 0);
     await assert.rejects(probeMedia(join(dir, "bestaat-niet.mp4")));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a small line of subtitles low in the picture is read, with and without a box behind it (#966)", async (context) => {
+  if (!(await binary("ffmpeg")).available) return context.skip("geen ffmpeg op deze machine");
+  if (!(await binary("tesseract")).available) return context.skip("geen tesseract op deze machine");
+  if (!/\bdrawtext\b/.test(execFileSync(binaryCommand("ffmpeg"), ["-hide_banner", "-filters"], { encoding: "utf8" }))) return context.skip("deze ffmpeg kan geen tekst in beeld zetten");
+  const dir = tempDir("loep-listen-subtitles-");
+  try {
+    const path = join(dir, "film.mp4");
+    const lines = ["Vanaf vandaag kunt u de aanvraag ook digitaal indienen", "Binnen acht weken krijgt u van ons bericht"];
+    const line = (index: number, look: string): string => `drawtext=text='${lines[index]}':fontsize=24:fontcolor=white:x=(w-tw)/2:y=h-60:enable='between(t,${index * 2},${index * 2 + 2})':${look}`;
+    execFileSync(binaryCommand("ffmpeg"), ["-v", "error", "-y", "-f", "lavfi", "-i", "mandelbrot=s=1280x720:r=5", "-t", "4", "-vf", `${line(0, "box=1:boxcolor=gray@0.9:boxborderw=6")},${line(1, "borderw=2:bordercolor=black")}`, "-c:v", "mpeg4", "-q:v", "2", path]);
+    const taken = (await stills(path, join(dir, "frames"), [1, 3])).stills;
+    const speech = [{ from: 0, to: 2, text: lines[0]! }, { from: 2, to: 4, text: lines[1]! }];
+    assert.deepEqual(taken.map((still) => followsSpeech(still, speech)), [true, true], JSON.stringify(taken.map((still) => [still.text, still.lowerText])));
+    assert.deepEqual(taken.map((still) => followsSpeech({ ...still, text: "" }, speech)), [true, true], "the lowest quarter alone is enough");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

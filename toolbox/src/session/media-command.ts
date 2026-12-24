@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { decodeMedia, elementFactsIn, fetchMediaFile, hearMedia, languageOf, readTracks, trackName, weighListening, workFile, type FetchFile, type ListenPlaces } from "../instruments/listen-media.ts";
+import { burnedInNl, decodeMedia, elementFactsIn, fetchMediaFile, hearMedia, languageOf, readTracks, trackName, weighListening, workFile, type FetchFile, type ListenPlaces } from "../instruments/listen-media.ts";
 import { mediaReport, type MediaElement } from "../instruments/media.ts";
 import type { Timed } from "../instruments/methods/listen.ts";
 import type { Ran } from "../instruments/methods/registry.ts";
@@ -107,7 +107,7 @@ async function listen(context: Context, options: Options): Promise<Outcome> {
   // A slow download has used up the time a command may take: what is still running then comes with `wait`.
   const late = Date.now() - started > 10_000;
   const outcome = await withBackground(context, "media", late ? { ...options, wait: false } : options, slows.map((slow) => (late ? { ...slow, graceMs: 3000 } : slow)), (answers, pending) => {
-    const { measured, differences, heard, decoded, known, pageTracks, comparisons, best, onPage, otherSound, inSilence, unreliable, pictures, cut, nearby, result } = weighListening({ facts, tracks, answers, pending, notRead, streams, fileRecord });
+    const { measured, differences, heard, decoded, known, pageTracks, comparisons, best, onPage, otherSound, inSilence, unreliable, pictures, burnedIn, cut, nearby, result } = weighListening({ facts, tracks, answers, pending, notRead, streams, fileRecord });
     const flashes = decoded?.flashes;
     const print: Record<string, unknown> = {
       media: `${facts.tag}${known ? ` ${known.durationSeconds === null ? "duur onbekend" : seconds(known.durationSeconds)}; ${[...known.video.map((track) => `beeld ${track.codec} ${track.width}x${track.height}`), ...known.audio.map((track) => `geluid ${track.codec}${track.language ? ` ${track.language}` : ""}`), ...known.subtitles.map((track) => `ondertitels in het bestand${track.language ? ` ${track.language}` : ""}`)].join(", ") || "geen sporen"}` : ""}`,
@@ -123,6 +123,7 @@ async function listen(context: Context, options: Options): Promise<Outcome> {
       ...(nearby.length > 0 ? { linksNearby: some(nearby, (link) => `${link.text} -> ${link.href.slice(0, 80)}`) } : {}),
       // A picture that shows the same text as the one before it is named, its text is not printed again.
       ...(pictures.length > 0 ? { stills: pictures.map((still, index) => `${seconds(still.atSeconds)} ${still.image}${!still.text ? "" : still.text === pictures[index - 1]?.text ? " zelfde tekst" : ` tekst "${short(still.text, 80)}"${still.notSpoken && still.notSpoken.length > 0 ? ` niet uitgesproken: ${still.notSpoken.slice(0, 8).join(" ")}` : ""}`}${still.said && still.said !== pictures[index - 1]?.said ? ` gezegd "${short(still.said, 60)}"` : ""}`) } : {}),
+      ...(burnedIn ? { burnedIn: burnedInNl(burnedIn) } : {}),
       ...(decoded?.stillsNote ? { stillsNote: decoded.stillsNote } : {}),
       ...(flashes ? { flashes: `${flashes.quarterOfPicture.perSecond} per seconde over een kwart van het beeld${flashes.quarterOfPicture.atSeconds !== null ? ` (rond ${seconds(flashes.quarterOfPicture.atSeconds)})` : ""}, ${flashes.anyPart.perSecond} in een deel${flashes.anyPart.atSeconds !== null ? ` (rond ${seconds(flashes.anyPart.atSeconds)})` : ""}; benadering, geen gecertificeerde analyse` } : {}),
       ...(heard ? { transcript: images.relative(places.transcriptPath) } : {}),

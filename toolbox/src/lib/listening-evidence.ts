@@ -4,7 +4,7 @@
  * them as `signalsNl`. A signal is a fact that points at a possible defect; the judge decides.
  */
 import type { ListenedFile } from "../commands/listen-media.ts";
-import { SPEECH_MARGIN } from "../instruments/listen-media.ts";
+import { burnedInNl, SPEECH_MARGIN } from "../instruments/listen-media.ts";
 import type { RunData } from "./rundata.ts";
 
 /** A still picture tells something only it tells when at least this many of its words are said nowhere: fewer is what text recognition makes of a logo or a frame. */
@@ -51,6 +51,18 @@ const UNREAD_TRACK = /^ondertitelspoor niet gelezen: /;
 const COVERAGE = /van de gesproken woorden staat in|van de woorden in de ondertitels .* is gehoord|komen .* (later|eerder) dan de spraak/;
 const NO_CAPTIONS = /het element heeft geen ondertitels$/;
 
+/**
+ * Speech without a subtitle track, next to what the pictures say. Subtitles may be burned into the
+ * picture, and recognition misses them there: only the judge who looked at the pictures can say there are none (#966).
+ */
+function noCaptionsNl(line: string, file: ListenedFile): string {
+  const seen = file.burnedIn ?? null;
+  const count = seen ? ` (${burnedInNl(seen)})` : "";
+  if (file.burnedInLikely) return `mogelijk ingebrande ondertitels: de tekst in de meeste stilstaande beelden volgt de spraak, en er is geen ondertitelspoor${count}. Open de beelden uit burnedIn.lines en kijk of het ondertitels zijn`;
+  if ((seen?.withLine ?? 0) + (seen?.followSpeech ?? 0) > 0) return `mogelijk ingebrande ondertitels op een deel van de beelden, en er is geen ondertitelspoor${count}. Open de beelden uit burnedIn.lines en kijk of het ondertitels zijn`;
+  return `${line}. Dat tekstherkenning geen ondertitelregel las, bewijst niet dat er geen is: open de beelden${seen ? " uit burnedIn.lines" : " uit result (stills)"} en kijk of er ondertitels in staan`;
+}
+
 /** The rows of one criterion. */
 function rowsFor(criterion: string, all: ListenedFile[]): Record<string, unknown>[] {
   const examined = (file: ListenedFile): boolean => file.status === "listened";
@@ -84,9 +96,9 @@ function rowsFor(criterion: string, all: ListenedFile[]): Record<string, unknown
           const disagree = speaks(file) ? (file.disagree ?? []) : [];
           const signalsNl = disagree
             .filter((line) => !UNREAD_TRACK.test(line) && !(file.languageDiffers && COVERAGE.test(line)))
-            .map((line) => (NO_CAPTIONS.test(line) && file.burnedInLikely ? "mogelijk ingebrande ondertitels: de tekst in de meeste stilstaande beelden volgt de spraak, en er is geen ondertitelspoor. Open de beelden uit result (stills) en kijk of het ondertitels zijn" : line));
+            .map((line) => (NO_CAPTIONS.test(line) ? noCaptionsNl(line, file) : line));
           const unread = disagree.filter((line) => UNREAD_TRACK.test(line));
-          return { ...base(file), ...languageNote(file), ...(unread.length > 0 ? { tracksNotReadNl: unread } : {}), burnedInLikely: file.burnedInLikely ?? false, speech: file.speech ?? null, tracks: file.tracks ?? [], captionTracks: file.captionTracks ?? 0, subtitlesInFile: file.subtitlesInFile ?? 0, captions: file.captions ?? null, signalsNl, ...files(file) };
+          return { ...base(file), ...languageNote(file), ...(unread.length > 0 ? { tracksNotReadNl: unread } : {}), burnedInLikely: file.burnedInLikely ?? false, burnedIn: file.burnedIn ?? null, speech: file.speech ?? null, tracks: file.tracks ?? [], captionTracks: file.captionTracks ?? 0, subtitlesInFile: file.subtitlesInFile ?? 0, captions: file.captions ?? null, signalsNl, ...files(file) };
         });
     case "1.2.3":
     case "1.2.5":

@@ -9,7 +9,7 @@ import { join } from "node:path";
 import type { Frame, Page } from "playwright";
 import { sha256File, writeFileAtomic } from "../lib/canonical.ts";
 import { measuredBy, type Measured, type MethodFailure, type MethodResult } from "./methods.ts";
-import { compareSpeech, embeddedCues, MAX_MEDIA_SECONDS, notSpoken, parseWebVtt, pictureOf, probeMedia, saidAt, soundOf, soundWithoutSpeech, stills, stillTimes, transcribe, words, type Flashes, type MediaStreams, type Sound, type SpeechComparison, type Still, type Timed, type Transcript } from "./methods/listen.ts";
+import { compareSpeech, embeddedCues, followsSpeech, hasLine, MAX_MEDIA_SECONDS, notSpoken, parseWebVtt, pictureOf, probeMedia, saidAt, soundOf, soundWithoutSpeech, stills, stillTimes, transcribe, words, type Flashes, type MediaStreams, type Sound, type SpeechComparison, type Still, type Timed, type Transcript } from "./methods/listen.ts";
 import { idOf, knownError, runMethod, sortRan, Unavailable, type BrowserVersions, type Ran } from "./methods/registry.ts";
 
 /** A file larger than this is fetched up to here: only its beginning is listened to. */
@@ -221,7 +221,7 @@ export function decodeMedia(file: string, work: string, places: ListenPlaces, br
         Promise.all(read.subtitles.slice(0, 3).map(async (track, index) => ({ ...track, cues: await embeddedCues(file, index) }))),
       ]);
       const duration = Math.min(MAX_MEDIA_SECONDS, read.durationSeconds ?? sound?.seconds ?? picture?.flashes.secondsMeasured ?? 0);
-      const taken = picture ? await stills(file, places.framesDir, stillTimes(duration, picture.sceneChanges, MAX_STILLS)) : null;
+      const taken = picture ? await stills(file, places.framesDir, stillTimes(duration, picture.sceneChanges, MAX_STILLS, sound?.silences ?? [])) : null;
       return { streams: read, sound, embedded, sceneChanges: picture?.sceneChanges ?? [], flashes: picture?.flashes ?? null, stills: (taken?.stills ?? []).map(({ path, ...still }) => ({ ...still, image: places.relative(path) })), stillsNote: taken?.textNote ?? null };
     },
     limitMs,
@@ -253,7 +253,42 @@ export interface StillRead extends Omit<Still, "path"> {
   image: string;
   said: string | null;
   notSpoken: string[] | null;
+  /** Whether the picture shows the words said at that moment, as burned-in subtitles do; null when nothing is said there or the picture was not read. */
+  followsSpeech: boolean | null;
 }
+
+export interface BurnedIn {
+  /** Pictures taken while somebody speaks, of which the text was read. */
+  duringSpeech: number;
+  /** Of those, the ones with a line of at least two words in the lowest quarter. */
+  withLine: number;
+  /** Of those, the ones that show the words said at that moment. */
+  followSpeech: number;
+  /** Per picture taken during speech the line in it, or else all text in it, next to what is said. */
+  lines: { atSeconds: number; image: string; line: string; said: string; follows: boolean }[];
+}
+
+/** What the pictures say about subtitles burned into them (#966). */
+export function burnedInOf(pictures: Pick<StillRead, "atSeconds" | "image" | "text" | "lowerText" | "said" | "followsSpeech">[]): BurnedIn | null {
+  const spoken = pictures.filter((still) => still.followsSpeech !== null);
+  if (spoken.length === 0) return null;
+  return {
+    duringSpeech: spoken.length,
+    withLine: spoken.filter(hasLine).length,
+    followSpeech: spoken.filter((still) => still.followsSpeech).length,
+    lines: spoken.map((still) => ({ atSeconds: still.atSeconds, image: still.image, line: (still.lowerText || still.text || "").slice(0, 120), said: (still.said ?? "").slice(0, 120), follows: still.followsSpeech! })),
+  };
+}
+
+/** Whether subtitles are likely burned in: most pictures taken during speech show what is said, and not all with the same line, as a slide that is read out does. */
+export function likelyBurnedIn(seen: BurnedIn | null): boolean {
+  if (!seen) return false;
+  const following = seen.lines.filter((line) => line.follows);
+  return seen.followSpeech * 2 > seen.duringSpeech && (following.length === 1 || new Set(following.map((line) => line.line)).size > 1);
+}
+
+/** The same as one line for a reader. */
+export const burnedInNl = (seen: BurnedIn): string => `tekstregel onderin gezien op ${seen.withLine} van de ${seen.duringSpeech} beelden waarop gesproken wordt; ${seen.followSpeech} van de ${seen.duringSpeech} beelden ${seen.followSpeech === 1 ? "toont" : "tonen"} wat er dan gezegd wordt`;
 
 /** Everything one listening found, and the facts set next to each other. No judgement is made here. */
 export interface Listening {
@@ -271,6 +306,7 @@ export interface Listening {
   inSilence: Timed[];
   unreliable: string | null;
   pictures: StillRead[];
+  burnedIn: BurnedIn | null;
   cut: string[];
   nearby: { text: string; href: string }[];
   /** The result as an observation or the run keeps it. */
@@ -325,7 +361,8 @@ export function weighListening(input: { facts: ElementFacts; tracks: Ran<TrackRe
   const measured = measuredBy(methods, differences, { failed, pending: input.pending, noOpinion: decoded ? ["ffmpeg: leest het bestand, niet wat er gezegd wordt"] : [] });
 
   const otherSound = decoded?.sound && heard ? soundWithoutSpeech(decoded.sound, heard.segments) : null;
-  const pictures: StillRead[] = (decoded?.stills ?? []).map((still) => ({ ...still, said: heard ? saidAt(heard.segments, still.atSeconds) : null, notSpoken: heard && still.text ? notSpoken(still.text, heard.segments) : null }));
+  const pictures: StillRead[] = (decoded?.stills ?? []).map((still) => ({ ...still, said: heard ? saidAt(heard.segments, still.atSeconds) : null, notSpoken: heard && still.text ? notSpoken(still.text, heard.segments) : null, followsSpeech: heard ? followsSpeech(still, heard.segments) : null }));
+  const burnedIn = burnedInOf(pictures);
   const cut = [
     ...(fileRecord?.truncated === "size" ? [`alleen de eerste ${size(MAX_MEDIA_BYTES)} van het bestand opgehaald`] : fileRecord?.truncated === "time" ? [`het ophalen is na ${MEDIA_DOWNLOAD_MS / 1000} seconden gestopt: alleen het begin van het bestand (${size(fileRecord.bytes)})`] : []),
     ...((known?.durationSeconds ?? 0) > MAX_MEDIA_SECONDS ? [`alleen de eerste ${MAX_MEDIA_SECONDS / 60} minuten van ${Math.round(known!.durationSeconds! / 60)} beluisterd en bekeken`] : []),
@@ -342,12 +379,13 @@ export function weighListening(input: { facts: ElementFacts; tracks: Ran<TrackRe
     soundWithoutSpeech: otherSound,
     speechInSilence: inSilence,
     stills: pictures,
+    burnedIn,
     flashes: decoded?.flashes ? { ...decoded.flashes, note: FLASH_NOTE } : null,
     limits: { maxSeconds: MAX_MEDIA_SECONDS, maxBytes: MAX_MEDIA_BYTES, cut },
     margins: { speech: SPEECH_MARGIN, offsetSeconds: OFFSET_MARGIN_SECONDS },
   };
   const nearby = facts.section.links.filter((link) => ALTERNATIVE_LINK.test(link.text));
-  return { measured, differences, heard, decoded, known, pageTracks, comparisons, best, onPage, otherSound, inSilence, unreliable, pictures, cut, nearby, result };
+  return { measured, differences, heard, decoded, known, pageTracks, comparisons, best, onPage, otherSound, inSilence, unreliable, pictures, burnedIn, cut, nearby, result };
 }
 
 /** A temporary directory for the copy of one file, and where its files go. */
