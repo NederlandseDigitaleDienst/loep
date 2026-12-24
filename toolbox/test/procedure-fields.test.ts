@@ -205,3 +205,21 @@ test("3.3.8 looks behind the login for a memory question or a code, and says whi
   assert.doesNotMatch(rules, /legt het nog niet vast/);
   assert.match(rules, /Wachtwoord vergeten\?"\) telt bij het inloggen en bij het huidige wachtwoord niet als andere manier/);
 });
+
+test("3.3.8 fails a field that asks for part of a memorised secret even when pasting works, and spares what can be read or pasted whole", () => {
+  const { body } = loadProcedure("3.3.8");
+  const rules = body.split("## Beslisregels")[1]!.split("## Bewijs bij goedkeuring")[0]!;
+  const r1 = rules.split("\n- R2.")[0]!;
+  const partOfSecret = r1.split("\n").find((line) => line.includes("een deel of bewerking van een geheim"));
+  assert.ok(partOfSecret, "R1 has no case for part of a secret");
+  assert.match(partOfSecret, /faalt ook met `arrived: true`/);
+  assert.match(partOfSecret, /eigen bevinding, ook naast een wachtwoordveld dat plakken weigert/);
+  // What the user can read off, and a code or secret asked for as a whole, stay out of this case.
+  assert.match(partOfSecret, /Niet hieronder vallen[^.]*aflezen[^.]*klantnummer[^.]*laatste vier cijfers van een pas[^.]*in zijn geheel[^.]*plakproef/);
+  // Another way to log in without a cognitive test still clears every case of R1.
+  assert.match(r1.split("\n").find((line) => line.startsWith("- R1."))!, /geen andere manier zonder denktaak/);
+  // No other rule turns a paste that works into an open point or an observation for such a field.
+  assert.match(rules.split("\n- R4.")[1]!, /dat om het hele geheim vraagt en waar plakken werkt/);
+  assert.match(body, /`arrived: true`: een waarneming met het nummer, behalve bij een veld dat om een deel of bewerking van een geheim vraagt/);
+  assert.match(body, /een deel of bewerking van een geheim, dan beslist R1 zonder plakproef/);
+});
