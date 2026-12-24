@@ -231,7 +231,7 @@ export async function openSurface(env: Env, start: StartState, onContext?: (cont
  * Whether the session of the run ran out, asked when a page was sent off the site: where another party logs in, the guard stops
  * the browser on its way there and the login screen is never seen. The page the person pointed at decides; no answer is no proof.
  */
-const loginRanOut = async (env: Env): Promise<boolean> => (await loginHolds(env.runDir).catch(() => null)) === false;
+const loginRanOut = async (env: Env): Promise<boolean> => (await loginHolds(env.runDir).catch(() => null)) === false; // empty: no answer is no proof
 
 /** A page that ended up on a host outside the scope is left at once; nothing more is done there. */
 export async function leftScope(env: Env, surface: Surface): Promise<void> {
@@ -259,7 +259,7 @@ export async function settleAfter(surface: Surface, navigationsBefore: number, p
 
 /** Start on a document: which document it is, and a clean registry in the read-only library. The numbering itself is kept by `tgs`. */
 export async function syncRefs(surface: Surface): Promise<string | null> {
-  const synced = await tgs<{ doc: string }>(surface, "sync", surface.refBase).catch(() => null);
+  const synced = await tgs<{ doc: string }>(surface, "sync", surface.refBase).catch(() => null); // empty: null is a page that did not answer; no number is then kept
   return synced?.doc ?? null;
 }
 
@@ -293,10 +293,10 @@ export async function enter(surface: Surface, element: string[]): Promise<Surfac
   const depth = depthOf(surface) + 1;
   if (depth > MAX_FRAME_DEPTH) return null;
   const handle = await surface.page.evaluateHandle((chain) => (window as unknown as { __loep: { resolve: (chain: string[]) => Element | null } }).__loep.resolve(chain), element);
-  const frame = (await handle.asElement()?.contentFrame().catch(() => null)) ?? null;
+  const frame = (await handle.asElement()?.contentFrame().catch(() => null)) ?? null; // empty: a frame that cannot be entered, which every caller names
   await handle.dispose().catch(() => undefined);
   if (!frame) return null;
-  const ready = await frame.evaluate(() => typeof (window as unknown as { __loeps?: unknown }).__loeps === "object" && document.body !== null && document.body.childNodes.length > 0).catch(() => false);
+  const ready = await frame.evaluate(() => typeof (window as unknown as { __loeps?: unknown }).__loeps === "object" && document.body !== null && document.body.childNodes.length > 0).catch(() => false); // empty: as above
   if (!ready) return null;
   const held = { page: await frameAsPage(surface.top.page, frame), frame: { ...(await frameRecord(frame)), path: fromTab(surface, element) }, depth };
   const known = frameSurfaces.get(frame);
@@ -317,7 +317,7 @@ export async function locate(surface: Surface, path: string[]): Promise<{ surfac
   let current = surface;
   let rest = path;
   for (;;) {
-    const hop = await tgs<number>(current, "frameHop", rest).catch(() => 0);
+    const hop = await tgs<number>(current, "frameHop", rest);
     if (hop === 0) return { surface: current, path: rest };
     const inner = await enter(current, rest.slice(0, hop));
     if (!inner) return null;
@@ -476,15 +476,19 @@ export interface PageFacts extends PageRecord {
 /** Where the session is: the tab, with what its embedded frames hold and what has focus in them. */
 export async function pageFacts(surface: Surface): Promise<PageFacts | null> {
   const top = surface.top;
-  const state = await tgs<InPageState>(top, "pageState").catch(() => null);
+  const state = await tgs<InPageState>(top, "pageState").catch(() => null); // empty: null is a page that did not answer
   if (!state) return null;
   const { snapshot, ...rest } = state;
   const snapshots = [snapshot];
   let focus = state.focus ? outward(top, state.focus) : null;
   for (const document of (await documents(top).catch(() => [top])).slice(1)) {
-    const inner = await tgs<{ snapshot: string; focus: TargetInfo | null }>(document, "pageState").catch(() => null);
-    if (!inner) continue;
+    const inner = await tgs<{ snapshot: string; focus: TargetInfo | null }>(document, "pageState").catch(() => null); // empty: the frame counts as unread in the hash below
     const frame = document.frame!.path.join(" >>> ");
+    if (!inner) {
+      // Another page than one on which this frame was read or is not there: an answer measured on that one is not taken for this.
+      snapshots.push(`#frame ${frame}\nniet gelezen`);
+      continue;
+    }
     snapshots.push(`#frame ${frame}\n${inner.snapshot}`);
     // The document around a frame names the frame element as what has focus; the frame knows which element it is.
     if (inner.focus && focus && focus.path.join(" >>> ") === frame) focus = outward(document, inner.focus);
@@ -500,15 +504,20 @@ export interface ChangeState {
   chunks: string[];
   live: string[];
   scroll: [number, number];
+  /** The embedded frames that could not be read, by their place: what is in them is not in the rest. */
+  notRead: string[];
 }
 
 /** What an action can change, on the page and in every embedded frame: an action in a frame can show itself around it, and the other way round. */
 export async function changeState(surface: Surface): Promise<ChangeState> {
   const top = surface.top;
-  const state = await tgs<ChangeState>(top, "changeState");
+  const state: ChangeState = { ...(await tgs<Omit<ChangeState, "notRead">>(top, "changeState")), notRead: [] };
   for (const document of (await documents(top).catch(() => [top])).slice(1)) {
-    const inner = await tgs<ChangeState>(document, "changeState").catch(() => null);
-    if (!inner) continue;
+    const inner = await tgs<ChangeState>(document, "changeState").catch(() => null); // empty: named in `notRead`
+    if (!inner) {
+      state.notRead.push(document.frame!.path.join(" >>> "));
+      continue;
+    }
     state.dialogs += inner.dialogs;
     state.expanded += inner.expanded;
     state.chunks.push(...inner.chunks);
