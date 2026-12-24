@@ -262,7 +262,7 @@ for (const own of [true, false]) {
   });
 }
 
-test("an ordinary page with held back parts of another party asks nothing about the session, nor does a run without a login", { timeout: 120_000 }, async () => {
+test("an ordinary page with a window of another party and a message to it that is held back asks nothing about the session, nor does a run without a login", { timeout: 120_000 }, async () => {
   const run = await runWithLogin("ordinary");
   const { daemon, open, notes } = await sessionOf(run);
   try {
@@ -270,7 +270,8 @@ test("an ordinary page with held back parts of another party asks nothing about 
     const opened = await open("/gewoon");
     assert.equal(opened.ok, true, JSON.stringify(opened.print));
     const [last] = (await readAllObservations(run)).slice(-1);
-    assert.ok(last!.blocked.some((entry) => entry.resourceType === "document"), "the window of the party was held back");
+    // The windows of the party load, as for any visitor; what the page sends to it does not go.
+    assert.deepEqual(last!.blocked.map((entry) => [entry.method, new URL(entry.url).pathname]), [["POST", "/teller"]]);
     assert.equal(landings, 0, "the page the person pointed at is not opened for it");
     assert.deepEqual(notes(), []);
   } finally {
