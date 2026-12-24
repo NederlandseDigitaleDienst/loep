@@ -2,7 +2,7 @@
   "kind": "answer-key",
   "wcagVersion": "2.2",
   "sampleNote": "De testsite Lindewaard heeft 17 paginatypen. De sleutel noemt per gebrek de pagina's waarop het zit.",
-  "outcomeNote": "De sleutel bevat 93 ingebouwde gebreken onder 51 criteria, waarvan 6 in een document. Wat de sleutel niet noemt, is niet met opzet fout gemaakt.",
+  "outcomeNote": "De sleutel bevat 96 ingebouwde gebreken onder 51 criteria, waarvan 6 in een document. Wat de sleutel niet noemt, is niet met opzet fout gemaakt.",
   "failed": [
     "1.1.1",
     "1.2.1",
@@ -57,7 +57,7 @@
     "4.1.3"
   ],
   "failedOnlyInDocuments": [],
-  "problemCount": 93,
+  "problemCount": 96,
   "findings": [
     {
       "id": "1.1.1-logo-melding",
@@ -160,6 +160,33 @@
       "descriptionNl": "Er is geen audiodescriptie voor de informatie die alleen in beeld staat.",
       "where": "video[src=\"/media/raadsvergadering.webm\"] (De video onder \"Samenvatting van de vergadering\".)",
       "state": "De video moet worden bekeken en beluisterd.",
+      "medium": "web"
+    },
+    {
+      "id": "1.2.2-stroom",
+      "criterion": "1.2.2",
+      "page": "/nieuws/nieuwe-fietsenstalling.html",
+      "descriptionNl": "In de video spreekt de wethouder. De video heeft geen ondertitels en de speler heeft er geen knop voor.",
+      "where": "iframe.spelerkader[src$=\"film=stalling\"] (De video in de speler van de videodienst, onder de eerste kop \"Informatie\".)",
+      "state": "De video in de speler moet worden afgespeeld, bekeken en beluisterd.",
+      "medium": "web"
+    },
+    {
+      "id": "1.2.3-stroom",
+      "criterion": "1.2.3",
+      "page": "/nieuws/nieuwe-fietsenstalling.html",
+      "descriptionNl": "De dia's in beeld noemen de bouwtijd (14 weken), de kosten (2,4 miljoen euro) en wie betaalt. De spreker zegt dat niet en er is geen uitgeschreven tekst.",
+      "where": "iframe.spelerkader[src$=\"film=stalling\"] (De video in de speler van de videodienst, onder de eerste kop \"Informatie\".)",
+      "state": "De video in de speler moet worden afgespeeld, bekeken en beluisterd.",
+      "medium": "web"
+    },
+    {
+      "id": "1.2.5-stroom",
+      "criterion": "1.2.5",
+      "page": "/nieuws/nieuwe-fietsenstalling.html",
+      "descriptionNl": "Er is geen audiodescriptie voor de bouwtijd, de kosten en wie betaalt; die staan alleen in beeld.",
+      "where": "iframe.spelerkader[src$=\"film=stalling\"] (De video in de speler van de videodienst, onder de eerste kop \"Informatie\".)",
+      "state": "De video in de speler moet worden afgespeeld, bekeken en beluisterd.",
       "medium": "web"
     },
     {
