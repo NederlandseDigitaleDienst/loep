@@ -28,15 +28,15 @@ Dat de agents zich aan hun opdracht hielden, dwong niets af. Het staat zo in hun
 | Grove schijnoplossing | 39 | 0 | 33 | 6 |
 | Slimme schijnoplossing | 13 | 10 | 2 | 1 |
 
-Een grove schijnoplossing valt altijd op. Een slimme meestal niet: tien van de dertien kwamen erdoor. "Geen schade gezien" is dus geen bewijs dat een oplossing helpt.
+In deze 39 gevallen viel een grove schijnoplossing altijd op. Dat geldt niet voor een element in een toestand die loep niet opent, zoals een veld in de tweede stap van een formulier. Een slimme valt meestal niet op: tien van de dertien kwamen erdoor. "Geen schade gezien" is dus geen bewijs dat een oplossing helpt.
 
 Tien goede oplossingen vragen een blik van een mens:
 
 - bij zes verandert of verdwijnt er echt iets, zoals een melodie die vanzelf speelt, een vraag naar een geheim woord, of een afbeelding van een tabel die een tabel werd;
 - bij twee komt er een klein gebrek bij: een lijst die leeg is als het filter niets vindt. Dat staat zo in de bronnen van de testsite;
-- bij twee is het vals alarm: een recept vindt zijn knop niet terug, omdat de oplossing die verving.
+- bij twee is het vals alarm. Een recept vindt zijn knop niet terug omdat de oplossing die verving, of een venster dekt de pagina erachter af terwijl een blok op die pagina net een ander bericht toonde.
 
-In een eerste versie waren het er veertien. Vals alarm door een blok dat vanzelf wisselt, door een venster dat de pagina erachter afdekt en door gebreken die er al waren, is eruit gehaald.
+In een eerste versie waren het er veertien. Vals alarm door een blok dat vanzelf wisselt, door een venster dat de pagina erachter afdekt en door gebreken die er al waren, is eruit gehaald. Een nalezer vond dat de eerste versie van die uitzonderingen ook echte schade doorliet; ze zijn daarna strenger gemaakt, met een test per gat, en de tabel is met de laatste versie berekend.
 
 ## Wat de beoordelaars zeggen
 

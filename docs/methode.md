@@ -555,6 +555,15 @@ loep past het antwoord van de server aan voordat de browser het krijgt. De scrip
 - **iets verdwenen**: er is minder tekst, beeld, media of bediening, hulpsoftware krijgt minder koppen, afbeeldingen of andere onderdelen, of contrast is niet meer te bepalen. Wie een element verbergt, is het gebrek ook kwijt; daarom staat dit er altijd bij. Het kan de bedoeling zijn, en dan zegt een mens dat;
 - **geen schade gezien**.
 
+Vier verschillen telt loep niet als schade. Ze staan in het voorstel onder "Anders met de wijziging", dus lees ook dat deel:
+
+- een afbeelding die een bedieningselement met dezelfde naam werd;
+- onderdelen achter een venster dat met de wijziging een dialoog is geworden, als de pagina ze zonder dat venster nog heeft;
+- tekst die een timer van de site zelf al liet komen en gaan;
+- een gebrek in een toestand dat zonder de wijziging al op de pagina zelf stond.
+
+Een toestand die loep niet kon openen of niet kon vergelijken, zoals de tweede stap van een formulier, staat onder "Niet bekeken, dus onbekend".
+
 Geen van de vijf zegt dat het gebrek is opgelost voor een bezoeker. Dat is geen formaliteit: op de testsite kregen tien van dertien slimme schijnoplossingen, zoals een nietszeggend tekstalternatief, "geen schade gezien". Laat daarom iemand die de oplossing niet schreef de gewijzigde pagina gebruiken, in een browsersessie op de map `met`. Na het doorvoeren hoort er een nieuwe meting op de site zelf bij. Zie [validatie/herstelproef](../validatie/herstelproef/README.md). Wat er gebeurt bij aanwijzen, invullen en versturen legt de stap `states` wel vast, maar vergelijkt loep niet.
 
 Een proef kan nooit een onderzoek worden: elk commando dat naar een oordeel, een rapport of een zegel leidt, weigert de mappen. Het voorstel is om te delen, de metingen ernaast niet: die horen bij het onderzoek.

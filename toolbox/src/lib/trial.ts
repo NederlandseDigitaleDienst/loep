@@ -46,14 +46,15 @@ export interface TrialComparison {
 }
 
 /** A failure that was counted, by what makes it the same failure on both sides. An element moves when something is put before it, so its place is not part of that. */
-type Failures = Map<string, { count: number; textNl: string; places: string[]; asked: boolean }>;
+type Failures = Map<string, { count: number; textNl: string; places: string[]; reasons: string[]; asked: boolean }>;
 
-function add(failures: Failures, key: string, textNl: string, count = 1, places: string[] = [], asked = true): void {
+function add(failures: Failures, key: string, textNl: string, count = 1, places: string[] = [], reasons: string[] = [], asked = true): void {
   const known = failures.get(key);
   if (known) {
     known.count += count;
     known.places.push(...places);
-  } else failures.set(key, { count, textNl, places, asked });
+    known.reasons.push(...reasons);
+  } else failures.set(key, { count, textNl, places, reasons, asked });
 }
 
 /** One picture of the site that was measured: a page, or a state that was opened on one. */
@@ -101,7 +102,7 @@ function failuresOf(view: View): Map<string, Failures> {
       const failures = measured.get(`${result.engine}, ${nameNl}`);
       if (!failures || result.outcome !== "failed") continue;
       const criteria = (result.criteria ?? []).join(", ");
-      add(failures, result.rule, `${result.engine}, regel ${result.rule}${criteria ? ` (${criteria})` : ""}, ${nameNl}`, result.nodeCount ?? list(result.nodes).length, list(result.nodes).map((node) => String(node.target)), (result.criteria ?? []).some((id: string) => ASKED.has(id)));
+      add(failures, result.rule, `${result.engine}, regel ${result.rule}${criteria ? ` (${criteria})` : ""}, ${nameNl}`, result.nodeCount ?? list(result.nodes).length, list(result.nodes).map((node) => String(node.target)), list(result.nodes).map(reasonOf), (result.criteria ?? []).some((id: string) => ASKED.has(id)));
     }
   }
   for (const { nameNl, failed } of view.contrast) {
@@ -216,21 +217,26 @@ const seenIn = (dir: string, probes: string, otherText = new Set<string>()): See
 /** `page` is what the page itself shows with the change, when `after` is a state on it. */
 function compareSeen(befores: Seen[], after: Seen, where: string, comparison: Omit<TrialComparison, "outcome">, page?: Seen): void {
   const lost = (textNl: string): void => void comparison.lost.push({ where, textNl });
+  // Only a window that is new as a dialog: one that was a dialog already kept the rest out of reach before the change too.
+  const opened = page !== undefined && after.dialog && !befores.some((before) => before.dialog);
   for (const [by, whomNl] of [["assistive", "voor hulpsoftware"], ["visitor", "die een bezoeker ziet"]] as const) {
     const now = partsOf(after.facts, by);
     const old = befores.map((before) => partsOf(before.facts, by));
-    const named = new Set([...now.values()].flat());
-    const onPage = page && after.dialog && by === "assistive" ? partsOf(page.facts, by) : null;
+    const onPage = opened && by === "assistive" ? partsOf(page!.facts, by) : null;
     for (const [kind, nameNl] of Object.entries(KINDS_NL)) {
       const names = old.map((parts) => parts.get(kind) ?? []);
       const left = now.get(kind) ?? [];
       const was = Math.min(...names.map((entries) => entries.length));
       const gone = missingFromAll(names, left).filter(Boolean);
-      // An icon that became a button with the same name is still there, as another kind of part.
-      const moved = gone.filter((name) => named.has(name) && old.every((parts) => [...parts.values()].flat().filter((entry) => entry === name).length === 1));
-      if (left.length < was && moved.length === was - left.length) comparison.changed.push({ where, textNl: `${nameNl} ${whomNl}, nu een ander onderdeel: ${shown(moved)}` });
-      // A window that keeps a visitor inside takes what is behind it from assistive technology until it closes.
-      else if (left.length < was && onPage && gone.every((name) => onPage.get(kind)?.includes(name))) comparison.changed.push({ where, textNl: `${nameNl} ${whomNl}, achter het geopende venster: van ${was} naar ${left.length}` });
+      const missing = was - left.length;
+      // An icon that became a button with the same name is still there. The other way round it is a loss, and so is a heading that became a button.
+      const moved = kind !== "image" ? [] : gone.filter((name) => now.get("operable")?.includes(name) && !old.some((parts) => parts.get("operable")?.includes(name)));
+      const others = gone.filter((name) => !moved.includes(name));
+      // A window that keeps a visitor inside takes what is behind it from assistive technology until it closes. That holds for what the page itself still has, by name and in number.
+      const behind = onPage?.get(kind) ?? [];
+      const isBehind = missing > 0 && missingNames(gone, behind).length === 0 && behind.filter((name) => name === "").length >= missing - gone.length;
+      if (missing > 0 && moved.length === missing && others.length === 0) comparison.changed.push({ where, textNl: `${nameNl} ${whomNl}, nu een bedieningselement: ${shown(moved)}` });
+      else if (isBehind) comparison.changed.push({ where, textNl: `${nameNl} ${whomNl}, achter het geopende venster: van ${was} naar ${left.length}` });
       else if (left.length < was) lost(`${nameNl} ${whomNl}: van ${was} naar ${left.length}${gone.length > 0 ? `, weg of hernoemd: ${shown(gone)}` : ""}`);
       else if (gone.length > 0) comparison.changed.push({ where, textNl: `${nameNl} ${whomNl} met een andere naam; de oude: ${shown(gone)}` });
     }
@@ -240,41 +246,61 @@ function compareSeen(befores: Seen[], after: Seen, where: string, comparison: Om
   if (media(after) < played) lost(`video en geluid: van ${played} naar ${media(after)}`);
   const lines = missingFromAll(befores.map((before) => before.text.split("\n")), [], (before) => lostText(before.join("\n"), after.text));
   // A block that changes its message shows this line at another moment. That is no loss, and it is named.
-  const later = lines.filter((line) => after.otherText.has(line));
+  // A line that stands there twice, once in that block, is not in what the timer changed. It goes with the lines next to it, as long as the page still shows it.
+  const inBlock = (line: string): boolean => linesOf(after.text).includes(line) && befores.every((before) => linesOf(before.text).some((other, at, all) => other === line && [all[at - 1], all[at + 1]].some((next) => next !== undefined && lines.includes(next) && after.otherText.has(next))));
+  const later = lines.filter((line) => after.otherText.has(line) || inBlock(line));
   if (later.length > 0) comparison.changed.push({ where, textNl: `tekst die op een ander moment te zien is: ${shown(later)}` });
   const gone = lines.filter((line) => !later.includes(line));
   if (gone.length > 0) lost(`tekst die niet meer te zien is: ${shown(gone)}`);
   const stops = befores.map((before) => before.stops).filter((count) => count !== null);
-  if (after.stops !== null && stops.length > 0 && after.stops < Math.min(...stops)) (page && after.dialog ? (textNl: string) => void comparison.changed.push({ where, textNl: `${textNl}, in het geopende venster` }) : lost)(`plekken die de Tab-toets bereikt: van ${Math.min(...stops)} naar ${after.stops}`);
+  if (after.stops !== null && stops.length > 0 && after.stops < Math.min(...stops)) (opened ? (textNl: string) => void comparison.changed.push({ where, textNl: `${textNl}, in het geopende venster` }) : lost)(`plekken die de Tab-toets bereikt: van ${Math.min(...stops)} naar ${after.stops}`);
 }
 
-/** How often each line stands in every moment of a page that was measured, when a timer can change what it shows; nothing for any other page. */
-function moments(run: string, url: string): Map<string, number>[] {
+const windowOf = (state: Entry): string => /--width (\d+)/.exec(String(state.openWith))?.[1] ?? "";
+const linesOf = (text: string): string[] => text.split("\n").map((line) => line.trim()).filter(Boolean);
+
+/** The lines a page showed in each measurement, by the state and its window, and what its timers put there and took away. */
+function linesOver(run: string, url: string): { moments: Map<string, { width: string; lines: string[] }>; timed: string[] } {
   const slug = sampleOf(run).find((item) => item.url === url)?.slug;
-  if (slug === undefined) return [];
-  const timed = readJsonOrNull(join(run, "pages", slug, "probes", "motion.json"));
-  if (![timed?.intervals, timed?.longTimeouts].some((timers) => list(timers).length > 0)) return [];
+  if (slug === undefined) return { moments: new Map(), timed: [] };
   const states = list(readJsonOrNull(join(run, "site-states.json"))?.states).filter((state) => state.reached && state.url === url);
-  const seen = [join("pages", slug), ...states.map((state) => String(state.dir))].map((dir) => textOf(join(run, dir, "text.txt")).split("\n"));
-  // `collect` also lets every timer go off, and writes down what it put on the page and took away.
+  const read = (dir: string): string[] => linesOf(textOf(join(run, dir, "text.txt")));
   const timers = list(readJsonOrNull(join(run, "pages", slug, "probes", "timelimits.json"))?.timers);
-  const shownBy = timers.flatMap((timer) => [timer.shownText, timer.removedText].flatMap((lines) => (Array.isArray(lines) ? (lines as string[]) : [])));
-  return [...seen, shownBy].map((lines) => {
-    const counts = new Map<string, number>();
-    for (const line of lines.map((entry) => entry.trim())) counts.set(line, (counts.get(line) ?? 0) + 1);
-    return counts;
-  });
+  return {
+    moments: new Map([["", { width: "", lines: read(join("pages", slug)) }], ...states.map((state) => [String(state.id), { width: windowOf(state), lines: read(String(state.dir)) }] as const)]),
+    timed: timers.flatMap((timer) => [timer.shownText, timer.removedText].flatMap((lines) => (Array.isArray(lines) ? lines.map(String) : []))),
+  };
 }
 
-/** What a visitor sees more often at one moment than at another without the change, and still sees at some moment with it. */
-function comesAndGoes(runs: readonly string[], after: string, url: string): Set<string> {
-  const before = runs.flatMap((run) => moments(run, url));
-  const still = new Set(moments(after, url).flatMap((moment) => [...moment.keys()]));
-  return new Set([...still].filter((line) => new Set(before.map((moment) => moment.get(line) ?? 0)).size > 1));
+/** `collect` cuts a text a timer showed at this length. */
+const TIMED_TEXT = 120;
+
+/**
+ * Lines that a timer already put on the page or took away without the change, or that differed between two
+ * measurements of the same state, and that a visitor still sees at another moment in this window. A line that only
+ * differs from one window or state to the next is not among them: that is how the page is, not something that passes.
+ */
+function comesAndGoes(runs: readonly string[], after: string, url: string, width: string): Set<string> {
+  const before = runs.map((run) => linesOver(run, url));
+  const now = linesOver(after, url);
+  const isTimed = (line: string, timed: string[]): boolean => timed.some((text) => text === line || (text.length >= TIMED_TEXT - 3 && line.startsWith(text.replace(/(?:…|\.\.\.)$/, ""))));
+  const passing = (line: string): boolean =>
+    before.some(({ timed }) => isTimed(line, timed)) ||
+    [...(before[0]?.moments ?? [])].some(([id, { lines }]) => before.some(({ moments }) => moments.has(id) && moments.get(id)!.lines.includes(line) !== lines.includes(line)));
+  const still = [...now.moments.values()].filter((moment) => moment.width === width).flatMap((moment) => moment.lines);
+  const shownNow = new Set([...still, ...before.flatMap(({ moments }) => [...moments.values()].flatMap(({ lines }) => lines.filter((line) => isTimed(line, now.timed))))]);
+  return new Set([...shownNow].filter(passing));
 }
 
-/** Which element fails which rule. */
-const failingPlaces = (view: View): Set<string> => new Set([...failuresOf(view).values()].flatMap((failures) => [...failures].flatMap(([key, failure]) => failure.places.map((place) => `${key} ${place}`))));
+/** Which element fails a rule and why. A place can be a path of positions, where another element can come to stand; the reason tells them apart, as far as the engine gives one. */
+const reasonOf = (node: Entry): string => `${node.target} ${node.message ?? ""}`;
+const failingPlaces = (view: View): Set<string> => new Set([...failuresOf(view).values()].flatMap((failures) => [...failures].flatMap(([key, failure]) => failure.reasons.map((reason) => `${key} ${reason}`))));
+
+/** Whether every failure that is new in a state stood on the page itself without the change. */
+function standsOnPage(failure: { count: number; reasons: string[] }, before: string[], key: string, known: Set<string>): boolean {
+  const fresh = missingNames(failure.reasons, before);
+  return failure.reasons.length === failure.count && fresh.length > 0 && fresh.every((reason) => known.has(`${key} ${reason}`));
+}
 
 /** What fails now against each of the measurements without the change; a count that one of them had too is no change. */
 function compareFailures(befores: View[], after: View, where: string, expected: string[], comparison: Omit<TrialComparison, "outcome">, known = new Set<string>()): void {
@@ -292,7 +318,7 @@ function compareFailures(befores: View[], after: View, where: string, expected: 
       const count = is.get(key)?.count ?? 0;
       if (!failure.asked) {
         if (count > Math.max(...counts) || count < Math.min(...counts)) comparison.changed.push({ where, textNl: `${failure.textNl}, geen eis van niveau A of AA: van ${counts[0]} naar ${count}` });
-      } else if (count > Math.max(...counts) && is.get(key)!.places.length === count && missingFromAll([is.get(key)!.places], was.flatMap((failures) => failures!.get(key)?.places ?? [])).every((place) => known.has(`${key} ${place}`))) {
+      } else if (count > Math.max(...counts) && standsOnPage(is.get(key)!, was.flatMap((failures) => failures!.get(key)?.reasons ?? []), key, known)) {
         comparison.changed.push({ where, textNl: `${failure.textNl}: van ${Math.max(...counts)} naar ${count}, en die stonden zonder de wijziging al op de pagina` });
       } else if (count > Math.max(...counts)) comparison.worse.push({ where, textNl: `${failure.textNl}: van ${Math.max(...counts)} naar ${count}` });
       else if (count < Math.min(...counts)) comparison.better.push({ where, textNl: `${failure.textNl}: van ${Math.min(...counts)} naar ${count}` });
@@ -345,7 +371,7 @@ export function compareTrial(without: string | readonly string[], after: string,
     const view = (run: string): View => ({ ...pageView(run, slug, url), ...(contrast ? {} : { contrast: [] }) });
     compareFailures(runs.map(view), view(after), url, [...ON_EVERY_PAGE, ...(contrast ? CONTRAST_ON_EVERY_PAGE : [])], comparison);
     const dir = (run: string): string => join(run, "pages", slug);
-    compareSeen(runs.map((run) => seenIn(dir(run), join(dir(run), "probes"))), seenIn(dir(after), join(dir(after), "probes"), comesAndGoes(runs, after, url)), url, comparison);
+    compareSeen(runs.map((run) => seenIn(dir(run), join(dir(run), "probes"))), seenIn(dir(after), join(dir(after), "probes"), comesAndGoes(runs, after, url, "")), url, comparison);
   }
   compareStates(runs, after, comparison);
   const outcome: TrialOutcome = comparison.notMade.length > 0 ? "niet toegepast" : comparison.notMeasured.length > 0 ? "niet gemeten" : comparison.worse.length > 0 ? "nieuw gebrek" : comparison.lost.length > 0 ? "iets verdwenen" : "geen schade gezien";
@@ -363,9 +389,6 @@ function compareStates(runs: readonly string[], after: string, comparison: Omit<
   const samePages = runs.every((run) => sampleOf(run).every((item) => pages.has(item.url)));
   for (const id of new Set(old.flatMap((states) => [...states.keys()]))) {
     const states = old.map((entry) => entry.get(id));
-    // The notice about cookies opens on the front page, also when that page is not in the trial: like any other page then, it is not compared.
-    const url = states.find((entry) => entry?.url)?.url;
-    if (url && !pages.has(url)) continue;
     const state = now.get(id);
     if (!state || states.some((entry) => !entry)) {
       // A run with more pages also has the states of those pages.
@@ -373,20 +396,33 @@ function compareStates(runs: readonly string[], after: string, comparison: Omit<
       continue;
     }
     const known = states as Entry[];
-    if (known.some((entry) => entry.openWith !== state.openWith)) continue;
-    if (!known.every((entry) => entry.reached)) continue;
+    const unseen = (textNl: string): void => void comparison.unseen.push({ where: id, textNl });
+    if (!known.some((entry) => entry.reached)) continue;
+    if (!known.every((entry) => entry.reached)) {
+      unseen("zonder de wijziging ging deze toestand niet elke keer open");
+      continue;
+    }
     if (!state.reached) {
       comparison.lost.push({ where: id, textNl: `deze toestand gaat niet meer open: ${state.reasonNl ?? "zonder reden"}` });
+      continue;
+    }
+    if (known.some((entry) => entry.openWith !== state.openWith)) {
+      unseen("deze toestand is met en zonder de wijziging anders geopend");
+      continue;
+    }
+    // The notice about cookies opens on the front page, also when that page is not in the trial.
+    if (!pages.has(String(state.url))) {
+      unseen(`deze toestand ging open, op een pagina buiten de proef (${state.url}); wat erin staat is niet vergeleken`);
       continue;
     }
     compareLoaded(known, state, id, comparison);
     const slug = sampleOf(after).find((item) => item.url === state.url)?.slug;
     // What already failed on the page in every measurement without the change, and a window that lay over it kept out of sight in this state.
-    const onRun = slug === undefined ? [] : runs.map((run) => failingPlaces(pageView(run, slug, String(state.url))));
+    const onRun = slug === undefined ? [] : runs.map((run) => failingPlaces({ ...pageView(run, slug, String(state.url)), engines: [[join(run, "pages", slug, `engines-${/--scheme dark/.test(String(state.openWith)) ? "dark" : "light"}.json`), ""]] }));
     const already = new Set([...(onRun[0] ?? [])].filter((place) => onRun.every((places) => places.has(place))));
     const onPage = slug === undefined ? undefined : seenIn(join(after, "pages", slug), join(after, "pages", slug, "probes"));
     compareFailures(runs.map((run, position) => stateView(run, known[position]!)), stateView(after, state), id, [], comparison, already);
-    compareSeen(runs.map((run, position) => seenIn(join(run, String(known[position]!.dir)), join(run, String(known[position]!.dir)))), seenIn(join(after, String(state.dir)), join(after, String(state.dir)), comesAndGoes(runs, after, String(state.url))), id, comparison, onPage);
+    compareSeen(runs.map((run, position) => seenIn(join(run, String(known[position]!.dir)), join(run, String(known[position]!.dir)))), seenIn(join(after, String(state.dir)), join(after, String(state.dir)), comesAndGoes(runs, after, String(state.url), windowOf(state))), id, comparison, onPage);
   }
 }
 

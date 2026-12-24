@@ -101,14 +101,14 @@ interface Side {
   /** Files of the page that are left out, as when a measurement was not made. */
   without?: string[];
   contrast?: { failed: number; cantTell: number };
-  state?: { reached?: boolean; failed?: Record<string, unknown>[]; text?: string; controls?: { role: string; name: string; hidden?: boolean }[]; aria?: string };
-  /** The page changes by itself, every so many milliseconds. */
-  interval?: number;
+  state?: { reached?: boolean; failed?: Record<string, unknown>[]; text?: string; controls?: { role: string; name: string; hidden?: boolean }[]; aria?: string; stops?: number; openWith?: string; url?: string };
+  /** Lines a timer of the page put there or took away. */
+  timed?: string[];
 }
 
 const ENGINES_OK = { "axe-core": { ok: true }, alfa: { ok: true } };
 
-function side(dir: string, name: string, { controls = [], text = "", failed = [], collectError, facts = {}, broken, without = [], contrast, state, interval }: Side): string {
+function side(dir: string, name: string, { controls = [], text = "", failed = [], collectError, facts = {}, broken, without = [], contrast, state, timed }: Side): string {
   const run = join(dir, name);
   const page = join(run, "pages", "a");
   mkdirSync(join(page, "probes"), { recursive: true });
@@ -123,7 +123,7 @@ function side(dir: string, name: string, { controls = [], text = "", failed = []
   write("engines-light.json", { status: { ...ENGINES_OK, ...(broken ? { [broken]: { ok: false, error: "afgebroken" } } : {}) }, results: broken ? [] : results(failed) });
   write("engines-dark.json", { status: ENGINES_OK, results: [] });
   for (const probe of ["tabwalk", "tabwalk-narrow", "reflow", "zoom200"]) write(`probes/${probe}.json`, {});
-  write("probes/motion.json", { intervals: interval ? [interval] : [], longTimeouts: [] });
+  write("probes/timelimits.json", { timers: timed ? [{ shownText: timed, removedText: [] }] : [] });
   if (contrast) {
     const measurements = (["failed", "cantTell"] as const).flatMap((outcome) => Array.from({ length: contrast[outcome] }, () => ({ outcome })));
     writeFileSync(join(run, "contrast.json"), JSON.stringify([null, 320].flatMap((width) => ["light", "dark"].map((scheme) => ({ url: PAGE, scheme, ...(width ? { width } : {}), measurements })))));
@@ -132,9 +132,10 @@ function side(dir: string, name: string, { controls = [], text = "", failed = []
     mkdirSync(join(run, "site-states", "menu"), { recursive: true });
     writeFileSync(join(run, "site-states", "menu", "engines.json"), JSON.stringify({ status: ENGINES_OK, results: results(state.failed ?? []) }));
     writeFileSync(join(run, "site-states", "menu", "text.txt"), state.text ?? "");
+    if (state.stops !== undefined) writeFileSync(join(run, "site-states", "menu", "tabwalk.json"), JSON.stringify({ stops: Array.from({ length: state.stops }, () => ({})) }));
     writeFileSync(join(run, "site-states", "menu", "aria.yaml"), state.aria ?? "");
     writeFileSync(join(run, "site-states", "menu", "facts.json"), JSON.stringify({ controls: controlFacts(state.controls ?? []) }));
-    writeFileSync(join(run, "site-states.json"), JSON.stringify({ states: [{ id: "menu", dir: "site-states/menu", url: PAGE, openWith: "open", reached: state.reached ?? true }] }));
+    writeFileSync(join(run, "site-states.json"), JSON.stringify({ states: [{ id: "menu", dir: "site-states/menu", url: state.url ?? PAGE, openWith: state.openWith ?? "open", reached: state.reached ?? true }] }));
   }
   return run;
 }
@@ -206,8 +207,17 @@ test("what already differs between two measurements without the change is not bl
 test("a block that changes its message by itself shows a line at another moment, and only then it is no loss", () => {
   const [before, after] = [{ text: "Markt op zaterdag", state: { text: "Nieuws" } }, { text: "Nieuws", state: { text: "Markt op zaterdag\nNieuws" } }];
   assert.equal(compared(before, after).outcome, "iets verdwenen");
-  assert.equal(compared({ ...before, interval: 4000 }, { ...after, interval: 4000 }).outcome, "geen schade gezien");
-  assert.equal(compared({ ...before, interval: 4000 }, { text: "Nieuws", state: { text: "Nieuws" }, interval: 4000 }).outcome, "iets verdwenen");
+  const timed = ["Markt op zaterdag"];
+  assert.equal(compared({ ...before, timed }, { ...after, timed: [] }).outcome, "geen schade gezien");
+  assert.equal(compared({ ...before, timed }, { text: "Nieuws", state: { text: "Nieuws" }, timed: [] }).outcome, "iets verdwenen");
+  // The title of the message also stands in a list further on, so the timer did not report it.
+  const list = (first: string) => `Markt\n${first}\nNieuws\nMarkt`;
+  assert.equal(compared({ text: list("Markt op zaterdag"), state: {}, timed }, { text: "Feest\nFeest op zondag\nNieuws\nMarkt", state: { text: "Markt op zaterdag" }, timed: [] }).outcome, "geen schade gezien");
+  assert.equal(compared({ text: list("Markt op zaterdag"), state: {}, timed }, { text: "Feest\nFeest op zondag\nNieuws", state: { text: "Markt op zaterdag" }, timed: [] }).outcome, "iets verdwenen");
+  // Another line on a page with such a block does not pass, and is a loss: also when a narrow window still has it, or when the change lets a timer take it away.
+  const phone = { text: "Bel ons op 14 0345", state: { text: "Bel ons op 14 0345", openWith: "open --width 360" } };
+  assert.equal(compared({ ...phone, timed }, { ...phone, text: "", timed }).outcome, "iets verdwenen");
+  assert.equal(compared({ ...phone, timed }, { ...phone, text: "", timed: ["Bel ons op 14 0345"] }).outcome, "iets verdwenen");
 });
 
 test("a state that no measurement opened is named, because nobody saw what the change does there", () => {
@@ -222,19 +232,42 @@ test("what a window that opened keeps out of reach is not lost, as long as the p
   assert.equal(compared({ controls: [link], state: { controls: [link] } }, { controls: [link], state: behind }).outcome, "geen schade gezien");
   assert.equal(compared({ controls: [link], state: { controls: [link] } }, { controls: [link], state: { ...behind, aria: "" } }).outcome, "iets verdwenen");
   assert.equal(compared({ controls: [link], state: { controls: [link] } }, { state: behind }).outcome, "iets verdwenen");
+  // A window that was a dialog already excuses nothing: what goes missing then was in it, with or without a name.
+  for (const name of ["", "Sluiten"]) {
+    const close = { role: "button", name };
+    const dialog = { aria: behind.aria, controls: [close], stops: 5 };
+    assert.equal(compared({ controls: [close], state: dialog }, { controls: [close], state: { ...dialog, controls: [{ ...close, hidden: true }] } }).outcome, "iets verdwenen", name);
+    assert.equal(compared({ controls: [close], state: dialog }, { controls: [close], state: { ...dialog, stops: 1 } }).outcome, "iets verdwenen");
+  }
 });
 
 test("a failure the page already had is not new when a window no longer lies over it", () => {
   const failing = { rule: "button-name", nodeCount: 1, nodes: [{ target: "#a" }] };
   assert.equal(compared({ failed: [failing], state: {} }, { failed: [failing], state: { failed: [failing] } }).outcome, "geen schade gezien");
   assert.equal(compared({ failed: [failing], state: {} }, { failed: [failing], state: { failed: [{ ...failing, nodes: [{ target: "#b" }] }] } }).outcome, "nieuw gebrek");
+  // On the page itself nothing excuses more failures, and a path can hold another element with another reason.
+  const on = (...targets: string[]) => ({ failed: [{ rule: "button-name", nodeCount: targets.length, nodes: targets.map((target) => ({ target })) }] });
+  assert.equal(compared([on("#a"), on("#b")], on("#a", "#b")).outcome, "nieuw gebrek");
+  const because = (message: string) => [{ ...failing, nodes: [{ target: "/html[1]/p[1]", message }] }];
+  assert.equal(compared({ failed: because("2.6:1"), state: {} }, { failed: because("2.6:1"), state: { failed: because("1.3:1") } }).outcome, "nieuw gebrek");
+  // What only failed in dark colours is new in a state in light ones.
+  assert.equal(compared({ failed: [failing], state: { openWith: "open --scheme dark" } }, { failed: [failing], state: { openWith: "open --scheme dark", failed: [failing] } }).outcome, "nieuw gebrek");
 });
 
 test("an icon that became a button with the same name is still there", () => {
   const image = { images: [{ visible: true, box: { width: 9, height: 9 }, ax: { role: "img", name: "Uitleg" } }] };
   const result = compared({ facts: image }, { controls: [{ role: "button", name: "Uitleg" }] });
-  assert.ok(result.changed.some((line) => /nu een ander onderdeel/.test(line.textNl)));
+  assert.ok(result.changed.some((line) => /nu een bedieningselement/.test(line.textNl)));
   assert.ok(!result.lost.some((line) => /hulpsoftware/.test(line.textNl)));
+  // A heading that became a button is no heading any more.
+  assert.equal(compared({ facts: { headings: [{ ax: { role: "heading", name: "Vraag" } }] } }, { controls: [{ role: "button", name: "Vraag" }] }).outcome, "iets verdwenen");
+});
+
+test("a state that opens on a page outside the trial counts when it no longer opens, and is named when it was not compared", () => {
+  const elsewhere = { url: "https://voorbeeld.nl/" };
+  assert.equal(compared({ state: elsewhere }, { state: { ...elsewhere, reached: false } }).outcome, "iets verdwenen");
+  assert.match(compared({ state: elsewhere }, { state: elsewhere }).unseen[0]!.textNl, /buiten de proef/);
+  assert.match(compared([{ state: {} }, { state: { reached: false } }], { state: {} }).unseen[0]!.textNl, /niet elke keer open/);
 });
 
 test("a rule for something an evaluation does not ask is named, and is no defect", () => {
