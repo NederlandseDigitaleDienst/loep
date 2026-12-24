@@ -15,7 +15,7 @@ import { stepStart, writeManifest } from "../lib/manifest.ts";
 import { ProgressFile } from "../lib/progress.ts";
 import { collectFacts, collectNamed } from "../instruments/facts.ts";
 import { arrowReach, skipLinkProbe, tabWalk } from "../instruments/keyboard.ts";
-import { mediaReport } from "../instruments/media.ts";
+import { mediaReport, PLAYING_LIMIT_MS } from "../instruments/media.ts";
 import { pageOperables } from "../instruments/operables.ts";
 import { controlsOnlyWithSpacing, overflowProbe, textSpacing, textUnderFixedLayers, visibleControlKeys, VIEWPORT_PROBES } from "../instruments/overflow.ts";
 import { CONTENT_VERSION, missedNl, missedResources, missedToRetry, pageContentPath, pageKey, pageStampPath, readStamp, remeasureReason, SWEEP_STAMP_VERSION, type ContentNow, type PageStamp } from "../lib/sweepstamp.ts";
@@ -35,7 +35,7 @@ import type { Sample, SampleItem } from "./sample.ts";
 
 /** The narrow window of the sweep: the width of a small phone. */
 /** Trying the controls of a player can hang on a player whose requests are held back; the rest of the page must still be measured. */
-const MEDIA_LIMIT_MS = 60_000;
+const MEDIA_LIMIT_MS = 60_000 + PLAYING_LIMIT_MS;
 
 export const NARROW = { width: 360, height: 740 };
 /** The smallest width WCAG speaks of (1.4.10). Sizes, names and text spacing are measured here too: a menu, a header and a button differ most at this width. */

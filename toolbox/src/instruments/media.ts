@@ -1,5 +1,5 @@
 import { charsetOf, decodeText } from "../lib/documents.ts";
-import { elementFactsIn, type ElementFacts, type PageTrack } from "./listen-media.ts";
+import { elementFactsIn, FETCHED_SUBTITLES, type ElementFacts, type PageTrack } from "./listen-media.ts";
 import { withinTime } from "./limit.ts";
 import { parseWebVtt } from "./methods/listen.ts";
 import type { Frame, Page, Response } from "playwright";
@@ -183,6 +183,29 @@ const quick = (frame: Frame, path: string[]): Promise<Quick | null> =>
     .catch(() => null);
 
 /**
+ * Which of these controls send a form or stand in a form next to the media element: using those would
+ * send something to the site. A form around the element itself, as some systems put around the whole page, does not count.
+ */
+const controlsOfForm = (frame: Frame, media: string[], controls: string[][]): Promise<boolean[]> =>
+  frame
+    .evaluate(
+      ([chain, paths]) => {
+        const library = (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLElement | null } }).__loep;
+        const element = library.resolve(chain as string[]);
+        return (paths as string[][]).map((path) => {
+          const control = library.resolve(path);
+          if (!control) return false;
+          const button = control.closest("button");
+          if ((button?.form && button.type !== "button") || control.matches("input[type=submit],input[type=image],input[type=reset]")) return true;
+          const form = control.closest("form");
+          return form !== null && !form.contains(element);
+        });
+      },
+      [media, controls] as const,
+    )
+    .catch(() => controls.map(() => true));
+
+/**
  * Use each candidate control once and see what it does to the element. This changes the page,
  * so it is only done where the page is thrown away afterwards.
  */
@@ -192,11 +215,15 @@ async function tryControls(frame: Frame, element: Reading): Promise<MediaControl
   // button can only be seen to work on something that plays, so the element is started here first.
   if (element.controls.length > 0 && element.paused) {
     await frame.page().mouse.click(1, 1).catch(() => undefined);
-    await frame.evaluate((chain) => (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLMediaElement | null } }).__loep.resolve(chain)?.play().catch(() => undefined), element.path).catch(() => undefined);
+    // play() answers when the file has come: one that never comes must not hold up the rest.
+    const start = frame.evaluate((chain) => (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLMediaElement | null } }).__loep.resolve(chain)?.play().catch(() => undefined), element.path).catch(() => undefined);
+    await Promise.race([start, frame.page().waitForTimeout(1000)]);
     await frame.page().waitForTimeout(300);
   }
-  for (const control of element.controls) {
-    if (tried.length >= MAX_CONTROLS_TRIED) {
+  const ofForm = await controlsOfForm(frame, element.path, element.controls.map((control) => control.path));
+  const address = addressOf(frame);
+  for (const [index, control] of element.controls.entries()) {
+    if (tried.length >= MAX_CONTROLS_TRIED || ofForm[index] || addressOf(frame) !== address) {
       tried.push({ ...control, effect: null });
       continue;
     }
@@ -218,14 +245,21 @@ async function tryControls(frame: Frame, element: Reading): Promise<MediaControl
 }
 
 const CAPTION_CONTROL = /ondertitel|caption|subtitle|untertitel|sous-titre|^\s*cc\s*$/i;
-const START_CONTROL = /afspelen|speel|\bplay\b|\bstart/i;
-/** In a menu that a button for subtitles opens: the choice that turns them on. */
-const CAPTION_CHOICE = /nederlands|dutch|engels|english|\b(nl|en|aan|on)\b/i;
+/** The name of a button that starts a video; "Start aanvraag" or "Speel de quiz" starts something else. */
+const START_CONTROL = /^\s*(?:(?:de\s+)?(?:video|film|filmpje|movie)\s+(?:afspelen|starten|play)\b|(?:afspelen|play)\b|(?:speel|start)(?:en)?(?:\s*$|\s+(?:af\b|(?:de\s+|the\s+)?(?:video|film|filmpje|movie|playback|afspelen)\b)))/i;
+/** In a menu that a button for subtitles opens: the choice that turns them on. A short word only counts as the whole name. */
+const CAPTION_CHOICE = /nederlands|dutch|engels|english|^\s*(nl|en|aan|on)\s*$/i;
 const TURNS_OFF = /\b(uit|off|geen|none|disable|verberg|hide)\b/i;
 const SUBTITLE_FILE = /\.(srt|vtt)$/i;
 const SUBTITLE_TYPE = /text\/vtt|subrip/i;
 /** How long all videos of a page together may take: the rest of the measurement of media has to fit as well. */
 const PLAYING_BUDGET_MS = 25_000;
+/** How long a video that ran out of time gets to end its last step and to be put back as it was. */
+const PLAYING_CLEANUP_MS = 5_000;
+/** What playing the videos adds to the time the media of a page may take. */
+export const PLAYING_LIMIT_MS = PLAYING_BUDGET_MS + PLAYING_CLEANUP_MS;
+/** How long a file that the player fetched gets to arrive in full. */
+const BODY_LIMIT_MS = 2000;
 const START_LIMIT_MS = 4000;
 
 interface ShownControl {
@@ -236,9 +270,13 @@ interface ShownControl {
 /** How many levels up the block of a player goes at most. */
 const PLAYER_LEVELS = 5;
 
-/** The controls that show now in the block of a player, with their names: what stands around the video, up to where another video or the page itself begins. */
-const shownControls = (frame: Frame, path: string[]): Promise<ShownControl[]> =>
-  frame
+/**
+ * The controls that show now in the block of a player, with their names: what stands around the video, up to where
+ * another video or the page itself begins. A button of a form is no
+ * control of the player.
+ */
+const shownControls = async (frame: Frame, path: string[]): Promise<ShownControl[]> => {
+  const shown = await frame
     .evaluate(
       ([chain, levels]) => {
         const library = (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLElement | null; deepQueryAll: (selector: string) => HTMLElement[]; hoverTargets: (options: { kinds: boolean }) => { ref: number; text: string; ariaLabel: string | null; path: string[] }[]; registry: HTMLElement[] } }).__loep;
@@ -263,33 +301,56 @@ const shownControls = (frame: Frame, path: string[]): Promise<ShownControl[]> =>
       [path, PLAYER_LEVELS] as const,
     )
     .catch(() => []);
+  const ofForm = await controlsOfForm(frame, path, shown.map((control) => control.path));
+  return shown.filter((_, index) => !ofForm[index]);
+};
 
 async function press(frame: Frame, path: string[]): Promise<boolean> {
   const handle = (await frame.evaluateHandle((chain) => (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLElement | null } }).__loep.resolve(chain), path)).asElement();
   return handle ? handle.click({ timeout: 1500 }).then(() => true, () => false) : false;
 }
 
+/** The address without the part after #: that changes without another page. */
+const addressOf = (frame: Frame): string => frame.url().split("#")[0]!;
+const MOVED_NL = "een knop bij de video opende een andere pagina, dus er is niet verder gekeken";
+
 const timeOf = (frame: Frame, path: string[]): Promise<number | null> => frame.evaluate((chain) => (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLMediaElement | null } }).__loep.resolve(chain)?.currentTime ?? null, path).catch(() => null);
 
 /**
  * Play a video and see what it then offers for subtitles: the controls that show, the tracks it
  * has, and the subtitle files the player fetches after its button is used. This changes the page,
- * so it is only done where the page is thrown away afterwards.
+ * so it is only done where the page is thrown away afterwards. `stop` ends it before its next step.
  */
-async function playForCaptions(frame: Frame, path: string[]): Promise<WhilePlaying> {
+async function playForCaptions(frame: Frame, path: string[], stop: { now: boolean; late: boolean }): Promise<WhilePlaying> {
   const page = frame.page();
-  const fetched = new Map<string, Promise<PageTrack["cues"]>>();
+  const address = addressOf(frame);
+  const goOn = (): void => {
+    if (stop.now) throw new Error("gestopt");
+    if (addressOf(frame) !== address) throw new Error(MOVED_NL);
+  };
+  const fetched = new Map<string, { afterButton: boolean; cues: Promise<PageTrack["cues"]> }>();
+  let buttonUsed = false;
   const onResponse = (response: Response): void => {
     let pathname = "";
     try {
+      // A player in another window fetches its own files.
+      if (response.frame() !== frame) return;
       pathname = new URL(response.url()).pathname;
     } catch {
       return;
     }
     const type = response.headers()["content-type"] ?? null;
     if (!response.ok() || (!SUBTITLE_FILE.test(pathname) && !SUBTITLE_TYPE.test(type ?? ""))) return;
+    const cues = response.body().then((body) => parseWebVtt(decodeText(body, charsetOf(type)).text), () => null);
+    fetched.set(response.url(), { afterButton: fetched.get(response.url())?.afterButton || buttonUsed, cues: Promise.race([cues, page.waitForTimeout(BODY_LIMIT_MS).then(() => null, () => null)]) });
+  };
+  // Files that a track of the page names: those of another video are not of this one, and those of this one are read from the element.
+  const named = new Set(await frame.evaluate(() => (window as unknown as { __loep: { deepQueryAll: (selector: string) => HTMLElement[] } }).__loep.deepQueryAll("track[src]").map((track) => (track as HTMLTrackElement).src)).catch(() => [] as string[]));
+  /** The fetched files that may be subtitles of this video. */
+  const subtitleFiles = async (): Promise<{ url: string; afterButton: boolean; cues: PageTrack["cues"] }[]> => {
+    const files = await Promise.all([...fetched].map(async ([url, file]) => ({ url, afterButton: file.afterButton, cues: await file.cues })));
     // Thumbnails of the time line come as WebVTT too: a file whose cues are addresses of pictures is no subtitle.
-    fetched.set(response.url(), response.body().then((body) => parseWebVtt(decodeText(body, charsetOf(type)).text), () => null));
+    return files.filter((file) => !named.has(file.url) && !(file.cues?.length && file.cues.every((cue) => /\.(jpe?g|png|webp)(#|\?|$)/i.test(cue.text))));
   };
   page.on("response", onResponse);
   let was: Quick | null = null;
@@ -320,8 +381,10 @@ async function playForCaptions(frame: Frame, path: string[]): Promise<WhilePlayi
     let played = await advances(1500);
     if (!played) {
       const button = (await shownControls(frame, path)).find((control) => START_CONTROL.test(control.text));
+      goOn();
       if (button && (await press(frame, button.path))) played = await advances(START_LIMIT_MS);
     }
+    goOn();
     // Many players show their bar only while the pointer is over the picture.
     const picture = (await frame.evaluateHandle((chain) => (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLElement | null } }).__loep.resolve(chain), path)).asElement();
     await picture?.hover({ timeout: 1000, force: true }).catch(() => undefined);
@@ -330,29 +393,34 @@ async function playForCaptions(frame: Frame, path: string[]): Promise<WhilePlayi
     const known = async (): Promise<PageTrack[]> => ((await elementFactsIn(frame, path).catch(() => null))?.tracks ?? []).filter((track) => (track.kind === "captions" || track.kind === "subtitles") && (track.src !== null || (track.cues ?? []).length > 0));
     let tracks = await known();
     const button = controls.find((control) => !TURNS_OFF.test(control.text));
-    if (tracks.length === 0 && fetched.size === 0 && button) {
+    if (tracks.length === 0 && button) {
       const seen = new Set((await shownControls(frame, path)).map(key));
+      goOn();
+      buttonUsed = true;
       button.used = await press(frame, button.path);
       await page.waitForTimeout(800);
+      goOn();
       tracks = await known();
-      if (button.used && tracks.length === 0 && fetched.size === 0) {
+      if (button.used && tracks.length === 0 && !(await subtitleFiles()).some((file) => file.afterButton)) {
         // The button opened a menu: take the first language in it.
         const choice = (await shownControls(frame, path)).find((control) => !seen.has(key(control)) && CAPTION_CHOICE.test(control.text) && !TURNS_OFF.test(control.text));
+        goOn();
         if (choice && (await press(frame, choice.path))) await page.waitForTimeout(800);
+        goOn();
         tracks = await known();
       }
     }
-    for (const [url, reading] of fetched) {
+    for (const { url, afterButton, cues } of await subtitleFiles()) {
       if (tracks.some((track) => track.src === url)) continue;
-      const cues = await reading;
-      if (cues?.length && cues.every((cue) => /\.(jpe?g|png|webp)(#|\?|$)/i.test(cue.text))) continue;
-      tracks.push({ kind: "captions", language: "", label: button?.text ?? "", src: url, cues });
+      // Only what came after the button for subtitles was used is known to be subtitles; the rest may be chapters or of another video.
+      tracks.push({ kind: afterButton ? "captions" : FETCHED_SUBTITLES, language: "", label: afterButton ? button!.text : "", src: url, cues });
     }
     const src = (await elementFactsIn(frame, path).catch(() => null))?.src ?? null;
     return { played, captionControls: controls, tracks, src, ...(played ? {} : { reasonNl: "de video ging in de testbrowser niet spelen" }) };
   } finally {
     // As it was, for the next video on the page and for the controls that are tried after this.
-    await frame
+    // Too late, the controls are already being tried: a pause from here would be taken for theirs.
+    if (!stop.late) await frame
       .evaluate(
         ([chain, before]) => {
           const video = (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLMediaElement | null } }).__loep.resolve(chain as string[]);
@@ -368,14 +436,21 @@ async function playForCaptions(frame: Frame, path: string[]): Promise<WhilePlayi
 }
 
 /** Every visible video without subtitles of its own, played in turn. */
-async function playAll(frames: { frame: Frame; readings: Reading[] }[]): Promise<Map<Reading, WhilePlaying>> {
+async function playAll(frames: { frame: Frame; readings: Reading[] }[], budgetMs = PLAYING_BUDGET_MS): Promise<Map<Reading, WhilePlaying>> {
   const seen = new Map<Reading, WhilePlaying>();
   const started = Date.now();
   for (const { frame, readings } of frames) {
     for (const reading of readings) {
       if (reading.tag !== "video" || !reading.visible || reading.textTracks.some((track) => track.kind === "captions" || track.kind === "subtitles")) continue;
-      const left = PLAYING_BUDGET_MS - (Date.now() - started);
-      const played = left > 0 ? await withinTime(left, () => playForCaptions(frame, reading.path)) : { ok: false as const, reason: "de tijd voor het afspelen van de video's op deze pagina was op" };
+      const left = budgetMs - (Date.now() - started);
+      const stop = { now: false, late: false };
+      let work: Promise<WhilePlaying> | null = null;
+      const played = left > 0 ? await withinTime(left, () => (work = playForCaptions(frame, reading.path, stop))) : { ok: false as const, reason: "de tijd voor het afspelen van de video's op deze pagina was op" };
+      if (work && !played.ok) {
+        stop.now = true;
+        await withinTime(PLAYING_CLEANUP_MS, () => work!);
+        stop.late = true;
+      }
       seen.set(reading, played.ok ? played.value : { played: false, captionControls: [], tracks: [], src: null, reasonNl: played.reason });
     }
   }
@@ -405,7 +480,7 @@ async function listenFactsOf(frame: Frame, path: string[]): Promise<{ listen?: E
  * with (WCAG 1.2.x, 1.4.2, 2.2.2). With `tryControls` the candidate controls are used, which
  * changes the page. With `target` only that element is reported.
  */
-export async function mediaReport(page: Page, options: { target?: string[]; tryControls?: boolean; waitMs?: number; listenFacts?: boolean } = {}): Promise<MediaReport> {
+export async function mediaReport(page: Page, options: { target?: string[]; tryControls?: boolean; waitMs?: number; listenFacts?: boolean; playingMs?: number } = {}): Promise<MediaReport> {
   const waitMs = options.waitMs ?? WAIT_MS;
   const framesNotInspected: MediaReport["framesNotInspected"] = [];
   const first: { frame: Frame; readings: Reading[] }[] = [];
@@ -423,14 +498,15 @@ export async function mediaReport(page: Page, options: { target?: string[]; tryC
   const second = new Map<Frame, Reading[]>();
   for (const { frame } of first) second.set(frame, await readFrameWithin(frame, options.target ?? null).catch(() => [] as Reading[]));
   // Before the other controls are tried: one of those may be the button for subtitles, and its file is only seen while it is fetched.
-  const playing = options.tryControls ? await playAll(first) : new Map<Reading, WhilePlaying>();
+  const addresses = new Map(first.map(({ frame }) => [frame, addressOf(frame)]));
+  const playing = options.tryControls ? await playAll(first, options.playingMs) : new Map<Reading, WhilePlaying>();
   const elements: MediaElement[] = [];
   for (const { frame, readings } of first) {
     const again = second.get(frame)!;
     for (const reading of readings) {
       const later = again.find((entry) => entry.path.join(" >>> ") === reading.path.join(" >>> ")) ?? reading;
       const ownControls = reading.attributes.controls && reading.visible;
-      const pageControls = options.tryControls ? await tryControls(frame, later) : later.controls.map((control) => ({ ...control, effect: null }));
+      const pageControls = options.tryControls && addressOf(frame) === addresses.get(frame) ? await tryControls(frame, later) : later.controls.map((control) => ({ ...control, effect: null }));
       const works = pageControls.some((control) => control.effect !== null && STOPS.has(control.effect));
       const untried = pageControls.some((control) => control.effect === null);
       elements.push({

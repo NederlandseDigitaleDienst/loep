@@ -9,7 +9,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { decodeMedia, fetchMediaFile, FFMPEG_LIMIT_MS, hearMedia, languageOf, likelyBurnedIn, MAX_MEDIA_BYTES, MEDIA_DOWNLOAD_MS, MIN_SPEECH_WORDS, readTracks, SPEECH_MARGIN, weighListening, WHISPER_LIMIT_MS, workFile, type ElementFacts, type FetchFile, type Listening, type ListenPlaces, type BurnedIn, type PartlyHeard } from "../instruments/listen-media.ts";
+import { decodeMedia, fetchMediaFile, FFMPEG_LIMIT_MS, hearMedia, languageOf, likelyBurnedIn, MAX_MEDIA_BYTES, MEDIA_DOWNLOAD_MS, MIN_SPEECH_WORDS, NO_TRACK_FILE_NL, readTracks, SPEECH_MARGIN, weighListening, WHISPER_LIMIT_MS, workFile, type ElementFacts, type FetchFile, type Listening, type ListenPlaces, type BurnedIn, type PartlyHeard } from "../instruments/listen-media.ts";
 import type { MediaElement, MediaReport, WhilePlaying } from "../instruments/media.ts";
 import { agreementLine } from "../instruments/methods.ts";
 import { MAX_MEDIA_SECONDS, notSpoken, words } from "../instruments/methods/listen.ts";
@@ -42,6 +42,14 @@ export interface MediaPlace {
   loop: boolean;
   muted: boolean;
   controls: boolean;
+  /** How many tracks with subtitles the player has there when the page has loaded; one file can have them on one page and lack them on another. */
+  captionTracks: number;
+}
+
+/** A control for subtitles of a player, and whether it only showed while the video really played. */
+export interface CaptionControl {
+  text: string;
+  onlyWhilePlaying: boolean;
 }
 
 /** One file as the dossiers read it: only facts, no judgement. */
@@ -64,8 +72,8 @@ export interface ListenedFile {
   speechPresent?: boolean | null;
   sound?: { soundSeconds: number; silentSeconds: number; withoutSpeechSeconds: number | null; loudestDb: number | null } | null;
   tracks?: { kind: string; language: string; label: string; cues: number | null; reason?: string }[];
-  /** Controls for subtitles that the player showed while the video played on a page: it offers subtitles, also when their file was not found. */
-  captionControls?: string[];
+  /** Controls for subtitles that the player showed on a page: it offers subtitles, also when their file was not found. */
+  captionControls?: CaptionControl[];
   captionTracks?: number;
   descriptionTracks?: number;
   subtitlesInFile?: number;
@@ -109,8 +117,8 @@ export interface FoundMedia {
   facts: ElementFacts | null;
   tag: string;
   seenOn: MediaPlace[];
-  /** Controls for subtitles that the player showed while the video played. */
-  captionControls: string[];
+  /** Controls for subtitles that the player showed. */
+  captionControls: CaptionControl[];
 }
 
 /** The facts of an element with the file and the subtitles that its player only gave while it played. */
@@ -128,13 +136,15 @@ export async function mediaOfRun(runDir: string): Promise<FoundMedia[]> {
     for (const element of report?.elements ?? []) {
       const src = sourceOf(element, at.url);
       if (src === null) continue;
-      const place: MediaPlace = { ...at, where: element.path.join(" >>> "), frame: element.frame, autoplay: element.attributes.autoplay, loop: element.loop, muted: element.muted, controls: element.attributes.controls };
-      const controls = (element.whilePlaying?.captionControls ?? []).map((control) => control.text);
+      const place: MediaPlace = { ...at, where: element.path.join(" >>> "), frame: element.frame, autoplay: element.attributes.autoplay, loop: element.loop, muted: element.muted, controls: element.attributes.controls, captionTracks: (element.textTracks ?? []).filter((track) => track.kind === "captions" || track.kind === "subtitles").length };
+      const controls = (element.whilePlaying?.captionControls ?? []).map((control) => ({ text: control.text, onlyWhilePlaying: element.whilePlaying!.played && !control.shownBefore }));
       const known = files.get(src);
       if (known) {
         known.seenOn.push(place);
-        known.facts ??= element.listen ?? null;
-        for (const control of controls) if (!known.captionControls.includes(control)) known.captionControls.push(control);
+        // One file, more pages: the tracks of every page are read, each once.
+        if (!known.facts) known.facts = element.listen ?? null;
+        else if (element.listen) known.facts = { ...known.facts, tracks: [...known.facts.tracks, ...element.listen.tracks.filter((track) => !known.facts!.tracks.some((other) => canonicalJson(other) === canonicalJson(track) || (track.src !== null && other.src === track.src)))] };
+        for (const control of controls) if (!known.captionControls.some((other) => other.text === control.text)) known.captionControls.push(control);
       } else files.set(src, { src, facts: element.listen ?? null, tag: element.tag, seenOn: [place], captionControls: controls });
     }
   };
@@ -147,8 +157,11 @@ export async function mediaOfRun(runDir: string): Promise<FoundMedia[]> {
     const facts = (await readJson<{ media?: MediaReport }>(path)).media;
     // The probe that uses the controls of a player plays each video as well (`whilePlaying`).
     const probed = await readJson<MediaReport>(evidencePath(join(runDir, "pages", item.slug), PAGE_PROBES, "media")).catch(() => null);
-    const same = (a: MediaElement, b: MediaElement): boolean => a.frame === b.frame && a.path.join(" >>> ") === b.path.join(" >>> ");
-    add(facts && { ...facts, elements: facts.elements.map((element) => withPlaying(element, probed?.elements.find((other) => same(element, other))?.whilePlaying)) }, { page: labels[index]!, state: null, url: item.url, viewport: null });
+    const samePath = (a: MediaElement, b: MediaElement): boolean => a.path.join(" >>> ") === b.path.join(" >>> ");
+    // The address of a window may hold something that differs per load: then the window with the same address up to the question mark.
+    const bare = (frame: string | null): string | null => frame && frame.split(/[?#]/)[0]!;
+    const playedAs = (element: MediaElement): MediaElement | undefined => probed?.elements.find((other) => samePath(element, other) && other.frame === element.frame) ?? probed?.elements.find((other) => samePath(element, other) && bare(other.frame) === bare(element.frame));
+    add(facts && { ...facts, elements: facts.elements.map((element) => withPlaying(element, playedAs(element)?.whilePlaying)) }, { page: labels[index]!, state: null, url: item.url, viewport: null });
   }
   const statesPath = join(runDir, "site-states.json");
   const states = existsSync(statesPath) ? await readJson<SiteStates>(statesPath) : null;
@@ -254,7 +267,7 @@ export async function listenToRunMedia(runDir: string, options: { fresh?: boolea
   const path = join(runDir, LISTENED_FILE);
   const before = !options.fresh && existsSync(path) ? await readJson<Listened>(path).catch(() => null) : null;
   // Only a row that was listened to in full is kept: a file that could not be fetched, a tool that gave no answer, or one that ran out of time is tried again.
-  const kept = new Map((before?.version === LISTEN_VERSION ? before.files : []).filter((row) => row.status === "listened" && !row.noAnswer && !(row.cut ?? []).some((line) => TIME_CUT.test(line)) && !(row.tracks ?? []).some((track) => track.reason)).map((row) => [row.key, row]));
+  const kept = new Map((before?.version === LISTEN_VERSION ? before.files : []).filter((row) => row.status === "listened" && !row.noAnswer && !(row.cut ?? []).some((line) => TIME_CUT.test(line)) && !(row.tracks ?? []).some((track) => track.reason && track.reason !== NO_TRACK_FILE_NL)).map((row) => [row.key, row]));
   const started = Date.now();
   let bytes = 0;
   const rows: ListenedFile[] = [];

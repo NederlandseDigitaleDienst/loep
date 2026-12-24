@@ -364,8 +364,32 @@ test("subtitles that a player only offers while it plays are found by playing th
   writeFileSync(join(run, "pages", "video", "facts.json"), JSON.stringify({ media: loaded }));
   writeFileSync(join(run, "pages", "video", "probes", "media.json"), JSON.stringify({ ...report, elements: [late, without] }));
   const [found] = await mediaOfRun(run);
-  assert.deepEqual(found!.captionControls, ["Zet ondertitels aan"]);
+  assert.deepEqual(found!.captionControls, [{ text: "Zet ondertitels aan", onlyWhilePlaying: true }]);
   assert.deepEqual(found!.facts!.tracks.map((track) => [track.kind, track.cues!.length > 0]), [["captions", true]]);
+});
+
+test("playing a video uses only the controls of the player, and gives it only its own subtitles (#976)", async () => {
+  const page = await open("/player-traps.html");
+  const report = await mediaReport(page, { tryControls: true, waitMs: 100 });
+  assert.equal(new URL(page.url()).pathname + new URL(page.url()).search, "/player-traps.html", "no form was sent and no other page was opened");
+  // Once, as a button next to the video that may stop it; not as a button that starts the video.
+  assert.equal(await page.locator("#aanvraag").getAttribute("data-keer"), "1");
+  const [form, chapters] = ["#formulier", "#hoofdstukken"].map((id) => report.elements.find((element) => element.path.join() === id)!.whilePlaying!);
+  assert.deepEqual([form!.played, form!.captionControls, form!.tracks], [false, [], []]);
+  // Chapters that the player fetches do not keep the button from being used; the file of the track of another video is left out.
+  assert.deepEqual(chapters!.tracks.map((track) => [track.kind, new URL(track.src!).search]).sort(), [["captions", "?ondertitels"], ["fetched", "?hoofdstukken"]]);
+  await page.context().close();
+});
+
+test("a video that runs out of time is put back before the controls are tried, so that a button gets no effect it does not have (#976)", async () => {
+  for (const playingMs of [300, 700, 1100]) {
+    const page = await open("/player-traps.html");
+    const report = await mediaReport(page, { tryControls: true, waitMs: 100, playingMs });
+    const slow = report.elements.find((element) => element.path.join() === "#hoofdstukken")!;
+    assert.ok(slow.pageControls.length > 0);
+    for (const control of slow.pageControls) assert.notEqual(control.effect, "pauzeert", `${playingMs} ms: ${JSON.stringify(control)}`);
+    await page.context().close();
+  }
 });
 
 test("media are reported per element, in frames too, with what can stop them", async () => {

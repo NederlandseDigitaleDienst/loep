@@ -272,6 +272,7 @@ test("a subtitle file behind a link next to the player is read as the words of t
     assert.deepEqual(facts!.tracks, [{ kind: "linked", language: "nl", label: "Ondertitels", src: `${fixture.origins.defect}/media/raad.srt`, cues: null }]);
     // A track element without a file says so, instead of "no reason known".
     const empty = await elementFactsIn(page, ["#leeg"]);
+    assert.deepEqual(empty!.tracks.map((track) => track.kind), ["captions"], "the link belongs to the player before it");
     const read = await readTracks(empty!, async () => ({ ok: false, reason: "niet gevraagd" }), { trackFile: () => "", framesDir: "", transcriptPath: "", relative: (path) => path }, {});
     assert.ok(read.ok);
     assert.match(read.value.result.find((track) => track.kind === "captions")!.reason!, /^het track-element noemt geen bestand/);

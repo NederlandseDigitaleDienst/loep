@@ -38,6 +38,8 @@ export const MIN_SPEECH_WORDS = 3;
 export const ALTERNATIVE_LINK = /transcri|uitgeschr|tekst|ondertitel|beschrijving|audiodescri|caption|description/i;
 /** The kind given to a subtitle file (srt, vtt) that is offered as a link: its words are known, but no player shows them. */
 export const LINKED_SUBTITLES = "linked";
+/** The kind of a WebVTT or srt file that the player fetched by itself: subtitles only when its words are those that are spoken. */
+export const FETCHED_SUBTITLES = "fetched";
 const FLASH_NOTE = "benadering van de drempel van 2.3.1 (aandeel van het beeld, niet van het gezichtsveld; rood niet apart), geen gecertificeerde analyse";
 
 export interface PageTrack {
@@ -112,7 +114,10 @@ export function elementFactsIn(where: Page | Frame, path: string[]): Promise<Ele
       }
       const anchors = around.flatMap((part) => [...(part.matches("a[href]") ? [part] : []), ...part.querySelectorAll("a[href]")]) as HTMLAnchorElement[];
       // A subtitle file offered as a link next to the player holds the words of the whole film.
-      for (const link of anchors) if (/\.(srt|vtt)$/i.test(link.pathname) && !tracks.some((track) => track.src === link.href)) tracks.push({ kind: linked as string, language: link.hreflang, label: (link.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 80), src: link.href, cues: null });
+      // Where more players stand under one heading, a link belongs to the last one before it, or else to the first.
+      const players = [...(player.getRootNode() as Document | ShadowRoot).querySelectorAll("audio,video")];
+      const ofPlayer = (link: Element): boolean => (players.findLast((other) => (other.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0) ?? players[0]) === player;
+      for (const link of anchors) if (ofPlayer(link) && /\.(srt|vtt)$/i.test(link.pathname) && !tracks.some((track) => track.src === link.href)) tracks.push({ kind: linked as string, language: link.hreflang, label: (link.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 80), src: link.href, cues: null });
       const links = anchors
         .slice(0, 10)
         .map((link) => ({ text: (link.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 80), href: (link as HTMLAnchorElement).href }));
@@ -164,13 +169,16 @@ export interface ListenPlaces {
   relative: (path: string) => string;
 }
 
+/** Why a track without a file was not read: fetching again changes nothing. */
+export const NO_TRACK_FILE_NL = "het track-element noemt geen bestand (src) en de browser had er geen regels van";
+
 /** The text tracks the page names: each file as the server sends it. */
 export function readTracks(facts: ElementFacts, fetch: FetchFile, places: ListenPlaces, browsers: BrowserVersions): Promise<Ran<TrackRead[]>> {
   return runMethod("text-tracks", browsers, () =>
     Promise.all(
       facts.tracks.slice(0, MAX_TRACKS).map(async (track, index): Promise<TrackRead> => {
         // Cues that are already there came from the player itself.
-        if (track.src === null || track.cues !== null) return { ...track, source: "script", ...(track.cues === null ? { reason: "het track-element noemt geen bestand (src) en de browser had er geen regels van" } : {}) };
+        if (track.src === null || track.cues !== null) return { ...track, source: "script", ...(track.cues === null ? { reason: NO_TRACK_FILE_NL } : {}) };
         const to = places.trackFile(index + 1);
         const fetched = await fetch(track.src, to, { resourceType: "texttrack", maxBytes: MAX_TRACK_BYTES, timeoutMs: TRACK_DOWNLOAD_MS });
         if (!fetched.ok) return { ...track, source: "track", cues: null, reason: fetched.reason };
@@ -256,7 +264,7 @@ export function hearMedia(file: string, work: string, language: string | null, p
 const seconds = (value: number): string => `${Math.round(value * 10) / 10}s`;
 const percent = (share: number | null): string => (share === null ? "?" : `${Math.round(share * 100)}%`);
 const size = (bytes: number): string => (bytes >= 1024 * 1024 ? `${Math.round((bytes / 1024 / 1024) * 10) / 10} MB` : `${Math.max(1, Math.round(bytes / 1024))} kB`);
-export const trackName = (track: { kind: string; language: string | null }): string => `${track.kind === LINKED_SUBTITLES ? "ondertitelbestand achter een link" : track.kind} ${track.language || "?"}`;
+export const trackName = (track: { kind: string; language: string | null }): string => `${track.kind === LINKED_SUBTITLES ? "ondertitelbestand achter een link" : track.kind === FETCHED_SUBTITLES ? "ondertitelbestand dat de speler ophaalde" : track.kind} ${track.language || "?"}`;
 /** "1:44" */
 export const minutes = (value: number): string => `${Math.floor(value / 60)}:${String(Math.floor(value % 60)).padStart(2, "0")}`;
 
@@ -305,11 +313,28 @@ export function burnedInOf(pictures: Pick<StillRead, "atSeconds" | "image" | "te
   };
 }
 
-/** Whether subtitles are likely burned in: most pictures taken during speech show what is said, and not all with the same line, as a slide that is read out does. */
+/** Whether subtitles are likely burned in: most pictures taken during speech show what is said, with more than one line. One line is what a slide that is read out has too. */
 export function likelyBurnedIn(seen: BurnedIn | null): boolean {
   if (!seen) return false;
-  const following = seen.lines.filter((line) => line.follows);
-  return seen.followSpeech * 2 > seen.duringSpeech && (following.length === 1 || new Set(following.map((line) => line.line)).size > 1);
+  const [first, ...rest] = seen.lines.filter((line) => line.follows);
+  return seen.followSpeech * 2 > seen.duringSpeech && rest.some((line) => !sameLine(line.line, first!.line));
+}
+
+/** Whether two readings are of the same line: recognition reads a letter differently now and then. */
+function sameLine(a: string, b: string): boolean {
+  const pairs = (text: string): string[] => {
+    const plain = words(text).join(" ");
+    return [...plain].slice(1).map((letter, index) => plain[index] + letter);
+  };
+  const [left, right] = [pairs(a), pairs(b)];
+  const total = left.length + right.length;
+  if (total === 0) return a === b;
+  let shared = 0;
+  for (const pair of left) {
+    const at = right.indexOf(pair);
+    if (at >= 0) (shared += 1), right.splice(at, 1);
+  }
+  return (2 * shared) / total >= 0.75;
 }
 
 /** The same as one line for a reader. */
@@ -361,13 +386,16 @@ export function weighListening(input: { facts: ElementFacts; tracks: Ran<TrackRe
 
   // A file that was cut off, or that is longer than is listened to: nothing is known of the sound after this moment (#979).
   const partly = (fileRecord?.truncated ?? null) !== null || (known?.durationSeconds ?? 0) > MAX_MEDIA_SECONDS;
-  const reached = decoded?.sound?.seconds ?? decoded?.flashes?.secondsMeasured ?? null;
+  // When ffmpeg gave no answer, the last words that were heard say how far it came at least.
+  const reached = decoded?.sound?.seconds ?? decoded?.flashes?.secondsMeasured ?? heard?.segments.at(-1)?.to ?? null;
   const heardUntil = partly && reached !== null ? reached : null;
   const heardPart = (cues: Timed[]): Timed[] => (heardUntil === null ? cues : cues.filter((cue) => cue.from < heardUntil));
 
+  // A file the player fetched may hold chapters, or belong to another video: it is subtitles when most of what is said is in it.
+  const followsSpoken = (track: TrackRead): boolean => track.kind === FETCHED_SUBTITLES && track.cues !== null && heard !== null && (compareSpeech(heard.segments, heardPart(track.cues)).coverage ?? 0) >= 0.5;
   // Subtitles: the tracks of the page and those inside the file, each next to the speech.
   const subtitles = [
-    ...pageTracks.filter((track) => (track.kind === "captions" || track.kind === "subtitles") && track.cues !== null).map((track) => ({ track: trackName(track), cues: heardPart(track.cues!) })),
+    ...pageTracks.filter((track) => (track.kind === "captions" || track.kind === "subtitles" || followsSpoken(track)) && track.cues !== null).map((track) => ({ track: trackName(track), cues: heardPart(track.cues!) })),
     ...(decoded?.embedded ?? []).filter((track) => track.cues !== null).map((track) => ({ track: `in het bestand ${track.language ?? "?"}`, cues: heardPart(track.cues!) })),
   ];
   const speaks = heard !== null && heard.words >= MIN_SPEECH_WORDS;
@@ -393,10 +421,16 @@ export function weighListening(input: { facts: ElementFacts; tracks: Ran<TrackRe
   const measured = measuredBy(methods, differences, { failed, pending: input.pending, noOpinion: decoded ? ["ffmpeg: leest het bestand, niet wat er gezegd wordt"] : [] });
 
   const otherSound = decoded?.sound && heard ? soundWithoutSpeech(decoded.sound, heard.segments) : null;
-  // The words that are said: what was heard, and the subtitles for the whole length of the film.
-  const written = [...pageTracks.filter((track) => WORDS_OF_SPEECH.has(track.kind)).flatMap((track) => track.cues ?? []), ...(decoded?.embedded ?? []).flatMap((track) => track.cues ?? [])];
-  const wordsKnownUntil = heardUntil === null ? null : Math.max(heardUntil, ...written.map((cue) => cue.to));
-  const partial: PartlyHeard | null = heardUntil === null ? null : { heardUntilSeconds: heardUntil, durationSeconds: known?.durationSeconds ?? null, wordsKnown: known?.durationSeconds != null && wordsKnownUntil! >= WORDS_KNOWN_SHARE * known.durationSeconds };
+  // What is said after the part that was heard, as subtitles in the spoken language give it. A sound between brackets is not said.
+  const spokenLanguage = heard ? (heard.detected ?? heard.language).slice(0, 2).toLowerCase() : null;
+  const inSpokenLanguage = (language: string | null): boolean => !language || spokenLanguage === null || language.slice(0, 2).toLowerCase() === spokenLanguage;
+  const written = [...pageTracks.filter((track) => WORDS_OF_SPEECH.has(track.kind) || followsSpoken(track)), ...(decoded?.embedded ?? [])]
+    .filter((track) => inSpokenLanguage(track.language))
+    .flatMap((track) => track.cues ?? [])
+    .filter((cue) => heardUntil !== null && cue.to > heardUntil)
+    .map((cue) => ({ ...cue, text: cue.text.replace(/\[[^\]]*\]|\([^)]*\)/g, " ") }))
+    .filter((cue) => words(cue.text).length > 0);
+  const partial: PartlyHeard | null = heardUntil === null ? null : { heardUntilSeconds: heardUntil, durationSeconds: known?.durationSeconds ?? null, wordsKnown: known?.durationSeconds != null && written.length > 0 && Math.max(...written.map((cue) => cue.to)) >= WORDS_KNOWN_SHARE * known.durationSeconds };
   const pictures: StillRead[] = (decoded?.stills ?? []).map((still) => ({ ...still, said: heard ? saidAt(heard.segments, still.atSeconds) : null, notSpoken: heard && still.text ? notSpoken(still.text, [...heard.segments, ...written]) : null, followsSpeech: heard ? followsSpeech(still, heard.segments) : null }));
   const burnedIn = burnedInOf(pictures);
   const cut = [
