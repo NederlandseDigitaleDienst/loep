@@ -18,6 +18,12 @@ const USAGE = `loep <command> [options]
                                          summary.json of an earlier measurement and exits 1 when a page got worse or was
                                          not measured; 2 means the measurement itself failed. It judges nothing
                                          With --run <run> it measures a sample that is already there and needs no URL
+  quick [<url>] --from <run> --out <new run> [--only <criteria>] [--baseline <summary.json>] [--strict] [--at-once <n>]
+                                         The measurements a finished evaluation rests on, done again without a language
+                                         model: the same, different, or not measurable any more (quick/onderzoek.md).
+                                         With a URL it measures the same pages on that origin, such as a preview. Exits 1
+                                         when one came out worse, or a place under a passed criterion is gone. The
+                                         evaluation is only read: its seal and signature hold
   statement --run <run> [--concept]      The accessibility statement and the answer sheet for the register, from an
                                          investigation that was signed
   contribute --run <run> | --under <folder> [--out <dir>] [--json] [--key <file>] [--trial <name>]
@@ -574,7 +580,7 @@ async function main(): Promise<void> {
   // they would add evidence under it. The seal that follows those steps names what changed.
   const finishesChangedRun = new Set(["evaluate", "summarize", "check-summary"]);
   const mailWrites = command === "mail" && target !== "status" && target !== "links";
-  const quickTarget = command === "quick" ? (target !== undefined ? values.out : values.run) : undefined;
+  const quickTarget = command === "quick" ? (target !== undefined || values.from !== undefined ? values.out : values.run) : undefined;
   const runToGuard = command === "inventory" ? values.out : command === "quick" ? quickTarget : writesRunEvidence.has(command) || finishesChangedRun.has(command) || mailWrites ? values.run : undefined;
   if (runToGuard !== undefined) {
     const { sealedRunNl, underSeal } = await import("./lib/seal.ts");
@@ -759,6 +765,21 @@ async function main(): Promise<void> {
     }
     case "quick": {
       // A measurement of minutes without a language model, in a run of its own. With a URL it finds the pages itself; with --run it measures a sample that is there.
+      if (values.from !== undefined) {
+        // The observations of a finished evaluation once more. The exit codes are those of the measurement below: 1 is the site, 2 is the measurement itself.
+        if (!values.out || values.run || values.urls || values.dismiss) throw new Error("quick --from <onderzoek> needs --out <new folder> and takes no --run, --urls or --dismiss: the pages and what lies over them come from the evaluation");
+        const { gateFiles, quickFrom } = await import("./commands/quick-from.ts");
+        const { gateDoneNl } = await import("./lib/replay-gate.ts");
+        try {
+          const summary = await quickFrom({ from: values.from, run: values.out, url: target, only: values.only?.split(",").map((id) => id.trim()).filter(Boolean), baseline: values.baseline, strict: values.strict, ...(values["at-once"] !== undefined ? { atOnce: parseAtOnce(values["at-once"], "sessies") } : {}) });
+          process.stdout.write(gateDoneNl(summary, gateFiles(values.out)));
+          if (!summary.ok) process.exitCode = 1;
+        } catch (error) {
+          process.stderr.write(`loep: ${(error as Error).message}\n`);
+          process.exitCode = 2;
+        }
+        return;
+      }
       const quickRun = target ? values.out : values.run;
       if (!quickRun) throw new Error("quick needs a URL and --out <run>, or --run <run> with an inventory and a sample");
       const { quick, quickDoneNl } = await import("./commands/quick.ts");

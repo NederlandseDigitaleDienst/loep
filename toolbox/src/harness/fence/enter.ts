@@ -9,7 +9,7 @@ import { USER_DATA_HOME_ENV } from "../opencode-data.ts";
 import { broker } from "./broker.ts";
 import { MARK, OFF_THE_AGENT, POLICY_ENV, SHIMS } from "./fence.ts";
 import { endpointsOf, realPathOf, within, type Policy } from "./policy.ts";
-import { bwrapArgs, INSIDE_IO, insidePath, PROXY_PORT, seatbeltProfile } from "./profile.ts";
+import { bwrapArgs, INSIDE_IO, insidePath, needed, PROXY_PORT, seatbeltProfile } from "./profile.ts";
 import { modelProxy, portForward } from "./proxy.ts";
 import { SOCKET_ENV } from "./relay.ts";
 
@@ -77,9 +77,11 @@ const agentGone = async (): Promise<boolean> => {
   return agentEnded;
 };
 
+const shown = [...policy.write, ...needed(policy)];
 /** A path of the agent on the machine: on Linux its /tmp is the folder of this start. */
 const outside = (given: string): string => {
-  if (mac || policy.write.some((path) => within(given, path)) || (policy.run !== null && within(given, policy.run))) return given;
+  // Loep or the run itself can lie in a temporary folder, and those the agent sees as they are.
+  if (mac || shown.some((dir) => within(given, dir))) return given;
   const own = ["/tmp", "/var/tmp"].find((dir) => within(given, dir));
   return own === undefined ? given : join(tmp, given.slice(own.length));
 };

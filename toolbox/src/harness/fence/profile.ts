@@ -32,7 +32,7 @@ export function insidePath(dir: string): string {
 }
 
 /** What the agent has to see, also when it lies in a folder it gets anew, as in a test. */
-function needed(policy: Policy): string[] {
+export function needed(policy: Policy): string[] {
   const folders = [repoRoot, dirname(realPathOf(process.execPath)), dirname(policy.program), dirname(realPathOf(policy.program)), policy.cwd, ...(policy.run === null ? [] : [policy.run])];
   return [...new Set(folders.map(realPathOf))].filter((path) => ANEW.some((folder) => within(path, realPathOf(folder))));
 }
@@ -40,8 +40,9 @@ function needed(policy: Policy): string[] {
 /**
  * The sockets on the disk that a program listens on. A disk that can only be read does not stop a connection to
  * one, and behind some of them (docker, a terminal multiplexer, a desktop) sits a program that starts others.
+ * `shown` are the folders in a temporary folder that the agent does see.
  */
-export function listeningSockets(table = readFileSync("/proc/net/unix", "utf8")): string[] {
+export function listeningSockets(table = readFileSync("/proc/net/unix", "utf8"), shown: string[] = []): string[] {
   const paths = table
     .split("\n")
     .slice(1)
@@ -49,14 +50,12 @@ export function listeningSockets(table = readFileSync("/proc/net/unix", "utf8"))
     // __SO_ACCEPTCON: somebody listens. Without it this is one end of a connection.
     .filter((found) => found !== null && (Number.parseInt(found[1]!, 16) & 0x10000) !== 0)
     .map((found) => realPathOf(found![2]!));
-  return [...new Set(paths)].filter((path) => existsSync(path) && !ANEW.some((folder) => within(path, realPathOf(folder))));
+  return [...new Set(paths)].filter((path) => existsSync(path) && (shown.some((folder) => within(path, folder)) || !ANEW.some((folder) => within(path, realPathOf(folder)))));
 }
 
 /** The arguments of bwrap, up to and including the program of loep inside the fence; the agent and its arguments follow. */
 export function bwrapArgs(policy: Policy, endpoints: Endpoints): string[] {
   const args = ["--die-with-parent", "--new-session", "--unshare-user", "--unshare-net", "--unshare-pid", "--unshare-ipc", "--cap-drop", "ALL"];
-  // For a model on a port under 1024. In a network of its own it gives the agent nothing.
-  if ([...endpoints.local.keys()].some((port) => port < 1024)) args.push("--cap-add", "CAP_NET_BIND_SERVICE");
   args.push("--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--bind", boxTmp(policy), "/tmp", "--bind", boxTmp(policy), "/var/tmp", "--tmpfs", "/run");
   // On NixOS the programs on the PATH are behind this link.
   args.push("--ro-bind-try", "/run/current-system", "/run/current-system", "--ro-bind", boxIo(policy), INSIDE_IO);
@@ -68,7 +67,7 @@ export function bwrapArgs(policy: Policy, endpoints: Endpoints): string[] {
     if (statSync(path).isDirectory()) args.push("--tmpfs", path);
     else args.push("--ro-bind", "/dev/null", path);
   }
-  for (const path of listeningSockets()) args.push("--ro-bind", "/dev/null", path);
+  for (const path of listeningSockets(undefined, needed(policy))) args.push("--ro-bind", "/dev/null", path);
   args.push("--chdir", policy.cwd, "--", process.execPath, INSIDE, `${String(PROXY_PORT)}=model.sock`, ...[...endpoints.local.keys()].map((port) => `${String(port)}=${String(port)}.sock`), "--");
   return args;
 }

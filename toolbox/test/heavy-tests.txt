@@ -63,6 +63,7 @@ test/paste.test.ts
 test/probe.test.ts
 test/probes.test.ts
 test/radio-groups.test.ts
+test/quick-from.test.ts
 test/quick-testsite.test.ts
 test/reads.test.ts
 test/recheck.test.ts

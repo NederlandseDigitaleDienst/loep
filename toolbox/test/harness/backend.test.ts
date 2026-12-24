@@ -58,7 +58,7 @@ test("een eigen startcommando heeft de agent zelf ook nodig (#787)", () => {
   const script: Choice = { ...OPENCODE, command: "start-agent" };
   assert.equal(programOf(OPENCODE), "opencode");
   assert.equal(programOf(script), "start-agent");
-  assert.equal(notReadyNl(script, { PATH: pathWith("start-agent", "opencode") }), null);
+  assert.equal(notReadyNl(script, { PATH: pathWith("start-agent", "opencode", "rg") }), null);
   assert.equal(notReadyNl(script, { PATH: pathWith("start-agent", "claude") }), "opencode is niet gevonden; ook met een eigen command moet de agent zelf er zijn");
   assert.equal(notReadyNl(script, { PATH: pathWith("opencode") }), "het programma bij command is niet gevonden");
 });

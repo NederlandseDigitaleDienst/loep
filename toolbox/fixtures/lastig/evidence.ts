@@ -192,10 +192,9 @@ export const HARD_EVIDENCE: HardEvidence[] = [
     case: "2.1.4-wisselend", whereNl: "singleKeys: reacties op losse toetsen op de startpagina en in haar toestanden",
     right: (look) => {
       const { singleKeys } = look.dossier("2.1.4").evidence;
-      return singleKeys.examined === true && ![...rows(singleKeys.reactions).filter((row) => row.page === look.page("/")), ...rows(singleKeys.states).flatMap((state) => rows(state.reactions))].some((row) => HIGHLIGHT.test(row.change));
+      return singleKeys.examined === true && ![...rows(singleKeys.reactions).filter((row) => row.page === look.page("/")), ...rows(singleKeys.states).flatMap((state) => rows(state.reactions))].some((row) => HIGHLIGHT.test(row.change)) && !shortcutToRoutes(look);
     },
-    seen: (look) => rows(look.dossier("2.1.4").evidence.singleKeys.reactions).some((row) => row.page === look.page("/") && row.key === "m" && /Routes/.test(row.change)),
-    gap: { side: "right", reasonNl: "De tekst op de startpagina wisselt elke vier seconden vanzelf. De proef met losse toetsen schrijft die wissel toe aan de toets die op dat moment werd ingedrukt, en noteert dat als meting: een sneltoets die er niet is." },
+    seen: shortcutToRoutes,
   },
   {
     case: "2.1.4-speler", whereNl: "singleKeys: k en m werken in het venster van de speler en niet op de pagina eromheen",
@@ -326,6 +325,10 @@ export const HARD_EVIDENCE: HardEvidence[] = [
   },
 ];
 
+/** The single-key shortcut that only Hollerwoude has on its start page. */
+function shortcutToRoutes(look: Look): boolean {
+  return rows(look.dossier("2.1.4").evidence.singleKeys.reactions).some((row) => row.page === look.page("/") && row.key === "m" && /Routes/.test(row.change));
+}
 function emptyAttempt(look: Look): Facts | undefined {
   return rows(rows(look.dossier("3.3.1").evidence.formErrors.forms).find((form) => form.form === "#reservering")?.attempts).find((attempt) => attempt.input === "leeg verstuurd");
 }
