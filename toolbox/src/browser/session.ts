@@ -1122,7 +1122,7 @@ export class PageBusy extends Error {
 }
 
 /** Begins as the time limit of a command of the session does, which then closes the page. */
-const busyNl = (limitMs: number, when: string): string => `geen antwoord binnen ${limitMs / 1000} seconden${when}: een script van de pagina houdt de browser misschien bezig`;
+export const busyNl = (limitMs: number, when: string): string => `geen antwoord binnen ${limitMs / 1000} seconden${when}: een script van de pagina houdt de browser misschien bezig`;
 
 /** Wait at most `limitMs` for a promise, counted by Node; a promise that is still open then throws a `PageBusy`. */
 async function answerWithin<T>(limitMs: number, answer: Promise<T>, reasonNl: string): Promise<T> {
