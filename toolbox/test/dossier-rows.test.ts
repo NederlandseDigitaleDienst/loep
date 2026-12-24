@@ -58,3 +58,11 @@ test("a tab outside the Tab order that no arrow key reaches is a candidate for 2
   assert.deepEqual(found("2.1.1", undefined), [], "arrow keys that were not tried prove nothing; arrowKeysExamined says so");
   assert.equal(found("2.4.7", []), undefined);
 });
+
+test("a closed notice tells 2.4.3 where the next Tab goes", () => {
+  const closing = (closings?: unknown[]) => (siteStates(modelled(closings), "2.4.3") as { blockers: { afterClosing: Record<string, unknown> }[] }).blockers[0]!.afterClosing;
+  const row = closing([{ blocker: "cookies", page: "https://site.nl/", focus: null, nextTabStop: { tag: "a", text: "Contact", region: "footer" } }]);
+  assert.deepEqual([row.examined, row.nextTabStop], [true, 'a "Contact" [footer]']);
+  assert.match(String(row.focusAfterClosing), /geen element/);
+  assert.deepEqual(closing(), { examined: false });
+});

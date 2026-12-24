@@ -12,6 +12,7 @@ import { writesAsDeclared } from "./writes.ts";
 import { acceptedGapFor, frameStanding, NOT_OPENED_ON_PAGE_TYPE } from "./sitemodel.ts";
 import { enginesWithoutResult, type EngineOutcome } from "./engines.ts";
 import { REGULAR_PATH, type ChoiceGroup, type Clickable, type DialogState, type Element, type Facts, type FormErrorState, type PageData, type RunData, type SkipLinkAim, type StructureCandidates, type TabStop, type States } from "./rundata.ts";
+import type { SiteStates } from "../commands/modelsweep.ts";
 import { isNotMeasured, measuredOr, type NotMeasured } from "./not-measured.ts";
 import { documents } from "./document-evidence.ts";
 import { listening } from "./listening-evidence.ts";
@@ -519,6 +520,12 @@ function stateFiles(state: Captured, names: Record<string, string>): Record<stri
 
 export const siteStates: Extractor = (run, criterion) => siteStatesOf(run, criterion, { pageEnginesInDossier: false });
 
+/** Where a keyboard user is after a notice is closed. */
+const closingRow = ({ focus, nextTabStop, page }: NonNullable<SiteStates["closings"]>[number]): Record<string, unknown> => {
+  const placed = (place: typeof focus): string => (place ? `${place.tag} "${place.text}" [${place.region ?? "-"}]` : "geen element: de focus staat op de pagina zelf");
+  return { examined: true, method: "De melding is op een verse pagina gesloten volgens het recept. Vastgelegd is waar de focus toen stond en waar de volgende Tab terechtkwam.", page, focusAfterClosing: placed(focus), nextTabStop: isNotMeasured(nextTabStop) ? nextTabStop : nextTabStop ? placed(nextTabStop) : "geen: de focus verliet het document" };
+};
+
 /**
  * `siteStates` for one dossier. `pageEnginesInDossier` says whether the dossier also has `engine`, what the
  * engines found on every page: only then is a finding of a state that is also on its page left out here.
@@ -598,6 +605,7 @@ export function siteStatesOf(run: RunData, criterion: string, options: { pageEng
       closedBeforeMeasuring: captured.seeded.blockers.includes(blocker.id) ? "ja: elke meting begon met de keuze al gemaakt, zodat de blokkade niet verscheen" : "nee: het recept sloot de blokkade niet meer bij het begin van de meting",
       cameUpAnywayAndClosedOnThePage: captured.dismissals.filter((entry) => entry.blocker === blocker.id && entry.dismissed).length,
       notClosed: captured.dismissals.filter((entry) => entry.blocker === blocker.id && !entry.dismissed).map((entry) => ({ page: labelOf(entry.url) ?? entry.url, during: entry.where, reasonNl: entry.reasonNl })),
+      ...(criterion === "2.4.3" ? { afterClosing: captured.closings?.find((entry) => entry.blocker === blocker.id) ? closingRow(captured.closings.find((entry) => entry.blocker === blocker.id)!) : { examined: false } } : {}),
       capturedWithTheBlockerInPlace: statesFor("blocker", blocker.id),
     })),
     components: model.components.map((component) => {

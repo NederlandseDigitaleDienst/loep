@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser, Page } from "playwright";
 import { INPAGE_PATH, launchBrowser, loadPage, newContext } from "../src/browser/session.ts";
+import { ModelSweep } from "../src/commands/modelsweep.ts";
+import { SITE_CHECK_FILE, SITE_MODEL_FILE } from "../src/lib/sitemodel.ts";
 import { collectFacts } from "../src/instruments/facts.ts";
 import { tabWalk } from "../src/instruments/keyboard.ts";
 import { mediaReport } from "../src/instruments/media.ts";
@@ -83,4 +87,30 @@ test("the facts of a page hold the columns of a table and a block styled as a he
   assert.deepEqual(facts.tables.map((table) => table.columns), [2, 4]);
   assert.deepEqual(facts.structure!.boldLeads.map((lead) => [lead.text, lead.kind]), [["Extra wensen", "styled-block"]], "a block in the style of the text is no candidate");
   await page.context().close();
+});
+
+test("the sweep records where a keyboard user is after a notice is closed", async () => {
+  const closing = async (query: string) => {
+    const run = tempDir("loep-closing-");
+    const start = `${site.origin}/closing-focus.html${query}`;
+    writeFileSync(join(run, "inventory.json"), JSON.stringify({ baseUrl: `${site.origin}/`, origin: site.origin, pages: [] }));
+    const model = JSON.stringify({
+      version: 1,
+      baseUrl: `${site.origin}/`,
+      descriptionNl: "Een kleine testsite met één melding die bij het eerste bezoek boven de pagina staat en die met een knop sluit.",
+      pageTypes: [{ id: "start", descriptionNl: "Startpagina", representative: start, pages: [start] }],
+      blockers: [{ id: "cookies", kind: "cookie-banner", descriptionNl: "Cookiemelding", recipe: "blocker-cookies", postcondition: { kind: "gone", selector: "#melding" } }],
+      components: [], processes: [], frames: [], notesNl: [],
+    });
+    writeFileSync(join(run, SITE_MODEL_FILE), model);
+    writeFileSync(join(run, SITE_CHECK_FILE), JSON.stringify({ ok: true, siteSha256: createHash("sha256").update(model).digest("hex"), checkedAt: "", problems: [], replays: [] }));
+    mkdirSync(join(run, "recipes"));
+    writeFileSync(join(run, "recipes", "blocker-cookies.json"), JSON.stringify(clicks(`/closing-focus.html${query}`, "#sluit", "blocker-cookies")));
+    const sweep = await ModelSweep.load(run, browser);
+    return (await sweep.write([])).closings!;
+  };
+  const [lost] = await closing("");
+  assert.deepEqual([lost!.blocker, lost!.focus, lost!.nextTabStop], ["cookies", null, { tag: "a", text: "Start", region: "header" }]);
+  const [below] = await closing("?onderaan");
+  assert.deepEqual([below!.focus, below!.nextTabStop], [{ tag: "a", text: "Overzicht onderaan", region: "footer" }, { tag: "a", text: "Contact", region: "footer" }]);
 });

@@ -325,12 +325,26 @@ export interface StateOpener {
 
 const spaced = (context: BrowserContext): void => void spacingFromLoad(context);
 
+interface FocusPlace {
+  tag: string;
+  text: string;
+  region: string | null;
+}
+
+/** Where focus is on a page, in a few words; null when no element has it. */
+async function focusPlace(page: Page): Promise<FocusPlace | null> {
+  const now = await call<{ tag: string; text: string; region: string | null } | null>(page, "focusState");
+  return now ? { tag: now.tag, text: now.text.slice(0, 80), region: now.region } : null;
+}
+
 export interface SiteStates {
   siteSha256: string;
   /** What was put into every browser context of the sweep so the blockers do not come up: the cookies and stored values their recipes left behind. */
   seeded: { blockers: string[]; cookies: number; storedValues: number };
   /** Blockers that came up anyway and were closed on the page itself. */
   dismissals: Dismissal[];
+  /** Per blocker, closed on a fresh page: where focus was then and where the next Tab went (null: on nothing, or out of the document). Absent in older runs; a blocker whose recipe went to another page has no row. */
+  closings?: { blocker: string; page: string; focus: FocusPlace | null; nextTabStop: FocusPlace | null | NotMeasured }[];
   /** Write requests pages of the sweep tried to send by themselves and that were refused, as every request other than GET is. Content that loads that way is missing from the evidence. */
   refusedWrites?: { url: string; method: string; address: string; count: number }[];
   states: CapturedState[];
@@ -631,6 +645,8 @@ export class ModelSweep {
   private readonly refusedWrites = new Map<string, NonNullable<SiteStates["refusedWrites"]>[number]>();
   /** Ids of the states an earlier sweep captured and this one kept, because their recipes did not change. */
   readonly reusedStates: string[] = [];
+  /** Where focus was after each blocker was closed on a fresh page, before the sweep began. */
+  private readonly closings: NonNullable<SiteStates["closings"]> = [];
   /** What text recognition read per picture in this sweep: the same picture on another page or in a state is read once. */
   readonly pictureCache: PictureCache;
 
@@ -679,7 +695,11 @@ export class ModelSweep {
     for (const blocker of this.model.blockers) {
       const closed = await tryPages(PAGE_LIMITS_MS.state, async () => {
         const replay = await replayFromClean(this.env, this.recipes[blocker.recipe]!, blocker.postcondition);
-        return { reasonNl: replay.reasonNl, state: replay.ok && replay.surface ? await replay.surface.context.storageState() : null };
+        if (!replay.ok || !replay.surface) return { reasonNl: replay.reasonNl, state: null };
+        const state = await replay.surface.context.storageState();
+        // After the cookies were read: a Tab can set something off.
+        const closing = await this.placeAfterClosing(blocker, replay.surface.page);
+        return { reasonNl: null, state, closing };
       });
       if (!closed.ok && closed.error) throw closed.error;
       const state = closed.ok ? closed.value.state : null;
@@ -694,7 +714,19 @@ export class ModelSweep {
         else for (const item of origin.localStorage) if (!known.localStorage.some((other) => other.name === item.name)) known.localStorage.push(item);
       }
       this.seededBlockers.push(blocker.id);
+      if (closed.ok && closed.value.closing) this.closings.push(closed.value.closing);
     }
+  }
+
+  /** Where a keyboard user is once a blocker is closed. Undefined when its recipe went on to another page. */
+  private async placeAfterClosing(blocker: SiteModel["blockers"][number], page: Page): Promise<NonNullable<SiteStates["closings"]>[number] | undefined> {
+    const start = this.recipes[blocker.recipe]!.start?.url;
+    if (start === undefined || page.url().split("#")[0] !== start.split("#")[0]) return undefined;
+    const focus = await focusPlace(page);
+    const where = page.url();
+    await page.keyboard.press("Tab");
+    // A page can leave when something gets focus.
+    return { blocker: blocker.id, page: where, focus, nextTabStop: await orNotMeasured("na het sluiten van de melding is niet te lezen waar de volgende Tab terechtkwam", focusPlace(page)) };
   }
 
   /** Hash of the part of the model every page in its default state depends on: the blockers and their recipes. */
@@ -1444,6 +1476,7 @@ export class ModelSweep {
       siteSha256: await sha256File(join(this.runDir, SITE_MODEL_FILE)),
       seeded: { blockers: this.seededBlockers, cookies: this.storage.cookies.length, storedValues: this.storage.origins.reduce((sum, origin) => sum + origin.localStorage.length, 0) },
       dismissals: this.dismissals,
+      closings: this.closings,
       refusedWrites: [...this.refusedWrites.values()].sort((a, b) => a.url.localeCompare(b.url) || a.address.localeCompare(b.address)),
       states,
     };
