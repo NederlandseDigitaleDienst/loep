@@ -5,6 +5,7 @@ import { decodeMedia, elementFactsIn, fetchMediaFile, hearMedia, languageOf, rea
 import { mediaReport, type MediaElement } from "../instruments/media.ts";
 import type { Timed } from "../instruments/methods/listen.ts";
 import type { Ran } from "../instruments/methods/registry.ts";
+import { recordMedia } from "../instruments/record-media.ts";
 import { UsageError, type Context, type Handler, type Options, type Outcome } from "./commands.ts";
 import { browsersOf, methodLines, short, withBackground, type Slow } from "./opinions.ts";
 import { guardedDownload } from "./safety.ts";
@@ -60,7 +61,7 @@ const piece = (timed: Timed): string => `${seconds(timed.from)}-${seconds(timed.
 
 /**
  * Listen to and look at one audio or video element: fetch its file under the rules of the
- * session, read its tracks, write out what is said, put that next to the subtitles and the
+ * session, or record what its player plays when that is a stream, read its tracks, write out what is said, put that next to the subtitles and the
  * text around the element, and for a video take still pictures and count flashes. Facts for
  * whoever judges; the judgement is not made here. The sweep does the same once per file (`listenToRunMedia`).
  */
@@ -68,9 +69,9 @@ async function listen(context: Context, options: Options): Promise<Outcome> {
   const { surface, images, env } = context;
   if (!context.target) throw new UsageError("media --listen vraagt een ref van een audio- of video-element: media <ref> --listen");
   const started = Date.now();
-  const facts = await elementFactsIn(context.surface.page, context.target.path);
-  if (!facts) throw new Error("het element is van de pagina verdwenen");
-  if (facts.tag !== "audio" && facts.tag !== "video") throw new Error(`dit element is geen audio of video${facts.tag === "iframe" ? ": geef het nummer van de audio of video in het ingesloten venster (look en find tonen die)" : ""}`);
+  const found = await elementFactsIn(context.surface.page, context.target.path);
+  if (!found) throw new Error("het element is van de pagina verdwenen");
+  if (found.tag !== "audio" && found.tag !== "video") throw new Error(`dit element is geen audio of video${found.tag === "iframe" ? ": geef het nummer van de audio of video in het ingesloten venster (look en find tonen die)" : ""}`);
   const browsers = browsersOf(context);
   const place = context.target.path.join(" >>> ");
   const work = await mkdtemp(join(tmpdir(), "loep-media-"));
@@ -80,11 +81,13 @@ async function listen(context: Context, options: Options): Promise<Outcome> {
     return { referer: surface.page.url(), ...(agent ? { "user-agent": agent } : {}), ...(cookies.length > 0 ? { cookie: cookies.map((cookie) => `${cookie.name}=${cookie.value}`).join("; ") } : {}) };
   };
   const fetch: FetchFile = (url, to, limits) => guardedDownload(env.scope, surface.guard, url, to, { ...limits, headers, blockade: env.blockade });
-  const places: ListenPlaces = { trackFile: (index) => images.file(`-track-${index}.vtt`), framesDir: images.dir("frames").absolute, transcriptPath: images.file("-transcript.vtt"), relative: (path) => images.relative(path) };
+  const places: ListenPlaces = { trackFile: (index) => images.file(`-track-${index}.vtt`), playerPicture: (index) => images.file(`-speler-${index}.png`), framesDir: images.dir("frames").absolute, transcriptPath: images.file("-transcript.vtt"), relative: (path) => images.relative(path) };
 
-  const tracks = await readTracks(facts, fetch, places, browsers);
+  const { target } = context;
   const file = workFile(work);
-  const { notRead, streams, fileRecord } = await fetchMediaFile(facts, fetch, file);
+  // A stream has no file: the player is recorded while it plays, and its tracks are read as they were then.
+  const { facts, notRead, streams, fileRecord } = await fetchMediaFile(found, fetch, (to, pictureAt) => recordMedia(surface.page, target.path, to, pictureAt), file, places);
+  const tracks = await readTracks(facts, fetch, places, browsers);
   const language = languageOf(facts);
 
   // The temporary copy goes when nothing reads it any more.
@@ -102,17 +105,19 @@ async function listen(context: Context, options: Options): Promise<Outcome> {
   if (notRead === null && context.services?.jobs) {
     const detail = `${place}|${fileRecord?.sha256 ?? ""}|${language ?? "auto"}`;
     slows.push({ id: "ffmpeg", detail, graceMs: LISTEN_GRACE_MS, work: reading("ffmpeg", () => decodeMedia(file, work, places, browsers)) });
-    if (streams === null || streams.audio.length > 0) slows.push({ id: "whisper", detail, graceMs: LISTEN_GRACE_MS, work: reading("whisper", () => hearMedia(file, work, language, places, browsers)) });
+    if (streams === null || streams.audio.length > 0) slows.push({ id: "whisper", detail, graceMs: LISTEN_GRACE_MS, work: reading("whisper", () => hearMedia(file, work, language, places, browsers, fileRecord?.recording?.moments)) });
   }
   // A slow download has used up the time a command may take: what is still running then comes with `wait`.
   const late = Date.now() - started > 10_000;
   const outcome = await withBackground(context, "media", late ? { ...options, wait: false } : options, slows.map((slow) => (late ? { ...slow, graceMs: 3000 } : slow)), (answers, pending) => {
-    const { measured, differences, heard, decoded, known, pageTracks, comparisons, best, onPage, otherSound, inSilence, unreliable, pictures, cut, nearby, result } = weighListening({ facts, tracks, answers, pending, notRead, streams, fileRecord });
+    const { measured, differences, heard, decoded, known, pageTracks, comparisons, best, onPage, otherSound, inSilence, unreliable, pictures, cut, sampledNl, nearby, result } = weighListening({ facts, tracks, answers, pending, notRead, streams, fileRecord });
     const flashes = decoded?.flashes;
     const print: Record<string, unknown> = {
       media: `${facts.tag}${known ? ` ${known.durationSeconds === null ? "duur onbekend" : seconds(known.durationSeconds)}; ${[...known.video.map((track) => `beeld ${track.codec} ${track.width}x${track.height}`), ...known.audio.map((track) => `geluid ${track.codec}${track.language ? ` ${track.language}` : ""}`), ...known.subtitles.map((track) => `ondertitels in het bestand${track.language ? ` ${track.language}` : ""}`)].join(", ") || "geen sporen"}` : ""}`,
       ...(notRead ? { notRead } : {}),
       ...(cut.length > 0 ? { cut } : {}),
+      ...(sampledNl ? { stream: sampledNl } : {}),
+      ...(fileRecord?.recording && fileRecord.recording.onPage.length > 0 ? { player: fileRecord.recording.onPage.map((picture) => `${seconds(picture.atSeconds)} ${picture.image}`) } : {}),
       tracks: pageTracks.length === 0 ? "geen track bij het element" : pageTracks.map((track) => `${trackName(track)}: ${track.cues === null ? `niet gelezen, ${track.reason}` : `${track.cues.length} cues`}`),
       ...(heard ? { speech: heard.words === 0 ? `geen spraak herkend${heard.sounds.length > 0 ? `; whisper noteert ${[...new Set(heard.sounds.map((sound) => sound.text))].slice(0, 3).join(" ")}` : ""}` : `${heard.words} woorden in ${heard.segments.length} stukken (${heard.language}${heard.languageFrom === "detected" ? ", door whisper gekozen" : ""}): "${short(heard.text, 100)}"` } : {}),
       ...(decoded?.sound ? { sound: `${seconds(decoded.sound.soundSeconds)} geluid, ${seconds(decoded.sound.silentSeconds)} stil${otherSound ? `, ${seconds(otherSound.reduce((sum, part) => sum + part.to - part.from, 0))} geluid zonder spraak` : ""}; luidst ${decoded.sound.maxVolumeDb} dB` } : decoded && decoded.streams.audio.length === 0 ? { sound: "geen geluidsspoor in het bestand" } : {}),

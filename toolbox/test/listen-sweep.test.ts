@@ -73,8 +73,13 @@ test("the sweep listens to every media file once, and the dossiers of 1.2.1, 1.2
   const lindewaard = await listenToRunMedia(defect);
   const berkenveen = await listenToRunMedia(clean);
   // One row per file: the video on two pages is one file, seen on both.
-  assert.deepEqual(lindewaard.files.map((row) => row.src.split("/").at(-1)), ["melodie.ogg", "raadsvergadering.webm", "gesprek.ogg"]);
+  assert.deepEqual(lindewaard.files.map((row) => row.src.split("/").at(-1)), ["melodie.ogg", "raadsvergadering.webm", "speler.html?film=raad", "gesprek.ogg", "speler.html?film=stalling"]);
   assert.deepEqual(lindewaard.files[1]!.seenOn.map((seen) => seen.page), ["P2", "P4"]);
+  // A player with a stream has no file: it is recorded, once for the two pages it stands on (#505).
+  assert.deepEqual(lindewaard.files[2]!.seenOn.map((seen) => seen.page), ["P2", "P4"]);
+  const stream = (rows: Row[], film: string): Row | undefined => rows.find((row) => row.file.endsWith(`film=${film}`));
+  assert.ok(stream(rowsOf(lindewaard, "1.2.2"), "stalling")?.signalsNl!.some((signal) => /het element heeft geen ondertitels$/.test(signal)));
+  for (const criterion of ["1.2.3", "1.2.5"]) assert.ok(stream(rowsOf(lindewaard, criterion), "stalling")?.signalsNl!.some((signal) => signal.startsWith("kandidaat: ")), criterion);
   assert.ok(lindewaard.files.every((row) => row.status === "listened" && existsSync(join(defect, row.result!))), JSON.stringify(lindewaard.files.map((row) => row.status)));
 
   // Lindewaard: each key defect has a row with a signal in its own dossier.
@@ -94,7 +99,7 @@ test("the sweep listens to every media file once, and the dossiers of 1.2.1, 1.2
 
   // Berkenveen: the same files, done well, give no signal at all.
   for (const criterion of CRITERIA) for (const row of rowsOf(berkenveen, criterion)) assert.deepEqual(row.signalsNl, [], `${criterion}: ${JSON.stringify(row)}`);
-  assert.ok(rowsOf(berkenveen, "1.2.2").length === 1 && rowsOf(berkenveen, "1.2.1").length === 1);
+  assert.ok(rowsOf(berkenveen, "1.2.2").length === 3 && rowsOf(berkenveen, "1.2.1").length === 1);
 
   // What whisper hears by itself is the Dutch of the page.
   assert.equal(lindewaard.files[1]!.speech?.detected, "nl");

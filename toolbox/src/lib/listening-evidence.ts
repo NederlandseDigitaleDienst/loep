@@ -25,6 +25,8 @@ function base(file: ListenedFile): Record<string, unknown> {
     status: file.status,
     ...(file.reasonNl ? { reasonNl: file.reasonNl } : {}),
     ...(file.status === "listened" ? { durationSeconds: file.durationSeconds ?? null } : {}),
+    ...(file.streamNl ? { streamNl: file.streamNl } : {}),
+    ...(file.playerPictures ? { playerPictures: file.playerPictures.map((picture) => `${picture.atSeconds}s ${picture.image}`) } : {}),
     ...(file.cut ? { cut: file.cut } : {}),
     ...(file.noAnswer ? { noAnswer: file.noAnswer } : {}),
   };

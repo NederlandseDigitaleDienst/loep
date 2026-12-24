@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import type { Browser, BrowserContext } from "playwright";
 import { launchBrowser } from "../browser/session.ts";
 import { withinTime } from "../instruments/limit.ts";
+import { RECORDING_LIMIT_MS } from "../instruments/record-media.ts";
 import { startListening, stopListening, type Heard } from "../instruments/methods/speech.ts";
 import { EXTENSION, extensionOf, MIN_EXTENSION_REASON, type Extension } from "../lib/budget.ts";
 import { canonicalJson, readJson, writeJson } from "../lib/canonical.ts";
@@ -468,7 +469,8 @@ export class Daemon {
     const turn: Turn = { target: null, blocked: [], cancelled: false, contexts: [], usage: false };
     const multiplier = command === "replay" || (command === "open" && options.state) ? 4 : 1;
     // A reading by VoiceOver can wait for the one virtual Mac, and then takes most of a minute itself.
-    const limitMs = command === "voiceover" ? Math.max(this.limits.commandTimeoutMs, VOICEOVER_COMMAND_MS) : this.limits.commandTimeoutMs * multiplier;
+    // Recording a stream takes as long as what it records, and what was recorded still has to be measured after that.
+    const limitMs = command === "voiceover" ? Math.max(this.limits.commandTimeoutMs, VOICEOVER_COMMAND_MS) : command === "media" && options.listen === true ? this.limits.commandTimeoutMs + RECORDING_LIMIT_MS : this.limits.commandTimeoutMs * multiplier;
     // A write that has to wait for its turn waits within this command, and leaves it time to show what came of it.
     setSendDeadline(session.name, started + limitMs - SEND_MARGIN_MS);
     const limited = await withinTime(limitMs, () => this.work(session, command, rawArgs, options, turn, before, images, id).catch((error: Error) => {

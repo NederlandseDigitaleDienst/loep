@@ -10,6 +10,7 @@ import type { Frame, Page } from "playwright";
 import { sha256File, writeFileAtomic } from "../lib/canonical.ts";
 import { measuredBy, type Measured, type MethodFailure, type MethodResult } from "./methods.ts";
 import { compareSpeech, embeddedCues, MAX_MEDIA_SECONDS, notSpoken, parseWebVtt, pictureOf, probeMedia, saidAt, soundOf, soundWithoutSpeech, stills, stillTimes, transcribe, words, type Flashes, type MediaStreams, type Sound, type SpeechComparison, type Still, type Timed, type Transcript } from "./methods/listen.ts";
+import { filmTime, inOneMoment, perMoment, type Moment, type Recorded, type Recording } from "./record-media.ts";
 import { idOf, knownError, runMethod, sortRan, Unavailable, type BrowserVersions, type Ran } from "./methods/registry.ts";
 
 /** A file larger than this is fetched up to here: only its beginning is listened to. */
@@ -149,6 +150,8 @@ export interface Decoded {
 export interface ListenPlaces {
   /** An absolute path for the n-th track file (1-based). */
   trackFile: (index: number) => string;
+  /** An absolute path for the n-th picture of the player on the page (1-based), taken while it was recorded. */
+  playerPicture: (index: number) => string;
   /** The directory for still pictures, absolute. */
   framesDir: string;
   /** The transcript as WebVTT, absolute. */
@@ -162,7 +165,7 @@ export function readTracks(facts: ElementFacts, fetch: FetchFile, places: Listen
   return runMethod("text-tracks", browsers, () =>
     Promise.all(
       facts.tracks.slice(0, MAX_TRACKS).map(async (track, index): Promise<TrackRead> => {
-        if (track.src === null) return { ...track, source: "script" };
+        if (track.src === null) return (track.cues ?? []).length > 0 ? { ...track, source: "script" } : { ...track, source: "script", cues: null, reason: "de speler gaf voor dit spoor geen regels" };
         const to = places.trackFile(index + 1);
         const fetched = await fetch(track.src, to, { resourceType: "texttrack", maxBytes: MAX_TRACK_BYTES, timeoutMs: TRACK_DOWNLOAD_MS });
         if (!fetched.ok) return { ...track, source: "track", cues: null, reason: fetched.reason };
@@ -172,37 +175,82 @@ export function readTracks(facts: ElementFacts, fetch: FetchFile, places: Listen
   );
 }
 
+/** A recording as a result keeps it: which stretches of the film were measured, and pictures of the player on the page. */
+export interface RecordingRecord extends Omit<Recording, "onPage"> {
+  onPage: { atSeconds: number; image: string }[];
+}
+
 export interface FileRecord {
+  /** For a recording: the address the element played from. */
   url: string;
   bytes: number;
   sha256: string;
   contentType: string | null;
   truncated: "size" | "time" | null;
+  /** Set when there was no file to fetch and the player was recorded while it played. */
+  recording?: RecordingRecord;
 }
 
-/** The media file itself, fetched to `file`: what it is, or why it was not read. */
-export async function fetchMediaFile(facts: ElementFacts, fetch: FetchFile, file: string, options: { timeoutMs?: number } = {}): Promise<{ notRead: string | null; streams: MediaStreams | null; fileRecord: FileRecord | null }> {
-  const blob = facts.src?.startsWith("blob:") || facts.src?.startsWith("mediastream:");
-  const fetched: Fetched =
-    facts.src === null
-      ? { ok: false, reason: "het element noemt geen bron (src of source)" }
-      : blob
-        ? { ok: false, reason: "het adres is een blob-adres: de speler voedt het element zelf (streaming), er is geen bestand om op te halen" }
-        : await fetch(facts.src, file, { resourceType: "media", maxBytes: MAX_MEDIA_BYTES, timeoutMs: options.timeoutMs ?? MEDIA_DOWNLOAD_MS });
-  let notRead: string | null = fetched.ok ? null : fetched.reason;
-  let streams: MediaStreams | null = null;
-  if (fetched.ok) {
-    if (/mpegurl|dash\+xml/i.test(fetched.contentType ?? "") || /\.(m3u8|mpd)(\?|$)/i.test(fetched.url)) notRead = "het adres is een afspeellijst voor streaming (HLS of DASH), geen bestand";
-    else {
-      streams = await probeMedia(file).catch((error: Error) => {
-        // Without ffmpeg the methods below say so themselves, each with how to install it.
-        if (!(error instanceof Unavailable)) notRead = "het opgehaalde bestand is niet te lezen als audio of video";
-        return null;
-      });
-    }
+/** Whether the element plays from something that is no file: a player that feeds it itself, or that gives it a source only when somebody presses play. */
+export const isStream = (facts: Pick<ElementFacts, "src">): boolean => facts.src === null || /^(blob|mediastream):/.test(facts.src);
+
+/** Record the element while it plays (`recordMedia` in the page where it stands), to the file named. */
+export type RecordFile = (to: string, pictureAt: (index: number) => string) => Promise<Recorded>;
+
+/**
+ * The sound and picture of the element, in `file`: the file it names, or a recording of what it plays when it plays a stream.
+ * `facts` are those of the element while it played when it was recorded: a player often adds its text tracks only then.
+ */
+export async function fetchMediaFile(facts: ElementFacts, fetch: FetchFile, record: RecordFile, file: string, places: ListenPlaces, options: { timeoutMs?: number } = {}): Promise<{ facts: ElementFacts; notRead: string | null; streams: MediaStreams | null; fileRecord: FileRecord | null }> {
+  const stream = isStream(facts);
+  const fetched: Fetched | null = stream ? null : await fetch(facts.src!, file, { resourceType: "media", maxBytes: MAX_MEDIA_BYTES, timeoutMs: options.timeoutMs ?? MEDIA_DOWNLOAD_MS });
+  if (fetched && !fetched.ok) return { facts, notRead: fetched.reason, streams: null, fileRecord: null };
+  const playlist = fetched !== null && (/mpegurl|dash\+xml/i.test(fetched.contentType ?? "") || /\.(m3u8|mpd)(\?|$)/i.test(fetched.url));
+  let known = facts;
+  let fileRecord: Omit<FileRecord, "sha256">;
+  if (fetched && !playlist) fileRecord = { url: fetched.url, bytes: fetched.bytes, contentType: fetched.contentType, truncated: fetched.truncated };
+  else {
+    const recorded = await record(file, places.playerPicture);
+    if (!recorded.ok) return { facts, notRead: `dit is een stream, geen bestand, en opnemen tijdens het afspelen lukte niet: ${recorded.reason}`, streams: null, fileRecord: null };
+    const { onPage, ...recording } = recorded.recording;
+    known = recorded.facts;
+    fileRecord = { url: known.src ?? "", bytes: recorded.bytes, contentType: recorded.contentType, truncated: null, recording: { ...recording, onPage: onPage.map((picture) => ({ atSeconds: picture.atSeconds, image: places.relative(picture.path) })) } };
   }
-  const fileRecord = fetched.ok ? { url: fetched.url, bytes: fetched.bytes, sha256: await sha256File(file), contentType: fetched.contentType, truncated: fetched.truncated } : null;
-  return { notRead, streams, fileRecord };
+  let notRead: string | null = null;
+  const streams = await probeMedia(file).catch((error: Error) => {
+    // Without ffmpeg the methods below say so themselves, each with how to install it.
+    if (!(error instanceof Unavailable)) notRead = "het opgehaalde bestand is niet te lezen als audio of video";
+    return null;
+  });
+  return { facts: known, notRead, streams, fileRecord: { ...fileRecord, sha256: await sha256File(file) } };
+}
+
+/** What was heard in a recording, with the times of the film instead of those of the file. */
+const heardInFilm = (moments: Moment[], heard: Transcript): Transcript => ({ ...heard, segments: heard.segments.map((segment) => inOneMoment(moments, segment)), sounds: heard.sounds.map((sound) => inOneMoment(moments, sound)) });
+
+/** What was seen in a recording, with the times and the length of the film. */
+function decodedInFilm(recording: RecordingRecord, decoded: Decoded): Decoded {
+  const { moments } = recording;
+  const at = (time: number): number => filmTime(moments, time);
+  const flash = (part: Flashes["anyPart"]): Flashes["anyPart"] => ({ ...part, atSeconds: part.atSeconds === null ? null : at(part.atSeconds) });
+  return {
+    ...decoded,
+    streams: { ...decoded.streams, durationSeconds: recording.filmSeconds },
+    sound: decoded.sound && { ...decoded.sound, silences: decoded.sound.silences.flatMap((silence) => perMoment(moments, silence)) },
+    sceneChanges: decoded.sceneChanges.map(at),
+    stills: decoded.stills.map((still) => ({ ...still, atSeconds: at(still.atSeconds) })),
+    flashes: decoded.flashes && { ...decoded.flashes, quarterOfPicture: flash(decoded.flashes.quarterOfPicture), anyPart: flash(decoded.flashes.anyPart) },
+  };
+}
+
+/** Speech next to subtitles. Of a film that was recorded in part, the subtitles count only where it was heard: a line that ran on past the recording is no line that nobody said. */
+export function compareCaptions(speech: Timed[], cues: Timed[], recording: RecordingRecord | undefined): SpeechComparison {
+  if (!recording || recording.whole) return compareSpeech(speech, cues);
+  const during = (cue: Timed): boolean => recording.moments.some((moment) => cue.to > moment.from && cue.from < moment.to);
+  const within = (cue: Timed): boolean => recording.moments.some((moment) => cue.from >= moment.from && cue.to <= moment.to);
+  const said = compareSpeech(speech, cues.filter(during));
+  const shown = compareSpeech(speech, cues.filter(within));
+  return { ...said, otherWords: shown.otherWords, heard: shown.heard, unheard: shown.unheard, wordErrors: null };
 }
 
 /** The language the page gives the element, as whisper takes it; null lets whisper choose. */
@@ -228,16 +276,29 @@ export function decodeMedia(file: string, work: string, places: ListenPlaces, br
   );
 }
 
+/** How a stream was measured, for whoever judges: whole, or which moments. */
+export function sampledInNl(recording: RecordingRecord): string {
+  const clock = (value: number): string => `${Math.floor(value / 60)}:${String(Math.floor(value % 60)).padStart(2, "0")}`;
+  const stretches = recording.moments.map((moment) => `${clock(moment.from)}-${clock(moment.to)}`).join(", ");
+  const measured = Math.round(recording.moments.reduce((sum, moment) => sum + moment.to - moment.from, 0));
+  const how = recording.whole
+    ? "de hele stream is opgenomen terwijl hij speelde"
+    : recording.filmSeconds === null
+      ? `een live-uitzending: ${measured} seconden opgenomen terwijl ze speelde`
+      : `steekproef: van ${clock(recording.filmSeconds)} is ${measured} seconden opgenomen terwijl de stream speelde, op ${stretches}`;
+  return [how, ...recording.missedNl].join("; ");
+}
+
 const stamp = (value: number): string => `${String(Math.floor(value / 3600)).padStart(2, "0")}:${String(Math.floor(value / 60) % 60).padStart(2, "0")}:${(value % 60).toFixed(3).padStart(6, "0")}`;
 
-/** whisper on the fetched file: what is said, with times, also written out as WebVTT. */
-export function hearMedia(file: string, work: string, language: string | null, places: ListenPlaces, browsers: BrowserVersions, limitMs = WHISPER_LIMIT_MS): Promise<Ran<Transcript>> {
+/** whisper on the fetched file: what is said, with times, also written out as WebVTT. With the `moments` of a recording the written times are those of the film. */
+export function hearMedia(file: string, work: string, language: string | null, places: ListenPlaces, browsers: BrowserVersions, moments: Moment[] | undefined, limitMs = WHISPER_LIMIT_MS): Promise<Ran<Transcript>> {
   return runMethod(
     "whisper",
     browsers,
     async (): Promise<Transcript> => {
       const heard = await transcribe(file, work, language);
-      await writeFileAtomic(places.transcriptPath, `WEBVTT\n\n${heard.segments.map((segment) => `${stamp(segment.from)} --> ${stamp(segment.to)}\n${segment.text}\n`).join("\n")}`);
+      await writeFileAtomic(places.transcriptPath, `WEBVTT\n\n${(moments ? heardInFilm(moments, heard) : heard).segments.map((segment) => `${stamp(segment.from)} --> ${stamp(segment.to)}\n${segment.text}\n`).join("\n")}`);
       return heard;
     },
     limitMs,
@@ -271,7 +332,9 @@ export interface Listening {
   inSilence: Timed[];
   unreliable: string | null;
   pictures: StillRead[];
+  /** What was left out by a limit or by time. A recording of moments is no cut: `sampledNl` says which moments it holds. */
   cut: string[];
+  sampledNl: string | null;
   nearby: { text: string; href: string }[];
   /** The result as an observation or the run keeps it. */
   result: Record<string, unknown>;
@@ -286,16 +349,26 @@ export function weighListening(input: { facts: ElementFacts; tracks: Ran<TrackRe
   const pageTracks = tracks.ok ? tracks.value.result : [];
   const ran = sortRan<unknown>(input.answers);
   const recognised = (ran.methods.find((method) => idOf(method) === "whisper")?.result as Transcript | undefined) ?? null;
-  const decoded = (ran.methods.find((method) => idOf(method) === "ffmpeg")?.result as Decoded | undefined) ?? null;
+  const read = (ran.methods.find((method) => idOf(method) === "ffmpeg")?.result as Decoded | undefined) ?? null;
+  const recording = fileRecord?.recording;
+  const inFilm = <T extends Timed>(segments: T[]): T[] => (recording ? segments.map((segment) => inOneMoment(recording.moments, segment)) : segments);
   // Words that whisper places where the track is silent were not said: they are kept apart and not compared.
-  const silent = (segment: Timed): boolean => (decoded?.sound?.silences ?? []).reduce((sum, silence) => sum + Math.max(0, Math.min(silence.to, segment.to) - Math.max(silence.from, segment.from)), 0) >= 0.8 * (segment.to - segment.from) && segment.to > segment.from;
-  const inSilence = recognised ? recognised.segments.filter(silent) : [];
-  const said = recognised ? recognised.segments.filter((segment) => !inSilence.includes(segment)) : [];
+  const silent = (segment: Timed): boolean => (read?.sound?.silences ?? []).reduce((sum, silence) => sum + Math.max(0, Math.min(silence.to, segment.to) - Math.max(silence.from, segment.from)), 0) >= 0.8 * (segment.to - segment.from) && segment.to > segment.from;
+  const [quiet, loud] = [(recognised?.segments ?? []).filter(silent), (recognised?.segments ?? []).filter((segment) => !silent(segment))];
+  // Sound and silence are told apart in the file, where one moment of a recording follows the other. From here on every time is one of the film.
+  const otherSound = read?.sound && recognised ? soundWithoutSpeech(read.sound, loud).flatMap((part) => (recording ? perMoment(recording.moments, part) : [part])) : null;
+  const inSilence = inFilm(quiet);
+  const said = inFilm(loud);
+  const decoded = read && recording ? decodedInFilm(recording, read) : read;
   const heard = recognised ? { ...recognised, segments: said, words: said.reduce((sum, segment) => sum + words(segment.text).length, 0), text: said.map((segment) => segment.text).join(" ") } : null;
   const unreliable = inSilence.length > 0 ? knownError("whisper", "speech-in-silence")! : null;
-  const methods: MethodResult[] = [...ran.methods.filter((method) => idOf(method) === "whisper").map((method) => (unreliable ? { ...method, knownUnreliable: unreliable } : method)), ...(tracks.ok ? [tracks.value] : []), ...ran.methods.filter((method) => idOf(method) === "ffmpeg")];
+  const methods: MethodResult[] = [
+    ...ran.methods.filter((method) => idOf(method) === "whisper").map((method) => ({ ...method, ...(recording ? { result: heardInFilm(recording.moments, recognised!) } : {}), ...(unreliable ? { knownUnreliable: unreliable } : {}) })),
+    ...(tracks.ok ? [tracks.value] : []),
+    ...ran.methods.filter((method) => idOf(method) === "ffmpeg").map((method) => (recording ? { ...method, result: decoded } : method)),
+  ];
   const failed: MethodFailure[] = [...ran.failed, ...(tracks.ok ? [] : [tracks.failure])];
-  const known = decoded?.streams ?? streams;
+  const known = decoded?.streams ?? (streams && recording ? { ...streams, durationSeconds: recording.filmSeconds } : streams);
 
   // Subtitles: the tracks of the page and those inside the file, each next to the speech.
   const subtitles = [
@@ -303,7 +376,7 @@ export function weighListening(input: { facts: ElementFacts; tracks: Ran<TrackRe
     ...(decoded?.embedded ?? []).filter((track) => track.cues !== null).map((track) => ({ track: `in het bestand ${track.language ?? "?"}`, cues: track.cues! })),
   ];
   const speaks = heard !== null && heard.words >= MIN_SPEECH_WORDS;
-  const comparisons: ({ track: string } & SpeechComparison)[] = heard ? subtitles.map((entry) => ({ track: entry.track, ...compareSpeech(heard.segments, entry.cues) })) : [];
+  const comparisons: ({ track: string } & SpeechComparison)[] = heard ? subtitles.map((entry) => ({ track: entry.track, ...compareCaptions(heard.segments, entry.cues, recording) })) : [];
   const best = [...comparisons].sort((a, b) => (b.coverage ?? 0) - (a.coverage ?? 0))[0] ?? null;
   const onPage = heard && speaks && facts.section.text !== "" ? compareSpeech(heard.segments, facts.section.text) : null;
   const differences: string[] = [];
@@ -324,17 +397,18 @@ export function weighListening(input: { facts: ElementFacts; tracks: Ran<TrackRe
   if (heard && best && best.otherWords >= MIN_SPEECH_WORDS && (best.heard ?? 1) < SPEECH_MARGIN) differences.push(`${percent(best.heard)} van de woorden in de ondertitels (${best.track}) is gehoord`);
   const measured = measuredBy(methods, differences, { failed, pending: input.pending, noOpinion: decoded ? ["ffmpeg: leest het bestand, niet wat er gezegd wordt"] : [] });
 
-  const otherSound = decoded?.sound && heard ? soundWithoutSpeech(decoded.sound, heard.segments) : null;
   const pictures: StillRead[] = (decoded?.stills ?? []).map((still) => ({ ...still, said: heard ? saidAt(heard.segments, still.atSeconds) : null, notSpoken: heard && still.text ? notSpoken(still.text, heard.segments) : null }));
   const cut = [
     ...(fileRecord?.truncated === "size" ? [`alleen de eerste ${size(MAX_MEDIA_BYTES)} van het bestand opgehaald`] : fileRecord?.truncated === "time" ? [`het ophalen is na ${MEDIA_DOWNLOAD_MS / 1000} seconden gestopt: alleen het begin van het bestand (${size(fileRecord.bytes)})`] : []),
-    ...((known?.durationSeconds ?? 0) > MAX_MEDIA_SECONDS ? [`alleen de eerste ${MAX_MEDIA_SECONDS / 60} minuten van ${Math.round(known!.durationSeconds! / 60)} beluisterd en bekeken`] : []),
+    ...(!recording && (known?.durationSeconds ?? 0) > MAX_MEDIA_SECONDS ? [`alleen de eerste ${MAX_MEDIA_SECONDS / 60} minuten van ${Math.round(known!.durationSeconds! / 60)} beluisterd en bekeken`] : []),
   ];
+  const sampledNl = recording ? sampledInNl(recording) : null;
   const result = {
     ...measured,
     element: { tag: facts.tag, src: facts.src, sources: facts.sources, lang: facts.lang },
     file: fileRecord,
     notRead,
+    ...(sampledNl ? { sampledNl } : {}),
     streams: known,
     tracks: pageTracks,
     comparisons,
@@ -347,7 +421,7 @@ export function weighListening(input: { facts: ElementFacts; tracks: Ran<TrackRe
     margins: { speech: SPEECH_MARGIN, offsetSeconds: OFFSET_MARGIN_SECONDS },
   };
   const nearby = facts.section.links.filter((link) => ALTERNATIVE_LINK.test(link.text));
-  return { measured, differences, heard, decoded, known, pageTracks, comparisons, best, onPage, otherSound, inSilence, unreliable, pictures, cut, nearby, result };
+  return { measured, differences, heard, decoded, known, pageTracks, comparisons, best, onPage, otherSound, inSilence, unreliable, pictures, cut, sampledNl, nearby, result };
 }
 
 /** A temporary directory for the copy of one file, and where its files go. */
