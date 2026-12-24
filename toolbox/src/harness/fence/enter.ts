@@ -2,14 +2,14 @@ import { spawn } from "node:child_process";
 import { rmSync, writeFileSync } from "node:fs";
 import type { Server } from "node:net";
 import { constants } from "node:os";
-import { delimiter, join } from "node:path";
+import { basename, delimiter, dirname, join } from "node:path";
 import { homeDir } from "../paths.ts";
 import { USER_CONFIG_HOME_ENV } from "../opencode-config.ts";
 import { USER_DATA_HOME_ENV } from "../opencode-data.ts";
 import { broker } from "./broker.ts";
 import { MARK, OFF_THE_AGENT, POLICY_ENV, SHIMS } from "./fence.ts";
 import { endpointsOf, realPathOf, within, type Policy } from "./policy.ts";
-import { bwrapArgs, INSIDE_IO, PROXY_PORT, seatbeltProfile } from "./profile.ts";
+import { bwrapArgs, INSIDE_IO, insidePath, PROXY_PORT, seatbeltProfile } from "./profile.ts";
 import { modelProxy, portForward } from "./proxy.ts";
 import { SOCKET_ENV } from "./relay.ts";
 
@@ -94,7 +94,7 @@ try {
     proxyPort = (model.address() as { port: number }).port;
   } else {
     await listen(model, join(io, "model.sock"));
-    for (const port of endpoints.local) await listen(portForward(port), join(io, `${String(port)}.sock`));
+    for (const [port, host] of endpoints.local) await listen(portForward(port, host), join(io, `${String(port)}.sock`));
   }
 } catch (error) {
   fail(`de grens is niet klaar te zetten in ${policy.box}: ${error instanceof Error ? error.message : String(error)}`);
@@ -103,7 +103,7 @@ try {
 const proxy = `http://127.0.0.1:${String(proxyPort)}`;
 const inner: NodeJS.ProcessEnv = {
   ...process.env,
-  PATH: path,
+  PATH: path.split(delimiter).map((dir) => (dir === "" ? dir : insidePath(dir))).join(delimiter),
   HTTPS_PROXY: proxy,
   https_proxy: proxy,
   HTTP_PROXY: proxy,
@@ -120,7 +120,7 @@ const inner: NodeJS.ProcessEnv = {
 for (const variable of [POLICY_ENV, "ALL_PROXY", "all_proxy", "TMP", "TEMP", ...OFF_THE_AGENT]) delete inner[variable];
 
 const [program, walls] = mac ? ["/usr/bin/sandbox-exec", ["-p", seatbeltProfile(policy, endpoints, proxyPort)]] : ["bwrap", bwrapArgs(policy, endpoints)];
-const child = spawn(program, [...walls, policy.program, ...args], { cwd: policy.cwd, env: inner, stdio: "inherit" });
+const child = spawn(program, [...walls, join(insidePath(dirname(policy.program)), basename(policy.program)), ...args], { cwd: policy.cwd, env: inner, stdio: "inherit" });
 child.on("spawn", () => writeFileSync(join(policy.box, MARK), ""));
 child.on("error", (error) => fail(`${program} start niet: ${error.message}`));
 

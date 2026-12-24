@@ -14,9 +14,7 @@ import { bareHost, isLoopback } from "../model-gate.ts";
 export type Role =
   /** The regie of a run: every step of the audit that asks no person. */
   | "regie"
-  /** The agent that maps the site: it writes site.json, which lies in the run folder itself. */
-  | "explorer"
-  /** An agent with one task: a walk, a verdict, a look at the pictures, a weighing. */
+  /** An agent with one task: the map of the site, a walk, a verdict, a look at the pictures, a weighing. */
   | "agent"
   /** The question before a run: no site, no run, and the one moment OpenCode may fetch its packages. */
   | "probe";
@@ -33,6 +31,8 @@ export interface Policy {
   box: string;
   /** Folders and files the agent may write. */
   write: string[];
+  /** The ones among those that a command of loep may write in for the agent: in the run and in its work folder. */
+  places: string[];
   /** Inside those, what only loep writes. */
   keep: string[];
   /** What the agent may not read. */
@@ -64,8 +64,8 @@ export function within(path: string, folder: string): boolean {
 export interface Endpoints {
   /** `host:port` of what the proxy lets through. */
   remote: Set<string>;
-  /** Ports on this machine, such as the request gate or a tunnel, that keep their number inside the fence. */
-  local: Set<number>;
+  /** Ports on this machine, such as the request gate or a tunnel, that keep their number inside the fence, each with the host it answers on. */
+  local: Map<number, string>;
 }
 
 /**
@@ -107,12 +107,12 @@ export function endpointsOf(policy: Pick<Policy, "agent" | "model" | "role">, en
       : addressOfProvider(policy.model.slice(0, policy.model.indexOf("/")), env);
   // Only before a run, when no site has said anything yet: the packages of a provider and of the plugin of loep, and the list of models.
   if (policy.agent === "opencode" && policy.role === "probe") addresses.push(...["https://registry.npmjs.org", "https://models.dev", "https://models.opencode.ai"]);
-  const found: Endpoints = { remote: new Set(), local: new Set() };
+  const found: Endpoints = { remote: new Set(), local: new Map() };
   for (const address of addresses) {
     const url = URL.canParse(address) ? new URL(address) : null;
     if (url === null || (url.protocol !== "https:" && url.protocol !== "http:")) throw new Error("het adres van de aanbieder van het model is geen adres met http:// of https://");
     const port = Number(url.port || (url.protocol === "https:" ? 443 : 80));
-    if (isLoopback(bareHost(url.hostname))) found.local.add(port);
+    if (isLoopback(bareHost(url.hostname))) found.local.set(port, bareHost(url.hostname));
     else found.remote.add(`${bareHost(url.hostname)}:${String(port)}`);
   }
   return found;
@@ -182,7 +182,7 @@ export function decide(policy: Policy, request: Request, { outside, home }: Plac
   if (session && argv[1] === "serve") return refused("een agent start het sessieproces met session start");
   if (policy.run === null) return refused("deze agent werkt niet aan een run");
   const run = realPathOf(policy.run);
-  const roots = [run, ...policy.write.map(realPathOf), realPathOf(join(policy.box, "tmp"))];
+  const roots = [run, ...policy.places, realPathOf(join(policy.box, "tmp"))];
   const cwd = realPathOf(outside(request.cwd));
   const inPlace = (path: string): string => realPathOf(outside(resolve(request.cwd, path)));
 
@@ -227,18 +227,19 @@ export function decide(policy: Policy, request: Request, { outside, home }: Plac
   if (!runGiven && !(session && LOEP_RUN !== undefined) && step !== "voiceover") return refused("zeg met --run om welke run het gaat");
   if (step === "inventory" && !positionals.every((url) => policy.origins.includes(originOf(url)))) return refused(`${positionals.join(" ")} is niet de site van deze run`);
   if (step === "gaps" && positionals.some((path) => inPlace(path) !== run)) return refused("gaps leest hier alleen deze run");
-  if (step === "voiceover" && positionals[0] === "setup") return refused("de virtuele Mac richt de gebruiker zelf in");
+  // Its other words set up the virtual Mac, or have it open an address or a file of choice.
+  if (step === "voiceover" && !["start", "status", "stop"].includes(positionals[0] ?? "")) return refused("van voiceover mag een agent alleen start, status en stop. Lees een pagina met session voiceover");
   // A command writes where its paths lead, and an agent can put a link in the folders it writes in.
   const link = strayLink(policy, run);
-  if (link !== null) return refused(`in de run staat een link naar buiten: ${link}. Haal die weg`);
+  if (link !== null) return refused(`er staat een link naar buiten in een map waarin een agent schrijft: ${link}. Haal die weg`);
   return { argv: out, cwd: roots.some((root) => within(cwd, root)) ? cwd : run };
 }
 
 const originOf = (address: string): string => (URL.canParse(address) ? new URL(address).origin : address);
 
-/** A link in what the agent may write of the run that leads out of the run, or null. */
+/** A link that leads out of the run, anywhere a command of loep could write for this agent, or null. */
 function strayLink(policy: Policy, run: string): string | null {
-  const look = (dir: string, deep: boolean): string | null => {
+  const look = (dir: string): string | null => {
     let entries;
     try {
       entries = readdirSync(dir, { withFileTypes: true });
@@ -249,16 +250,16 @@ function strayLink(policy: Policy, run: string): string | null {
     for (const entry of entries) {
       const path = join(dir, entry.name);
       if (entry.isSymbolicLink() && !within(realPathOf(path), run)) return path;
-      const found = deep && entry.isDirectory() ? look(path, true) : null;
+      const found = entry.isDirectory() ? look(path) : null;
       if (found !== null) return found;
     }
     return null;
   };
-  const written = policy.write.map(realPathOf).filter((path) => within(path, run));
-  // The run itself is writable for the regie and the explorer. What is in it is large and mostly of loep, so there only the first level and the folders of agents.
-  const whole = written.includes(run);
-  const deep = whole ? AGENT_DIRS.map((name) => join(run, name)) : written;
-  return (whole ? look(run, false) : null) ?? deep.map((dir) => look(dir, true)).find((found) => found !== null) ?? null;
+  for (const dir of [...policy.places, join(policy.box, "tmp")]) {
+    const found = look(dir);
+    if (found !== null) return found;
+  }
+  return null;
 }
 
 /** The folders of a run in which an agent writes what its task asks. */

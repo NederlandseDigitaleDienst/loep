@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { explore } from "../src/commands/explore.ts";
 import { checkSeal, seal } from "../src/commands/verify.ts";
 import { readTemplate } from "../src/lib/templates.ts";
-import { WORK_DIR } from "../src/lib/workdir.ts";
+import { draftOf, takeDraft, WORK_DIR } from "../src/lib/workdir.ts";
 import { tempDir } from "./temp-dir.ts";
 
 // Agents run side by side in one run. Two of them once wrote a helper script with the same name in
@@ -46,4 +46,32 @@ test("what an agent left in its work folder is sealed: a helper script shows how
   assert.deepEqual((await checkSeal(run))!.problems, []);
   writeFileSync(join(run, WORK_DIR, "b-243", "loep.sh"), "loep() { node cli.ts session \"$@\" --run . --session b-245; }\n");
   assert.deepEqual((await checkSeal(run))!.problems, [`gewijzigd: ${WORK_DIR}/b-243/loep.sh`]);
+});
+
+/** An agent writes in its own folder, and loep takes over what is newest: the folder of the run holds what a session may open and send (#177). */
+test("what an agent wrote in its folder comes in the run, a later correction by a person stays, and a link is refused", async () => {
+  const run = tempDir("loep-draft-");
+  const own = join(run, "site.json");
+  const draft = draftOf(run, "site.json");
+  await takeDraft(run, "site.json");
+  mkdirSync(join(run, "werk"));
+  writeFileSync(draft, "een");
+  await takeDraft(run, "site.json");
+  assert.equal(readFileSync(own, "utf8"), "een");
+
+  writeFileSync(own, "van een persoon");
+  utimesSync(draft, 1, 1);
+  await takeDraft(run, "site.json");
+  assert.equal(readFileSync(own, "utf8"), "van een persoon");
+
+  writeFileSync(draft, "twee");
+  utimesSync(own, 1, 1);
+  await takeDraft(run, "site.json");
+  assert.equal(readFileSync(own, "utf8"), "twee");
+
+  const linked = tempDir("loep-draft-");
+  mkdirSync(join(linked, "werk"));
+  writeFileSync(join(linked, "geheim"), "geheim");
+  symlinkSync(join(linked, "geheim"), draftOf(linked, "site.json"));
+  await assert.rejects(takeDraft(linked, "site.json"), /geen gewoon bestand/);
 });

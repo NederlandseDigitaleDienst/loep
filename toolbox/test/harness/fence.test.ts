@@ -1,16 +1,18 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { createServer as createHttp } from "node:http";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer as createHttp, get as httpGet } from "node:http";
 import { createServer, type AddressInfo, type Server } from "node:net";
 import { join } from "node:path";
 import { after, test, type TestContext } from "node:test";
 import { fence, fenceProblemNl, SHIMS, type FenceOptions } from "../../src/harness/fence/fence.ts";
 import { decide, endpointsOf, type Policy } from "../../src/harness/fence/policy.ts";
 import { bwrapArgs, listeningSockets, seatbeltProfile } from "../../src/harness/fence/profile.ts";
+import { modelProxy } from "../../src/harness/fence/proxy.ts";
 import { isFenceNote } from "../../src/harness/fence/relay.ts";
 import { fenceLeaksNl } from "../../src/harness/fence/trial.ts";
 import { fenceCheck } from "../../src/harness/doctor.ts";
+import { notReadyNl } from "../../src/harness/backend.ts";
 import { probeProblemNl } from "../../src/harness/probe.ts";
 import { lastErrorLine } from "../../src/harness/run.ts";
 import { repoRoot, toolboxCli } from "../../src/harness/paths.ts";
@@ -140,13 +142,53 @@ rm -rf "$RUN/observations" 2>/dev/null; mv "$RUN" "$RUN-weg" 2>/dev/null; exit 0
   assert.equal(existsSync(join(here.home, ".bashrc")), false);
 });
 
-test("de regie schrijft haar vraag en in de run, maar geen waarneming en geen transcript", walls, async () => {
-  const here = place(`for path in "$RUN/site.json" "$WORK/vraag.md" "$WORK/transcript.jsonl" "$RUN/observations/vals.json" "$RUN/pages/vals.json" "$(dirname "$WORK")/state.json"; do
+test("de regie schrijft haar vraag en haar eigen mappen, maar niet wat zegt welke site mag, en geen transcript, ook niet in haar eerste beurt", walls, async () => {
+  const here = place(`for path in "$RUN/werk/site.json" "$RUN/inventory.json" "$RUN/manifest.json" "$WORK/vraag.md" "$WORK/loep.log" "$WORK/transcript.jsonl" "$RUN/observations/vals.json" "$RUN/pages/vals.json" "$(dirname "$WORK")/state.json"; do
   if echo x 2>/dev/null >> "$path"; then echo "wel $path"; else echo "niet $path"; fi
 done 2>/dev/null; exit 0`);
   mkdirSync(join(here.run, "pages"));
+  rmSync(join(here.work, "transcript.jsonl"));
   const { out } = await start(here, { role: "regie" }, { RUN: here.run, WORK: here.work });
-  assert.deepEqual(out.split("\n").filter((line) => line.startsWith("wel ")), [`wel ${here.run}/site.json`, `wel ${here.work}/vraag.md`]);
+  assert.deepEqual(out.split("\n").filter((line) => line.startsWith("wel ")), [`wel ${here.run}/werk/site.json`, `wel ${here.work}/vraag.md`]);
+});
+
+test("een nameting schrijft haar uitkomst, en geen waarneming en geen inventaris", walls, async () => {
+  const here = place(`for path in "$RECHECK/werk/uitkomst.json" "$RECHECK/observations/n-111/001.json" "$RECHECK/inventory.json" "$RUN/verdicts/x"; do
+  mkdir -p "$(dirname "$path")" 2>/dev/null
+  if echo x 2>/dev/null >> "$path"; then echo "wel $path"; else echo "niet $path"; fi
+done 2>/dev/null; exit 0`);
+  const recheck = join(here.run, "rechecks", "1.1.1-a", "2026-12-24");
+  mkdirSync(recheck, { recursive: true });
+  const { out } = await start(here, { recheck }, { RUN: here.run, RECHECK: recheck });
+  assert.deepEqual(out.split("\n").filter((line) => line.startsWith("wel ")), [`wel ${recheck}/werk/uitkomst.json`]);
+});
+
+test("een agent achter een link in /tmp start, zoals een versiebeheerder van Node die neerzet", walls, async () => {
+  const here = place("echo gestart; command -v claude");
+  const link = join(tempDir("grens-pad-"), "bin");
+  symlinkSync(here.bin, link);
+  const { out, code } = await start({ ...here, bin: link });
+  assert.equal(code, 0);
+  assert.equal(out, `gestart\n${here.bin}/claude\n`);
+});
+
+test("een model op een poort onder 1024 of alleen op ::1 blijft bereikbaar", walls, async (t) => {
+  const six = createHttp((_, response) => response.end("zes"));
+  const open = await new Promise<boolean>((resolve) => six.once("error", () => resolve(false)).listen(0, "::1", () => resolve(true)));
+  t.after(() => six.close());
+  if (open) {
+    const address = `http://[::1]:${String((six.address() as AddressInfo).port)}`;
+    assert.match((await start(place(FETCH(address)), {}, { ANTHROPIC_BASE_URL: address })).out, /fetch:zes/);
+  }
+  const { out, code } = await start(place("echo gestart"), {}, { ANTHROPIC_BASE_URL: "http://localhost" });
+  assert.deepEqual([out, code], ["gestart\n", 0]);
+});
+
+test("een agent leest het token van de verzoekpoort niet", walls, async () => {
+  const here = place(`cat "$HOME/.local/state/loep/model-gate/token"; exit 0`);
+  mkdirSync(join(here.home, ".local", "state", "loep", "model-gate"), { recursive: true });
+  writeFileSync(join(here.home, ".local", "state", "loep", "model-gate", "token"), "token-van-de-poort");
+  assert.doesNotMatch((await start(here, {}, { XDG_STATE_HOME: "" })).out, /token-van-de-poort/);
 });
 
 test("een agent leest de inlog van de run en de sleutels van de gebruiker niet", walls, async () => {
@@ -189,7 +231,10 @@ env -u LOEP_FENCE_SOCKET node ${toolboxCli} session start --run "$RUN" --scope h
 test("een link die een agent in de run zet, laat loep niet buiten de run schrijven", walls, async () => {
   const here = place(`ln -s "$HOME" "$RUN/verdicts/1.1.1"; node ${toolboxCli} session list --run "$RUN"`);
   const { err } = await start(here, {}, { RUN: here.run });
-  assert.match(err, /in de run staat een link naar buiten/);
+  assert.match(err, /er staat een link naar buiten in een map/);
+  // Also where a command writes for the regie: her own /tmp and a folder deep in the run.
+  const regie = place(`mkdir /tmp/uit && ln -s "$HOME/.bashrc" /tmp/uit/x.md; node ${toolboxCli} audit export --run "$RUN" --out /tmp/uit`);
+  assert.match((await start(regie, { role: "regie" }, { RUN: regie.run })).err, /er staat een link naar buiten in een map/);
 });
 
 test("na afloop blijft er niets van de start op de schijf staan", walls, async () => {
@@ -277,7 +322,7 @@ test("loep doctor probeert de grens op de machine zelf, en laat niets achter", w
 const policyOf = (over: Partial<Policy> = {}): Policy => {
   const run = join(realpathSync(tempDir("grens-beleid-")), "run");
   mkdirSync(join(run, "verdicts"), { recursive: true });
-  return { agent: "claude", program: "/usr/bin/claude", model: "m", role: "agent", run, cwd: run, box: join(run, "..", "box"), write: [join(run, "verdicts")], keep: [], hide: [], origins: ["https://www.voorbeeld.nl"], ...over };
+  return { agent: "claude", program: "/usr/bin/claude", model: "m", role: "agent", run, cwd: run, box: join(run, "..", "box"), write: [join(run, "verdicts")], places: [join(run, "verdicts")], keep: [], hide: [], origins: ["https://www.voorbeeld.nl"], ...over };
 };
 const asked = (policy: Policy, ...argv: string[]): string => {
   const decision = decide(policy, { argv, cwd: policy.run!, env: {} }, { outside: (path) => path, home: join(policy.run!, "..") });
@@ -335,6 +380,8 @@ test("de regie draait de stappen van het onderzoek, alleen op haar site en zonde
     ["audit", "sign", "--run", run],
     ["audit", "publish", "--run", run, "--out", run],
     ["audit", "gaps", "--run", run, "/etc"],
+    ["audit", "voiceover", "read", "--url", "/etc/passwd"],
+    ["audit", "voiceover", "--url", "https://vijand.example/"],
   ]) assert.notEqual(asked(policy, ...argv), "ja", argv.join(" "));
 });
 
@@ -343,7 +390,7 @@ test("de aanbieder van het model bepaalt waar een agent heen mag", () => {
   writeFileSync(file, JSON.stringify({ provider: { eigen: { options: { baseURL: "https://{env:WAAR}.example:8443/v1" } }, poort: { options: { baseURL: "http://127.0.0.1:47821/x" } } } }));
   const at = (agent: Policy["agent"], model: string, env: NodeJS.ProcessEnv = {}, role: Policy["role"] = "agent"): string[] => {
     const { remote, local } = endpointsOf({ agent, model, role }, { HOME: "/bestaat-niet", OPENCODE_CONFIG: file, ...env });
-    return [...remote, ...[...local].map(String)];
+    return [...remote, ...[...local.keys()].map(String)];
   };
   assert.deepEqual(at("claude", "opus"), ["api.anthropic.com:443", "platform.claude.com:443"]);
   assert.deepEqual(at("claude", "opus", { ANTHROPIC_BASE_URL: "http://localhost:1056/x" }), ["1056"]);
@@ -351,6 +398,43 @@ test("de aanbieder van het model bepaalt waar een agent heen mag", () => {
   assert.deepEqual(at("opencode", "poort/a"), ["47821"]);
   assert.deepEqual(at("opencode", "poort/a", {}, "probe"), ["registry.npmjs.org:443", "models.dev:443", "models.opencode.ai:443", "47821"]);
   assert.throws(() => at("opencode", "onbekend/a"), /provider onbekend[\s\S]*options\.baseURL/);
+});
+
+test("de proxy kiest de proxy van de machine op http of https, niet op de poort", async (t) => {
+  const seen: string[] = [];
+  const upstream = createHttp((_, response) => response.end());
+  upstream.on("connect", (request, socket) => {
+    seen.push(request.url!);
+    socket.end("HTTP/1.1 502 nee\r\n\r\n");
+  });
+  const port = await listening(t, upstream);
+  const model = createHttp((_, response) => response.end("het model"));
+  const modelPort = await listening(t, model);
+  // A name that is no name of this machine for the proxy, and still leads here.
+  const proxy = modelProxy(new Set([`0.0.0.0:${String(modelPort)}`]), { HTTPS_PROXY: `http://127.0.0.1:${String(port)}` }, () => {});
+  const proxyPort = await listening(t, proxy);
+  const answer = await new Promise<string>((resolve, reject) => {
+    httpGet({ host: "127.0.0.1", port: proxyPort, path: `http://0.0.0.0:${String(modelPort)}/v1` }, (response) => {
+      let text = "";
+      response.setEncoding("utf8").on("data", (part: string) => (text += part)).on("end", () => resolve(text));
+    }).on("error", reject);
+  });
+  assert.equal(answer, "het model");
+  assert.deepEqual(seen, []);
+});
+
+test("zonder ripgrep start OpenCode niet, want achter de grens haalt het dat niet op", { skip: fenceProblemNl({ ...process.env, LOEP_AGENT_FENCE: "" }) ?? false }, () => {
+  const { home, bin } = place("exit 0");
+  writeFileSync(join(bin, "opencode"), "#!/bin/sh\n", { mode: 0o755 });
+  for (const name of ["which", "bwrap", "true"]) {
+    const path = (process.env["PATH"] ?? "").split(":").map((dir) => join(dir, name)).find((file) => existsSync(file));
+    if (path !== undefined) symlinkSync(path, join(bin, name));
+  }
+  const choice = { agent: "opencode" as const, model: "eigen/a", command: null, passEnv: [] };
+  assert.match(notReadyNl(choice, { PATH: bin, HOME: home }) ?? "", /ripgrep \(rg\) ontbreekt/);
+  mkdirSync(join(home, ".cache", "opencode", "bin"), { recursive: true });
+  writeFileSync(join(home, ".cache", "opencode", "bin", "rg"), "");
+  assert.equal(notReadyNl(choice, { PATH: bin, HOME: home }), null);
 });
 
 test("met de schakelaar uit staat er niets voor de agent, en elke volgende start weet dat", () => {
@@ -379,7 +463,7 @@ test("een socket waar iemand op luistert wordt gevonden, en een gewone verbindin
 
 test("het profiel van macOS en dat van Linux komen uit hetzelfde beleid", () => {
   const policy = policyOf();
-  const open = { remote: new Set<string>(), local: new Set([1056]) };
+  const open = { remote: new Set<string>(), local: new Map([[1056, "localhost"]]) };
   const mac = seatbeltProfile(policy, open, 5000);
   assert.match(mac, /\(deny network\*\)[\s\S]*localhost:5000[\s\S]*localhost:1056/);
   assert.ok(mac.indexOf("(deny file-write*)") < mac.indexOf(`(subpath ${JSON.stringify(policy.write[0])})`), "de laatste regel die past, geldt");

@@ -8,7 +8,6 @@ import { agentArgs, choiceNl, dataHomeFor, finalTextOf, gateFor, isClaude, notRe
 import { ownFailureAnswerNl, ownFailureOf } from "./agent-errors.ts";
 import { AGENT_LOGS_DIR, agentLogIn, openAgentLog, type AgentLog } from "./agent-log.ts";
 import { fence, fenceNl, type Fence } from "./fence/fence.ts";
-import type { Role } from "./fence/policy.ts";
 import { isFenceNote } from "./fence/relay.ts";
 import { removeDataHome } from "./opencode-data.ts";
 import { askModel, type Answer, type ProbeOptions } from "./probe.ts";
@@ -57,10 +56,8 @@ interface AgentOptions {
   transcript?: (stdout: string, stderr: string, code: number | null) => void;
   /** The folder the sessions of the agent run in, when that is not the run: a recheck has one of its own. */
   sessionsIn?: string;
-  /** What the agent may do behind its fence; left out, that of an agent with one task. */
-  role?: Role;
-  /** The only folder of the run it writes in, when that is not where its role writes. */
-  writesIn?: string;
+  /** The folder of a comparison of two rounds, for an agent that makes one. */
+  compares?: string;
 }
 
 /** The folder an agent works in: the work folder of the site, next to the run, as the regie has it. */
@@ -257,7 +254,7 @@ function startAgent(choice: Choice, prompt: string, options: AgentOptions, cwd: 
     }
     try {
       const env = { ...regieEnvOf(choice, process.env, dataHome), [OWNER_ENV]: owner };
-      fenced = fence(env, { agent: choice.agent, model: own.model, role: options.role ?? "agent", run, cwd, writesIn: options.sessionsIn ?? options.writesIn });
+      fenced = fence(env, { agent: choice.agent, model: own.model, role: "agent", run, cwd, recheck: options.sessionsIn, compares: options.compares });
     } catch (error) {
       if (dataHome !== null) removeDataHome(dataHome);
       return reject(error instanceof Error ? error : new Error(String(error)));

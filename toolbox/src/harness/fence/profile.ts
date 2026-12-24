@@ -22,6 +22,15 @@ const boxIo = (policy: Policy): string => join(policy.box, "io");
 /** The folders on Linux that the agent gets anew: what is in them of others includes sockets, such as that of tmux or docker. */
 const ANEW = ["/tmp", "/var/tmp", "/run", "/dev", "/proc"];
 
+/**
+ * The same folder by a path that is there inside the fence. A version manager such as fnm puts a link under
+ * /run on the PATH, and the agent gets that folder anew.
+ */
+export function insidePath(dir: string): string {
+  const real = realPathOf(dir);
+  return process.platform === "linux" && real !== dir && ANEW.some((folder) => within(dir, folder)) ? real : dir;
+}
+
 /** What the agent has to see, also when it lies in a folder it gets anew, as in a test. */
 function needed(policy: Policy): string[] {
   const folders = [repoRoot, dirname(realPathOf(process.execPath)), dirname(policy.program), dirname(realPathOf(policy.program)), policy.cwd, ...(policy.run === null ? [] : [policy.run])];
@@ -46,6 +55,8 @@ export function listeningSockets(table = readFileSync("/proc/net/unix", "utf8"))
 /** The arguments of bwrap, up to and including the program of loep inside the fence; the agent and its arguments follow. */
 export function bwrapArgs(policy: Policy, endpoints: Endpoints): string[] {
   const args = ["--die-with-parent", "--new-session", "--unshare-user", "--unshare-net", "--unshare-pid", "--unshare-ipc", "--cap-drop", "ALL"];
+  // For a model on a port under 1024. In a network of its own it gives the agent nothing.
+  if ([...endpoints.local.keys()].some((port) => port < 1024)) args.push("--cap-add", "CAP_NET_BIND_SERVICE");
   args.push("--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--bind", boxTmp(policy), "/tmp", "--bind", boxTmp(policy), "/var/tmp", "--tmpfs", "/run");
   // On NixOS the programs on the PATH are behind this link.
   args.push("--ro-bind-try", "/run/current-system", "/run/current-system", "--ro-bind", boxIo(policy), INSIDE_IO);
@@ -58,7 +69,7 @@ export function bwrapArgs(policy: Policy, endpoints: Endpoints): string[] {
     else args.push("--ro-bind", "/dev/null", path);
   }
   for (const path of listeningSockets()) args.push("--ro-bind", "/dev/null", path);
-  args.push("--chdir", policy.cwd, "--", process.execPath, INSIDE, `${String(PROXY_PORT)}=model.sock`, ...[...endpoints.local].map((port) => `${String(port)}=${String(port)}.sock`), "--");
+  args.push("--chdir", policy.cwd, "--", process.execPath, INSIDE, `${String(PROXY_PORT)}=model.sock`, ...[...endpoints.local.keys()].map((port) => `${String(port)}=${String(port)}.sock`), "--");
   return args;
 }
 
@@ -82,7 +93,7 @@ export function seatbeltProfile(policy: Policy, endpoints: Endpoints, proxyPort:
     "(deny signal)",
     "(allow signal (target same-sandbox))",
     "(deny network*)",
-    ...[proxyPort, ...endpoints.local].map((port) => `(allow network-outbound (remote ip "localhost:${String(port)}"))`),
+    ...[proxyPort, ...endpoints.local.keys()].map((port) => `(allow network-outbound (remote ip "localhost:${String(port)}"))`),
     `(allow network-outbound (literal ${quoted(realPathOf(join(boxIo(policy), "loep.sock")))}))`,
     "(deny file-write*)",
     '(allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/stdout") (literal "/dev/stderr") (literal "/dev/dtracehelper") (subpath "/dev/fd"))',

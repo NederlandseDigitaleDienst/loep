@@ -12,7 +12,7 @@ import { readTemplate } from "../lib/templates.ts";
 import { canonicalCommand, LOOK_COMMANDS, MEASURE_COMMANDS, OBSERVATION_ID, sessionOfObservation } from "../lib/verdict.ts";
 import { criterionById } from "../lib/wcag.ts";
 import { testEnvironmentsForRun } from "../lib/writes.ts";
-import { makeWorkDir } from "../lib/workdir.ts";
+import { draftOf, makeWorkDir, takeDraft } from "../lib/workdir.ts";
 import { cliCall } from "../lib/commands.ts";
 import { loadObservations } from "./instrument-tasks.ts";
 import { fill } from "../lib/templates.ts";
@@ -220,7 +220,7 @@ export async function recheck(runDir: string, what: { finding?: string | undefin
       workName: session,
       maxCommands: String(maxCommands),
       maxMinutes: String(maxMinutes),
-      output: join(workspace, OUTPUT),
+      output: draftOf(workspace, OUTPUT),
       check: cliCall(cli, "check-recheck", "--run", resolve(runDir), `--${what.finding !== undefined ? "finding" : "criterion"}`, target, "--at", momentOf(now)),
       procedure: procedure.body,
     }),
@@ -290,6 +290,7 @@ export function validateRecheck(input: unknown, order: RecheckOrder, records: Re
 export async function checkRecheck(runDir: string, target: string, at?: string): Promise<{ dir: string; problems: string[] }> {
   const dir = recheckDir(runDir, target, at);
   const order = await readJson<RecheckOrder>(join(dir, ORDER));
+  await takeDraft(dir, OUTPUT);
   if (!existsSync(join(dir, OUTPUT))) return { dir, problems: [`${relative(runDir, join(dir, OUTPUT))} is not there yet`] };
   const text = readFileSync(join(dir, OUTPUT), "utf8");
   let input: unknown;

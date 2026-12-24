@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { appendFileSync, existsSync, linkSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest, type IncomingHttpHeaders, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { request as httpsRequest } from "node:https";
@@ -16,10 +16,10 @@ import { fileURLToPath } from "node:url";
  *
  * It is a small HTTP server on 127.0.0.1, one per machine, shared by every run whatever its LOEP_HOME: the
  * limit is per key, not per backlog. OpenCode talks to it instead of to the address of the provider. The path
- * holds a token of the machine and where the request goes (the real address, the limit and the proxy to use),
+ * holds where the request goes (the real address, the limit and the proxy to use), signed with a token of the machine,
  * so one gate serves every provider and every run without a configuration of its own, and the port is the lock:
- * a second gate cannot bind it. The token keeps out every other program on the machine, such as a page in a
- * browser: without it the gate would send anything anywhere.
+ * a second gate cannot bind it. The signature keeps out every other program on the machine, such as a page in a
+ * browser, and holds an agent to the route of its run: without it the gate would send anything anywhere.
  *
  * Per address of a provider it lets `limit` requests run, and puts the rest in a queue, first come first
  * served. Runs that ask another limit for the same provider get the lowest one asked in the last
@@ -52,8 +52,8 @@ export const UPSTREAM_RESPONSE_MS = 5 * 60_000;
 /** What the gate answers on, so `ensureGate` knows it is this gate and not something else on the port. */
 const HEALTH_PATH = "/loep-gate";
 const GATE_NAME = "loep-model-gate";
-/** Raise when what the gate takes in its path changes: a gate of another protocol is stopped and started anew. 2: the token in the path. 3: the proxy and certificates of the machine. */
-export const GATE_PROTOCOL = 3;
+/** Raise when what the gate takes in its path changes: a gate of another protocol is stopped and started anew. 2: the token in the path. 3: the proxy and certificates of the machine. 4: a signature of the route instead of the token. */
+export const GATE_PROTOCOL = 4;
 /** How long after its last question a gate still counts as in use: an agent thinks or runs a tool between two questions. */
 export const GATE_QUIET_MS = 15 * 60_000;
 
@@ -77,8 +77,8 @@ export const gateDir = (env: NodeJS.ProcessEnv = process.env): string =>
 const toBase64Url = (text: string): string => Buffer.from(text, "utf8").toString("base64url");
 
 /**
- * The token of the gate on this machine, in its folder, made the first time it is asked. Only the person can read it;
- * a run puts it in the address OpenCode gets, in a folder only the person can read as well. It is written whole to a
+ * The token of the gate on this machine, in its folder, made the first time it is asked. Only the person can read it,
+ * and no agent does: the address OpenCode gets holds a signature made with it (`gateBaseUrl`). It is written whole to a
  * file of its own and then linked to its name, so a run that reads it at the same moment never finds it empty, and
  * a link never replaces a token that is there: of runs that start at once, the first link counts for all of them.
  */
@@ -103,13 +103,17 @@ export function gateToken(env: NodeJS.ProcessEnv = process.env): string {
   return token;
 }
 
+/** What says that loep itself made a route: an agent knows the one in its own address, and cannot make another for an address of its choice (#177). */
+const signatureOf = (route: string, token: string): string => createHmac("sha256", token).update(route).digest("hex");
+
 /** The base address OpenCode gets instead of that of the provider. */
 export function gateBaseUrl(route: Route, port: number, token: string): string {
-  return `http://127.0.0.1:${String(port)}/${token}/r/${toBase64Url(JSON.stringify({ u: route.upstream.replace(/\/+$/, ""), n: route.limit, p: route.proxy }))}`;
+  const encoded = toBase64Url(JSON.stringify({ u: route.upstream.replace(/\/+$/, ""), n: route.limit, p: route.proxy }));
+  return `http://127.0.0.1:${String(port)}/${signatureOf(encoded, token)}/r/${encoded}`;
 }
 
-/** The token, the route and the rest of the path out of a request to the gate, or null when it is no request for a provider. */
-export function parseGatePath(url: string): { token: string; route: Route; rest: string } | null {
+/** Whether loep signed the route with `token`, the route and the rest of the path out of a request to the gate, or null when it is no request for a provider. */
+export function parseGatePath(url: string, token: string): { signed: boolean; route: Route; rest: string } | null {
   const match = /^\/([A-Za-z0-9_-]+)\/r\/([A-Za-z0-9_-]+)(\/[^?]*)?(\?.*)?$/.exec(url);
   if (match === null) return null;
   let parsed: unknown;
@@ -123,7 +127,7 @@ export function parseGatePath(url: string): { token: string; route: Route; rest:
   if (typeof u !== "string" || !/^https?:\/\/[^/\s]+/.test(u)) return null;
   if (typeof n !== "number" || !Number.isInteger(n) || n < 1) return null;
   if (p !== null && (typeof p !== "string" || !/^http:\/\/[^/\s]+/.test(p))) return null;
-  return { token: match[1]!, route: { upstream: u, limit: n, proxy: p }, rest: `${match[3] ?? ""}${match[4] ?? ""}` };
+  return { signed: sameText(match[1]!, signatureOf(match[2]!, token)), route: { upstream: u, limit: n, proxy: p }, rest: `${match[3] ?? ""}${match[4] ?? ""}` };
 }
 
 /** One line of the log of the gate. Nothing in it comes from a header or a body. */
@@ -141,7 +145,7 @@ export interface GateLogLine {
 }
 
 export interface GateOptions {
-  /** The token every request has to carry in its path (`gateToken`). */
+  /** The token that signed the route in the path of every request (`gateToken`). */
   token: string;
   /** Where a line goes per request. */
   log?: (line: GateLogLine) => void;
@@ -213,7 +217,7 @@ export function heldLimit(asked: Map<number, number>, now: number): number {
   return Math.min(...asked.keys());
 }
 
-const sameToken = (given: string, token: string): boolean => given.length === token.length && timingSafeEqual(Buffer.from(given), Buffer.from(token));
+const sameText = (given: string, wanted: string): boolean => given.length === wanted.length && timingSafeEqual(Buffer.from(given), Buffer.from(wanted));
 
 /** Headers that belong to one connection and are not passed on. */
 const HOP_BY_HOP = new Set(["connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade", "host", "content-length"]);
@@ -359,11 +363,11 @@ export function createGate(options: GateOptions): Server & { pools: Map<string, 
       res.end(JSON.stringify({ gate: GATE_NAME, protocol: GATE_PROTOCOL, token: tokenPrint(options.token), pid: process.pid, lastRequestAt: lastRequestAt === null ? null : new Date(lastRequestAt).toISOString(), pools: Object.fromEntries([...pools].map(([host, pool]) => [host, { limit: pool.limit, running: pool.running, queued: pool.queue.length }])) }));
       return;
     }
-    const parsed = parseGatePath(url);
-    if (parsed === null || !sameToken(parsed.token, options.token)) {
+    const parsed = parseGatePath(url, options.token);
+    if (parsed === null || !parsed.signed) {
       req.resume();
       res.writeHead(parsed === null ? 404 : 403, { "content-type": "text/plain; charset=utf-8" });
-      res.end(parsed === null ? "loep model gate: unknown path\n" : "loep model gate: wrong token\n");
+      res.end(parsed === null ? "loep model gate: unknown path\n" : "loep model gate: wrong signature\n");
       return;
     }
     const { route, rest } = parsed;

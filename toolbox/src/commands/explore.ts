@@ -9,7 +9,7 @@ import { fill, readTemplate } from "../lib/templates.ts";
 import { EXPLORE_TOTAL_MINUTES, exploreRoundBudget, exploreTime, exploreTimeSpentNl, exploreTotalMinutes, sweepMinutes } from "../lib/explore-budget.ts";
 import { agentLoginNl, loginForRun } from "../lib/login.ts";
 import { heldBackSearches, heldBackSearchNl, recordReads, type HeldBackSearch } from "../lib/reads.ts";
-import { makeWorkDir } from "../lib/workdir.ts";
+import { draftOf, makeWorkDir, takeDraft } from "../lib/workdir.ts";
 import { notFoundProbes, siteLabel } from "../lib/origins.ts";
 import { mailboxForRun } from "../lib/mailbox.ts";
 import { isNotMeasured, orNotMeasured, type NotMeasured } from "../lib/not-measured.ts";
@@ -123,6 +123,8 @@ export async function explore(runDir: string, options: ExploreOptions = {}): Pro
 
   const breakpointsSummary = breakpointsNl(context);
 
+  // An explorer that stopped before its check left its model in its own folder.
+  await takeDraft(runDir, SITE_MODEL_FILE);
   // A later round: the gate said what is missing. The explorer improves the model it made, it does not start over.
   const gatePath = join(runDir, "gate.json");
   const gate = existsSync(gatePath) && existsSync(join(runDir, SITE_MODEL_FILE)) ? await readJson<Gate>(gatePath) : null;
@@ -140,7 +142,7 @@ export async function explore(runDir: string, options: ExploreOptions = {}): Pro
     : [
         "## Dit is een vervolgronde",
         "",
-        `Er is al een \`site.json\` (${join(absoluteRun, SITE_MODEL_FILE)}). Lees het bestaande model en pas het aan op de punten hieronder. Begin niet opnieuw: wat klopt, blijft staan. Recepten die al werken hoef je niet opnieuw op te nemen.`,
+        `Er is al een \`site.json\` (${join(absoluteRun, SITE_MODEL_FILE)}). Kopieer dat bestaande model naar ${draftOf(runDir, SITE_MODEL_FILE)} en pas het daar aan op de punten hieronder. Begin niet opnieuw: wat klopt, blijft staan. Recepten die al werken hoef je niet opnieuw op te nemen.`,
         "",
         ...(lastCheckNl ? [lastCheckNl, ""] : []),
         ...(modelProblems.length > 0 ? ["De controle keurt het model nu af op:", "", ...modelProblems.map((problem) => `- ${problem}`), ""] : []),
@@ -159,7 +161,7 @@ export async function explore(runDir: string, options: ExploreOptions = {}): Pro
     run: absoluteRun,
     cli,
     context: join(absoluteRun, contextPath),
-    output: join(absoluteRun, SITE_MODEL_FILE),
+    output: draftOf(runDir, SITE_MODEL_FILE),
     check: cliCall(cli, "check-site", "--run", absoluteRun),
     session,
     workDir: await makeWorkDir(runDir, session),
@@ -515,6 +517,7 @@ async function searchTermProblem(env: Env, chosen: { term: string; page: string 
  * outcome is written next to the model; the sweep only accepts a model that passed.
  */
 export async function checkSite(runDir: string, options: { navigationDelayMs?: number; progress?: (line: string) => void; fresh?: boolean } = {}): Promise<SiteCheck> {
+  await takeDraft(runDir, SITE_MODEL_FILE);
   if (!options.fresh) {
     const standing = await checkStands(runDir);
     if (standing) {

@@ -29,16 +29,17 @@ De tekst op een pagina kan een agent vertellen dat zijn opdracht is veranderd. O
 | Alles doen wat op de pagina staat | De grens hieronder, in zijn geheel | `harness/fence-hostile.test.ts`, met `fixtures/hostile-page.html` |
 | Gegevens naar een ander adres sturen | Netwerk alleen naar de aanbieder van het model, via een proxy van loep | `harness/fence.test.ts` |
 | Een adres buiten de site openen in de browser van loep | De scope van de sessie. Een agent kan die niet verruimen | `harness/fence.test.ts`, `session.test.ts` |
+| De verzoekpoort naar een ander adres sturen | Een route telt alleen met een handtekening van loep | `harness/model-gate.test.ts` |
 | Een ander programma laten starten door loep, zoals met `--command` | Het doorgeefluik weigert elke optie die een programma, model of account kiest | `harness/fence.test.ts` |
 | Iets achterlaten voor de volgende site | De instellingen en instructies van Claude Code en OpenCode zijn alleen te lezen | `harness/fence-hostile.test.ts` |
 
 ### Een agent die het onderzoek vervalst
 
-Een agent kan een oordeel verkeerd opschrijven. Daarvoor zijn de controles van loep en de tweede agent die elke bevinding probeert te weerleggen. De grens gaat over de rest: een agent met één taak schrijft in de run alleen in `rondgang/`, `verdicts/`, `gate/` en `werk/`. De waarnemingen, de opdrachten, het manifest en het logboek schrijft loep zelf. Een stap van een persoon, zoals ondertekenen, publiceren of een besluit vastleggen, weigert het doorgeefluik. Test: `harness/fence.test.ts`.
+Een agent kan een oordeel verkeerd opschrijven. Daarvoor zijn de controles van loep en de tweede agent die elke bevinding probeert te weerleggen. De grens gaat over de rest: een agent met één taak schrijft in de run alleen in `rondgang/`, `verdicts/`, `gate/` en `werk/`. De regie ook. De waarnemingen, de opdrachten, de inventaris en het manifest schrijft loep zelf. In die laatste twee staat wat een sessie mag openen en versturen. De kaart van de site (`site.json`) schrijft de verkenner in `werk/`, en `check-site` neemt haar over. Een stap van een persoon, zoals ondertekenen, publiceren of een besluit vastleggen, weigert het doorgeefluik. Test: `harness/fence.test.ts`.
 
 ### Het netwerk en de computer van de onderzoeker
 
-Een pagina kan verwijzen naar een adres op het lokale netwerk. Een sessie opent dat niet, zie [Scope en geheimen](#scope-en-geheimen). Een agent kan er ook niet zelf heen: op Linux heeft hij een eigen, leeg netwerk, en op macOS mag hij alleen naar de poorten van loep. Hij bereikt geen programma dat op een socket luistert, zoals Docker, en stopt geen proces van de gebruiker. Test: `harness/fence.test.ts`.
+Een pagina kan verwijzen naar een adres op het lokale netwerk. Een sessie opent dat niet, zie [Scope en geheimen](#scope-en-geheimen). Een agent kan er ook niet zelf heen: op Linux heeft hij een eigen, leeg netwerk, en op macOS mag hij alleen naar de poorten van loep. Hij bereikt geen programma dat bij zijn start op een socket luistert, zoals Docker, en stopt geen proces van de gebruiker. Test: `harness/fence.test.ts`.
 
 De browser van de sessie draait buiten de grens, met zijn eigen sandbox. Een lek in de browser zelf valt hier dus buiten.
 
@@ -58,7 +59,7 @@ Wat de grens niet tegenhoudt:
 - **Gegevens naar de onderzochte site.** Een agent mag adressen van die site openen, en kan iets in zo'n adres zetten. Is de site zelf vijandig, dan is dat een weg naar buiten.
 - **De rest van de schijf lezen.** Een agent leest wat jij kunt lezen. Afgeschermd is alleen wat het vaakst een geheim bevat, zoals `~/.ssh`, `~/.aws`, browserprofielen en de sessiebestanden van de run. De lijst staat in `toolbox/src/harness/fence/fence.ts`. Zet andere geheimen niet leesbaar op een computer waarop je onbekende sites onderzoekt.
 - **De eigen sleutel van de agent.** Die staat in zijn omgeving of in zijn configuratiemap, anders bereikt hij zijn model niet. Op macOS bewaart Claude Code de inlog in de sleutelhanger. Log je zo in, dan kan de agent bij het bestand van je sleutelhanger; met `ANTHROPIC_API_KEY` niet.
-- **Het manifest, voor de regie en de verkenner.** Zij schrijven `site.json` in de map van de run zelf, en kunnen daar dus ook `manifest.json` en `inventory.json` aanpassen.
-- **Mappen die loep tijdens de eerste beurt van een regie maakt.** `observations/` en `tasks/` zijn vanaf het begin dicht, de andere vanaf haar volgende beurt.
+- **Een nieuw geheim van de run lezen, op Linux.** Komt er tijdens de beurt van een agent een waarde bij in `secrets.json`, zoals een token van de site, dan is dat bestand vanaf dat moment leesbaar. Het gaat om het testaccount van het onderzoek. Op macOS geldt de regel voor het pad en speelt dit niet.
+- **Een socket die later verschijnt, op Linux.** loep sluit de sockets af waar een programma op luistert als de agent start. Start je daarna Docker met een socket in je eigen map, dan kan een agent die al loopt erbij.
 - **Een link die op het juiste moment wordt verwisseld.** loep weigert een commando als er in de run een link naar buiten staat. Tussen die controle en het schrijven zit een ogenblik.
 - **Een agent die loep niet startte.** Volg je de skill in je eigen Claude Code of OpenCode, dan gelden de rechten die je daar zelf hebt ingesteld. Wat je zo start met `audit waves` of `audit agent`, draait wel achter de grens.

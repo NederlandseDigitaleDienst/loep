@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { connect, createServer } from "node:net";
+import { connect, createServer, type Socket } from "node:net";
 import { constants } from "node:os";
 import { join } from "node:path";
 
@@ -17,7 +17,7 @@ const [program, ...args] = process.argv.slice(at + 1);
 await Promise.all(
   process.argv.slice(2, at).map((pair) => {
     const [port, socket] = pair.split("=") as [string, string];
-    const server = createServer((client) => {
+    const forward = (client: Socket): void => {
       const out = connect(join("/run/loep", socket));
       client.pipe(out);
       out.pipe(client);
@@ -25,8 +25,10 @@ await Promise.all(
       out.on("error", () => client.destroy());
       client.on("close", () => out.destroy());
       out.on("close", () => client.destroy());
-    });
-    return new Promise<void>((resolve, reject) => server.once("error", reject).listen(Number(port), "127.0.0.1", resolve));
+    };
+    // Not every machine has IPv6, and an address with 127.0.0.1 or localhost does without.
+    createServer(forward).on("error", () => {}).listen(Number(port), "::1");
+    return new Promise<void>((resolve, reject) => createServer(forward).once("error", reject).listen(Number(port), "127.0.0.1", resolve));
   }),
 );
 

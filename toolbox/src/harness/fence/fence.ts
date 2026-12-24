@@ -4,6 +4,8 @@ import { homedir, tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { IDLE_SESSION_FILE, LOGIN_SESSION_FILE, RUN_SECRETS_FILE } from "../../lib/login.ts";
 import { MAIL_PRIVATE } from "../../lib/mailbox.ts";
+import { WORK_DIR } from "../../lib/workdir.ts";
+import { gateDir } from "../model-gate.ts";
 import { ownConfigHome } from "../opencode-config.ts";
 import { userAuthFile } from "../opencode-data.ts";
 import { homeDir, stateDir } from "../paths.ts";
@@ -77,8 +79,10 @@ export interface FenceOptions {
   role: Role;
   run: string | null;
   cwd: string;
-  /** The only folder of the run the agent writes in, for a recheck or a comparison of two rounds. */
-  writesIn?: string | undefined;
+  /** The folder of a recheck in the run, for an agent that works on one: a small run of its own. */
+  recheck?: string | undefined;
+  /** The folder of a comparison of two rounds, for an agent that makes one. */
+  compares?: string | undefined;
   /** The site of the run, for the regie: the only origins an inventory may be of. */
   origins?: string[] | undefined;
 }
@@ -99,18 +103,13 @@ function programOnPath(name: string, env: NodeJS.ProcessEnv): string {
   throw new Error(`${name} is niet gevonden`);
 }
 
-/** What only loep writes inside the folders an agent may write. */
-function keptOf(options: FenceOptions, run: string | null, work: string | null): string[] {
-  const kept: string[] = [];
+/** What only loep writes inside the folders an agent may write: made here, because what is not there cannot be closed. */
+function keptOf(work: string | null): string[] {
+  if (work === null) return [];
   // The transcript and the log of the site are in the work folder of the regie, and are what a person reads back.
-  if (work !== null) kept.push(...["transcript.jsonl", "loep.log", "commands"].map((name) => join(work, name)));
-  if (run !== null && (options.role === "regie" || options.role === "explorer")) {
-    // What an agent saw and what it is asked: made here, so both are closed from the first turn on. The other folders of loep are when they are there at the start.
-    for (const name of ["observations", "tasks"]) mkdirSync(join(run, name), { recursive: true });
-    kept.push(...readdirSync(run, { withFileTypes: true }).filter((entry) => entry.isDirectory() && !AGENT_DIRS.includes(entry.name) && entry.name !== "rechecks").map(({ name }) => join(run, name)));
-  }
-  if (options.writesIn !== undefined) kept.push(join(options.writesIn, "observations"));
-  return kept;
+  for (const name of ["transcript.jsonl", "loep.log"]) writeFileSync(join(work, name), "", { flag: "a", mode: 0o600 });
+  mkdirSync(join(work, "commands"), { recursive: true, mode: 0o700 });
+  return ["transcript.jsonl", "loep.log", "commands"].map((name) => join(work, name));
 }
 
 const present = (paths: string[]): string[] => paths.filter((path) => existsSync(path)).map(realPathOf);
@@ -139,17 +138,14 @@ export function fence(env: NodeJS.ProcessEnv, options: FenceOptions): Fence {
   const loginInKeychain = process.platform === "darwin" && options.agent === "claude" && !env["ANTHROPIC_API_KEY"] && !env["ANTHROPIC_AUTH_TOKEN"];
 
   const write: string[] = [];
-  const keep = keptOf(options, run, work);
+  const keep = keptOf(work);
   if (work !== null) write.push(work);
-  if (run !== null) {
-    if (options.role === "regie" || options.role === "explorer") write.push(run);
-    else if (options.writesIn !== undefined) write.push(options.writesIn);
-    else if (options.role === "agent") {
-      const own = AGENT_DIRS.map((name) => join(run, name));
-      for (const dir of own) mkdirSync(dir, { recursive: true });
-      write.push(...own);
-    }
+  if (run !== null && options.role !== "probe") {
+    const own = options.recheck !== undefined ? [join(options.recheck, WORK_DIR)] : options.compares !== undefined ? [options.compares] : AGENT_DIRS.map((name) => join(run, name));
+    for (const dir of own) mkdirSync(dir, { recursive: true });
+    write.push(...own);
   }
+  const places = present(write);
   if (options.agent === "claude") {
     const own = env["CLAUDE_CONFIG_DIR"] ?? join(stateDir(), "claude-home");
     keep.push(...claudeHome(own));
@@ -170,6 +166,8 @@ export function fence(env: NodeJS.ProcessEnv, options: FenceOptions): Fence {
     ...SECRETS.filter((name) => !(loginInKeychain && name === "Library/Keychains")).map((name) => join(home, name)),
     ...(existsSync(home) ? readdirSync(home) : []).filter((name) => /^\.env(\b|$)/.test(name)).map((name) => join(home, name)),
     join(homeDir(), "secrets"),
+    // The token with which the request gate knows a route of loep.
+    gateDir(env),
     ...(run === null ? [] : [LOGIN_SESSION_FILE, IDLE_SESSION_FILE, RUN_SECRETS_FILE, MAIL_PRIVATE].map((name) => join(run, name))),
   ];
 
@@ -185,8 +183,10 @@ export function fence(env: NodeJS.ProcessEnv, options: FenceOptions): Fence {
     cwd,
     box,
     write: present(write),
+    places,
     keep: present(keep),
-    hide: present(hide),
+    // Also what is not there yet: on macOS a rule for a path holds for what comes to be there.
+    hide: hide.map(realPathOf),
     origins: (options.origins ?? []).map((address) => new URL(address).origin),
   };
   return {

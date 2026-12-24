@@ -9,9 +9,9 @@ import { bareHost, machineProxy } from "../model-gate.ts";
  */
 
 /** Open a connection to `host:port`: straight, or through the proxy of the machine. */
-function openTo(host: string, port: number, env: NodeJS.ProcessEnv, done: (error: Error | null, socket?: Socket) => void): void {
-  // A connection to port 80 is for http: the proxy of the machine can differ between the two.
-  const proxy = machineProxy(new URL(`${port === 80 ? "http" : "https"}://${host.includes(":") ? `[${host}]` : host}:${String(port)}`), env);
+function openTo(scheme: "http" | "https", host: string, port: number, env: NodeJS.ProcessEnv, done: (error: Error | null, socket?: Socket) => void): void {
+  // The proxy of the machine can differ between the two.
+  const proxy = machineProxy(new URL(`${scheme}://${host.includes(":") ? `[${host}]` : host}:${String(port)}`), env);
   if (proxy === null) {
     const socket = netConnect({ host, port });
     const failed = (error: Error): void => done(error);
@@ -66,7 +66,7 @@ export function modelProxy(allowed: Set<string>, env: NodeJS.ProcessEnv, refused
       response.writeHead(403, { "content-type": "text/plain; charset=utf-8" }).end("loep laat een agent alleen naar de aanbieder van het model\n");
       return;
     }
-    openTo(host, Number(url.port || 80), env, (error, socket) => {
+    openTo("http", host, Number(url.port || 80), env, (error, socket) => {
       if (error !== null || socket === undefined) {
         response.writeHead(502).end();
         return;
@@ -85,7 +85,7 @@ export function modelProxy(allowed: Set<string>, env: NodeJS.ProcessEnv, refused
     client.on("error", () => client.destroy());
     const [, host = "", port = ""] = /^(.*):(\d+)$/.exec(request.url ?? "") ?? [];
     if (!mayGo(bareHost(host), Number(port))) return void client.end("HTTP/1.1 403 Forbidden\r\nconnection: close\r\n\r\n");
-    openTo(bareHost(host), Number(port), env, (error, socket) => {
+    openTo("https", bareHost(host), Number(port), env, (error, socket) => {
       if (error !== null || socket === undefined) return void client.end("HTTP/1.1 502 Bad Gateway\r\nconnection: close\r\n\r\n");
       client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
       if (head.length > 0) socket.write(head);
@@ -98,8 +98,8 @@ export function modelProxy(allowed: Set<string>, env: NodeJS.ProcessEnv, refused
 }
 
 /** A socket that leads to one port of this machine, such as the request gate. */
-export const portForward = (port: number): NetServer =>
+export const portForward = (port: number, host: string): NetServer =>
   createNetServer((client) => {
-    const socket = netConnect({ host: "127.0.0.1", port });
+    const socket = netConnect({ host, port });
     join2(client, socket);
   });
