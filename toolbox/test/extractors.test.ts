@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ariaLabelReplacesText, colourOnly, contrast, controls, dialogs, engine, focusChanges, formErrors, frameNotLoaded, headingsAsBypass, HIDDEN_INPUT, hover, keyboard, knownPlayer, labelInName, links, pointer, scrollContainer, settings, singleKeys, textSpacing, uiContrast } from "../src/lib/extractors.ts";
+import { ariaLabelReplacesText, bypass, colourOnly, contrast, controls, dialogs, engine, focusChanges, formErrors, frameNotLoaded, headingsAsBypass, HIDDEN_INPUT, hover, keyboard, knownPlayer, labelInName, links, pointer, scrollContainer, settings, singleKeys, textSpacing, uiContrast } from "../src/lib/extractors.ts";
 import type { PageData, RunData } from "../src/lib/rundata.ts";
 
 const box = { x: 0, y: 0, width: 100, height: 20 };
@@ -75,6 +75,32 @@ test("a third-party frame that failed to load is marked as not examined", () => 
   assert.match(frameNotLoaded(frame, run)!, /andere aanbieder \(player\.vimeo\.com\).*foutstatus 401/);
   assert.equal(frameNotLoaded(loaded, run), null);
   assert.equal(frameNotLoaded(own, run), null);
+});
+
+test("a page is only cleared of repeated blocks when nothing before its content is on another page (#970)", () => {
+  const stop = (text: string, href: string, region: string | null) => element("a", `a[href="${href}"]`, { text, href: href.startsWith("#") ? href : `https://example.nl${href}`, region });
+  const walk = (...stops: unknown[]) => ({ tabwalk: { outcome: "completed", stopCount: stops.length, stops }, skiplink: { isSkipLink: false, firstTabStop: null } });
+  const menu = (region: string | null) => [stop("Home", "/", region), stop("Contact", "/contact", region)];
+  const nav = { landmarks: [element("nav", "nav", { ax: { role: "navigation", name: "Hoofdmenu", ignored: false, properties: {} } })] };
+  const footer = stop("Privacy", "/privacy", null);
+  const run = runOf(
+    page("P1", "https://example.nl/", nav, walk(stop("Naar de inhoud", "#inhoud", null), ...menu("nav:Hoofdmenu"), stop("Nieuws een", "/een", "main"), footer)),
+    page("P2", "https://example.nl/contact", nav, walk(stop("Naar de inhoud", "#inhoud", null), ...menu("nav:Hoofdmenu"), stop("Bel ons", "/bel", "main"), footer)),
+    // A loose help page: only links in the running text, one of them to a page the others link to at the end.
+    page("P3", "https://example.nl/hulp", {}, walk(stop("Uitleg", "/uitleg", null), footer)),
+    // No landmarks at all, or a main around everything: the menu still comes first.
+    page("P4", "https://example.nl/kaal", {}, walk(...menu(null), stop("Lees verder", "/verder", null), footer)),
+    page("P5", "https://example.nl/alles-in-main", {}, walk(...menu("main"), stop("Meer weten", "/weten", "main"), footer)),
+    // Nothing of its own to stop at: the walk cannot say where the content starts, so the menu counts.
+    page("P6", "https://example.nl/alleen-tekst", {}, walk(...menu(null))),
+  );
+  type Before = { examined: boolean; tabStops?: number; landmarks?: string[] };
+  const rows = (bypass(run, "2.4.1") as { pages: { page: string; repeatedBeforeContent: Before }[] }).pages.map((row) => row.repeatedBeforeContent);
+  assert.deepEqual(rows.map((row) => row.tabStops), [2, 2, 0, 2, 2, 2]);
+  assert.deepEqual(rows[0]!.landmarks, ['navigation "Hoofdmenu"']);
+  assert.deepEqual(rows[2]!.landmarks, []);
+  const alone = bypass(runOf(page("P1", "https://example.nl/", {}, walk(...menu("nav")))), "2.4.1") as { pages: { repeatedBeforeContent: Before }[] };
+  assert.equal(alone.pages[0]!.repeatedBeforeContent.examined, false, "with one page nothing can be called repeated");
 });
 
 test("headings only bypass blocks when main excludes them and no menu headings precede the h1", () => {

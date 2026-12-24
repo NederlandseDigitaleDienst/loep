@@ -10,7 +10,7 @@ import { requestVerdict } from "./sendrefusals.ts";
 import { writesAsDeclared } from "./writes.ts";
 import { acceptedGapFor, frameStanding, NOT_OPENED_ON_PAGE_TYPE } from "./sitemodel.ts";
 import { enginesWithoutResult, type EngineOutcome } from "./engines.ts";
-import { REGULAR_PATH, type ChoiceGroup, type Clickable, type DialogState, type Element, type Facts, type FormErrorState, type PageData, type RunData, type SkipLinkAim, type StructureCandidates } from "./rundata.ts";
+import { REGULAR_PATH, type ChoiceGroup, type Clickable, type DialogState, type Element, type Facts, type FormErrorState, type PageData, type RunData, type SkipLinkAim, type StructureCandidates, type TabStop } from "./rundata.ts";
 import { documents } from "./document-evidence.ts";
 import { listening } from "./listening-evidence.ts";
 import { judgeTimer, TIMER_RULE_NL, timerNl, watchNl, type TimeLimitProbe } from "./timelimits.ts";
@@ -2789,6 +2789,43 @@ export function headingsAsBypass(page: PageData, run: RunData): Record<string, u
   };
 }
 
+const LANDMARK_BEFORE_CONTENT = new Set(["banner", "navigation"]);
+const regionIs = (stop: { region: string | null }, ...names: string[]): boolean => names.includes((stop.region ?? "").split(":")[0]!);
+const sameBlockKey = (stop: TabStop): string => [stop.tag, norm(axName(stop) || stop.text), stop.href ?? ""].join("|");
+
+/** The Tab stops of a page without the links at the start that jump within the page: a skip link is no block to skip. */
+function stopsAfterSkipLinks(page: PageData): TabStop[] {
+  const own = page.item.url.split("#")[0]!;
+  const jumpsWithin = (stop: TabStop): boolean => /^#./.test(stop.href ?? "") || (stop.href ?? "").startsWith(`${own}#`);
+  const first = page.tabwalk.stops.findIndex((stop, index) => !(jumpsWithin(stop) || (index === 0 && page.skiplink?.isSkipLink)));
+  return first < 0 ? [] : page.tabwalk.stops.slice(first);
+}
+
+/**
+ * What comes before the content of a page and on other pages too: only such a block needs a way to
+ * skip it (2.4.1). The content starts at the first stop inside `main` that no other page has, or
+ * else at the last such stop outside the footer. So a menu inside `main` still counts, and too much
+ * counts rather than too little: a page is only cleared when nothing repeated was found.
+ */
+export function repeatedBeforeContent(page: PageData, run: RunData): Record<string, unknown> {
+  const others = run.pages.filter((other) => other !== page && other.item.kind !== "embedded");
+  if (page.item.kind === "embedded" || others.length === 0) return { examined: false, reasonNl: page.item.kind === "embedded" ? "een ingesloten venster" : "geen andere pagina om mee te vergelijken" };
+  const elsewhere = new Set(others.flatMap((other) => stopsAfterSkipLinks(other).map(sameBlockKey)));
+  const stops = stopsAfterSkipLinks(page);
+  const ownContent = stops.map((stop, index) => ({ stop, index })).filter(({ stop }) => !elsewhere.has(sameBlockKey(stop)) && !regionIs(stop, "footer", "contentinfo"));
+  const start = ownContent.find(({ stop }) => regionIs(stop, "main")) ?? ownContent.at(-1);
+  if (!start && page.tabwalk.outcome !== "completed") return { examined: false, reasonNl: "de loop met Tab is niet afgemaakt en kwam niet bij de inhoud" };
+  const repeated = stops.slice(0, start?.index ?? stops.length).filter((stop) => elsewhere.has(sameBlockKey(stop)) && !regionIs(stop, "footer", "contentinfo"));
+  const landmarksOf = (of: PageData): string[] => of.facts.landmarks.filter((landmark) => LANDMARK_BEFORE_CONTENT.has(landmark.ax?.role ?? "")).map((landmark) => `${landmark.ax!.role}${axName(landmark) ? ` "${axName(landmark)}"` : ""}`);
+  const landmarksElsewhere = new Set(others.flatMap(landmarksOf));
+  return {
+    examined: true,
+    tabStops: repeated.length,
+    examples: repeated.slice(0, 5).map((stop) => `${stop.tag} "${(axName(stop) || stop.text).slice(0, 40)}"`),
+    landmarks: [...new Set(landmarksOf(page).filter((landmark) => landmarksElsewhere.has(landmark)))],
+  };
+}
+
 /** Where a skip link points, in one line: the element and whether it is rendered, so whether it can take focus. */
 function skipElement(element: SkipLinkAim["target"], href: string | null): string | null {
   if (element === null) return href === null ? null : `href "${href}" noemt geen plek op deze pagina`;
@@ -2799,7 +2836,7 @@ function skipElement(element: SkipLinkAim["target"], href: string | null): strin
 /** Does the skip link exist, and does activating it move focus past the repeated blocks? */
 export const bypass: Extractor = (run) => ({
   pagesExamined: run.pages.length,
-  method: "Eerste Tab-stop bepaald, het doel van de skiplink gelezen (het element dat de href noemt en het element dat in de code op de skiplink volgt, elk met of het wordt weergegeven), met Enter geactiveerd, daarna opnieuw op Tab gedrukt en vastgelegd waar de focus landt.",
+  method: "Eerste Tab-stop bepaald, het doel van de skiplink gelezen (het element dat de href noemt en het element dat in de code op de skiplink volgt, elk met of het wordt weergegeven), met Enter geactiveerd, daarna opnieuw op Tab gedrukt en vastgelegd waar de focus landt. repeatedBeforeContent: welke Tab-stops vóór de inhoud ook op een andere pagina van de steekproef staan (zelfde element, naam en adres), en welke oriëntatiepunten banner en navigation de pagina met een andere deelt.",
   pages: run.pages.map((page) => {
     const probe = page.skiplink;
     return {
@@ -2815,6 +2852,7 @@ export const bypass: Extractor = (run) => ({
       hasMainLandmark: page.facts.landmarks.some((landmark) => landmark.ax?.role === "main"),
       h1Count: page.facts.headings.filter((heading) => heading.level === 1 && heading.visible).length,
       ...headingsAsBypass(page, run),
+      repeatedBeforeContent: repeatedBeforeContent(page, run),
     };
   }),
 });
