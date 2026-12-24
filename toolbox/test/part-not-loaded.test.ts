@@ -81,6 +81,19 @@ test("an error every visitor sees stays content, and so does text that has nothi
   assert.deepEqual(always.found.parts.map((part) => part.texts), [[]]);
 });
 
+test("the requests of a part stand in the same order, whichever failed first", { timeout: 120_000 }, async () => {
+  const miss = (path: string): OutsideMiss => ({ party: "localhost", method: "POST", address: `localhost:1/${path}`, why: "held" });
+  const orders = [["b", "a"], ["a", "b"]].map((paths) => paths.map(miss));
+  const open = async (): Promise<LoadingPage> => {
+    const context = await newContext(browser);
+    await context.addInitScript({ path: INPAGE_PATH });
+    const tab = await context.newPage();
+    const ask = async (): Promise<void> => tab.evaluate(() => void ["b", "a"].map((path) => fetch(`http://localhost:1/${path}`, { method: "POST" }).catch(() => undefined)));
+    return { context, tab, load: async () => (await tab.goto(`${site.origin}/voorlezen.html`), await ask(), tab) };
+  };
+  for (const order of orders) assert.deepEqual((await partsNotLoaded(order, open)).parts[0]?.requests.map(({ address }) => address), ["localhost:1/a", "localhost:1/b"]);
+});
+
 test("behind a script the page waits for, nothing is put down to the script", { timeout: 120_000 }, async () => {
   const { found } = await examine("/voorlezen-blokkeert.html");
   assert.deepEqual(found.parts, []);

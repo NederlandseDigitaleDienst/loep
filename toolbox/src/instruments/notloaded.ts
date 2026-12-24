@@ -277,6 +277,7 @@ export async function partsNotLoaded(missed: OutsideMiss[], open: () => Promise<
     own.set(keyOf(miss.method, miss.address), miss);
     perParty.set(miss.party, own);
   }
+  // Which request fails first differs from one load to the next: the outcome keeps a fixed order.
   const parties = [...perParty].sort(([a], [b]) => a.localeCompare(b));
   const result: PartsNotLoaded = { parts: [], undecided: parties.slice(MAX_PARTIES).map(([party]) => ({ party, reasonNl: `niet nagegaan: loep gaat per pagina hooguit ${MAX_PARTIES} partijen na` })) };
   const inLoad = async <T>(work: (opening: LoadingPage) => Promise<T>): Promise<T> => {
@@ -293,7 +294,7 @@ export async function partsNotLoaded(missed: OutsideMiss[], open: () => Promise<
       await opening.context.route((url) => registrableDomain(url.host) === party, (route) => route.abort("blockedbyclient"));
       return textsOf(await opening.load(Promise.resolve()));
     });
-  const left = new Map(parties.slice(0, MAX_PARTIES).map(([party, misses]) => [party, { misses: [...misses.values()], texts: null as PlacedText[] | null }]));
+  const left = new Map(parties.slice(0, MAX_PARTIES).map(([party, misses]) => [party, { misses: [...misses].sort(([a], [b]) => a.localeCompare(b)).map(([, miss]) => miss), texts: null as PlacedText[] | null }]));
   const byItself = new ByItself();
   for (const waitMs of WAITS_MS) {
     if (left.size === 0) break;
