@@ -197,8 +197,7 @@
     "why": "DERIVED"
   },
   "pages/*/facts.json:clickables[].signals": {
-    "issue": 854,
-    "why": "DERIVED"
+    "why": "SOMETIMES"
   },
   "pages/*/facts.json:collectError": {
     "issue": 854,
@@ -504,6 +503,9 @@
   "pages/*/probes/media.json:elements[].currentTime": {
     "issue": 854,
     "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/media.json:elements[].whilePlaying.tracks[].cues": {
+    "why": "SOMETIMES"
   },
   "pages/*/probes/media.json:elements[].whilePlaying.tracks[].label": {
     "issue": 854,
@@ -2601,15 +2603,6 @@
     "why": "SOMETIMES"
   },
   "slowed-after-429.json": {
-    "issue": 854,
-    "why": "NOT_JUDGED"
-  },
-  "states.json:arrowFocus": {
-    "children": [
-      "[].fromTabStop",
-      "[].key",
-      "[].page"
-    ],
     "issue": 854,
     "why": "NOT_JUDGED"
   },
