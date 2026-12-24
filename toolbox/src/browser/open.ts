@@ -26,6 +26,8 @@ export const PAGE_LIMITS_MS = {
   contrast: 15 * 60_000,
   /** One step of `states` on a page or in a state: one button, the forms of a page, the keys in a state. */
   step: 3 * 60_000,
+  /** The single keys in a state: every key that did something is pressed again, each time in the state as it opens. */
+  stateKeys: 6 * 60_000,
   /** A probe of `states` that goes over everything in one state. */
   stateProbe: 10 * 60_000,
   /** A probe of `states` that goes over everything on one page: hundreds of controls under the pointer. */

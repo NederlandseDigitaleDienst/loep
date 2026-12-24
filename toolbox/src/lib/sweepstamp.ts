@@ -59,8 +59,10 @@ import type { Blocker, Postcondition } from "./sitemodel.ts";
  * 24: focus is also measured on what shows it around an element (`indicatorOn`, `appearsOnFocus`), a Tab loop says which key
  * gets out (`wayOut`), a target says that something lies over it (`covered`), a field says which box around it draws its
  * boundary (`enclosedBy`), and a page that scrolls sideways says to what (`pastEdge`, `scrollsToNothing`).
+ * 25: a page says which text of another party is there only because a request failed in this run (`notloaded.json`), and a
+ * change at a single key counts as a reaction only when it comes back with that key (`singleKeys.unattributed`).
  */
-export const SWEEP_STAMP_VERSION = 24;
+export const SWEEP_STAMP_VERSION = 25;
 
 /**
  * How the content of a page is read for its stamp. Raise when that changes: an older hash can then never match,

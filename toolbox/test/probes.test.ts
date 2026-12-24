@@ -18,7 +18,7 @@ import { collectFacts, frameListeners } from "../src/instruments/facts.ts";
 import { arrowReach, skipLinkProbe, tabWalk, triesArrows } from "../src/instruments/keyboard.ts";
 import { MOVED } from "../src/instruments/focuspicture.ts";
 import { probeHoverTarget } from "../src/instruments/hover.ts";
-import { firstKeyReaction, KEYS, leaveTextEntry } from "../src/instruments/keys.ts";
+import { firstKeyReaction, KEYS, leaveTextEntry, type FreshPage, type KeyReaction, type UnattributedChange } from "../src/instruments/keys.ts";
 import { spacingEffect, spacingFromLoad } from "../src/instruments/overflow.ts";
 import type { States } from "../src/lib/rundata.ts";
 import type { SkipLinkAim } from "../src/lib/rundata.ts";
@@ -76,31 +76,72 @@ test("a walk in a modal dialog or over an inert page does not read the page behi
   }
 });
 
+/** Every key on a page, as the sweep goes on: after a reaction the page opens again and the rest of the keys follow. */
+async function allKeys(path: string, keys: string[] = KEYS): Promise<{ reactions: KeyReaction[]; unattributed: UnattributedChange[] }> {
+  const reactions: KeyReaction[] = [];
+  const unattributed: UnattributedChange[] = [];
+  const fresh = async (): Promise<FreshPage> => {
+    const page = await open(path);
+    return { page, close: () => page.context().close() };
+  };
+  for (let rest = keys; rest.length > 0; ) {
+    const { page, close } = await fresh();
+    const round = await firstKeyReaction(page, rest, fresh);
+    await close();
+    if (round.reaction) reactions.push(round.reaction);
+    unattributed.push(...round.unattributed);
+    rest = round.next === null ? [] : rest.slice(round.next);
+  }
+  return { reactions, unattributed };
+}
+
 test("the key probe sees a key that shows a panel or flips a state without moving focus, and not a clock", async () => {
-  const page = await open("/keys.html");
-  // Up to the c: nothing, although the clock on the page keeps changing its text.
-  const first = await firstKeyReaction(page, KEYS);
-  assert.equal(first?.key, "c");
-  assert.equal(first!.change, 'tekst verschenen: "Chat met ons: waarmee kunnen wij helpen?"');
-  assert.deepEqual(first!.details.appeared, ["Chat met ons: waarmee kunnen wij helpen?"]);
-  assert.equal(first!.details.focus, null);
-  await page.context().close();
-  // On a fresh page, with the keys after it, as the sweep goes on.
-  const fresh = await open("/keys.html");
-  const second = await firstKeyReaction(fresh, KEYS.slice(first!.index + 1));
-  assert.equal(second?.key, "m");
-  assert.equal(second!.change, "toestand gewijzigd: #mute: aria-pressed=false -> aria-pressed=true");
-  await fresh.context().close();
-  const rest = await open("/keys.html");
-  assert.equal(await firstKeyReaction(rest, KEYS.slice(KEYS.indexOf("m") + 1)), null);
-  await rest.context().close();
+  const { reactions, unattributed } = await allKeys("/keys.html");
+  assert.deepEqual(reactions.map(({ key, change }) => [key, change]), [
+    ["c", 'tekst verschenen: "Chat met ons: waarmee kunnen wij helpen?"'],
+    ["m", "toestand gewijzigd: #mute: aria-pressed=false -> aria-pressed=true"],
+  ]);
+  assert.deepEqual(reactions[0]!.details.appeared, ["Chat met ons: waarmee kunnen wij helpen?"]);
+  assert.equal(reactions[0]!.details.focus, null);
+  assert.deepEqual(unattributed, []);
 });
 
 test("the key probe sees a key that asks for full screen, which a headless browser does not show", async () => {
-  const page = await open("/keys-fullscreen.html");
-  const reaction = await firstKeyReaction(page, KEYS);
-  assert.equal(reaction?.key, "f");
-  assert.match(reaction!.change, /^volledig scherm aangevraagd/);
+  const { reactions } = await allKeys("/keys-fullscreen.html");
+  assert.equal(reactions[0]?.key, "f");
+  assert.match(reactions[0]!.change, /^volledig scherm aangevraagd/);
+});
+
+test("a block that turns by itself, or a dialog that opens after a while, is not put down to the key that was pressed then", async () => {
+  for (const [query, own] of [["ms=1500", /zwembad/], ["ms=60000&melding", /dialoog/]] as const) {
+    const { reactions, unattributed } = await allKeys(`/keys-carousel.html?${query}`);
+    assert.deepEqual(reactions, [], query);
+    // What was set aside is kept, so that a judge can see that the page changed and why it did not count.
+    assert.ok(unattributed.some((entry) => own.test(entry.change)), query);
+    assert.ok(unattributed.every((entry) => entry.reasonNl === "de verandering kwam niet terug toen de toets opnieuw werd ingedrukt"), query);
+  }
+});
+
+test("a real shortcut on a page with a block that turns by itself still counts, also when it turns that same block", async () => {
+  const search = await allKeys("/keys-carousel.html?ms=1500&s");
+  assert.deepEqual(search.reactions.map(({ key, change }) => [key, change]), [["s", 'tekst verschenen: "Waar zoekt u naar?"']]);
+  const next = await allKeys("/keys-carousel.html?ms=1500&n");
+  assert.deepEqual(next.reactions.map(({ key }) => key), ["n"]);
+});
+
+test("a shortcut that takes a while is put down to its own key, and one of two keys is still seen", async () => {
+  const { reactions } = await allKeys("/keys-late.html", ["a", "b", "c", "d", "e", "f", "g", "h", "i"]);
+  assert.deepEqual(reactions.map(({ key, change }) => [key, change]), [
+    ["c", 'tekst verschenen: "Chat met ons"'],
+    ["h", 'tekst verschenen: "Overzicht van al uw zaken"'],
+  ]);
+});
+
+test("a change that cannot be tried again is not called a reaction, and says why", async () => {
+  const page = await open("/keys.html");
+  const { reaction, unattributed } = await firstKeyReaction(page, ["c"], async () => null);
+  assert.equal(reaction, null);
+  assert.match(unattributed[0]!.reasonNl, /^niet te herhalen/);
   await page.context().close();
 });
 
@@ -168,7 +209,7 @@ test("focus is taken out of a text field before the single keys are pressed, and
   const left = await leaveTextEntry(page);
   assert.equal(left.moved, true);
   assert.match(left.focusWas!, /^input .*#q$/);
-  assert.equal(await firstKeyReaction(page, ["a", "b", "c"]), null, "a letter is no longer input");
+  assert.deepEqual(await firstKeyReaction(page, ["a", "b", "c"], async () => null), { reaction: null, unattributed: [], next: null }, "a letter is no longer input");
   assert.equal(await page.inputValue("#q"), "");
   await page.focus("#schakelaar");
   assert.equal((await leaveTextEntry(page)).moved, false);
