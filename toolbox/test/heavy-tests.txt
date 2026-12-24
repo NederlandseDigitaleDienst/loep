@@ -24,6 +24,7 @@ test/coverage-sweep.test.ts
 test/cutout.test.ts
 test/dialog-engines.test.ts
 test/disruptions.test.ts
+test/dossier-facts.test.ts
 test/environment-reads.test.ts
 test/evaluate-finish.test.ts
 test/expert-form.test.ts

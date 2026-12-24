@@ -381,6 +381,11 @@ async function playForCaptions(frame: Frame, path: string[], stop: { now: boolea
     await Promise.race([start(), page.waitForTimeout(1000)]);
     let played = await advances(1500);
     if (!played) {
+      // play() on a video without a file yet makes it "not paused" while nothing runs: the button of the player would then stop it.
+      if (was?.paused !== false) {
+        await frame.evaluate((chain) => (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLMediaElement | null } }).__loep.resolve(chain)?.pause(), path);
+        await page.waitForTimeout(100);
+      }
       const button = (await shownControls(frame, path)).find((control) => START_CONTROL.test(control.text));
       goOn();
       if (button && (await press(frame, button.path))) played = await advances(START_LIMIT_MS);

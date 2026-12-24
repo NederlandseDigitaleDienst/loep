@@ -1,0 +1,54 @@
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
+import type { Browser, Page } from "playwright";
+import { INPAGE_PATH, launchBrowser, loadPage, newContext } from "../src/browser/session.ts";
+import { tabWalk } from "../src/instruments/keyboard.ts";
+import { mediaReport } from "../src/instruments/media.ts";
+import type { Recipe } from "../src/session/daemon.ts";
+import { DEFAULT_DAEMON_LIMITS, Politeness } from "../src/session/safety.ts";
+import type { Env } from "../src/session/surface.ts";
+import { startServer, type FixtureServer } from "./fixtures/session-site/server.ts";
+import { tempDir } from "./temp-dir.ts";
+
+// What the sweep measures so that a good place that looks wrong can be told from a wrong one: each fact here
+// decides a case of the hard-pages site (fixtures/lastig). What the dossier makes of them is in dossier-rows.test.ts.
+
+let site: FixtureServer;
+let browser: Browser;
+
+before(async () => {
+  site = await startServer();
+  browser = await launchBrowser();
+});
+
+after(async () => {
+  await browser?.close();
+  await site.close();
+});
+
+async function open(path: string): Promise<Page> {
+  const context = await newContext(browser);
+  await context.addInitScript({ path: INPAGE_PATH });
+  const page = await context.newPage();
+  await loadPage(page, `${site.origin}${path}`);
+  return page;
+}
+
+const walkDown = async (page: Page) => {
+  const dir = tempDir("loep-dossier-facts-");
+  return (await tabWalk(page, { fromTop: true, focusDir: join(dir, "focus"), focusPath: "focus" })) as unknown as Record<string, unknown> & { outcome: string; stops: { path: string[]; coveredBy: string[] | null }[] };
+};
+const env = (runDir: string): Env => ({ browser, runDir, scope: { hosts: [new URL(site.origin).host], baseUrl: `${site.origin}/`, strict: false }, politeness: new Politeness(0), limits: { ...DEFAULT_DAEMON_LIMITS, navigationDelayMs: 0 } });
+const clicks = (path: string, selector: string, name: string): Recipe =>
+  ({ id: name, name, savedBy: "explore", savedAt: "2026-01-01T00:00:00Z", url: `${site.origin}${path}`, domSha256: null, start: { url: `${site.origin}${path}`, width: 1280, height: 800, scheme: "light" }, steps: [{ command: "click", args: [], options: {}, target: [selector] }] }) as unknown as Recipe;
+const last = (entry: { path: string[] }): string => entry.path.at(-1)!;
+
+test("a player that sets its file itself is started with its own button, not stopped by it", async () => {
+  const page = await open("/lazy-player.html");
+  const report = await mediaReport(page, { tryControls: true, waitMs: 100 });
+  const playing = report.elements[0]!.whilePlaying!;
+  assert.equal(playing.played, true, JSON.stringify(playing));
+  assert.deepEqual(playing.captionControls.map((control) => [control.text, control.shownBefore]), [["Ondertitels", false]]);
+  await page.context().close();
+});
