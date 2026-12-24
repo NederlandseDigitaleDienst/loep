@@ -131,17 +131,17 @@ export function colourOnlyCandidates(run: RunData): SweepCandidate[] {
 const optionName = (option: RadioSet["options"][number]): string => (option.labelText || option.ariaLabel || option.text || option.ax?.name || "").replace(/\s+/g, " ").trim();
 
 /** What is wrong with the group around a choice, as the candidate says it. */
-function groupProblemNl({ group, choicesInGroup, named }: RadioSet): string {
-  if (named === null) return "of de groep eromheen een naam heeft, was bij de meting niet vast te stellen";
+function groupProblemNl({ group, choicesInGroup, named, names }: RadioSet): string {
   if (!group) return "er staat geen groep omheen";
-  return choicesInGroup > 1 ? "de dichtstbijzijnde groep staat om meer dan één keuze" : "de dichtstbijzijnde groep heeft geen naam";
+  const problem = named === null ? "of de groep eromheen een naam heeft, was bij de meting niet vast te stellen" : choicesInGroup > 1 ? "de dichtstbijzijnde groep staat om meer dan één keuze" : "de dichtstbijzijnde groep heeft geen naam";
+  return names.length > 0 ? `${problem}. Namen van groepen eromheen, van binnen naar buiten: ${names.map((name) => `"${name.slice(0, 120)}"`).join(", ")}` : problem;
 }
 
 /**
  * Radio buttons on screen that are one choice without a group that names it (1.3.1), on every page and in every reached
  * state. The judge decides: the question can stand in every label. Choices with the same answers and the same problem
  * are one candidate, whatever their name attribute, and `places` names every one: they can be different questions. A
- * group that was unknown counts only for a choice that was not seen with a known group, as a page behind an open dialog.
+ * state leaves out only what its own page has: two states can ask different questions in the same place.
  */
 export function radioGroupCandidates(run: RunData): SweepCandidate[] {
   const states = (run.siteStates?.states ?? []).filter((state) => state.reached);
@@ -160,14 +160,14 @@ export function radioGroupCandidates(run: RunData): SweepCandidate[] {
             return { set, answers, page, state, screenshot, where, same: JSON.stringify([page, where, set.options[0]!.name, answers]) };
           }),
   );
-  const known = new Set(choices.filter((choice) => choice.set.named !== null).map((choice) => choice.same));
+  const onPage = new Map(choices.filter((choice) => choice.state === null).map((choice) => [choice.same, choice.set.named]));
   const found = new Map<string, typeof choices>();
   for (const choice of choices) {
-    if (choice.set.named || (choice.set.named === null && known.has(choice.same))) continue;
+    if (choice.set.named) continue;
+    // Behind an open dialog the group is unknown; what the page itself said about it counts.
+    if (choice.state !== null && onPage.has(choice.same) && (choice.set.named === null || onPage.get(choice.same) === false)) continue;
     const key = JSON.stringify([groupProblemNl(choice.set), choice.answers]);
-    const alike = found.get(key) ?? [];
-    // A state shows what its page has; a step with another question in the same place has another name attribute.
-    if (!alike.some((other) => other.same === choice.same)) found.set(key, [...alike, choice]);
+    found.set(key, [...(found.get(key) ?? []), choice]);
   }
   return [...found.values()].map((alike) => {
     const first = alike[0]!;
@@ -179,7 +179,7 @@ export function radioGroupCandidates(run: RunData): SweepCandidate[] {
       where: `${first.answers.length} keuzerondjes${shown ? ` (${shown}${first.answers.length > 4 ? ", ..." : ""})` : ""}, ${places[0]}${places.length > 1 ? `, en op ${places.length - 1} andere ${places.length > 2 ? "plekken" : "plek"} (zie places)` : ""}`,
       ...(places.length > 1 ? { places } : {}),
       evidence: first.screenshot ? [first.screenshot] : [],
-      noteNl: `Deze keuzerondjes zijn samen één keuze, maar ${groupProblemNl(first.set)}. Ga ${places.length > 1 ? "op elke plek " : ""}na welke vraag erbij staat en of elk label die vraag zelf al noemt.`,
+      noteNl: `Deze keuzerondjes zijn samen één keuze, maar ${groupProblemNl(first.set)}. Ga na welke vraag erbij staat en of een groep eromheen of elk label die vraag noemt.${places.length > 1 ? " De vraag kan per plek verschillen." : ""}`,
       support: first.set.named === null ? "afgeleid" : "gemeten",
     };
   });

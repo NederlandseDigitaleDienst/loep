@@ -4047,10 +4047,12 @@ const formFields = (facts: Facts): FieldFact[] => facts.controls.filter((control
 export interface RadioSet {
   options: FieldFact[];
   group: ChoiceGroup | null;
-  /** How many choices stand in that group: a group around more than one names a part of the form, not the question. */
+  /** How many choices stand in that group, also those not on screen: a group around more than one mostly names a part of the form, not the question. */
   choicesInGroup: number;
   /** Whether that group names this choice; null when the accessibility tree did not say. */
   named: boolean | null;
+  /** The names of all groups around the options, nearest first: one further out can still name the question. */
+  names: string[];
 }
 
 /** The sets of radio buttons on a page or in a state, in the order of the page. Empty in a run from before the groups were recorded. */
@@ -4060,9 +4062,11 @@ export function radioSets(facts: Facts, counts: (control: FieldFact) => boolean 
   const holds = (option: FieldFact, group: ChoiceGroup): boolean => option.choice!.groups.some((other) => where(other) === where(group));
   return [...sets.values()].map((options) => {
     // A group around one option names that option, not the question.
-    const group = options[0]!.choice!.groups.find((candidate) => options.every((option) => holds(option, candidate))) ?? null;
-    const choicesInGroup = group ? [...sets.values()].filter((others) => others.some((option) => holds(option, group))).length : 0;
-    return { options, group, choicesInGroup, named: choicesInGroup !== 1 ? false : group!.unknown ? null : norm(group!.name) !== "" };
+    const shared = options[0]!.choice!.groups.filter((candidate) => options.every((option) => holds(option, candidate)));
+    const group = shared[0] ?? null;
+    const choicesInGroup = group ? new Set(facts.controls.filter((control) => control.choice && holds(control, group)).map((control) => control.choice!.set)).size : 0;
+    const names = shared.map((around) => (around.name ?? "").replace(/\s+/g, " ").trim()).filter(Boolean);
+    return { options, group, choicesInGroup, names, named: choicesInGroup !== 1 ? false : group!.unknown ? null : norm(group!.name) !== "" };
   });
 }
 
