@@ -802,24 +802,38 @@ function agreed(piece: LanguagePiece): string | null {
   return all.length > 0 && all.every((language) => language !== null) && sure.length === 1 ? sure[0]! : null;
 }
 
+/** The main language of a page, its share of the words, and the share that is in it while no lang in the code says so. */
+interface MainLanguage {
+  language: string;
+  share: number;
+  unmarkedShare: number;
+}
+
 /**
  * The language most of the words of a page are in, from the blocks the detectors agree on, with the
  * share of those words it has. Null when no block is long enough for them.
  */
-export function mainLanguageOf(blocks: LanguagePiece[]): { language: string; share: number } | null {
+export function mainLanguageOf(blocks: LanguagePiece[]): MainLanguage | null {
   const words = new Map<string, number>();
+  const unmarked = new Map<string, number>();
   for (const block of blocks) {
     const language = agreed(block);
-    if (language) words.set(language, (words.get(language) ?? 0) + block.words);
+    if (!language) continue;
+    words.set(language, (words.get(language) ?? 0) + block.words);
+    if (primaryLang(block.declared) !== language) unmarked.set(language, (unmarked.get(language) ?? 0) + block.words);
   }
   const total = [...words.values()].reduce((sum, count) => sum + count, 0);
   const [language, count] = [...words.entries()].sort((a, b) => b[1] - a[1])[0] ?? [];
-  return language ? { language, share: count! / total } : null;
+  return language ? { language, share: count! / total, unmarkedShare: (unmarked.get(language) ?? 0) / total } : null;
 }
 
-/** The language the text of a page is in as a whole, when it is not the one its lang names: a matter for 3.1.1. Null otherwise. */
-export function wholePageInOtherLanguage(main: { language: string; share: number } | null, pageLang: string | null): string | null {
-  return main && pageLang && main.share >= WHOLE_PAGE_SHARE && main.language !== primaryLang(pageLang) ? main.language : null;
+/**
+ * The language the text of a page is in as a whole, when it is not the one its lang names: a matter for
+ * 3.1.1. Null otherwise. Text inside an element with the right lang of its own, such as `<main lang="en">`,
+ * already tells assistive technology its language and does not count (#979); what is left outside it is for 3.1.2.
+ */
+export function wholePageInOtherLanguage(main: MainLanguage | null, pageLang: string | null): string | null {
+  return main && pageLang && main.unmarkedShare >= WHOLE_PAGE_SHARE && main.language !== primaryLang(pageLang) ? main.language : null;
 }
 
 /**
@@ -858,11 +872,18 @@ function pagesInAnotherLanguage(run: RunData): Record<string, unknown> {
     const other = wholePageInOtherLanguage(main, page.facts.lang ?? null);
     return other ? [{ page: page.label, lang: page.facts.lang, mainLanguage: other, share: Math.round(main!.share * 100) / 100, blocksFile: `${page.dir}/probes/languages.json` }] : [];
   });
+  const markedInCode = measured.flatMap((page) => {
+    const main = mainLanguageOf(page.languages!.textBlocks!);
+    const lang = page.facts.lang ?? null;
+    if (!main || !lang || main.share < WHOLE_PAGE_SHARE || main.language === primaryLang(lang) || wholePageInOtherLanguage(main, lang)) return [];
+    return [{ page: page.label, lang, mainLanguage: main.language, share: Math.round(main.share * 100) / 100, markedShare: Math.round((1 - main.unmarkedShare / main.share) * 100) / 100, blocksFile: `${page.dir}/probes/languages.json` }];
+  });
   return {
     examined: true,
-    method: `Op elke pagina zijn de zichtbare tekstblokken van ${measured[0]!.languages!.minWords} woorden of meer door twee taalherkenners gelezen. Een pagina staat hier als minstens ${WHOLE_PAGE_SHARE * 100}% van de woorden waarover de herkenners het eens zijn, in een andere taal is dan haar lang-attribuut noemt (\`share\`). Elk blok met wat de herkenners vonden, staat in \`blocksFile\`.`,
+    method: `Op elke pagina zijn de zichtbare tekstblokken van ${measured[0]!.languages!.minWords} woorden of meer door twee taalherkenners gelezen. Een pagina staat hier als minstens ${WHOLE_PAGE_SHARE * 100}% van de woorden waarover de herkenners het eens zijn, in een andere taal is dan haar lang-attribuut noemt (\`share\`) en geen element binnen de pagina die taal opgeeft. Een pagina waar een lang op een element binnen de pagina dat wel doet, staat onder \`markedInCode\`, met het deel van die woorden waarvoor het geldt (\`markedShare\`). Elk blok met wat de herkenners vonden, staat in \`blocksFile\`.`,
     pagesExamined: measured.length,
     rows,
+    markedInCode,
   };
 }
 
@@ -3195,7 +3216,7 @@ export function knownPlayer(src: string | null): { player: string; singleKeyShor
 
 export const keyShortcuts: Extractor = (run, criterion) => ({
   embeddedPlayers: {
-    method: "Van elk ingesloten venster is het adres vergeleken met een lijst van bekende videospelers (Vimeo, YouTube). Die spelers hebben sneltoetsen van één teken die werken zodra de focus ergens in de speler staat, tenzij de site ze met een parameter in het adres uitzet. Dit is afgelezen van het adres; de speler hoeft er niet voor te laden. Andere spelers en vensters zijn niet herkend.",
+    method: "Van elk ingesloten venster is het adres vergeleken met een lijst van bekende videospelers (Vimeo, YouTube). Die spelers hebben sneltoetsen van één teken die werken zodra de focus ergens in de speler staat, en niet daarbuiten, tenzij de site ze met een parameter in het adres uitzet. Dit is afgelezen van het adres; de speler hoeft er niet voor te laden. Andere spelers en vensters zijn niet herkend.",
     framesExamined: run.pages.reduce((sum, page) => sum + page.facts.iframes.length, 0),
     rows: group(run, (page) => page.facts.iframes.filter((frame) => knownPlayer(frame.src) !== null), (frame) => `${frame.src}`).map((entry) => ({ src: entry.example.src, ...knownPlayer(entry.example.src)!, pages: pagesText(entry.pages, run.pages.length) })),
     unrecognisedFrames: group(run, (page) => page.facts.iframes.filter((frame) => knownPlayer(frame.src) === null), (frame) => `${frame.src}`).map((entry) => ({ src: entry.example.src, title: entry.example.title, pages: pagesText(entry.pages, run.pages.length) })),
