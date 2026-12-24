@@ -63,8 +63,11 @@ import type { Blocker, Postcondition } from "./sitemodel.ts";
  * change at a single key counts as a reaction only when it comes back with that key (`singleKeys.unattributed`).
  * 26: a press, a paste, the second look at audio and video, an embedded window and a language detector that did not work say so
  * too (`NotMeasured`), where they said "no reaction", "not there" or "does not play" before (#180).
+ * 27: a walk from the top follows a positive tabindex, a page is walked back with Shift+Tab (`tabwalk.back`), the facts have the item
+ * above a nested list, the caption of a figure, the columns of a table and a block styled as a heading, a page says where all
+ * the skip links it starts with point, a state which text came up outside a live region, and a player is no longer stopped before its button is tried.
  */
-export const SWEEP_STAMP_VERSION = 26;
+export const SWEEP_STAMP_VERSION = 27;
 
 /**
  * How the content of a page is read for its stamp. Raise when that changes: an older hash can then never match,
