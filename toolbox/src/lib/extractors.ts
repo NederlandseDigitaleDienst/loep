@@ -576,6 +576,7 @@ export function siteStatesOf(run: RunData, criterion: string, options: { pageEng
       largestFixedElementShareOfWindow: state.largestOverlayShare,
       // What is said by itself when the state opens matters for a status message and for an error; elsewhere it would only make the dossier longer.
       ...(state.spokenByItself && SPOKEN_CRITERIA.has(criterion) ? { spokenByItselfOnOpening: state.spokenByItself } : {}),
+      ...(state.textOnOpening && criterion === "4.1.3" ? { textOnOpening: { note: "Zichtbare tekst die bij de stap naar deze toestand verscheen buiten een statusgebied, en waar de focus heen ging. Een kandidaat: tekst die op de pagina vanzelf wisselt, kan ertussen staan.", ...state.textOnOpening } } : {}),
       ...((state.refused ?? []).length > 0 ? { refusedRequests: { note: "Verzoeken die zijn tegengehouden terwijl deze toestand werd bereikt en gemeten: een schrijfverzoek, of een adres buiten de run. Wat daarvan afhangt, werkte niet en is niet onderzocht.", requests: state.refused } } : {}),
       ...evidence(state.id, state.url),
     };

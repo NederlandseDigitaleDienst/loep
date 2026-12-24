@@ -130,6 +130,8 @@ export interface CapturedState {
   frame?: { address: string; measuredInFrame: boolean; reasonNl: string | null };
   /** What a simulated screen reader said by itself during the step that opened the state. Absent for a blocker in place, when that step replaced the page, and in older runs. */
   spokenByItself?: SpokenByItself | NotMeasured;
+  /** Text that became visible outside a live region during that step, and where focus went. Absent in the same cases. */
+  textOnOpening?: NonNullable<LastStepSpeech["text"]>;
   /**
    * For a component: its recipe played on one page of every page type it stands on, in a portrait window. The state
    * itself is measured once, on the page the recipe was recorded on; this says whether the component opens on the
@@ -298,6 +300,7 @@ export interface Opened {
   post: Postcondition | null;
   /** What was said by itself during the last step of the recipe, on the first opening of a state. */
   spoken?: SpokenByItself | NotMeasured;
+  text?: NonNullable<LastStepSpeech["text"]>;
   /** Why the first attempt stopped, when a step timed out and the recipe was played once more. */
   firstTimeoutNl?: string;
 }
@@ -1230,7 +1233,7 @@ export class ModelSweep {
       opened = measuredOn;
       const { clippedBefore: clipped, ...measured } = await this.measure(measuredOn.surface.page, view, base.id, opened.post, files, retriedAfterTimeout);
       clippedBefore = clipped;
-      return { ...base, ...where, reached: true, reasonNl: null, ...measured, picture, ...(frame ? { frame } : {}), ...(opened.spoken ? { spokenByItself: opened.spoken } : {}) };
+      return { ...base, ...where, reached: true, reasonNl: null, ...measured, picture, ...(frame ? { frame } : {}), ...(opened.spoken ? { spokenByItself: opened.spoken } : {}), ...(opened.text ? { textOnOpening: opened.text } : {}) };
     });
     const refusals = new Map<string, NonNullable<CapturedState["refused"]>[number]>();
     for (const entry of surfaces[0]?.guard.blocked ?? []) {
@@ -1321,10 +1324,11 @@ export class ModelSweep {
               if (speech) {
                 speech.heard.length = 0;
                 delete speech.notHeard;
+                delete speech.text;
               }
               return replayFromClean(this.env, recipe, entry.postcondition, how.scheme ? { scheme: how.scheme } : {}, how.spaced ? spaced : undefined, speech);
             });
-            return { surface: replay.surface, reached: replay.ok, reasonNl: replay.reasonNl, post: entry.postcondition, ...(speech?.notHeard ? { spoken: speech.notHeard } : speech && speech.heard.length > 0 ? { spoken: spokenByItself(speech.heard) } : {}), ...(replay.firstTimeoutNl !== undefined ? { firstTimeoutNl: replay.firstTimeoutNl } : {}) };
+            return { surface: replay.surface, reached: replay.ok, reasonNl: replay.reasonNl, post: entry.postcondition, ...(speech?.notHeard ? { spoken: speech.notHeard } : speech && speech.heard.length > 0 ? { spoken: spokenByItself(speech.heard) } : {}), ...(speech?.text ? { text: speech.text } : {}), ...(replay.firstTimeoutNl !== undefined ? { firstTimeoutNl: replay.firstTimeoutNl } : {}) };
           },
         });
       }
@@ -1423,6 +1427,7 @@ export class ModelSweep {
       ...(pasteFile ? findNotMeasured(await readStamp<object>(join(this.runDir, pasteFile))) : []),
       ...(factsFile ? findNotMeasured((await readStamp<{ media?: object }>(join(this.runDir, factsFile)))?.media) : []),
       ...findNotMeasured(stamp?.state.spokenByItself),
+      ...findNotMeasured(stamp?.state.textOnOpening),
     ];
     // A state whose picture the review of the gate rejected is captured again, also when the explorer left its recipe as it was.
     const shot = stamp?.state.files.screenshot;

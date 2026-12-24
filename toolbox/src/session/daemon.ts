@@ -34,7 +34,8 @@ import { taskBudget } from "./task-budget.ts";
 import { find, homeOf, leftScope, openSurface, pageFacts, resolvePath, resolveRef, resolveStep, sayFrame, stateOf, syncRefs, tgs, toRecord, type Env, type Refused, type Surface, type TargetInfo } from "./surface.ts";
 import { runPace } from "../lib/pace.ts";
 import { openTimelineFrame } from "../lib/timeline.ts";
-import { isNotMeasured, type NotMeasured } from "../lib/not-measured.ts";
+import { compareChange, readChangeState, type ChangeState } from "../instruments/change.ts";
+import { isNotMeasured, orNotMeasured, type NotMeasured } from "../lib/not-measured.ts";
 
 /** The code a session measured with: evaluate names a session that ran on other code than the rest of the run. */
 const SESSION_TOOLBOX = (({ commit, dirty }) => ({ commit, dirty }))(toolchain(null).toolbox);
@@ -949,6 +950,20 @@ export interface LastStepSpeech {
   heard: Heard[];
   /** Set when a document that was listened to did not say what was heard. */
   notHeard?: NotMeasured;
+  /** Text that became visible outside every live region in that step, and where focus went. Absent when the step replaced the page. */
+  text?: { appeared: string[]; more: number; focus: string | null } | NotMeasured;
+}
+
+const MAX_TEXTS = 8;
+const CHANGE_NOT_READ = "wat er in de laatste stap op de pagina veranderde";
+
+/** What became visible since a reading and no live region says. Null when the document was replaced: then everything is new. */
+async function textOutsideRegions(page: Surface["page"], before: ChangeState): Promise<{ appeared: string[]; more: number; focus: string | null } | null> {
+  const after = await readChangeState(page);
+  const change = compareChange(before, after);
+  if (change.navigated) return null;
+  const outside = change.appeared.filter((text) => !after.live.some((said) => said.includes(text)));
+  return { appeared: outside.slice(0, MAX_TEXTS).map((text) => text.slice(0, 160)), more: Math.max(0, outside.length - MAX_TEXTS), focus: change.focus };
 }
 
 /** Execute recorded steps on a fresh page. Returns the first step that could not be done, or null. */
@@ -1003,9 +1018,11 @@ export async function runSteps(env: Env, surface: Surface, steps: Step[], images
     }
     // The reader listens in the tab itself, and in the embedded frame the step acts in.
     const listening: Surface["page"][] = [];
+    let before: ChangeState | NotMeasured | null = null;
     if (speech && index === steps.length - 1 && step.command !== "goto") {
       const inner = info?.frame ? ((await homeOf(surface, info).catch(() => null))?.surface.page ?? null) : null;
       for (const page of [surface.top.page, ...(inner ? [inner] : [])]) if (await startListening(page).then(() => true, () => false)) listening.push(page);
+      before = await orNotMeasured(CHANGE_NOT_READ, readChangeState(surface.top.page));
     }
     // Worth saying only when the selector chain did not lead to the element by itself.
     if (info && info.matchedBy !== "selector") matches?.push(`stap ${index + 1} (${step.command}): gevonden via ${info.matchedBy === "role-and-name" ? "rol en naam" : info.matchedBy === "structure" ? "de plek in de code, zonder id" : "de selector, al is het element anders dan bij het opnemen"}`);
@@ -1030,6 +1047,10 @@ export async function runSteps(env: Env, surface: Surface, steps: Step[], images
         const heard = await stopListening(page);
         if (isNotMeasured(heard)) speech!.notHeard = heard;
         else if (heard) speech!.heard.push(heard);
+      }
+      if (before) {
+        const text = isNotMeasured(before) ? before : await orNotMeasured(CHANGE_NOT_READ, textOutsideRegions(surface.top.page, before));
+        if (text) speech!.text = text;
       }
     }
   }

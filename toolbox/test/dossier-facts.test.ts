@@ -12,7 +12,8 @@ import { skipLinkProbe, tabWalk, walkBack } from "../src/instruments/keyboard.ts
 import { mediaReport } from "../src/instruments/media.ts";
 import { lightWalk } from "../src/instruments/methods/taborder.ts";
 import type { Facts } from "../src/lib/rundata.ts";
-import type { Recipe } from "../src/session/daemon.ts";
+import type { LastStepSpeech, Recipe } from "../src/session/daemon.ts";
+import { replayFromClean } from "../src/session/recipe.ts";
 import { DEFAULT_DAEMON_LIMITS, Politeness } from "../src/session/safety.ts";
 import type { Env } from "../src/session/surface.ts";
 import { startServer, type FixtureServer } from "./fixtures/session-site/server.ts";
@@ -114,6 +115,18 @@ test("the walk back finds a link under a header that stays, where the walk down 
   assert.ok(covered.length > 0, JSON.stringify(back.stops));
   assert.ok(covered.every((stop) => /header/.test(JSON.stringify(stop.coveredBy))));
   await page.context().close();
+});
+
+test("text that a step shows outside a live region is kept, and text a live region says is not in it", async () => {
+  const shown = async (selector: string): Promise<LastStepSpeech> => {
+    const speech: LastStepSpeech = { heard: [] };
+    const replay = await replayFromClean(env(tempDir("loep-text-on-opening-")), clicks("/filter-result.html", selector, "filter"), null, {}, undefined, speech);
+    await replay.surface?.context.close();
+    assert.equal(replay.ok, true, replay.reasonNl ?? "");
+    return speech;
+  };
+  assert.deepEqual((await shown("#stil")).text, { appeared: ["3 routes gevonden"], more: 0, focus: "de pagina -> #stil" });
+  assert.deepEqual((await shown("#gemeld")).text, { appeared: [], more: 0, focus: "de pagina -> #gemeld" });
 });
 
 test("the sweep records where a keyboard user is after a notice is closed", async () => {

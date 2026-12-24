@@ -85,3 +85,8 @@ test("a closed notice tells 2.4.3 where the next Tab goes", () => {
   assert.match(String(row.focusAfterClosing), /geen element/);
   assert.deepEqual(closing(), { examined: false });
 });
+
+test("a state tells 4.1.3 which text came up outside a live region, and no other criterion", () => {
+  assert.match(json(siteStates(modelled(), "4.1.3")), /3 routes gevonden/);
+  assert.doesNotMatch(json(siteStates(modelled(), "2.4.3")), /3 routes gevonden/);
+});
