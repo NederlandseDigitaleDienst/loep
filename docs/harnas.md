@@ -246,7 +246,7 @@ Staat de grens niet, dan start er geen agent. Wil je toch zonder, zet dan `LOEP_
 
 Een startscript (`command`) draait buiten de grens, met jouw rechten. De grens begint waar het script de agent start. Laat het script dat bij naam doen, zoals `exec opencode "$@"`. Met een volledig pad, of met een eigen `PATH`, gaat het langs de grens. De controle van het model merkt dat, en dan start de run niet.
 
-loep moet weten op welk adres je provider antwoordt. Bij Claude Code is dat het adres van Anthropic of `ANTHROPIC_BASE_URL`. Bij OpenCode is het `options.baseURL` van de provider in je configuratie, of het adres dat OpenCode zelf kent. Is er geen adres te vinden, dan zegt loep dat, en zet je `options.baseURL` erbij. Een tunnel of poort op je eigen computer blijft bereikbaar op zijn eigen nummer.
+loep moet weten op welk adres je provider antwoordt. Bij Claude Code is dat het adres van Anthropic of `ANTHROPIC_BASE_URL`. Bij OpenCode is het `options.baseURL` van de provider in je configuratie, of het adres dat OpenCode zelf kent. Is er geen adres te vinden, dan zegt loep dat, en zet je `options.baseURL` erbij. Een tunnel of poort op je eigen computer blijft bereikbaar op zijn eigen nummer. Op Linux kan dat niet met een poort onder 1024, zoals `http://localhost` zonder nummer: loep weigert die en noemt de uitweg.
 
 OpenCode haalt zijn pakketten en de lijst met modellen op tijdens de controle van het model, voor de run. Alleen dan mag het ook naar `registry.npmjs.org`, `models.dev` en `models.opencode.ai`, en in zijn cache schrijven. OpenCode doorzoekt bestanden met ripgrep en haalt dat anders zelf op bij de eerste zoekvraag. Dat kan niet achter de grens. Staat ripgrep nog nergens, dan zegt loep dat voor de start; `just tools` installeert het.
 

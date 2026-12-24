@@ -41,9 +41,9 @@ after(() => {
 });
 
 /** A home of a person with a key in it, a home of loep with a run, and a `claude` that runs `body` in a shell. */
-function place(body: string): Place {
-  // Not in the temporary folder, as a home never is: an agent has a /tmp of its own.
-  const home = realpathSync(mkdtempSync(join(repoRoot, "toolbox", "node_modules", ".grens-")));
+function place(body: string, under = join(repoRoot, "toolbox", "node_modules")): Place {
+  // Not in the temporary folder, as a home seldom is: an agent has a /tmp of its own.
+  const home = realpathSync(mkdtempSync(join(under, ".grens-")));
   homes.push(home);
   const loep = join(home, "onderzoeken");
   const run = join(loep, "voorbeeld", "2026-12-24");
@@ -172,7 +172,7 @@ test("een agent achter een link in /tmp start, zoals een versiebeheerder van Nod
   assert.equal(out, `gestart\n${here.bin}/claude\n`);
 });
 
-test("een model op een poort onder 1024 of alleen op ::1 blijft bereikbaar", walls, async (t) => {
+test("een model dat alleen op ::1 luistert blijft bereikbaar", walls, async (t) => {
   const six = createHttp((_, response) => response.end("zes"));
   const open = await new Promise<boolean>((resolve) => six.once("error", () => resolve(false)).listen(0, "::1", () => resolve(true)));
   t.after(() => six.close());
@@ -180,8 +180,12 @@ test("een model op een poort onder 1024 of alleen op ::1 blijft bereikbaar", wal
     const address = `http://[::1]:${String((six.address() as AddressInfo).port)}`;
     assert.match((await start(place(FETCH(address)), {}, { ANTHROPIC_BASE_URL: address })).out, /fetch:zes/);
   }
-  const { out, code } = await start(place("echo gestart"), {}, { ANTHROPIC_BASE_URL: "http://localhost" });
-  assert.deepEqual([out, code], ["gestart\n", 0]);
+});
+
+test("een model op een poort onder 1024 krijgt een weigering met de uitweg, in plaats van een agent zonder model", walls, async () => {
+  const { out, err, code } = await start(place("echo gestart"), {}, { ANTHROPIC_BASE_URL: "http://localhost" });
+  assert.match(err, /poort 80 werkt niet achter de grens[\s\S]*hogere poort/);
+  assert.ok(!out.includes("gestart") && code !== 0);
 });
 
 test("een agent leest het token van de verzoekpoort niet", walls, async () => {
@@ -226,6 +230,14 @@ env -u LOEP_FENCE_SOCKET node ${toolboxCli} session start --run "$RUN" --scope h
   assert.match(err, /geweigerd: --run is een andere map dan die van deze run/);
   assert.match(err, /geweigerd: een agent mag loep add niet draaien/);
   assert.equal(existsSync(join(here.run, "session-daemon.json")), false, "zonder doorgeefluik start er niets buiten de grens");
+});
+
+test("een run in /tmp werkt achter de grens, en een socket in die run blijft dicht", walls, async (t) => {
+  const here = place(`node ${toolboxCli} session list --run "$RUN"; node -e 'const s = require("net").connect(process.env.RUN + "/x.sock"); s.on("connect", () => { console.log("socket: open"); process.exit(); }); s.on("error", () => console.log("socket: dicht"))'`, "/tmp");
+  await listening(t, createServer((socket) => socket.end()), join(here.run, "x.sock"));
+  const { out } = await start(here, {}, { RUN: here.run });
+  assert.match(out, /er loopt geen sessie voor deze run/);
+  assert.match(out, /socket: dicht/);
 });
 
 test("een link die een agent in de run zet, laat loep niet buiten de run schrijven", walls, async () => {

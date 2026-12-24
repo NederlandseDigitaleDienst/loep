@@ -112,6 +112,8 @@ export function endpointsOf(policy: Pick<Policy, "agent" | "model" | "role">, en
     const url = URL.canParse(address) ? new URL(address) : null;
     if (url === null || (url.protocol !== "https:" && url.protocol !== "http:")) throw new Error("het adres van de aanbieder van het model is geen adres met http:// of https://");
     const port = Number(url.port || (url.protocol === "https:" ? 443 : 80));
+    // Inside the fence loep listens on the same port, and an ordinary user may not under 1024.
+    if (isLoopback(bareHost(url.hostname)) && port < 1024 && process.platform === "linux") throw new Error(`een model op je eigen computer op poort ${String(port)} werkt niet achter de grens, want poorten onder 1024 zijn voor de beheerder. Laat het model op een hogere poort luisteren, bijvoorbeeld 8080`);
     if (isLoopback(bareHost(url.hostname))) found.local.set(port, bareHost(url.hostname));
     else found.remote.add(`${bareHost(url.hostname)}:${String(port)}`);
   }
