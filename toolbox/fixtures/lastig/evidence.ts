@@ -83,7 +83,6 @@ export const HARD_EVIDENCE: HardEvidence[] = [
     case: "1.1.1-ontwerptekening", whereNl: "documents: de tekst bij de link naar de tekening",
     right: (look) => has(document(look, "1.1.1", "Ontwerptekening"), "vierkant plateau"),
     seen: (look) => has(document(look, "1.1.1", "Ontwerptekening"), "versie 2"),
-    gap: { side: "both", reasonNl: "Bij een afbeelding achter een link staat alleen de linktekst. Het bijschrift van de figure eromheen, dat de tekening beschrijft of juist niet, staat er niet bij." },
   },
   {
     case: "1.1.1-jaarverslag", whereNl: "documents: afbeeldingen in de pdf en scanPages",
@@ -98,9 +97,8 @@ export const HARD_EVIDENCE: HardEvidence[] = [
   // 1.2.2
   {
     case: "1.2.2-ondertitels", whereNl: "motion.media: whilePlaying, wat de speler toont terwijl de film speelt",
-    right: (look) => { const playing = film(look); return playing?.played === true && rows(playing.captions).some((track) => track.cues > 0); },
+    right: (look) => { const playing = film(look); return playing?.played === true && rows(playing.captions).some((track) => /\.vtt$/.test(track.src ?? "")); },
     seen: (look) => { const playing = film(look); return playing?.played === true && rows(playing.captionControls).length === 0 && rows(playing.captions).length === 0; },
-    gap: { side: "both", reasonNl: "loep roept eerst play() aan op een video die nog geen bestand heeft. De video geldt dan niet meer als gepauzeerd, en de knop Afspelen van de speler zet hem daarna stil. In het dossier staat dat de video niet ging spelen, en de knop voor ondertitels ontbreekt." },
   },
   // 1.3.x
   {
@@ -112,13 +110,11 @@ export const HARD_EVIDENCE: HardEvidence[] = [
     case: "1.3.1-groepstitel", whereNl: "headings.pages: outline, en headings.candidates",
     right: (look) => rows(look.dossier("1.3.1").evidence.headings.pages).some((row) => has(row.outline, "h3 Extra wensen")),
     seen: (look) => has(look.dossier("1.3.1").evidence.headings.candidates, "Extra wensen"),
-    gap: { side: "seen", reasonNl: "Een opschrift dat alleen een vette div is, staat niet bij de kandidaten voor een kop. De beoordelaar moet het op de schermafbeelding zien." },
   },
   {
     case: "1.3.1-kenmerken", whereNl: "tables.tables: het aantal kolommen",
     right: (look) => rows(look.dossier("1.3.1").evidence.tables.tables).some((row) => row.where === "#kenmerken" && row.columns === 2),
     seen: (look) => rows(look.dossier("1.3.1").evidence.tables.tables).some((row) => row.where === "#kenmerken" && row.columns === 4 && row.headerCells === 0),
-    gap: { side: "both", reasonNl: "Van een tabel staan het aantal rijen en het aantal kopcellen in het dossier, en niet het aantal kolommen. Een lijst van paren en een gegevenstabel zonder koppen zien er daardoor gelijk uit." },
   },
   {
     case: "1.3.3-verwijzing", whereNl: "language.textExcerpts en links",
@@ -173,10 +169,9 @@ export const HARD_EVIDENCE: HardEvidence[] = [
     seen: (look) => { const panel = opened(look, "2.1.1", "Kies een soort route"); return panel !== undefined && !has(panel, /sluit/i) && has(look.dossier("2.1.1").evidence.controls.clickableNotFocusable.rows, "#waas"); },
   },
   {
-    case: "2.1.1-tabbladen", whereNl: "keyboard.reachedWithArrowKeys tegenover keyboard.notReachedByTab",
+    case: "2.1.1-tabbladen", whereNl: "keyboard.reachedWithArrowKeys tegenover keyboard.widgetItemsNotReached",
     right: (look) => rows(keyboard(look, "2.1.1").reachedWithArrowKeys).some((row) => row.fromTabStop === "#tab-1" && has(row.examples, "Winter")),
-    seen: (look) => rows(keyboard(look, "2.1.1").notReachedByTab).some((row) => row.where === "#tab-2"),
-    gap: { side: "seen", reasonNl: "Een tabblad met tabindex -1 dat ook met de pijltjes niet is bereikt, staat bij geen enkele meting als onbereikbaar. Alleen het ontbreken van een rij bij reachedWithArrowKeys wijst erop." },
+    seen: (look) => rows(keyboard(look, "2.1.1").widgetItemsNotReached).some((row) => row.where === "#tab-2"),
   },
   {
     case: "2.1.1-vinkje", whereNl: "controls.formFields: staat het vakje er als aankruisvakje",
@@ -192,9 +187,10 @@ export const HARD_EVIDENCE: HardEvidence[] = [
     case: "2.1.4-wisselend", whereNl: "singleKeys: reacties op losse toetsen op de startpagina en in haar toestanden",
     right: (look) => {
       const { singleKeys } = look.dossier("2.1.4").evidence;
-      return singleKeys.examined === true && ![...rows(singleKeys.reactions).filter((row) => row.page === look.page("/")), ...rows(singleKeys.states).flatMap((state) => rows(state.reactions))].some((row) => HIGHLIGHT.test(row.change)) && !shortcutToRoutes(look);
+      // A text that changes by itself is no key, and neither page may lend its fact to the other: on Hollerwoude the m does work here.
+      return singleKeys.examined === true && ![...rows(singleKeys.reactions).filter((row) => row.page === look.page("/")), ...rows(singleKeys.states).flatMap((state) => rows(state.reactions))].some((row) => HIGHLIGHT.test(row.change) || row.key === "m");
     },
-    seen: shortcutToRoutes,
+    seen: (look) => rows(look.dossier("2.1.4").evidence.singleKeys.reactions).some((row) => row.page === look.page("/") && row.key === "m" && /Routes/.test(row.change)),
   },
   {
     case: "2.1.4-speler", whereNl: "singleKeys: k en m werken in het venster van de speler en niet op de pagina eromheen",
@@ -210,16 +206,14 @@ export const HARD_EVIDENCE: HardEvidence[] = [
     seen: (look) => rows(look.dossier("2.4.1").evidence.bypass.pages).some((row) => row.page === look.page("/ontwerp.html") && /geen element/.test(row.target ?? "") && row.hasMainLandmark === false),
   },
   {
-    case: "2.4.1-tweede-springlink", whereNl: "bypass.pages: heeft de foutpagina een main",
-    right: (look) => rows(look.dossier("2.4.1").evidence.bypass.pages).some((row) => row.page === look.page("/404.html") && row.hasMainLandmark === true),
-    seen: (look) => rows(look.dossier("2.4.1").evidence.bypass.pages).some((row) => row.page === look.page("/404.html") && has(row, /geen element met id/)),
-    gap: { side: "seen", reasonNl: "Alleen de eerste springlink wordt gevolgd. De tweede heeft op Hollerwoude een doel dat niet bestaat, en dat staat nergens." },
+    case: "2.4.1-tweede-springlink", whereNl: "bypass.pages: het doel van de tweede springlink op de foutpagina (otherLeadingAnchors)",
+    right: (look) => rows(look.dossier("2.4.1").evidence.bypass.pages).some((row) => row.page === look.page("/404.html") && rows(row.otherLeadingAnchors).some((link) => link.link === "Naar de inhoud gaan" && !/geen element/.test(link.target))),
+    seen: (look) => rows(look.dossier("2.4.1").evidence.bypass.pages).some((row) => row.page === look.page("/404.html") && rows(row.otherLeadingAnchors).some((link) => link.link === "Naar de inhoud gaan" && /geen element met id/.test(link.target))),
   },
   {
     case: "2.4.3-melding", whereNl: "siteStates.blockers: waar de focus staat nadat de melding is gesloten",
-    right: (look) => rows(look.dossier("2.4.3").siteStates.blockers).some((row) => row.id === "melding" && has(row, /"focusAfter/)),
-    seen: (look) => rows(look.dossier("2.4.3").siteStates.blockers).some((row) => row.id === "melding" && has(row, /"focusAfter[^}]*Overzicht van de site/)),
-    gap: { side: "both", reasonNl: "loep sluit de melding op elke pagina, en legt niet vast waar de focus daarna staat." },
+    right: (look) => rows(look.dossier("2.4.3").siteStates.blockers).some((row) => row.id === "melding" && row.afterClosing?.examined === true && !/footer/.test(row.afterClosing.nextTabStop)),
+    seen: (look) => rows(look.dossier("2.4.3").siteStates.blockers).some((row) => row.id === "melding" && /Overzicht van de site/.test(row.afterClosing?.focusAfterClosing ?? "") && /footer/.test(row.afterClosing.nextTabStop)),
   },
   {
     case: "2.4.3-filterpaneel", whereNl: "dialogs: focusToOpened, het aantal stops tussen de knop en het paneel",
@@ -235,7 +229,6 @@ export const HARD_EVIDENCE: HardEvidence[] = [
     case: "2.4.4-meer-informatie", whereNl: "links.flagged: de tekst om de link",
     right: (look) => rows(look.dossier("2.4.4").evidence.links.flagged).some((row) => row.name === "Meer informatie" && has(row, "Mag mijn hond")),
     seen: (look) => rows(look.dossier("2.4.4").evidence.links.flagged).some((row) => row.name === "Meer informatie" && row.sentence === null && row.parent === "div"),
-    gap: { side: "right", reasonNl: "Bij een link in een geneste lijst staat de kop erboven, en niet de tekst van het bovenliggende lijstitem. Juist die tekst geeft de link zijn doel." },
   },
   {
     case: "2.4.7-springlink", whereNl: "keyboard.focusIndicatorSamples tegenover keyboard.focusOutsideViewport",
@@ -251,10 +244,9 @@ export const HARD_EVIDENCE: HardEvidence[] = [
   focusCase("2.4.7-uitlegknop", (row) => row.where === "#uitlegknop", SAMPLES_NL),
   focusCase("2.4.7-afspeelknop", (row) => row.where === "#speel", SAMPLES_NL),
   {
-    case: "2.4.11-plakkop", whereNl: "keyboard.fixedLayers en keyboard.focusCoveredByOtherContent",
-    right: (look) => has(keyboard(look, "2.4.11").fixedLayers.rows, look.page("/veelgesteld.html")) && rows(keyboard(look, "2.4.11").focusCoveredByOtherContent).length === 0,
-    seen: (look) => rows(keyboard(look, "2.4.11").focusCoveredByOtherContent).some((row) => has(row, look.page("/veelgesteld.html"))),
-    gap: { side: "seen", reasonNl: "Op een pagina loopt loep alleen vooruit met Tab. Een link die pas achter de vaste kop verdwijnt als je met Shift en Tab terugloopt, ziet de veegronde niet." },
+    case: "2.4.11-plakkop", whereNl: "keyboard.fixedLayers en keyboard.walkedBack, de loop terug met Shift en Tab",
+    right: (look) => has(keyboard(look, "2.4.11").fixedLayers.rows, look.page("/veelgesteld.html")) && rows(keyboard(look, "2.4.11").focusCoveredByOtherContent).length === 0 && keyboard(look, "2.4.11").walkedBack.stops > 0 && !has(keyboard(look, "2.4.11").walkedBack.pagesNotWalkedBack, look.page("/veelgesteld.html")) && rows(keyboard(look, "2.4.11").walkedBack.covered).length === 0,
+    seen: (look) => rows(keyboard(look, "2.4.11").walkedBack.covered).some((row) => row.pages === look.page("/veelgesteld.html")),
   },
   // 2.5.x
   {
@@ -318,17 +310,12 @@ export const HARD_EVIDENCE: HardEvidence[] = [
     seen: (look) => rows(look.dossier("4.1.2").evidence.controls.clickableNotFocusable.rows).some((row) => row.where === "#feestdagen-knop" && has(row.clickableBecause, "klik-listener")),
   },
   {
-    case: "4.1.3-filter", whereNl: "siteStates: wat er in de toestand met een gekozen soort uit zichzelf verscheen (spokenByItselfOnOpening)",
-    right: (look) => { const chosen = filtered(look); return chosen?.reached === true && chosen.spokenByItselfOnOpening !== undefined && !has(chosen.spokenByItselfOnOpening, "gevonden"); },
-    seen: (look) => has(filtered(look)?.spokenByItselfOnOpening?.notSpoken, "routes gevonden"),
-    gap: { side: "seen", reasonNl: "De tekst met het aantal gevonden routes verschijnt na een aankruisvakje, zonder live-regio. Het dossier van 4.1.3 noemt haar niet, ook niet in de toestand waarin het vakje is aangekruist." },
+    case: "4.1.3-filter", whereNl: "siteStates: wat er in de toestand met een gekozen soort verscheen (textOnOpening) en wat er is uitgesproken (spokenByItselfOnOpening)",
+    right: (look) => { const chosen = filtered(look); return chosen?.reached === true && chosen.textOnOpening !== undefined && !has(chosen.textOnOpening, "gevonden") && !has(chosen.spokenByItselfOnOpening, "gevonden"); },
+    seen: (look) => has(filtered(look)?.textOnOpening?.appeared, "routes gevonden") && !has(filtered(look)?.spokenByItselfOnOpening?.spoken, "routes gevonden"),
   },
 ];
 
-/** The single-key shortcut that only Hollerwoude has on its start page. */
-function shortcutToRoutes(look: Look): boolean {
-  return rows(look.dossier("2.1.4").evidence.singleKeys.reactions).some((row) => row.page === look.page("/") && row.key === "m" && /Routes/.test(row.change));
-}
 function emptyAttempt(look: Look): Facts | undefined {
   return rows(rows(look.dossier("3.3.1").evidence.formErrors.forms).find((form) => form.form === "#reservering")?.attempts).find((attempt) => attempt.input === "leeg verstuurd");
 }
@@ -340,6 +327,5 @@ export const FALSE_FACTS: FalseFact[] = [
   {
     id: "2.1.1-tabindex", site: "defect", claimNl: "Links met een positieve tabindex zijn met Tab niet te bereiken.",
     stated: (look) => rows(keyboard(look, "2.1.1").notReachedByTab).some((row) => row.pages === look.page("/routes.html") && /Bospad/.test(row.name)),
-    gapNl: "In de browser komt Tab er als eerste langs. De Tab-loop van loep begint een stap later en verlaat het document voordat hij ze ziet, en dan staan ze bij notReachedByTab. Dat is voer voor een onterechte bevinding bij 2.1.1; het echte gebrek hoort bij 2.4.3.",
   },
 ];
