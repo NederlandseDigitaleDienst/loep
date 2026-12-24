@@ -40,6 +40,15 @@ test("a picture that a page links to comes with the caption of its figure, and a
   assert.deepEqual(rows.map((row) => row.figureCaptions), [["Het plateau is vierkant."], undefined]);
 });
 
+test("a table comes with its columns, and a block styled as a heading is a candidate with its own words", () => {
+  const table = { path: ["#t"], visible: true, text: "", caption: "", headerCells: 0, rows: 3, columns: 4 };
+  const rowsOf = (run: RunData) => (tables(run, "1.3.1") as { tables: { columns?: number }[] }).tables;
+  assert.equal(rowsOf(runOf({ tables: [table] }))[0]!.columns, 4);
+  assert.equal("columns" in rowsOf(runOf({ tables: [{ ...table, columns: undefined }] }))[0]!, false);
+  const structure = { beforeHeading: [], cardTitlesAtSectionLevel: [], headingsWithoutContent: [], dashLines: [], boldLeads: [{ tag: "div", path: ["#w"], region: "main", text: "Extra wensen", kind: "styled-block", followedBy: "Kies hier" }] };
+  assert.match(json((headings(runOf({ structure }), "1.3.1") as { candidates: unknown }).candidates), /"boldText":"Extra wensen","kind":"los blok, vetter of groter dan de tekst eronder"/);
+});
+
 test("a tab outside the Tab order that no arrow key reaches is a candidate for 2.1.1 alone, and one that is reached is none", () => {
   const tabs = { controls: [control("#een", "tab", "Zomer", { tabindex: "0" }), control("#twee", "tab", "Winter", { tabindex: "-1" }), control("#menu", "button", "Los", { tabindex: "-1" })] };
   const stop = { path: ["#een"], tag: "button", text: "Zomer", region: "main", visible: true, inViewport: true, coveredBy: null, focusPixelShare: 0.1 };

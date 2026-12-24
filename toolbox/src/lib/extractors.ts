@@ -997,6 +997,12 @@ function statesLanguage(run: RunData): Record<string, unknown> {
   };
 }
 
+const BOLD_KIND_NL: Record<StructureCandidates["boldLeads"][number]["kind"], string> = {
+  "whole-paragraph": "hele alinea is vet",
+  "lead-and-break": "vette tekst, dan een regeleinde, dan gewone tekst",
+  "styled-block": "los blok, vetter of groter dan de tekst eronder",
+};
+
 export const headings: Extractor = (run, criterion) => {
   const pages = run.pages.map((page) => {
     const visible = page.facts.headings.filter((heading) => heading.visible && !heading.ax?.ignored);
@@ -1050,7 +1056,7 @@ export const headings: Extractor = (run, criterion) => {
             (section) => `${section.level}|${section.sectionHeading}|${section.titles.join("|")}`,
           ).map((entry) => ({ sectionHeading: `h${entry.example.level} ${entry.example.sectionHeading.slice(0, 70)}`, cardTitlesAtThatLevel: entry.example.titles.length, examples: entry.example.titles.slice(0, 4).map((title) => `h${entry.example.level} ${title.slice(0, 60)}`), pages: pagesText(entry.pages, total), firstCardWhere: where(entry.example) })),
           headingsWithoutContent: candidates((page) => page.facts.structure!.headingsWithoutContent, (item) => ({ heading: shown(item), nextHeading: item.nextHeading, linksOrButtonsAfter: item.controlsAfter, textBeforeInSameBlock: item.before, region: item.region })),
-          boldLeads: candidates((page) => page.facts.structure!.boldLeads, (item) => ({ tag: item.tag, boldText: item.text, kind: item.kind === "whole-paragraph" ? "hele alinea is vet" : "vette tekst, dan een regeleinde, dan gewone tekst", followedBy: item.followedBy, region: item.region })),
+          boldLeads: candidates((page) => page.facts.structure!.boldLeads, (item) => ({ tag: item.tag, boldText: item.text, kind: BOLD_KIND_NL[item.kind], followedBy: item.followedBy, region: item.region })),
           dashLines: candidates((page) => page.facts.structure!.dashLines, (item) => ({ tag: item.tag, firstLine: item.text, linesStartingWithDash: item.lineCount, lines: item.lines, region: item.region })),
         }
       : missing,
@@ -2849,7 +2855,7 @@ export const paste: Extractor = (run) => {
 export const tables: Extractor = (run, criterion) => ({
   pagesExamined: run.pages.length,
   tablesExamined: run.pages.reduce((sum, page) => sum + page.facts.tables.length, 0),
-  tables: group(run, (page) => page.facts.tables, (table) => where(table)).map((entry) => ({ caption: entry.example.caption, headerCells: entry.example.headerCells, rows: entry.example.rows, pages: pagesText(entry.pages, run.pages.length), where: where(entry.example) })),
+  tables: group(run, (page) => page.facts.tables, (table) => where(table)).map((entry) => ({ caption: entry.example.caption, headerCells: entry.example.headerCells, rows: entry.example.rows, ...(entry.example.columns !== undefined ? { columns: entry.example.columns } : {}), pages: pagesText(entry.pages, run.pages.length), where: where(entry.example) })),
   lists: run.inventory.totals.lists ?? 0,
   inStates: tablesInStates(run, criterion),
 });
@@ -4146,7 +4152,7 @@ const STRUCTURE_ROWS: Record<string, (item: StructureItem) => Record<string, unk
   beforeHeading: (item) => ({ heading: headingShown(item as never), before: item.before, block: (item.block as string[]).join(" >>> "), region: item.region }),
   headingsWithoutContent: (item) => ({ heading: headingShown(item as never), nextHeading: item.nextHeading, linksOrButtonsAfter: item.controlsAfter, textBeforeInSameBlock: item.before, region: item.region }),
   cardTitlesAtSectionLevel: (item) => ({ sectionHeading: `h${item.level ?? "?"} ${String(item.sectionHeading).slice(0, 70)}`, cardTitle: headingShown(item as never), region: item.region }),
-  boldLeads: (item) => ({ tag: item.tag, boldText: item.text, kind: item.kind === "whole-paragraph" ? "hele alinea is vet" : "vette tekst, dan een regeleinde, dan gewone tekst", followedBy: item.followedBy, region: item.region }),
+  boldLeads: (item) => ({ tag: item.tag, boldText: item.text, kind: BOLD_KIND_NL[item.kind as keyof typeof BOLD_KIND_NL], followedBy: item.followedBy, region: item.region }),
   dashLines: (item) => ({ tag: item.tag, firstLine: item.text, linesStartingWithDash: item.lineCount, lines: item.lines, region: item.region }),
 };
 
@@ -4198,7 +4204,7 @@ function landmarksInStates(run: RunData, criterion: string | undefined): Record<
 function tablesInStates(run: RunData, criterion: string | undefined): Record<string, unknown> | undefined {
   return inStatesSection(run, criterion, "tables", () => ({
     method: STATES_SEE_NL,
-    tables: newInStates(run, { pick: (facts) => facts.tables.filter((table) => table.visible), all: (facts) => facts.tables }).map((row) => ({ caption: row.item.caption, headerCells: row.item.headerCells, rows: row.item.rows, text: row.item.text.slice(0, 80), ...seenWhere(row), where: where(row.item) })),
+    tables: newInStates(run, { pick: (facts) => facts.tables.filter((table) => table.visible), all: (facts) => facts.tables }).map((row) => ({ caption: row.item.caption, headerCells: row.item.headerCells, rows: row.item.rows, ...(row.item.columns !== undefined ? { columns: row.item.columns } : {}), text: row.item.text.slice(0, 80), ...seenWhere(row), where: where(row.item) })),
   }));
 }
 

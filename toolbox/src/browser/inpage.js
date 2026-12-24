@@ -1122,6 +1122,29 @@
       boldLeads.push({ tag: element.localName, path: path(element), region: region(element), text: lead, kind: whole ? "whole-paragraph" : "lead-and-break", followedBy: rest });
     }
 
+    // A short block that is only styled as a heading: no heading in the code, but bolder or larger than the text it stands above.
+    const lookOf = (element) => ({ weight: Number(getComputedStyle(element).fontWeight), size: Number.parseFloat(getComputedStyle(element).fontSize) });
+    const naming = new Set(deepQueryAll("[aria-labelledby],[aria-describedby]").flatMap((element) => `${element.getAttribute("aria-labelledby") ?? ""} ${element.getAttribute("aria-describedby") ?? ""}`.split(/\s+/)));
+    for (const element of deepQueryAll("div,span,p,section,article")) {
+      if (!isVisible(element) || getComputedStyle(element).display.startsWith("inline")) continue;
+      const own = text(element, 101);
+      if (own.length > 100 || !/\p{L}{3}/u.test(own) || /[.,:;]$/.test(own)) continue;
+      // The block itself holds the text, at most with inline parts in it: a container of other blocks is not the title.
+      if ([...element.querySelectorAll("*")].some((child) => !getComputedStyle(child).display.startsWith("inline")) || element.querySelector(INTERACTIVE)) continue;
+      if (closestComposed(element, `h1,h2,h3,h4,h5,h6,[role=heading],a[href],button,label,legend,table,figure,li,dl,nav,header,footer,[role=tablist],[aria-live],[role=status],[role=alert],${INTERACTIVE}`)) continue;
+      if (boldLeads.some((entry) => entry.path.join() === path(element).join())) continue;
+      // The name or description of a group, field or table: the code says what it belongs to.
+      if (element.id && naming.has(element.id)) continue;
+      const position = sequence.findIndex((item) => item.text !== undefined && isComposedAncestor(element, item.parent));
+      let next = position;
+      while (sequence[next]?.text !== undefined && isComposedAncestor(element, sequence[next].parent)) next++;
+      const following = position < 0 ? undefined : sequence[next];
+      if (following?.text === undefined || closestComposed(following.parent, "nav,footer")) continue;
+      const [mine, theirs] = [lookOf(sequence[position].parent), lookOf(following.parent)];
+      if (!(mine.size >= theirs.size * 1.15 || (mine.size >= theirs.size && mine.weight >= 600 && theirs.weight < 600))) continue;
+      boldLeads.push({ tag: element.localName, path: path(element), region: region(element), text: own, kind: "styled-block", followedBy: following.text.slice(0, 80) });
+    }
+
     // Lines inside one element that each start with a dash: a list typed by hand.
     const dashLines = [];
     for (const element of deepQueryAll("p,li,dd,td")) {
@@ -1289,6 +1312,8 @@
       caption: text(element.querySelector("caption") ?? document.createElement("i"), 120),
       headerCells: element.querySelectorAll("th,[role=columnheader],[role=rowheader]").length,
       rows: element.querySelectorAll("tr,[role=row]").length,
+      // The widest row, with the columns a cell spans: two columns of pairs are something else than a grid of data.
+      columns: Math.max(0, ...[...element.querySelectorAll("tr,[role=row]")].map((row) => [...row.querySelectorAll("td,th,[role=cell],[role=gridcell],[role=columnheader],[role=rowheader]")].filter((cell) => cell.closest("tr,[role=row]") === row).reduce((sum, cell) => sum + (cell.colSpan || Number(cell.getAttribute("aria-colspan")) || 1), 0))),
       layoutRole: element.getAttribute("role") === "presentation" || element.getAttribute("role") === "none",
     }));
 

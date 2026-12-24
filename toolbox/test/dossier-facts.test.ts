@@ -76,3 +76,11 @@ test("the facts of a page hold the item above a nested list and the caption of a
   assert.equal(link("los").figureCaption, null);
   await page.context().close();
 });
+
+test("the facts of a page hold the columns of a table and a block styled as a heading", async () => {
+  const page = await open("/hidden-structure.html");
+  const facts = (await collectFacts(page)) as unknown as Facts;
+  assert.deepEqual(facts.tables.map((table) => table.columns), [2, 4]);
+  assert.deepEqual(facts.structure!.boldLeads.map((lead) => [lead.text, lead.kind]), [["Extra wensen", "styled-block"]], "a block in the style of the text is no candidate");
+  await page.context().close();
+});

@@ -163,7 +163,7 @@ export interface StructureCandidates {
   beforeHeading: (HeadingRef & { before: string[]; block: string[] })[];
   headingsWithoutContent: (HeadingRef & { nextHeading: string | null; controlsAfter: string[]; before: string[] })[];
   cardTitlesAtSectionLevel: (HeadingRef & { sectionHeading: string; card: string[] })[];
-  boldLeads: { tag: string; path: string[]; region: string | null; text: string; kind: "lead-and-break" | "whole-paragraph"; followedBy: string }[];
+  boldLeads: { tag: string; path: string[]; region: string | null; text: string; kind: "lead-and-break" | "whole-paragraph" | "styled-block"; followedBy: string }[];
   dashLines: { tag: string; path: string[]; region: string | null; text: string; lines: string[]; lineCount: number }[];
 }
 
@@ -224,7 +224,7 @@ export interface Facts {
   structure?: StructureCandidates;
   langParts: (Element & { langValue: string })[];
   iframes: (Element & { title: string | null; src: string | null })[];
-  tables: (Element & { caption: string; headerCells: number; rows: number })[];
+  tables: (Element & { caption: string; headerCells: number; rows: number; /** The cells of the widest row. Absent in older runs. */ columns?: number })[];
   counts: Record<string, number | string[]>;
   listeners: Record<string, Record<string, number>>;
   /** The same count for every frame on the page, read on the spot. Absent in older runs. */
