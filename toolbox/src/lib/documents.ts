@@ -344,7 +344,7 @@ export interface PdfFacts {
   tagTextRead: boolean;
   encryption: { encrypted: boolean; /** False when the file forbids assistive technology to read the text. */ accessibilityAllowed: boolean };
   /** Per page: how many characters of text it has, and whether it is a picture of text only. */
-  pageText: { page: number; characters: number; /** Words that text recognition found in the picture of the page; null when not tried. */ recognisedWords: number | null; scanOnly: boolean | null; /** How the order of the tags compares with the order in the content: "gelijk", "andere volgorde", "andere inhoud", or null when it cannot be told. */ order: string | null }[];
+  pageText: { page: number; characters: number; /** Words that text recognition found in the picture of the page; null when not tried. */ recognisedWords: number | null; /** The first words of those that the text layer of the page does not have; null when not tried, absent in an older measurement. */ notInTextLayer?: string[] | null; scanOnly: boolean | null; /** How the order of the tags compares with the order in the content: "gelijk", "andere volgorde", "andere inhoud", or null when it cannot be told. */ order: string | null }[];
   scanPages: number[];
   /** Why text recognition was not tried on pages without text, when it was not. */
   scanNotCheckedNl: string | null;

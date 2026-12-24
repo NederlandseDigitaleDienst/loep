@@ -62,6 +62,7 @@
   },
   "documents/*/facts.json:pdf.pageText": {
     "children": [
+      "[].notInTextLayer",
       "[].recognisedWords",
       "[].scanOnly"
     ],

@@ -530,6 +530,45 @@ test("a PDF that is only a picture of text is recognised as a scan", { skip: NEE
   assert.ok(facts.pdf.pageText[0]!.recognisedWords! >= 4);
 });
 
+/** A PDF of one page per entry: a line of text in its text layer, and the picture of scan.pdf at a given size. */
+function pdfOfPages(pages: { text?: string; picture?: { width: number; height: number; y: number } }[]): Buffer {
+  execFileSync("pdftoppm", ["-gray", "-r", "150", "-singlefile", join(FIXTURES, "scan.pdf"), join(scratch, "letters")]);
+  const pgm = readFileSync(join(scratch, "letters.pgm"));
+  const [header, width, height] = /^P5\s+(\d+)\s+(\d+)\s+255\s/.exec(pgm.toString("latin1", 0, 40))!;
+  const samples = pgm.subarray(header.length).toString("latin1");
+  const objects = ["<< /Type /Catalog /Pages 2 0 R >>", `<< /Type /Pages /Kids [${pages.map((_, index) => `${5 + index * 2} 0 R`).join(" ")}] /Count ${pages.length} >>`, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", `<< /Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace /DeviceGray /BitsPerComponent 8 /Length ${samples.length} >>\nstream\n${samples}\nendstream`];
+  pages.forEach(({ text, picture }, index) => {
+    const content = [text ? `BT /F1 28 Tf 40 500 Td (${text}) Tj ET` : "", picture ? `q ${picture.width} 0 0 ${picture.height} 20 ${picture.y} cm /Im Do Q` : ""].join("\n");
+    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 420 595] /Contents ${6 + index * 2} 0 R /Resources << /Font << /F1 3 0 R >> ${picture ? "/XObject << /Im 4 0 R >> " : ""}>> >>`, `<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
+  });
+  let out = "%PDF-1.7\n";
+  const offsets = objects.map((object, index) => {
+    const at = out.length;
+    out += `${index + 1} 0 obj\n${object}\nendobj\n`;
+    return at;
+  });
+  const xref = out.length;
+  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((offset) => `${String(offset).padStart(10, "0")} 00000 n \n`).join("")}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(out, "latin1");
+}
+
+test("a page with little text is a scan only when a picture on it holds words the text layer does not have (#982)", { skip: NEEDS_PDF_TOOLS || (TESSERACT ? false : "tesseract is not installed") }, async () => {
+  const pdf = write(scratch, "weinig-tekst.pdf", pdfOfPages([
+    { text: "Jaarverslag 2003" },
+    {},
+    { text: "Jaarverslag 2003", picture: { width: 200, height: 66, y: 60 } },
+    { picture: { width: 380, height: 126, y: 300 } },
+    { text: "12", picture: { width: 380, height: 420, y: 40 } },
+  ]));
+  const { facts } = await measurePdf(pdf, scratch);
+  assert.ok(facts.pdf.pageText[0]!.recognisedWords! >= 2, "recognition reads the title from the picture of the page");
+  assert.deepEqual(facts.pdf.pageText[0]!.notInTextLayer, []);
+  // In order: a title page, an empty page, a title page with a logo, a picture of text, and one with a page number in the text layer.
+  assert.deepEqual(facts.pdf.pageText.map((page) => page.scanOnly), [false, false, false, true, true], JSON.stringify(facts.pdf.pageText));
+  assert.deepEqual(facts.pdf.scanPages, [4, 5]);
+  assert.ok(facts.pdf.pageText[2]!.notInTextLayer!.length > 0, "the words of the logo are named for the judge");
+});
+
 test("a file that is no PDF gives a reason", { skip: NEEDS_PDF_TOOLS }, async () => {
   await assert.rejects(measurePdf(write(scratch, "kapot.pdf", Buffer.from("dit is geen pdf")), scratch), /niet als pdf te lezen|wachtwoord/);
 });
