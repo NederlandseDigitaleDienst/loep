@@ -1,7 +1,8 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Browser, BrowserContext, Page, Response } from "playwright";
-import { launchBrowser, newContext, setTestEnvironment } from "../browser/session.ts";
+import { openContext, openTab, PAGE_LIMITS_MS, withPages } from "../browser/open.ts";
+import { launchBrowser, setTestEnvironment } from "../browser/session.ts";
 import { landingFellBack, LOGIN_SESSION_FILE, loginCookieHeader, markOf, readLoginFile, siteOriginOfRun } from "../lib/login.ts";
 import { approvedReads } from "../lib/sitemodel.ts";
 import { trialFetch } from "../lib/writes.ts";
@@ -23,13 +24,6 @@ const CHALLENGE_TITLES = [/^just a moment\b/i, /^attention required\b/i, /^check
 
 /** How long the visit gives an answer that came to be parsed, so its title can be read. */
 const PARSE_SECONDS = 10;
-
-/**
- * The longest a whole visit may take: the navigation, the parsing and the wait for a check, and a little more. A page
- * whose script keeps the browser busy can hold up reading its title for ever; the probe of a session process would
- * then never end, and the pause of the site with it.
- */
-const VISIT_SECONDS = PROBE_SECONDS + PARSE_SECONDS + CHALLENGE_WAIT_SECONDS + 5;
 
 /**
  * The headers of the plain request: a fetch of node announces itself as such, and a firewall that looks at the
@@ -118,26 +112,14 @@ async function visitOf(page: Page, response: Response | null): Promise<Visit> {
  * outside the scope. The blockade of the run is left out of this one context, or it would refuse the visit that
  * asks whether the pause can end. Nothing that could change the site goes out.
  */
-export async function visitInBrowser(browser: Browser, runDir: string, url: string, scope?: Scope): Promise<Visit> {
-  const context = await newContext(browser, { writes: null, reads: [], runDir, withoutBlockade: true });
-  let timer: NodeJS.Timeout | undefined;
-  const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`het bezoek duurde langer dan ${VISIT_SECONDS} seconden`)), VISIT_SECONDS * 1000);
-  });
-  try {
-    return await Promise.race([visitOn(browser, context, runDir, url, scope), deadline]);
-  } finally {
-    clearTimeout(timer);
-    await context.close().catch(() => undefined);
-  }
-}
+export const visitInBrowser = (browser: Browser, runDir: string, url: string, scope?: Scope): Promise<Visit> => withPages(PAGE_LIMITS_MS.visit, () => visitOn(browser, runDir, url, scope));
 
-/** The visit itself, on a context the caller closes. */
-async function visitOn(browser: Browser, context: BrowserContext, runDir: string, url: string, scope?: Scope): Promise<Visit> {
+async function visitOn(browser: Browser, runDir: string, url: string, scope?: Scope): Promise<Visit> {
+  const context = await openContext(browser, { writes: null, reads: [], runDir, withoutBlockade: true, bare: true });
   const guard: Guard = { blocked: [], outsideScopeLoaded: {} };
   const readOnly = await readOnlyScope(runDir, url, scope);
   await guardContext(context, readOnly, guard, []);
-  const page = await context.newPage();
+  const page = await openTab(context);
   // Pausing a response needs Chromium's protocol; another browser gets the same watch through its routes, as in a session.
   if (browser.browserType().name() === "chromium") await guardRedirects(page, readOnly, guard);
   else await guardRedirectsByRoute(context, readOnly, guard);
@@ -175,20 +157,23 @@ export async function loginHolds(runDir: string): Promise<boolean | null> {
   const hosts = full.siteHosts ?? full.hosts;
   const scope: Scope = { ...readOnly, hosts, siteHosts: hosts };
   const browser = await launchBrowser();
-  try {
-    const context = await newContext(browser, { storageState: session.storageState, writes: null, runDir, withoutBlockade: true });
+  const visit = async (): Promise<boolean | null> => {
+    const context = await openContext(browser, { storageState: session.storageState, writes: null, runDir, withoutBlockade: true, bare: true });
     // Nothing may be sent, but an app that renews its login with a request has to be able to, as in a session.
     // Without a permission, as in a recheck, the context has the environments the evaluation declared.
     if (writes) setTestEnvironment(context, { origins: writes.origins, loggedIn: true });
     const guard: Guard = { blocked: [], outsideScopeLoaded: {} };
     await guardContext(context, scope, guard, approvedReads(runDir));
-    const page = await context.newPage();
+    const page = await openTab(context);
     await guardRedirects(page, scope, guard);
     const sentAway = watchSentAway(page, scope, guard, mark.landingUrl);
     const document = watchDocument(page);
     const fellBack = await landingFellBack(page, mark).catch((error: Error) => error);
     if (sentAway() || typeof fellBack === "string") return false;
     return fellBack !== null || (document()?.status() ?? 0) >= 400 ? null : true;
+  };
+  try {
+    return await withPages(PAGE_LIMITS_MS.login, visit);
   } catch {
     return null;
   } finally {
