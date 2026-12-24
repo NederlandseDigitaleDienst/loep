@@ -883,7 +883,7 @@ async function pauseAnswers(page: Page, pattern: { urlPattern: string; resourceT
   const watch = async (cdp: CDPSession, ofFrame: boolean): Promise<void> => {
     // Asked of the browser each time: an answer that cannot be told apart counts as one for the page, which is held to more.
     const embedded = async (event: PausedAnswer): Promise<boolean> =>
-      ofFrame || (await cdp.send("Page.getFrameTree").then(({ frameTree }) => frameTree.frame.id !== event.frameId, () => false));
+      ofFrame || (await cdp.send("Page.getFrameTree").then(({ frameTree }) => frameTree.frame.id !== event.frameId, () => false)); // empty: false holds the answer to the terms of a page, which are stricter
     cdp.on("Fetch.requestPaused", (event) => {
       // A question that fails is held back: the answer is a redirect that may carry a secret, and nobody can say it does not.
       void Promise.resolve()
