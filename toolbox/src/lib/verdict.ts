@@ -1,4 +1,5 @@
 import { aboutPlace, observationContradictions, type Contradiction, type DossierContradiction } from "./contradictions.ts";
+import { emptyOutcome, walkCutShort, type EmptyOutcome } from "./empty-outcome.ts";
 import { budgetOutPointNl, writeOriginsNl, writeOriginsOf } from "./writes.ts";
 
 export const OUTCOMES = ["passed", "failed", "inapplicable", "cantTell"] as const;
@@ -522,6 +523,10 @@ export interface ObservationRef {
    * "niet bereikbaar"; a page that loaded does not (#916). Absent otherwise.
    */
   unanswered?: true;
+  /** The instrument found nothing here (#967): what it did see. Such an outcome says nothing about what the site has. Absent when it found something. */
+  empty?: EmptyOutcome;
+  /** For `taborder`: the walk ended before the page did, after this many stops. */
+  cutShort?: { stops: number };
 }
 
 export type ObservationIndex = ReadonlyMap<string, ObservationRef>;
@@ -573,6 +578,9 @@ export function indexObservations(records: Iterable<ObservationRecordLike>): Map
     const blocked = (record as { blocked?: unknown }).blocked;
     const writesHeldBack = (Array.isArray(blocked) ? blocked : []).filter((entry) => WRITE_REFUSALS.has(String((entry as { kind?: unknown } | null)?.kind))).length;
     const contradicts = observationContradictions({ command: canonicalCommand(record.command), error: record.error, result: record.result, target: (record as { target?: unknown }).target });
+    const current = { command: canonicalCommand(record.command), error: record.error, result: record.result };
+    const empty = emptyOutcome(current);
+    const cutShort = walkCutShort(current);
     index.set(record.id, {
       command: canonicalCommand(record.command),
       failed: record.error !== null,
@@ -584,6 +592,8 @@ export function indexObservations(records: Iterable<ObservationRecordLike>): Map
       ...(writesHeldBack > 0 ? { writesHeldBack } : {}),
       ...(contradicts.length > 0 ? { contradicts } : {}),
       ...(siteDidNotAnswer(record) ? { unanswered: true as const } : {}),
+      ...(empty ? { empty } : {}),
+      ...(cutShort ? { cutShort } : {}),
     });
   }
   return index;
@@ -1128,6 +1138,34 @@ function contradictionProblems(verdict: Partial<Verdict>, finding: Partial<Findi
   return problems;
 }
 
+/** Commands that see a link that only shows on focus, wherever it stands in the page: for 2.4.1 a look does not (#967). */
+const SEES_HIDDEN_LINKS = new Set(["find", "html", "ax", "name", "parse", "document"]);
+
+/**
+ * A finding may not rest on what an instrument did not see (#967): at least one of the observations
+ * that show it has an outcome of its own. For 2.4.1 a walk with Tab that was cut short, or a look, does
+ * not show that there is no skip link either: it may come later, and shows only on focus.
+ * `showing`: the observations of the finding that count as showing it.
+ */
+function absenceProblems(at: string, showing: string[], context: InstrumentContext, whose: string): string[] {
+  const problems: string[] = [];
+  const entries = showing.map((ref) => ({ ref, entry: context.observations.get(ref)! }));
+  const nothingFor = (empty: EmptyOutcome | undefined): boolean => empty !== undefined && (empty.onlyFor?.includes(context.criterion) ?? true);
+  if (entries.every(({ entry }) => nothingFor(entry.empty))) {
+    const saw = entries.map(({ ref, entry }) => `${ref}: ${entry.empty!.sawNl}`).join("; ");
+    problems.push(
+      `${at}: this finding rests only on instruments that found nothing (${saw}). That an instrument did not see something does not show that the site does not have it. Look at the place yourself (look or crop, and read the picture) and cite that observation${whose}; say in observedNl which instrument you used and what it did see. When you cannot look, it is no finding but "open", with the point in missingNl`,
+    );
+  }
+  if (context.criterion === "2.4.1" && !entries.some(({ entry }) => SEES_HIDDEN_LINKS.has(entry.command) || (entry.command === "taborder" && !entry.cutShort))) {
+    const walks = entries.filter(({ entry }) => entry.cutShort).map(({ ref, entry }) => `${ref} stopped after ${entry.cutShort!.stops} stops`);
+    problems.push(
+      `${at}: nothing cited here can show whether the page has a skip link${walks.length > 0 ? ` (${walks.join("; ")})` : ""}. A skip link may come after the first stops and is often visible only on focus, and one that comes later counts too. Cite an observation${whose} that sees every link of the page: "find css:a[href^='#']", or a taborder that ran to the end (--max 120)`,
+    );
+  }
+  return problems;
+}
+
 /**
  * The rules that tie a verdict to the observation log.
  * `ownSession`: when given, only observations of that session count as showing a finding.
@@ -1165,7 +1203,10 @@ function instrumentRules(verdict: Partial<Verdict>, context: InstrumentContext, 
       (shows(ref) && own(ref) && index.get(ref)!.replayable) || (unreachable.length > 0 && own(ref) && index.get(ref)?.command === "cutout" && !index.get(ref)!.failed && context.pagesOf!(ref).some((page) => unreachable.includes(page)));
     if (!refs.some(showsHere)) {
       problems.push(`${at}: a finding needs at least one observation${whose} of a look or measure command (${[...SHOWING].join(", ")}) that succeeded and was made in a state that starts with "open"${onMeasurement ? ", or, when an open of that page failed in your session, a cutout of the sweep's screenshot of the page where the row measured it" : ""}. When you cannot make one, it is no finding: what you could not look at is "open", with a point "niet bereikbaar:" (the page no longer loads) or "proef werkte niet:" (the instrument failed) in missingNl`);
-    } else problems.push(...placeProblems(finding, at, refs, context, showsHere, whose, onMeasurement));
+    } else {
+      problems.push(...placeProblems(finding, at, refs, context, showsHere, whose, onMeasurement));
+      problems.push(...absenceProblems(at, refs.filter(showsHere), context, whose));
+    }
     problems.push(...contradictionProblems(verdict, finding, at, refs, context, ownSession, whose));
     (Array.isArray(finding.locations) ? finding.locations : []).forEach((location, place) => {
       if (location?.wholePage === true || isText(location?.heading, 2) || isText(location?.text, 2)) return;

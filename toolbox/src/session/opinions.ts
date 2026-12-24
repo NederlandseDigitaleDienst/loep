@@ -1421,7 +1421,7 @@ export const ocrCommand: Handler = async (context, _args, options) => {
         image: images.relative(path),
         alt,
         ...(name !== (alt ?? "") ? { name } : {}),
-        ...(found ? { read: short(found.text, 160), words: found.words, confidence: found.confidence, hasText: found.hasText, ...(found.sparseWords ? { sparseWords: found.sparseWords } : {}), ...(share !== null ? { overlap: share } : {}) } : {}),
+        ...(found ? { read: short(found.text, 160), words: found.words, confidence: found.confidence, hasText: found.hasText, ...(found.sparseWords ? { sparseWords: found.sparseWords } : {}), ...(share !== null ? { overlap: share } : {}), ...(found.hasText ? {} : { note: "geen tekst herkend is geen bewijs dat er geen tekst staat: bekijk het beeld zelf" }) } : {}),
         ...methodLines(measured),
         ...(differences.length > 0 ? { disagree: differences } : {}),
       },
