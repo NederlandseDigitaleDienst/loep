@@ -7,7 +7,7 @@ import { findingCutout, type CutoutContext } from "../lib/cutout.ts";
 import { dirname, join } from "node:path";
 import { approvedReads, frameStanding, type AcceptedGapDecider } from "../lib/sitemodel.ts";
 import { readJson, sha256File } from "../lib/canonical.ts";
-import { aiGeneratedMark, allCriteriaSorted, carryFindingIds, ESTABLISHED_BY_NL, idsAcrossVersionsNl, knownCommit, measuredWithProblems, OUTCOME_LABEL, markVendor, openCriteria, openPointsInFailedNl, resolveCriterion, summarise, TRIAL_NAME, versionAccuracyProblems, type BrowserUse, type CriterionInput, type CriterionResult, type Evaluation, type PointAnswer, type RoundVerdicts, type VersionAccuracy } from "../lib/evaluation.ts";
+import { aiGeneratedMark, allCriteriaSorted, carryFindingIds, ESTABLISHED_BY_NL, idsAcrossVersionsNl, knownCommit, measuredWithProblems, OUTCOME_LABEL, markVendor, openCriteria, openPointsInFailedNl, outsideScopeNl, resolveCriterion, summarise, TRIAL_NAME, versionAccuracyProblems, type BrowserUse, type CriterionInput, type CriterionResult, type Evaluation, type PointAnswer, type RoundVerdicts, type VersionAccuracy } from "../lib/evaluation.ts";
 import { matchFindings, sideOf } from "../lib/difference.ts";
 import { keepEarlierRound } from "../lib/follow-up.ts";
 import { keyCheckDeviates, keyCheckFor, keyCheckLinesNl } from "../lib/keycheck.ts";
@@ -320,7 +320,7 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
     ...mailboxLimitationsNl(options.run),
     ...secretLimitationsNl(options.run),
     ...(documentScope ? documentScope.limitationsNl : ["Pdf-bestanden en andere documenten die geen webpagina zijn, zijn niet beoordeeld; zie de scope."]),
-    "Video en geluid zijn alleen beluisterd en bekeken als het bestand op te halen was en de hulpprogramma's daarvoor aanwezig waren, ook in een speler in een ingesloten venster. Media die als stream wordt afgespeeld, is niet beluisterd of bekeken. Spraak en tekst in beeld zijn herkend door software, die fouten maakt, en de flitsmeting is een benadering van de norm.",
+    "Video en geluid zijn alleen beluisterd en bekeken als het bestand op te halen of de stream op te nemen was en de hulpprogramma's daarvoor aanwezig waren, ook in een speler in een ingesloten venster. Van een stream van meer dan 45 seconden zijn vijf momenten opgenomen. Spraak en tekst in beeld zijn herkend door software, die fouten maakt, en de flitsmeting is een benadering van de norm.",
     ...(finished.length > 0
       ? [`Bij ${finished.length === 1 ? "1 criterium" : `${finished.length} criteria`} (${finished.join(", ")}) is het oordeel vastgesteld in een aanvullende meting, nadat het eerst open bleef door een beperking van het onderzoek. Die meting is niet nog eens gecontroleerd: een bevinding is daar twee keer door dezelfde beoordelaar vastgelegd, de tweede keer vanaf een verse pagina, en een goedkeuring is niet door een tweede beoordelaar aangevallen.`]
       : []),
@@ -389,6 +389,8 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
         thirdPartiesOutOfScopeNl(loginServicesLinked(run.pages.flatMap((page) => [...page.facts.links, ...page.facts.controls]))),
         // The parts of the site the run left out on purpose (inventory --exclude-path): a choice of scope, not a page without findings.
         ...(run.inventory.excludedPaths ?? []).map((each) => excludedPathNl(each.path, each.found)),
+        // What a verdict named as outside the run: said here, because it holds no criterion open (#965).
+        ...outsideScopeNl(criteria),
         ...(documentScope ? documentScope.excludedNl : ["Pdf-bestanden en andere documenten die geen webpagina zijn, ook als ze op de site zelf staan"]),
       ],
       ...(scopeFrames.length > 0 ? { frames: scopeFrames } : {}),

@@ -93,6 +93,9 @@ export const EVIDENCE: Evidence[] = [
   { defect: "1.2.2-ondertitels", agentNl: "Of de video gesproken tekst heeft die ondertitels nodig heeft, vraagt luisteren." },
   { defect: "1.2.3-beschrijving", agentNl: "Wat alleen in beeld staat, vraagt kijken en luisteren." },
   { defect: "1.2.5-audiodescriptie", agentNl: "Wat alleen in beeld staat, vraagt kijken en luisteren." },
+  { defect: "1.2.2-stroom", agentNl: "Of de video in de speler ondertitels nodig heeft, vraagt afspelen en luisteren." },
+  { defect: "1.2.3-stroom", agentNl: "Wat alleen in beeld staat in de speler, vraagt afspelen, kijken en luisteren." },
+  { defect: "1.2.5-stroom", agentNl: "Wat alleen in beeld staat in de speler, vraagt afspelen, kijken en luisteren." },
   // 1.3.x
   { defect: "1.3.1-vette-tussenkop", agentNl: "Of een vette alinea een kop is, is een oordeel over de tekst." },
   { defect: "1.3.1-lijst-als-alinea", agentNl: "Of regels met streepjes een lijst zijn, is een oordeel over de tekst." },

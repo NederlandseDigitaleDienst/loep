@@ -154,6 +154,8 @@ In wat wordt geserveerd staat niets dat het antwoord verraadt: geen aanwijzing i
 
 `src/media/` bevat een korte video (dia met agenda en uitslag, met gesproken tekst) in twee versies, een gesproken fragment en een melodie. Ze zijn eenmalig gemaakt met de spraaksynthese van het besturingssysteem en ffmpeg en staan als bestand in git. In Berkenveen leest de spreker voor wat op de dia staat; in Lindewaard niet.
 
+`src/kijkpunt/film/` bevat de films van de speler van Kijkpunt. De speler voedt ze stuk voor stuk aan het video-element met Media Source Extensions, zoals een videodienst dat doet: het element heeft een `blob:`-adres, en pas nadat iemand op afspelen drukt. De film bij het nieuwsbericht heeft in Lindewaard geen ondertitels en dia's met feiten die niemand noemt; in Berkenveen heeft hij ondertitels, staat er niets in beeld wat niet wordt gezegd, en staat de tekst onder de speler. Het geluid is dat van `gesprek.ogg`. De film van de raadsvergadering is op beide sites dezelfde en is in orde.
+
 ## Documenten
 
 Beide sites linken naar dezelfde documenten op dezelfde adressen. In Lindewaard zit het gebrek in het bestand, in Berkenveen is hetzelfde bestand goed gemaakt. De sleutel noemt bij zo'n gebrek het adres van het document, met `medium: document` in de referentie; de selector is de link op de pagina.

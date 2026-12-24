@@ -707,4 +707,9 @@ test("listening to audio and video is reckoned per file within the limits of the
   writeFileSync(join(run, "pages", "p0", "facts.json"), JSON.stringify(media("/film.mp4", 30)));
   writeFileSync(join(run, "pages", "p1", "facts.json"), JSON.stringify(media("/film.mp4", 30)));
   assert.equal(row(estimateRun(run, {}), "documents").estimatedSeconds, listenSeconds({ mediaFiles: [30] }));
+  // A player with a stream has another address on every load: it is counted by where it stands, and takes as long as recording it.
+  const player = (src: string | null) => ({ media: { elements: [{ src, durationSeconds: null, visible: true, frame: "https://speler.example/1", path: ["#film"], listen: { src } }] } });
+  writeFileSync(join(run, "pages", "p0", "facts.json"), JSON.stringify(player("blob:https://speler.example/a")));
+  writeFileSync(join(run, "pages", "p1", "facts.json"), JSON.stringify(player(null)));
+  assert.equal(row(estimateRun(run, {}), "documents").estimatedSeconds, c.perStream);
 });

@@ -227,7 +227,7 @@ test("tasks --again writes a new finishing round after done, with a session of i
 test("check-verdict refuses a point outside the scope about an address of the run, so one chat does not get two kinds of open point", async () => {
   write("inventory.json", { baseUrl: HOME, origin: "https://www.example.nl", pages: [{ url: HOME }, { url: "https://chat.example.nl/widget" }] });
   const session = "b-145";
-  const verdict = (address: string): Verdict => ({ criterion: CRITERIA.person, outcome: "cantTell", rule: "R9", summaryNl: "Wat de beoordeling vaststelde op de bekeken pagina's.", observations: [seen([observe(session, "look")], "open")], findings: [], missingNl: [`buiten de afbakening: de chat op de contactpagina (P2) haalt haar inhoud op van ${address}, en dat verzoek is tegengehouden.`] });
+  const verdict = (address: string): Verdict => ({ criterion: CRITERIA.person, outcome: "cantTell", rule: "R9", summaryNl: "Wat de beoordeling vaststelde op de bekeken pagina's.", observations: [seen([observe(session, "look")], "open")], findings: [], missingNl: [PERSON, `buiten de afbakening: de inlogknop op de contactpagina (P2) gaat naar ${address}, en dat adres is niet onderzocht.`] });
   write(join("verdicts", CRITERIA.person, "oordeel.json"), verdict("https://chat.example.nl/widget"));
   assert.match((await checkInstrumentVerdict(dir, CRITERIA.person, "judge")).join("\n"), /https:\/\/chat\.example\.nl\/widget is in the scope of this run/);
   write(join("verdicts", CRITERIA.person, "oordeel.json"), verdict("https://data.example.nl/widget"));

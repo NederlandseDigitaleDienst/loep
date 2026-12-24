@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="nl">
+<head><meta charset="utf-8"><title>Chat van elders - Testsite sessie</title><link rel="stylesheet" href="/site.css"></head>
+<body>
+<main id="inhoud"><h1>Een pagina met een chat en een venster van een andere partij</h1>
+<p id="verbinding">Verbinden</p>
+<button id="stuur" type="button">Stuur een bericht</button>
+<iframe id="venster" src="__OTHER_ORIGIN__/redirect-out" title="Venster dat wordt doorgestuurd" width="300" height="100"></iframe>
+<p><a id="weg" href="__OTHER_ORIGIN__/player.html">Naar de andere partij</a></p></main>
+<script>
+// The chat of another party connects to a host of its own when the page loads, and sends only when somebody presses the button.
+const socket = new WebSocket("__OTHER_ORIGIN__".replace("http", "ws") + "/chat");
+socket.addEventListener("open", () => { document.getElementById("verbinding").textContent = "Verbonden"; });
+socket.addEventListener("close", () => { document.getElementById("verbinding").textContent = "Verbroken"; });
+document.getElementById("stuur").addEventListener("click", () => socket.send("hallo"));
+</script>
+</body>
+</html>

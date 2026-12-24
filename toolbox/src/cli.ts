@@ -382,7 +382,7 @@ const NOT_EXPLORED_NL ="deze run heeft geen sitemodel (site.json): verken de sit
 /** The commands that measure or judge a site that was mapped first. */
 const NEEDS_SITE_MODEL = ["sweep", "collect", "contrast", "states", "gate", "tasks"];
 /** The commands of the sweep that load pages of the site in a browser. */
-const SWEEP_COMMANDS = ["sweep", "collect", "contrast", "states"];
+const SWEEP_COMMANDS = ["sweep", "collect", "contrast", "states", "documents"];
 
 /** The options that take a value: the word after one is a value, not a site of the backlog. */
 const VALUE_FLAGS = new Set(Object.entries(OPTIONS).filter(([, spec]) => spec.type === "string").map(([name]) => name));

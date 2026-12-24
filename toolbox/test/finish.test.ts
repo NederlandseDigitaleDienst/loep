@@ -177,6 +177,9 @@ test("a finishing verdict that still names missing coverage or a spent budget is
   assert.match((await checkInstrumentVerdict(dir, CRITERIA.sweep, "finish")).join("\n"), /a "passed" outcome settles every point that stood open/);
   flow.write(out, { ...passed, finish: { ...passed.finish!, points: [{ point: 1, settled: true, howNl: "Het menu is op beide pagina's geopend op 320 pixels en bekeken.", evidence: [flow.observe("v-134", "look")] }] } });
   assert.match((await checkInstrumentVerdict(dir, CRITERIA.sweep, "finish")).join("\n"), /a settled point needs at least one look or measure observation of session "a-134"/);
+  // What turned out to lie outside the scope is not settled, and holds nothing open (#965).
+  flow.write(out, { ...passed, missingNl: ["buiten de afbakening: het menu op https://inloggen.example.net hoort niet bij dit onderzoek."] });
+  assert.deepEqual(await checkInstrumentVerdict(dir, CRITERIA.sweep, "finish"), []);
   flow.write(out, { ...passed, finish: { ...passed.finish!, points: [{ point: 1, settled: true, howNl: "Het menu is op beide pagina's geopend op 320 pixels en bekeken.", evidence }] } });
   assert.deepEqual(await checkInstrumentVerdict(dir, CRITERIA.sweep, "finish"), []);
   assert.equal((await instrumentPending(dir)).finishers.some((entry) => entry.criterion === CRITERIA.sweep), false);

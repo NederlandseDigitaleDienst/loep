@@ -188,14 +188,17 @@ export function readRuleFor(rules: readonly ReadRequest[], method: string, url: 
  * A read rule of loep itself, the same in every run: a POST that an embedded player or window of another party makes
  * to fetch what it shows, such as the player of a video asking for that video. Unlike a rule of the site model it
  * does not look at the body: the address alone is the question. So a rule names one exact origin and one exact path,
- * without a wildcard, and never a path with a word that points at writing (`WRITE_WORDS`). The rules are data, in
+ * without a wildcard in the path, and never a path with a word that points at writing (`WRITE_WORDS`). The rules are data, in
  * `toolbox/data/fixed-reads.json`, with a case that passes and one that does not per rule in
  * `test/fixtures/fixed-reads-corpus.json`. A strict scope lets none of them through.
  */
 export interface FixedRead {
   id: string;
   method: "POST";
-  /** Scheme, host and port, exactly. */
+  /**
+   * Scheme, host and port, exactly. Only where a service gives every one of its servers a name of its own may the first
+   * label of the host be `*`, for exactly one label: "https://*.googlevideo.com".
+   */
   origin: string;
   /** The path, without query, exactly. */
   path: string;
@@ -212,7 +215,25 @@ export interface FixedRead {
 
 export const FIXED_READ_FIELDS = ["id", "method", "origin", "path", "query", "reasonNl"] as const;
 
-/** The problems of one fixed read rule, in Dutch: the checks of a rule of the site model, and narrower (no wildcard, https only). */
+/** The origin of a rule with a wildcard: `*` as the whole first label, before a domain of at least two labels, without a port. */
+const WILD_ORIGIN = /^https:\/\/\*((?:\.[a-z0-9-]+)+\.[a-z]{2,})$/;
+/** What `*` stands for: one label, as a server of the service is named ("rr3---sn-5hne6n7z"). */
+const ONE_LABEL = /^[a-z0-9-]+$/;
+
+/** Whether an address is on the origin of a fixed rule. */
+export function onFixedOrigin(rule: Pick<FixedRead, "origin">, url: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  const domain = WILD_ORIGIN.exec(rule.origin)?.[1];
+  if (domain === undefined) return parsed.origin === rule.origin;
+  return parsed.protocol === "https:" && parsed.port === "" && parsed.hostname.endsWith(domain) && ONE_LABEL.test(parsed.hostname.slice(0, -domain.length));
+}
+
+/** The problems of one fixed read rule, in Dutch: the checks of a rule of the site model, and narrower (no wildcard in the path, https only). */
 export function fixedReadProblems(value: unknown, where: string): string[] {
   if (!isRecord(value)) return [`${where} is geen object`];
   const problems: string[] = [];
@@ -225,7 +246,8 @@ export function fixedReadProblems(value: unknown, where: string): string[] {
   } catch {
     parsed = null;
   }
-  if (!parsed || parsed.protocol !== "https:" || parsed.origin !== value.origin) problems.push(`${where}: origin is precies schema, host en poort, met https://`);
+  const wild = isText(value.origin) && value.origin.includes("*");
+  if (wild ? !WILD_ORIGIN.test(value.origin as string) : !parsed || parsed.protocol !== "https:" || parsed.origin !== value.origin) problems.push(`${where}: origin is precies schema, host en poort, met https://${wild ? "; een jokerteken staat alleen voor het hele eerste deel van de host, voor een domein van minstens twee delen: https://*.example.nl" : ""}`);
   if (!isText(value.path)) problems.push(`${where}: path ontbreekt`);
   else {
     if (value.path.split("/").includes("*")) problems.push(`${where}: een vaste leesregel noemt een exact pad, zonder jokerteken`);
@@ -314,7 +336,7 @@ export function fixedReadFor(method: string, url: string, headers: Record<string
   try {
     const parsed = new URL(url);
     const queryFits = (query: Record<string, string> | undefined): boolean => Object.entries(query ?? {}).every(([name, wanted]) => parsed.searchParams.getAll(name).length === 1 && parsed.searchParams.get(name) === wanted);
-    return rules.find((rule) => rule.origin === parsed.origin && rule.path === parsed.pathname && queryFits(rule.query)) ?? null;
+    return rules.find((rule) => onFixedOrigin(rule, url) && rule.path === parsed.pathname && queryFits(rule.query)) ?? null;
   } catch {
     return null;
   }

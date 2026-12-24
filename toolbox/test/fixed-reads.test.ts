@@ -24,13 +24,17 @@ test("every fixed rule has a case that passes and one that does not", () => {
   for (const entry of corpus) assert.ok(fixedReads().some((rule) => rule.id === entry.rule), `the corpus names a rule that does not exist: ${entry.rule}`);
 });
 
-test("a fixed rule names one exact https origin and one exact path, without a word that points at writing", () => {
+test("a fixed rule names one https origin, exact or with one free first label, and one exact path, without a word that points at writing", () => {
   const rule = { id: "speler", method: "POST", origin: "https://speler.example.nl", path: "/api/player", reasonNl: "De speler vraagt hiermee op wat hij gaat afspelen." };
   assert.deepEqual(fixedReadProblems(rule, "regel"), []);
   assert.match(fixedReadProblems({ ...rule, path: "/api/*/player" }, "regel").join(" "), /zonder jokerteken/);
   assert.match(fixedReadProblems({ ...rule, path: "/api/log_event" }, "regel").join(" "), /"log"/);
   assert.match(fixedReadProblems({ ...rule, origin: "http://speler.example.nl" }, "regel").join(" "), /https/);
   assert.match(fixedReadProblems({ ...rule, origin: "https://speler.example.nl/api" }, "regel").join(" "), /origin is precies/);
+  // Only the whole first label of the host may vary, below a domain of at least two labels.
+  assert.deepEqual(fixedReadProblems({ ...rule, origin: "https://*.speler.example.nl" }, "regel"), []);
+  assert.deepEqual(fixedReadProblems({ ...rule, origin: "https://*.example.nl" }, "regel"), []);
+  for (const origin of ["https://*", "https://*.nl", "https://rr*.example.nl", "https://www.*.nl", "https://*.*.example.nl", "https://*.example.nl:8443", "http://*.example.nl", "https://*.example.nl/api"]) assert.match(fixedReadProblems({ ...rule, origin }, "regel").join(" "), /origin is precies/, origin);
   assert.match(fixedReadProblems({ ...rule, method: "PUT" }, "regel").join(" "), /POST/);
   assert.match(fixedReadProblems({ ...rule, service: "algolia" }, "regel").join(" "), /geen veld "service"/);
   assert.match(fixedReadProblems({ ...rule, reasonNl: "leest" }, "regel").join(" "), /te kort/);

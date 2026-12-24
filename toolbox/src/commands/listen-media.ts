@@ -9,11 +9,12 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { decodeMedia, fetchMediaFile, FFMPEG_LIMIT_MS, hearMedia, languageOf, MAX_MEDIA_BYTES, MEDIA_DOWNLOAD_MS, MIN_SPEECH_WORDS, readTracks, SPEECH_MARGIN, weighListening, WHISPER_LIMIT_MS, workFile, type ElementFacts, type FetchFile, type Listening, type ListenPlaces } from "../instruments/listen-media.ts";
+import { decodeMedia, fetchMediaFile, FFMPEG_LIMIT_MS, hearMedia, isStream, languageOf, MAX_MEDIA_BYTES, MEDIA_DOWNLOAD_MS, MIN_SPEECH_WORDS, readTracks, SPEECH_MARGIN, weighListening, WHISPER_LIMIT_MS, workFile, type ElementFacts, type FetchFile, type Listening, type ListenPlaces } from "../instruments/listen-media.ts";
 import type { MediaElement, MediaReport } from "../instruments/media.ts";
 import { agreementLine } from "../instruments/methods.ts";
 import { MAX_MEDIA_SECONDS, notSpoken, words } from "../instruments/methods/listen.ts";
 import { idOf, type Ran } from "../instruments/methods/registry.ts";
+import { MOMENT_SECONDS, MOMENTS, WHOLE_SECONDS } from "../instruments/record-media.ts";
 import { canonicalJson, pageLabels, readJson, sha256 } from "../lib/canonical.ts";
 import { evidencePath, MEDIA_FILES, RUN_FILES, writeEvidence } from "../lib/evidence-files.ts";
 import { LISTEN_LIMITS } from "../lib/listen-limits.ts";
@@ -22,6 +23,7 @@ import { LONGEST_FAILURE_PAUSE_SECONDS, runBlockade } from "../session/blockade.
 import { guardedDownload, scopeForRun, type Guard } from "../session/safety.ts";
 import type { SiteStates } from "./modelsweep.ts";
 import type { Sample } from "./sample.ts";
+import { StreamRecorder } from "./stream-recorder.ts";
 
 /** Raise when what a row holds or how it is measured changes: a row of another version is listened to again. */
 export const LISTEN_VERSION = 1;
@@ -38,6 +40,8 @@ export interface MediaPlace {
   viewport: string | null;
   where: string;
   frame: string | null;
+  /** The pages an embedded window that is in the sample itself was found on: there it is opened again. */
+  embeddedOn?: string[];
   autoplay: boolean;
   loop: boolean;
   muted: boolean;
@@ -46,6 +50,7 @@ export interface MediaPlace {
 
 /** One file as the dossiers read it: only facts, no judgement. */
 export interface ListenedFile {
+  /** The address of the file; for a stream, which has none, that of the page or window its player stands in. */
   src: string;
   tag: string;
   seenOn: MediaPlace[];
@@ -53,6 +58,10 @@ export interface ListenedFile {
   status: "listened" | "notRead" | "notExamined";
   reasonNl?: string;
   key: string;
+  /** For a stream: that it was recorded while it played, and which part of it. */
+  streamNl?: string;
+  /** For a stream: pictures of the player on the page while it played, with what it draws over the picture. */
+  playerPictures?: { atSeconds: number; image: string }[];
   durationSeconds?: number | null;
   picture?: boolean | null;
   soundTrack?: boolean | null;
@@ -93,24 +102,38 @@ export interface Listened {
   files: ListenedFile[];
 }
 
-const METHOD_NL = `Elk audio- en videobestand dat op een pagina van de steekproef of in een toestand uit het sitemodel staat, is één keer opgehaald en beluisterd, met dezelfde code als loep media --listen: whisper schrijft uit wat er gezegd wordt, ffmpeg leest de sporen, de stiltes en stilstaande beelden, en tekstherkenning leest de tekst in die beelden. Gelijke adressen zijn één bestand; seenOn zegt waar het staat. Ophalen gaat onder de regels van een sessie: binnen de scope van de run, een bestand van een andere host alleen als media. Van elk bestand is hooguit de eerste ${MAX_MEDIA_SECONDS / 60} minuten of ${MAX_MEDIA_BYTES / 1024 / 1024} MB gemeten; spraakherkenning maakt fouten, een verschil onder ${Math.round(SPEECH_MARGIN * 100)}% is geen bevinding.`;
+const METHOD_NL = `Elk audio- en videobestand dat op een pagina van de steekproef of in een toestand uit het sitemodel staat, is één keer opgehaald en beluisterd, met dezelfde code als loep media --listen: whisper schrijft uit wat er gezegd wordt, ffmpeg leest de sporen, de stiltes en stilstaande beelden, en tekstherkenning leest de tekst in die beelden. Gelijke adressen zijn één bestand; seenOn zegt waar het staat. Ophalen gaat onder de regels van een sessie: binnen de scope van de run, een bestand van een andere host alleen als media. Een speler die geen bestand noemt maar een stream afspeelt, is opnieuw geopend waar hij stond, gestart en opgenomen terwijl hij speelde: tot ${WHOLE_SECONDS} seconden helemaal, van een langere stream ${MOMENTS} momenten van ${MOMENT_SECONDS} seconden, verspreid van begin tot eind (streamNl noemt ze). Van elk bestand is hooguit de eerste ${MAX_MEDIA_SECONDS / 60} minuten of ${MAX_MEDIA_BYTES / 1024 / 1024} MB gemeten; spraakherkenning maakt fouten, een verschil onder ${Math.round(SPEECH_MARGIN * 100)}% is geen bevinding.`;
 
 const short = (text: string, length: number): string => (text.length > length ? `${text.slice(0, length - 1)}…` : text);
 const round = (value: number | null | undefined): number | null => (typeof value === "number" ? Math.round(value * 100) / 100 : null);
 
-/** Every audio and video element of the run, grouped by the address of its file, in the order of the sample and then of the states. */
-export async function mediaOfRun(runDir: string): Promise<{ src: string; facts: ElementFacts | null; tag: string; seenOn: MediaPlace[] }[]> {
-  const files = new Map<string, { src: string; facts: ElementFacts | null; tag: string; seenOn: MediaPlace[] }>();
-  const add = (report: MediaReport | undefined, at: { page: string | null; state: string | null; url: string | null; viewport: string | null }): void => {
+interface MediaOfRun {
+  src: string;
+  facts: ElementFacts | null;
+  tag: string;
+  /** Whether it plays a stream: there is no file to fetch, so the player is recorded. */
+  stream: boolean;
+  seenOn: MediaPlace[];
+}
+
+/** Every audio and video element of the run, grouped by the address of its file or the place of its player, in the order of the sample and then of the states. */
+export async function mediaOfRun(runDir: string): Promise<MediaOfRun[]> {
+  const files = new Map<string, MediaOfRun>();
+  const add = (report: MediaReport | undefined, at: Pick<MediaPlace, "page" | "state" | "url" | "viewport" | "embeddedOn">): void => {
     for (const element of report?.elements ?? []) {
-      const src = sourceOf(element, at.url);
+      const source = sourceOf(element, at.url);
+      // The address of a stream is made up again on every load, and a player may have none before it plays: it is known by where it stands.
+      const stream = isStream({ src: source });
+      if (stream && !element.visible) continue;
+      const src = stream ? (element.frame ?? at.url) : source;
       if (src === null) continue;
+      const id = stream ? `${src} ${element.path.join(" >>> ")}` : src;
       const place: MediaPlace = { ...at, where: element.path.join(" >>> "), frame: element.frame, autoplay: element.attributes.autoplay, loop: element.loop, muted: element.muted, controls: element.attributes.controls };
-      const known = files.get(src);
+      const known = files.get(id);
       if (known) {
         known.seenOn.push(place);
         known.facts ??= element.listen ?? null;
-      } else files.set(src, { src, facts: element.listen ?? null, tag: element.tag, seenOn: [place] });
+      } else files.set(id, { src, facts: element.listen ?? null, tag: element.tag, stream, seenOn: [place] });
     }
   };
   const sample = await readJson<Sample>(join(runDir, "sample.json"));
@@ -119,7 +142,7 @@ export async function mediaOfRun(runDir: string): Promise<{ src: string; facts: 
   for (const [index, item] of items.entries()) {
     const path = join(runDir, "pages", item.slug, "facts.json");
     if (!existsSync(path)) continue;
-    add((await readJson<{ media?: MediaReport }>(path)).media, { page: labels[index]!, state: null, url: item.url, viewport: null });
+    add((await readJson<{ media?: MediaReport }>(path)).media, { page: labels[index]!, state: null, url: item.url, viewport: null, ...(item.embeddedOn ? { embeddedOn: item.embeddedOn } : {}) });
   }
   const statesPath = join(runDir, "site-states.json");
   const states = existsSync(statesPath) ? await readJson<SiteStates>(statesPath) : null;
@@ -144,8 +167,8 @@ function sourceOf(element: MediaElement, pageUrl: string | null): string | null 
 }
 
 /** The row of one file that was listened to: what the dossiers need, short. */
-export function listenedRow(base: Pick<ListenedFile, "src" | "tag" | "seenOn" | "key">, facts: ElementFacts, listening: Listening, files: { transcript: string | null; result: string }): ListenedFile {
-  const { heard, decoded, known, pageTracks, best, onPage, otherSound, pictures, cut, nearby, measured, differences, result } = listening;
+export function listenedRow(base: Pick<ListenedFile, "src" | "tag" | "seenOn" | "key">, facts: ElementFacts, listening: Listening, files: { transcript: string | null; result: string; playerPictures?: { atSeconds: number; image: string }[] | undefined }): ListenedFile {
+  const { heard, decoded, known, pageTracks, best, onPage, otherSound, pictures, cut, sampledNl, nearby, measured, differences, result } = listening;
   const notRead = typeof result.notRead === "string" ? result.notRead : null;
   if (notRead) return { ...base, status: "notRead", reasonNl: notRead, result: files.result };
   const sectionAsSpeech = [...(heard?.segments ?? []), { from: 0, to: 0, text: facts.section.text }];
@@ -165,6 +188,8 @@ export function listenedRow(base: Pick<ListenedFile, "src" | "tag" | "seenOn" | 
   return {
     ...base,
     status: "listened",
+    ...(sampledNl ? { streamNl: sampledNl } : {}),
+    ...(files.playerPictures && files.playerPictures.length > 0 ? { playerPictures: files.playerPictures } : {}),
     durationSeconds: round(known?.durationSeconds),
     picture: known ? known.video.length > 0 : null,
     soundTrack: known ? known.audio.length > 0 : null,
@@ -242,65 +267,70 @@ export async function listenToRunMedia(runDir: string, options: { fresh?: boolea
   const rows: ListenedFile[] = [];
   const scope = found.length > 0 ? await scopeForRun(runDir, {}) : null;
   const guard: Guard = { blocked: [], outsideScopeLoaded: {} };
-  for (const [index, entry] of found.entries()) {
-    const key = sha256(canonicalJson({ version: LISTEN_VERSION, src: entry.src, facts: entry.facts }));
-    const base = { src: entry.src, tag: entry.tag, seenOn: entry.seenOn, key };
-    const old = kept.get(key);
-    if (old) {
-      rows.push({ ...old, seenOn: entry.seenOn });
-      continue;
-    }
-    const left = limits.runMs - (Date.now() - started);
-    const reasonNl = !entry.facts
-      ? NO_FACTS_NL
-      : index >= limits.maxFiles
-        ? `de veegronde beluistert hooguit ${limits.maxFiles} verschillende bestanden; dit is nummer ${index + 1}`
-        : left < limits.leastMs
-          ? `de tijd voor beluisteren in deze veegronde (${Math.round(limits.runMs / 60_000)} minuten) was op`
-          : bytes >= limits.runBytes
-            ? `de veegronde haalt hooguit ${Math.round(limits.runBytes / 1024 / 1024)} MB aan audio en video op, en dat was bereikt`
-            : null;
-    if (reasonNl) {
-      rows.push({ ...base, status: "notExamined", reasonNl });
-      continue;
-    }
-    const facts = entry.facts!;
-    const dir = join(runDir, "media", `${String(index + 1).padStart(2, "0")}-${sha256(entry.src).slice(0, 8)}`);
-    refuseUnderSeal(dir);
-    await rm(dir, { recursive: true, force: true });
-    await mkdir(dir, { recursive: true });
-    const places: ListenPlaces = { trackFile: (n) => join(dir, `track-${n}.vtt`), framesDir: join(dir, "frames"), transcriptPath: join(dir, "transcript.vtt"), relative: (file) => relative(runDir, file) };
-    const blockade = runBlockade()?.blockade;
-    const referer = entry.seenOn[0]?.url ?? null;
-    const fetch: FetchFile = async (url, to, limit) => {
-      await blockade?.pause(url, LONGEST_FAILURE_PAUSE_SECONDS);
-      return guardedDownload(scope!, guard, url, to, { ...limit, ...(referer ? { headers: async () => ({ referer }) } : {}), blockade });
-    };
-    const work = await mkdtemp(join(tmpdir(), "loep-listen-"));
-    const fileStart = Date.now();
-    try {
-      const fileLimit = Math.min(limits.fileMs, left);
-      const tracks = await readTracks(facts, fetch, places, {});
-      const file = workFile(work);
-      const fetched = await fetchMediaFile(facts, fetch, file, { timeoutMs: Math.min(MEDIA_DOWNLOAD_MS, fileLimit) });
-      bytes += fetched.fileRecord?.bytes ?? 0;
-      const answers: Ran<unknown>[] = [];
-      if (fetched.notRead === null) {
-        const rest = Math.max(10_000, fileLimit - (Date.now() - fileStart));
-        const hearing = fetched.streams === null || fetched.streams.audio.length > 0;
-        answers.push(...(await Promise.all([decodeMedia(file, work, places, {}, Math.min(FFMPEG_LIMIT_MS, rest)), ...(hearing ? [hearMedia(file, work, languageOf(facts), places, {}, Math.min(WHISPER_LIMIT_MS, rest))] : [])])));
+  const streams = new StreamRecorder(runDir);
+  try {
+    for (const [index, entry] of found.entries()) {
+      const key = sha256(canonicalJson({ version: LISTEN_VERSION, src: entry.src, facts: entry.stream && entry.facts ? { ...entry.facts, src: null, where: entry.seenOn[0]!.where } : entry.facts }));
+      const base = { src: entry.src, tag: entry.tag, seenOn: entry.seenOn, key };
+      const old = kept.get(key);
+      if (old) {
+        rows.push({ ...old, seenOn: entry.seenOn });
+        continue;
       }
-      const listening = weighListening({ facts, tracks, answers, pending: [], notRead: fetched.notRead, streams: fetched.streams, fileRecord: fetched.fileRecord });
-      const resultFile = evidencePath(dir, MEDIA_FILES, "listen");
-      await writeEvidence(dir, MEDIA_FILES, "listen", listening.result);
-      const row = listenedRow(base, facts, listening, { transcript: existsSync(places.transcriptPath) ? relative(runDir, places.transcriptPath) : null, result: relative(runDir, resultFile) });
-      // A file that was cut off by the time of this sweep says so, as a cut.
-      const timedOut = listening.measured.failed.filter((failure) => failure.kind === "timeout").map((failure) => `${idOf(failure)} kreeg niet meer dan ${Math.round(Math.min(limits.fileMs, left) / 60_000)} minuten voor dit bestand`);
-      rows.push(timedOut.length > 0 ? { ...row, cut: [...(row.cut ?? []), ...timedOut] } : row);
-      options.say?.(`media ${entry.src} ${row.status}${row.reasonNl ? ` (${row.reasonNl})` : ""}`);
-    } finally {
-      await rm(work, { recursive: true, force: true });
+      const left = limits.runMs - (Date.now() - started);
+      const reasonNl = !entry.facts
+        ? NO_FACTS_NL
+        : index >= limits.maxFiles
+          ? `de veegronde beluistert hooguit ${limits.maxFiles} verschillende bestanden; dit is nummer ${index + 1}`
+          : left < limits.leastMs
+            ? `de tijd voor beluisteren in deze veegronde (${Math.round(limits.runMs / 60_000)} minuten) was op`
+            : bytes >= limits.runBytes
+              ? `de veegronde haalt hooguit ${Math.round(limits.runBytes / 1024 / 1024)} MB aan audio en video op, en dat was bereikt`
+              : null;
+      if (reasonNl !== null || !entry.facts) {
+        rows.push({ ...base, status: "notExamined", reasonNl: reasonNl ?? NO_FACTS_NL });
+        continue;
+      }
+      const dir = join(runDir, "media", `${String(index + 1).padStart(2, "0")}-${sha256(entry.src).slice(0, 8)}`);
+      refuseUnderSeal(dir);
+      await rm(dir, { recursive: true, force: true });
+      await mkdir(dir, { recursive: true });
+      const places: ListenPlaces = { trackFile: (n) => join(dir, `track-${n}.vtt`), playerPicture: (n) => join(dir, `speler-${n}.png`), framesDir: join(dir, "frames"), transcriptPath: join(dir, "transcript.vtt"), relative: (file) => relative(runDir, file) };
+      const blockade = runBlockade()?.blockade;
+      const referer = entry.seenOn[0]?.url ?? null;
+      const fetch: FetchFile = async (url, to, limit) => {
+        await blockade?.pause(url, LONGEST_FAILURE_PAUSE_SECONDS);
+        return guardedDownload(scope!, guard, url, to, { ...limit, ...(referer ? { headers: async () => ({ referer }) } : {}), blockade });
+      };
+      const work = await mkdtemp(join(tmpdir(), "loep-listen-"));
+      const fileStart = Date.now();
+      try {
+        const fileLimit = Math.min(limits.fileMs, left);
+        const file = workFile(work);
+        const fetched = await fetchMediaFile(entry.facts, fetch, streams.at(entry.seenOn[0]!), file, places, { timeoutMs: Math.min(MEDIA_DOWNLOAD_MS, fileLimit) });
+        const { facts } = fetched;
+        const tracks = await readTracks(facts, fetch, places, {});
+        bytes += fetched.fileRecord?.bytes ?? 0;
+        const answers: Ran<unknown>[] = [];
+        if (fetched.notRead === null) {
+          const rest = Math.max(10_000, fileLimit - (Date.now() - fileStart));
+          const hearing = fetched.streams === null || fetched.streams.audio.length > 0;
+          answers.push(...(await Promise.all([decodeMedia(file, work, places, {}, Math.min(FFMPEG_LIMIT_MS, rest)), ...(hearing ? [hearMedia(file, work, languageOf(facts), places, {}, fetched.fileRecord?.recording?.moments, Math.min(WHISPER_LIMIT_MS, rest))] : [])])));
+        }
+        const listening = weighListening({ facts, tracks, answers, pending: [], notRead: fetched.notRead, streams: fetched.streams, fileRecord: fetched.fileRecord });
+        const resultFile = evidencePath(dir, MEDIA_FILES, "listen");
+        await writeEvidence(dir, MEDIA_FILES, "listen", listening.result);
+        const row = listenedRow(base, facts, listening, { transcript: existsSync(places.transcriptPath) ? relative(runDir, places.transcriptPath) : null, result: relative(runDir, resultFile), playerPictures: fetched.fileRecord?.recording?.onPage });
+        // A file that was cut off by the time of this sweep says so, as a cut.
+        const timedOut = listening.measured.failed.filter((failure) => failure.kind === "timeout").map((failure) => `${idOf(failure)} kreeg niet meer dan ${Math.round(Math.min(limits.fileMs, left) / 60_000)} minuten voor dit bestand`);
+        rows.push(timedOut.length > 0 ? { ...row, cut: [...(row.cut ?? []), ...timedOut] } : row);
+        options.say?.(`media ${entry.src} ${row.status}${row.reasonNl ? ` (${row.reasonNl})` : ""}`);
+      } finally {
+        await rm(work, { recursive: true, force: true });
+      }
     }
+  } finally {
+    await streams.close();
   }
   const listened: Listened = { version: LISTEN_VERSION, method: METHOD_NL, limits: { ...limits, maxSeconds: MAX_MEDIA_SECONDS, maxBytes: MAX_MEDIA_BYTES, downloadMs: MEDIA_DOWNLOAD_MS }, files: rows };
   if (found.length > 0 || existsSync(path)) {

@@ -9,6 +9,7 @@ import { runNavigationDelayMs } from "../lib/pace.ts";
 import { readProgress, type StepProgress, type SweepCommand } from "../lib/progress.ts";
 import { BUDGETS } from "./instrument-tasks.ts";
 import { loadAllProcedures } from "../lib/procedures.ts";
+import { isStream } from "../instruments/listen-media.ts";
 import { DOWN_EVENTS } from "../instruments/pointer.ts";
 import { BLOCKER_VARIANTS } from "./modelsweep.ts";
 import { MAX_DOWN_TARGETS, MAX_HOVER_TARGETS } from "./states.ts";
@@ -81,11 +82,15 @@ function sweepWork(runDir: string, pages: InventoryPageRead[], sample: { slug: s
   });
   // The audio and video files `documents` listens to: one per address, with the duration the browser read.
   const media = new Map<string, number | null>();
+  // A stream has no address of its own that lasts: like the sweep does, it is known by where its player stands.
+  const streams = new Set<string>();
   for (const item of sample ?? pages) {
-    const found = readIfThere<{ media?: { elements?: { src?: string | null; durationSeconds?: number | null; listen?: { src?: string | null } }[] } }>(join(runDir, "pages", item.slug, "facts.json"));
+    const found = readIfThere<{ media?: { elements?: { src?: string | null; durationSeconds?: number | null; listen?: { src?: string | null }; visible?: boolean; frame?: string | null; path?: string[] }[] } }>(join(runDir, "pages", item.slug, "facts.json"));
     for (const element of found?.media?.elements ?? []) {
       const src = element.listen?.src ?? element.src;
-      if (src && !media.has(src)) media.set(src, element.durationSeconds ?? null);
+      if (isStream({ src: src ?? null })) {
+        if (element.visible) streams.add(`${element.frame ?? item.slug} ${element.path?.join(" >>> ")}`);
+      } else if (src && !media.has(src)) media.set(src, element.durationSeconds ?? null);
     }
   }
   const limits = sessionLimits(runDir);
@@ -103,6 +108,7 @@ function sweepWork(runDir: string, pages: InventoryPageRead[], sample: { slug: s
     navigationDelaySeconds: navigationDelayMs / 1000,
     limits: { press: MAX_DOWN_TARGETS, hover: MAX_HOVER_TARGETS },
     ...(media.size > 0 ? { mediaFiles: [...media.values()] } : {}),
+    ...(streams.size > 0 ? { mediaStreams: streams.size } : {}),
   };
 }
 

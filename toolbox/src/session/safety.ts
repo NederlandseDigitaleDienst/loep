@@ -12,7 +12,7 @@ import { maskFile, shieldForRun } from "../lib/secrets.ts";
 import { isChallenge } from "../lib/challenge.ts";
 import { excludedBy, notFoundProbes, privateFromPublicSite, scopeHost, scopeHostOf, scopePrefix, siteOrigins, WEB_SCHEMES } from "../lib/origins.ts";
 import { declaredWithLogin, IDLE_SESSION_FILE, LOGIN_SESSION_FILE, loginCookieHeader, logsOut, siteOriginsOfRun } from "../lib/login.ts";
-import { fixedReadFor, onReadOrigin, pathOf, readDecision, readRuleFor, type ReadRequest } from "../lib/reads.ts";
+import { fixedReadFor, onFixedOrigin, onReadOrigin, pathOf, readDecision, readRuleFor, type ReadRequest } from "../lib/reads.ts";
 import { searchServicesOf, type SearchServiceId } from "../lib/searchbody.ts";
 import { SEARCH_FALLBACK, SEARCH_NONE } from "../lib/searchterm.ts";
 import { searchTermForRun, searchTermsForRun } from "../lib/sitemodel.ts";
@@ -269,7 +269,7 @@ export interface Blocked {
 const SOCKET_REFUSED_NL = "WebKit opent een socket op deze machine buiten de grens om: de socket is niet verbonden, en wat erover zou komen, is in WebKit niet gemeten";
 
 /** Resource types a page needs to look the way it does. Fetched with GET only, also from hosts outside the scope unless the scope is strict. */
-const RENDERING_TYPES = new Set(["stylesheet", "script", "image", "font", "media"]);
+const RENDERING_TYPES = new Set(["stylesheet", "script", "image", "font", "media", "texttrack"]);
 /**
  * Requests a script makes to read data. With GET or HEAD they may go to a host outside the scope,
  * unless the scope is strict, from the page as from an embedded window: a player fetches its stream
@@ -292,7 +292,7 @@ const BUSY_STATUS = new Set([429, 502, 503, 504]);
 
 export interface Guard {
   blocked: Blocked[];
-  /** Requests for rendering resources, and reads of data with GET or HEAD, that went to a host outside the scope, per host. */
+  /** Requests for rendering resources, reads of data with GET or HEAD, embedded windows and sockets that went to a host outside the scope, per host. */
   outsideScopeLoaded: Record<string, number>;
   /** Writes that were let through to the test environment; absent until the first one. */
   passed?: PassedWrite[];
@@ -411,10 +411,28 @@ const opensPage = (request: Request): boolean => {
   }
 };
 
+/** Whether a request loads a document in an embedded frame. False when the browser cannot say which frame it is for, as for a new window: that is a page. */
+const opensFrame = (request: Request): boolean => {
+  try {
+    return request.isNavigationRequest() && request.frame().parentFrame() !== null;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Whether what a page embeds from this host outside the scope is read as any visitor's browser reads it: a window, or the
+ * connection of a chat. Not with a strict scope, and never on this machine or a local network when the site does not run there.
+ */
+const readsOutside = (scope: Scope, url: string): boolean =>
+  !scope.strict && /^(https?|wss?):/i.test(url) && !privateFromPublicSite(url, (scope.siteHosts ?? scope.hosts).map((host) => `https://${host}`));
+
 /**
  * Everything a session page may not do, enforced where requests leave the browser: no
- * method other than GET or HEAD, nothing to a host outside the scope, and no message over
- * a WebSocket. Each refusal is recorded. One exception is the origin of a test environment
+ * method other than GET or HEAD, no page on a host outside the scope, and no message over
+ * a WebSocket. What a page embeds is part of that page: unless the scope is strict, a window of another
+ * party loads and a socket to another party connects, as in the sweep, and only what they would send is
+ * held back (#965). Each refusal is recorded. One exception is the origin of a test environment
  * that the run was given at inventory: writes and socket messages to it pass, and each is
  * recorded too. The other is a read request of a checked site model: the method, origin and
  * path a rule covers (see `readMatches`), also on a host outside the scope, recorded as a read, and so is a POST a fixed
@@ -534,7 +552,7 @@ export async function guardContext(context: BrowserContext, scope: Scope, guard:
         }
         (guard.reads ??= []).push({ at: new Date().toISOString(), method, url: url.slice(0, MAX_URL), rule: fixed.id, fixed: true });
         // Repeated only to the address of the same rule; followed only inside the scope or on the origin of the rule.
-        return passOn(route, context, keepsSecrets((target) => fixedReadFor(method, target)?.id === fixed.id), keepsSecrets((target) => inScope(scope, target) || target.startsWith(`${fixed.origin}/`))).then(() => undefined);
+        return passOn(route, context, keepsSecrets((target) => fixedReadFor(method, target)?.id === fixed.id), keepsSecrets((target) => inScope(scope, target) || onFixedOrigin(fixed, target))).then(() => undefined);
       }
       const body = bodyOf(request);
       const read = readDecision(reads, method, url, request.headers(), body);
@@ -599,10 +617,21 @@ export async function guardContext(context: BrowserContext, scope: Scope, guard:
       guard.outsideScopeLoaded[host] = (guard.outsideScopeLoaded[host] ?? 0) + 1;
       return proceed(route, context, keepsSecrets((target) => inScope(scope, target)));
     }
+    // An embedded window of another party is part of the page it stands on: it loads, as in the sweep. Its host does not join the run.
+    if (opensFrame(request) && readsOutside(scope, url)) {
+      const leaves = await secretLeavesRunNl(context, { hosts: scope.hosts, runDir }, request);
+      if (leaves) {
+        guard.blocked.push({ at: new Date().toISOString(), kind: "scope", method, url: url.slice(0, MAX_URL), resourceType: type, reasonNl: leaves });
+        return refuse();
+      }
+      const host = new URL(url).hostname;
+      guard.outsideScopeLoaded[host] = (guard.outsideScopeLoaded[host] ?? 0) + 1;
+      return proceed(route, context, keepsSecrets((target) => inScope(scope, target) || readsOutside(scope, target)));
+    }
     note("scope", method, url, type);
     return refuse();
   }));
-  await context.routeWebSocket(/.*/, (socket) => {
+  await context.routeWebSocket(/.*/, async (socket) => {
     const url = socket.url();
     // A probe that acts on a field holds the context: a socket opened then never connects (see hold.ts).
     if (holdsConnection(context)) {
@@ -614,13 +643,20 @@ export async function guardContext(context: BrowserContext, scope: Scope, guard:
     // A socket opens a connection of its own, and on this machine WebKit does that past the proxy.
     // Cloudflare's check opens a socket of its own, on the terms of its other requests: Cloudflare answers it, and a strict scope keeps its host out.
     const challenge = !refusedBy && isChallenge(url, (host) => answeredByCloudflare(context, host)) && (inScope(scope, url) || !scope.strict);
-    const allowed = (inScope(scope, url) || challenge) && !refusedBy;
+    // A chat of another party connects to a host of its own. Connecting sends no message, so it connects as in the sweep, and what the page says is held back below.
+    const outside = !refusedBy && !challenge && !inScope(scope, url) && readsOutside(scope, url);
+    // A connection carries the cookies of its address and the protocols the page names, which some services use for a token: off the site neither may hold a secret of the run.
+    const opening: SentRequest = { url: () => url, method: () => "GET", headers: () => ({ "sec-websocket-protocol": socket.protocols().join(", ") }), postData: () => null };
+    const leaves = refusedBy || challenge || onSite(scope, url) || !(outside || inScope(scope, url)) ? null : await secretLeavesRunNl(context, { hosts: scope.hosts, runDir }, opening, url.replace(/^ws/i, "http"));
+    const allowed = (inScope(scope, url) || challenge || outside) && !refusedBy && leaves === null;
     const pastTheProxy = allowed && opensNoConnection(context) && isThisMachine(new URL(url).hostname);
     const server = allowed && !pastTheProxy ? socket.connectToServer() : null;
     if (pastTheProxy) guard.blocked.push({ at: new Date().toISOString(), kind: "boundary", method: "GET", url: url.slice(0, MAX_URL), resourceType: "websocket", reasonNl: SOCKET_REFUSED_NL });
     else if (refusedBy) guard.blocked.push({ at: new Date().toISOString(), kind: "blockade", method: "GET", url: url.slice(0, MAX_URL), resourceType: "websocket", reasonNl: refusalNl(refusedBy) });
+    else if (leaves) guard.blocked.push({ at: new Date().toISOString(), kind: "scope", method: "GET", url: url.slice(0, MAX_URL), resourceType: "websocket", reasonNl: leaves });
     else if (!server) note("scope", "GET", url, "websocket");
     else if (challenge) (guard.challenges ??= []).push({ at: new Date().toISOString(), method: "GET", url: url.slice(0, MAX_URL) });
+    else if (outside) guard.outsideScopeLoaded[new URL(url).hostname] = (guard.outsideScopeLoaded[new URL(url).hostname] ?? 0) + 1;
     else (guard.sockets ??= []).push(url.slice(0, MAX_URL));
     // Only a socket of the test environment may carry what the page says.
     const free = server !== null && isWriteOrigin(scope.writes, url);
@@ -823,6 +859,7 @@ async function linkRefused(scope: Scope, guard: Guard, request: Request): Promis
 /** An answer the protocol session paused, as far as the watches on redirects read it. */
 interface PausedAnswer {
   requestId: string;
+  frameId: string;
   resourceType: string;
   request: { url: string; method: string; headers: Record<string, string>; postData?: string };
   responseStatusCode?: number;
@@ -839,22 +876,25 @@ const locationOf = (event: PausedAnswer): string | null => {
 /**
  * Pause the answers of a page on a protocol session of Chromium, and those of every embedded frame that the browser runs in a
  * process of its own, which answer on a session of their own. `holdBack` says per answer whether it fails instead of going on;
- * a redirect that fails is not followed. Resolves once the page's session pauses. `onFrame` hears the installation for such a frame.
+ * a redirect that fails is not followed; `embedded` asks whether the answer is for an embedded frame and not for the page itself. Resolves once the page's session pauses. `onFrame` hears the installation for such a frame.
  */
-async function pauseAnswers(page: Page, pattern: { urlPattern: string; resourceType?: "Document"; requestStage: "Response" }, holdBack: (event: PausedAnswer) => boolean | Promise<boolean>, onFrame?: (frame: Frame, installed: Promise<void>) => void): Promise<void> {
+async function pauseAnswers(page: Page, pattern: { urlPattern: string; resourceType?: "Document"; requestStage: "Response" }, holdBack: (event: PausedAnswer, embedded: () => Promise<boolean>) => boolean | Promise<boolean>, onFrame?: (frame: Frame, installed: Promise<void>) => void): Promise<void> {
   const enable = (cdp: CDPSession): Promise<unknown> => cdp.send("Fetch.enable", { patterns: [pattern] });
-  const watch = async (cdp: CDPSession): Promise<void> => {
+  const watch = async (cdp: CDPSession, ofFrame: boolean): Promise<void> => {
+    // Asked of the browser each time: an answer that cannot be told apart counts as one for the page, which is held to more.
+    const embedded = async (event: PausedAnswer): Promise<boolean> =>
+      ofFrame || (await cdp.send("Page.getFrameTree").then(({ frameTree }) => frameTree.frame.id !== event.frameId, () => false));
     cdp.on("Fetch.requestPaused", (event) => {
       // A question that fails is held back: the answer is a redirect that may carry a secret, and nobody can say it does not.
       void Promise.resolve()
-        .then(() => holdBack(event as PausedAnswer))
+        .then(() => holdBack(event as PausedAnswer, () => embedded(event as PausedAnswer)))
         .catch(() => true)
         .then((held) => (held ? cdp.send("Fetch.failRequest", { requestId: event.requestId, errorReason: "BlockedByClient" }) : cdp.send("Fetch.continueRequest", { requestId: event.requestId })))
         .catch(() => undefined);
     });
     await enable(cdp);
   };
-  await watch(await page.context().newCDPSession(page));
+  await watch(await page.context().newCDPSession(page), false);
   // An embedded frame that the browser runs in a process of its own answers on a session of its own; the session of the page does not see what such a frame asks for.
   const own = new Map<Frame, CDPSession>();
   page.on("framenavigated", (frame) => {
@@ -866,7 +906,7 @@ async function pauseAnswers(page: Page, pattern: { urlPattern: string; resourceT
       const cdp = await page.context().newCDPSession(frame).catch(() => null);
       if (!cdp) return;
       own.set(frame, cdp);
-      await watch(cdp).catch(() => undefined);
+      await watch(cdp, true).catch(() => undefined);
     })();
     onFrame?.(frame, installed);
   });
@@ -891,7 +931,7 @@ export function guardSecretRedirects(context: BrowserContext, scope: Pick<Scope,
   if (context.browser()?.browserType().name() !== "chromium") return;
   secretRedirects.set(context, { scope });
   context.on("page", (page) => {
-    const installed = pauseAnswers(page, { urlPattern: "*", requestStage: "Response" }, (event) => secretRedirectHeld(context, event), (frame, own) => secretWatches.set(frame, own)).catch(() => undefined);
+    const installed = pauseAnswers(page, { urlPattern: "*", requestStage: "Response" }, (event, embedded) => secretRedirectHeld(context, event, embedded), (frame, own) => secretWatches.set(frame, own)).catch(() => undefined);
     secretWatches.set(page, installed);
   });
 }
@@ -914,7 +954,7 @@ export async function secretRedirectsWatched(request: Request): Promise<void> {
 }
 
 /** Whether the next step of this redirect would carry a secret of the run off the hosts of the site: then it is noted and held back. */
-async function secretRedirectHeld(context: BrowserContext, event: PausedAnswer): Promise<boolean> {
+async function secretRedirectHeld(context: BrowserContext, event: PausedAnswer, embedded: () => Promise<boolean>): Promise<boolean> {
   const location = locationOf(event);
   const watch = secretRedirects.get(context);
   if (location === null || !watch) return false;
@@ -936,26 +976,27 @@ async function secretRedirectHeld(context: BrowserContext, event: PausedAnswer):
   const next: SentRequest = { url: () => target, method: () => (keeps ? method : "GET"), headers: () => headers, postData: () => (keeps ? (event.request.postData ?? null) : null) };
   const leaves = await secretLeavesRunNl(context, scope, next, target);
   if (!leaves) return false;
-  // A document that leaves the scope is noted by `guardRedirects` already.
-  if (event.resourceType !== "Document" || inScope(scope, target)) watch.note?.({ at: new Date().toISOString(), kind: "scope", method: next.method(), url: `${target.slice(0, MAX_URL)} (doorverwijzing vanaf ${event.request.url.slice(0, 120)})`, resourceType: event.resourceType.toLowerCase(), reasonNl: leaves, redirect: true });
+  // A page that leaves the scope is noted by `guardRedirects` already.
+  if (event.resourceType !== "Document" || inScope(scope, target) || (await embedded())) watch.note?.({ at: new Date().toISOString(), kind: "scope", method: next.method(), url: `${target.slice(0, MAX_URL)} (doorverwijzing vanaf ${event.request.url.slice(0, 120)})`, resourceType: event.resourceType.toLowerCase(), reasonNl: leaves, redirect: true });
   return true;
 }
 
 /**
  * A redirect is followed inside the browser without passing the route handler again. Watch
- * the answers to document requests and stop a redirect that leads out of the scope before it is followed.
+ * the answers to document requests and stop a redirect that leads the page out of the scope before it is followed.
+ * An embedded window may be sent on to another host, as it may load from one (see `guardContext`).
  */
 export async function guardRedirects(page: Page, scope: Scope, guard: Guard): Promise<void> {
   // A session and a step of the sweep can both ask for the watch of one page; a second Fetch session would pause every answer twice.
   // The promise is kept so a second caller waits for the same installation, and it is dropped again when the installation fails.
   const known = watchedPages.get(page);
   if (known) return known;
-  const install = pauseAnswers(page, { urlPattern: "*", resourceType: "Document", requestStage: "Response" }, (event) => {
+  const install = pauseAnswers(page, { urlPattern: "*", resourceType: "Document", requestStage: "Response" }, async (event, embedded) => {
     const location = locationOf(event);
     if (location === null) return false;
     const target = new URL(location, event.request.url).href;
     const excluded = excludedPageNl(scope, target);
-    const leaves = !inScope(scope, target) || excluded !== null;
+    const leaves = excluded !== null || (!inScope(scope, target) && !(readsOutside(scope, target) && (await embedded())));
     if (leaves) guard.blocked.push({ at: new Date().toISOString(), kind: "scope", method: "GET", url: `${target.slice(0, MAX_URL)} (doorverwijzing vanaf ${event.request.url.slice(0, 120)})`, resourceType: "document", redirect: true, ...(excluded ? { reasonNl: excluded } : {}) });
     return leaves;
   });
@@ -1020,7 +1061,7 @@ export async function guardRedirectsByRoute(context: BrowserContext, scope: Scop
       if (response.status() >= 300 && response.status() < 400 && location) {
         const target = new URL(location, request.url()).href;
         const excluded = excludedPageNl(scope, target);
-        if (!inScope(scope, target) || excluded !== null) {
+        if (excluded !== null || (!inScope(scope, target) && !(opensFrame(request) && readsOutside(scope, target)))) {
           guard.blocked.push({ at: new Date().toISOString(), kind: "scope", method: "GET", url: `${target.slice(0, MAX_URL)} (doorverwijzing vanaf ${request.url().slice(0, 120)})`, resourceType: "document", redirect: true, ...(excluded ? { reasonNl: excluded } : {}) });
           return await route.fulfill(REFUSED_ANSWER);
         }

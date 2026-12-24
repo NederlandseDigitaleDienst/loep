@@ -637,12 +637,18 @@ test("an open point names its kind and is written for a reader who does not know
   const open = (missingNl: string[]): string => validateJudgeVerdict({ ...passed, outcome: "cantTell", missingNl }, context).join("\n");
   assert.match(open(["Het contrast op 320 pixels breed is niet gemeten."]), /missingNl\[0\]: an open point starts with its kind and a colon: "mens nodig:"/);
   // A point "niet bereikbaar" also says when: a time of day.
-  for (const kind of OPEN_POINT_KINDS.filter((entry) => entry.prefix !== "geen geldig resultaat")) assert.equal(open([`${kind.prefix}: het contrast op 320 pixels breed is niet gemeten op P01${kind.prefix === UNREACHABLE ? ", tussen 14:05 en 14:40" : kind.prefix === OUTSIDE_SCOPE ? ", met inhoud van https://data.example.nl" : ""}.`]), "");
+  for (const kind of OPEN_POINT_KINDS.filter((entry) => entry.prefix !== "geen geldig resultaat" && entry.prefix !== OUTSIDE_SCOPE)) assert.equal(open([`${kind.prefix}: het contrast op 320 pixels breed is niet gemeten op P01${kind.prefix === UNREACHABLE ? ", tussen 14:05 en 14:40" : ""}.`]), "");
   // Only loep writes that no valid verdict came (#361).
   assert.match(open(["geen geldig resultaat: de beoordeling gaf geen oordeel."]), /is written by loep when an agent gave no valid verdict twice, not by an agent/);
   // A point "buiten de afbakening" names the address outside the run, and is the owner's: a choice of the scope.
   assert.match(open(["buiten de afbakening: het blok met openingstijden op P02 bleef leeg."]), /names the address outside the run/);
   assert.equal(openPoint("buiten de afbakening: https://data.example.nl").kind?.reader, "owner");
+  // It holds nothing open (#965): the criterion is judged on what lies within the scope, and the point stands next to that outcome.
+  const outside = "buiten de afbakening: de inlogknop gaat naar https://inloggen.example.nl, en dat adres is niet onderzocht.";
+  assert.match(open([outside]), /holds no outcome open: judge the criterion on what lies within the scope/);
+  assert.equal(open([outside, "mens nodig: of het logo een naam nodig heeft, bepaalt de eigenaar."]), "");
+  assert.deepEqual(validateJudgeVerdict({ ...passed, missingNl: [outside] }, context), []);
+  assert.match(validateJudgeVerdict({ ...passed, outcome: "cantTell", missingNl: [outside], observations: [{ ...passed.observations[0]!, ruling: "open" }] }, context).join(), /leaves nothing open and needs no such observation/);
   assert.ok((KINDS_AFTER_FINISH as readonly string[]).includes(OUTSIDE_SCOPE));
   assert.match(open(["budget op: kort"]), /say after "budget op:" what is open and where/);
   // The words of the toolbox stay out of the text: the owner of the site reads it.
@@ -916,6 +922,11 @@ test("an address in the scope of the run is never outside the scope, and an addr
   // Two addresses, one of them outside: the point still stands for that one.
   assert.deepEqual(outsideScopePointProblems([`${point("https://chat.example.nl/nldd")} En ook https://data.example.nl/x`], inScope), []);
   assert.deepEqual(outsideScopePointProblems("geen lijst", inScope), []);
+  // The chat of a vendor on a host of its own loads and connects: what loep held back there is sending, whatever scheme the point names (#965).
+  const held = new Set(["https://webchat-api.example.nl"]);
+  for (const address of ["https://webchat-api.example.nl/v1/start", "wss://webchat-api.example.nl/socket"]) assert.match(outsideScopePointProblems([point(address)], inScope, held).join(), /waits for sending, not for another scope.*"versturen niet toegestaan:".*"proef werkte niet:"/);
+  assert.deepEqual(outsideScopePointProblems([point("https://data.example.nl/x")], inScope, held), []);
+  assert.deepEqual(notSentOrigins(["versturen niet toegestaan: het bericht gaat naar wss://webchat-api.example.nl/socket."]), ["https://webchat-api.example.nl"], "a test environment is declared by the origin of the socket");
 });
 
 test("the index marks an observation in which the site did not answer: a failed navigation, an error status or a blockade (#916)", () => {

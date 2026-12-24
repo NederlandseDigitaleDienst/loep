@@ -29,7 +29,7 @@ const WHAT_NL: Record<string, string> = {
   "proef werkte niet": "Elk punt is een instrument dat geen bruikbaar antwoord gaf, of een onderdeel dat niet openging.",
   "niet bereikbaar": "Elk punt is een deel van de site, een pagina of een ingesloten venster, dat bij herhaalde pogingen niet laadde terwijl de rest wel laadde. Geen fout in loep: laadt het weer, dan meet een nieuwe afmaakronde het (tasks --again).",
   "versturen niet toegestaan": `Elk punt is iets wat pas na versturen te zien is, in een run die niet mocht versturen. Geen persoon nodig: een testomgeving, verklaard bij inventory met --test-environment, laat een instrument het meten. Dat kan de origin van alleen het ingesloten venster zijn. ${LOCAL_TEST_ENVIRONMENT_NL}`,
-  "buiten de afbakening": "Elk punt is inhoud die een pagina ophaalt van een adres buiten de run. Geen fout in loep: wie de afbakening koos, kan dat adres erbij nemen in een nieuwe run (inventory --also-origin).",
+  "buiten de afbakening": "Elk punt noemt een adres buiten de run dat niet is onderzocht. Geen fout in loep, en het houdt geen criterium open: wie de afbakening koos, kan dat adres erbij nemen in een nieuwe run (inventory --also-origin).",
   "mens nodig": "Elk punt vraagt iets wat geen instrument kan vaststellen.",
   "keuze nodig": "Elk punt vraagt een besluit van de eigenaar van de site.",
   [NO_KIND]: "Punten uit een oordeel van voor de soorten bestonden.",

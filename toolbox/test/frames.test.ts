@@ -246,18 +246,17 @@ test("a form and a button in a frame of another origin write nothing, and the re
   assert.deepEqual(told.appeared, ["Melding aangeboden."]);
   assert.deepEqual(observation(told.id).blocked.map((entry) => `${entry.kind} ${entry.method} ${entry.url}`), [`method POST ${site.otherOrigin}/api/meld`]);
 
-  // A link in the frame that the server sends on to a host outside the scope.
+  // A link in the frame that the server sends on to a host outside the scope: the window goes there, as it may load from there; the page stays.
   const left = await loep("click", [await ref("#weg", THIRD)]);
-  assert.match((left.blocked as string[])[0]!, /^scope: GET http:\/\/\[::1\]:\d+\/elsewhere\.html \(doorverwijzing vanaf/);
+  assert.equal(left.blocked, undefined, JSON.stringify(left.blocked));
 
   await new Promise((resolve) => setTimeout(resolve, 300));
   assert.deepEqual(nonGet(), [], "the server received nothing but GET");
-  assert.deepEqual(site.requests.filter((request) => request.host === "[" || request.path === "/elsewhere.html"), [], "and nothing went to the host outside the scope");
 });
 
-test("a frame from a host outside the scope does not load, and look says its content cannot be read", async () => {
+test("a strict scope does not load a frame from a host outside it, and look says its content cannot be read; without strict it loads (#965)", async () => {
   const strictRun = tempDir("loep-frames-scope-");
-  const narrow = await Daemon.create(strictRun, { hosts: [new URL(site.origin).host], baseUrl: `${site.origin}/`, strict: false }, { navigationDelayMs: 50, secondBrowsers: false });
+  const narrow = await Daemon.create(strictRun, { hosts: [new URL(site.origin).host], baseUrl: `${site.origin}/`, strict: true }, { navigationDelayMs: 50, secondBrowsers: false });
   try {
     await narrow.handle({ op: "start", session: "main" });
     const opened = await narrow.handle({ op: "command", session: "main", command: "open", args: ["/embedded.html"] });
@@ -268,6 +267,16 @@ test("a frame from a host outside the scope does not load, and look says its con
     assert.equal(outline.filter((line) => /button: Afspelen/.test(line)).length, 1, "only the player of the site itself");
   } finally {
     await narrow.close();
+  }
+  const open = await Daemon.create(strictRun, { hosts: [new URL(site.origin).host], baseUrl: `${site.origin}/`, strict: false }, { navigationDelayMs: 50, secondBrowsers: false });
+  try {
+    await open.handle({ op: "start", session: "ruim" });
+    const opened = await open.handle({ op: "command", session: "ruim", command: "open", args: ["/embedded.html"] });
+    assert.equal(opened.print.blocked, undefined);
+    const found = await open.handle({ op: "command", session: "ruim", command: "find", args: ["css:#play"] });
+    assert.equal((found.print.found as string[]).length, 3, "every player on the page, whoever serves it");
+  } finally {
+    await open.close();
     rmSync(strictRun, { recursive: true, force: true });
   }
 });
@@ -294,9 +303,9 @@ test("the same holds when the browser runs a frame of another site in a process 
       await third.focus("#weg");
       await execute({ env, surface, images, target: null }, "key", ["Enter"], {});
       await surface.page.waitForTimeout(300);
-      assert.deepEqual(surface.guard.blocked.map((entry) => `${entry.kind} ${entry.method} ${entry.url.split(" ")[0]}`), [`method POST ${site.otherOrigin}/submit`, `method POST ${site.otherOrigin}/api/meld`, `scope GET ${site.otherOrigin.replace("localhost", "[::1]")}/elsewhere.html`]);
+      assert.deepEqual(surface.guard.blocked.map((entry) => `${entry.kind} ${entry.method} ${entry.url.split(" ")[0]}`), [`method POST ${site.otherOrigin}/submit`, `method POST ${site.otherOrigin}/api/meld`]);
       assert.deepEqual(nonGet(), []);
-      assert.deepEqual(site.requests.filter((request) => request.path === "/elsewhere.html"), []);
+      assert.equal(surface.page.url(), `${site.origin}/embedded.html`, "only the window went on to the host outside the scope");
     } finally {
       await surface.context.close();
     }

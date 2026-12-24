@@ -59,6 +59,8 @@ import {
   type ObservationRecordLike,
   type Verdict,
   outsideScopePointProblems,
+  sessionOfObservation,
+  webOriginOf,
   passedOnPointNl,
   SENDING_BUDGET_OUT,
   NOT_SENT,
@@ -1794,9 +1796,23 @@ export async function checkInstrumentVerdict(runDir: string, criterionId: string
   problems.push(...notSentPointProblems(verdict.missingNl, permission, budgetOf));
   // A run without an inventory has no scope to hold a point against.
   const scope = await scopeForRun(runDir, {}).catch(() => null);
-  if (scope) problems.push(...outsideScopePointProblems(verdict.missingNl, (url) => inScope(scope, url)));
+  if (scope) problems.push(...outsideScopePointProblems(verdict.missingNl, (url) => inScope(scope, url), originsHeldBack(observations.records.values(), part.session)));
   if (problems.length === 0) await stampNow(runDir, part.output, (await verdictStamp(runDir, task, round, observations))!);
   return problems;
+}
+
+/** The origins a session held a message or another request that could change something back from. A search that no rule covers waits for a read request, and is left out. */
+function originsHeldBack(records: Iterable<unknown>, session: string): Set<string> {
+  const origins = new Set<string>();
+  for (const record of records) {
+    const { id, blocked } = record as { id: string; blocked?: { kind: string; url: string; search?: unknown }[] };
+    if (sessionOfObservation(id) !== session) continue;
+    for (const entry of blocked ?? []) {
+      const origin = (entry.kind === "method" || entry.kind === "socket") && entry.search === undefined ? webOriginOf(entry.url) : null;
+      if (origin !== null) origins.add(origin);
+    }
+  }
+  return origins;
 }
 
 /**
