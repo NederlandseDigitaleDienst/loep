@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { mergeFindings } from "../src/lib/defects.ts";
 import { allFindings, type CutoutPictures } from "../src/lib/report-markdown.ts";
-import { firstSentence, renderHtml, REPORT_COMPONENTS, RENDERER_VERSION } from "../src/lib/report-html.ts";
+import { renderHtml, REPORT_COMPONENTS, RENDERER_VERSION } from "../src/lib/report-html.ts";
 import type { PageShot } from "../src/lib/page-shots.ts";
 import { pageLabels } from "../src/lib/report-markdown.ts";
 import type { Evaluation } from "../src/lib/evaluation.ts";
@@ -64,8 +64,8 @@ test("no column is hidden on a narrow screen, labels above text are headings, an
   const full = renderHtml(grouped(), undefined, pictures(grouped()));
   const html = full.slice(full.indexOf("<body>"), full.indexOf("<script>"));
   assert.doesNotMatch(html, / (hide-below|hide-above|sm-columns)=/, "a hidden column says what stands nowhere else (WCAG 1.4.10)");
-  assert.doesNotMatch(html, /<p><strong>(Wat is er mis|Wie heeft er last van|Oplossing|Waar|Hoe is dit vastgesteld)<\/strong><\/p>/, "a bold label is a heading (WCAG 1.3.1)");
-  assert.match(html, /<p role="heading" aria-level="\d" data-level="\d"><strong>Wie heeft er last van<\/strong><\/p>/);
+  assert.doesNotMatch(html, /<p><strong>(Wat er mis is|Wie er last van heeft|Oplossing|Waar|Hoe is dit vastgesteld)<\/strong><\/p>/, "a bold label is a heading (WCAG 1.3.1)");
+  assert.match(html, /<p role="heading" aria-level="\d"><strong>Wie er last van heeft<\/strong><\/p>/);
   assert.match(html, /<nldd-container layout="wrap" gap="8" list><nldd-tag /);
 });
 
@@ -122,14 +122,14 @@ test("a weighed report says in the summary who is stopped at which core task, an
   // The summary: a heading, the answer in one line, what a core task is, then a card per task with the task as a heading.
   assert.match(html, /<nldd-title size="display-4" heading-level="3" text="Wie loopt vast"><\/nldd-title><nldd-spacer size="8"><\/nldd-spacer><nldd-text size="lg" weight="medium"><p>Bij beide kerntaken loopt een groep bezoekers vast\.<\/p><\/nldd-text>/);
   assert.ok(html.includes("<nldd-text><p>Een kerntaak is iets waarvoor bezoekers naar de site komen. Het onderzoek heeft de kerntaken uit de site afgeleid."));
-  // Who is stopped and why are sentences of their own; the defects are a list of rows that lead to the work list, one tab stop each.
+  // Who is stopped and why are sentences of their own; the defects are a list of rows that lead to them, one tab stop each.
   assert.match(html, /<nldd-card><nldd-container padding="24" sm-padding="16"><nldd-title size="display-5" heading-level="4" text="Een vergunning aanvragen"><\/nldd-title><nldd-spacer size="12"><\/nldd-spacer><nldd-text weight="medium"><p>Mensen die niet zien lopen hier vast\.<\/p><\/nldd-text><nldd-spacer size="4"><\/nldd-spacer><nldd-text><p>Zonder dit onderdeel is de aanvraag niet te versturen\.<\/p><\/nldd-text><nldd-spacer size="12"><\/nldd-spacer><nldd-list accessible-label="Waardoor ze vastlopen" appearance="box-tinted"><nldd-list-item href="#VRB-G-\w+"><nldd-text-cell text="[^"]+"><\/nldd-text-cell><nldd-icon-cell icon="chevron-right"[^>]*><\/nldd-icon-cell><\/nldd-list-item><nldd-list-item href="#VRB-G-\w+">/);
   for (const defect of stopped) assert.ok(html.includes(`<nldd-list-item href="#${defect.id}">`), defect.id);
   // On a wide screen the cards stand in two columns, on a narrow one in one.
   assert.match(html, /<nldd-container layout="lanes" column-count="2" sm-column-count="1" gap="24"><nldd-card>/);
-  // What stops a group only together says so before its rows, and what the section can not show is said in smaller letters.
+  // What stops a group only together says so before its rows, and what the section can not show is said with the other limits, in appendix B.
   assert.match(html, /text="Bij elke kerntaak"><\/nldd-title><nldd-spacer size="12"><\/nldd-spacer><nldd-text weight="medium"><p>Mensen die slecht zien lopen hier vast door gebreken die samenkomen\.<\/p><\/nldd-text>(?:(?!<nldd-card>).)*<nldd-text><p>Geen van deze gebreken houdt hen alleen tegen:<\/p><\/nldd-text><nldd-spacer size="12"><\/nldd-spacer><nldd-list /);
-  assert.ok(html.includes('<nldd-text size="sm" color="secondary"><p>Deze lijst komt uit één weging door een taalmodel. Bij een tweede weging kan er een enkel gebrek bij komen of af vallen. Elke bevinding is apart gewogen. '));
+  assert.ok(html.slice(html.indexOf('id="betrouwbaarheid"')).includes("<p>Deze lijst komt uit één weging door een taalmodel. Bij een tweede weging kan er een enkel gebrek bij komen of af vallen. Elke bevinding is apart gewogen. "));
   // What explains a table stands under it: the consequences as a list of terms, then where the groups come from.
   assert.match(html, /<\/nldd-table><nldd-spacer size="8"><\/nldd-spacer><nldd-text size="sm" color="secondary"><p>De tabel telt per kerntaak de gebreken met elke ernst\./);
   assert.ok(html.includes("<nldd-rich-text><dl><dt>Kan het niet</dt><dd>Langs de eigen manier van werken is er geen weg.</dd><dt>Alleen met een omweg</dt><dd>De bezoeker moet een andere weg zoeken, zoals een andere pagina.</dd><dt>Met extra moeite</dt><dd>De eigen weg werkt, maar kost meer tijd of zoeken.</dd></dl></nldd-rich-text>"));
@@ -139,26 +139,24 @@ test("a weighed report says in the summary who is stopped at which core task, an
   assert.match(html, /<nldd-table accessible-label="Gebreken per groep" [^>]*><nldd-table-row slot="header"><nldd-text-cell text="Groep"><\/nldd-text-cell><nldd-text-cell text="Kan het niet" horizontal-alignment="right">/);
   assert.match(html, /<nldd-text-cell row-header vertical-alignment="top" text="Mensen die niet zien"><\/nldd-text-cell><nldd-text-cell horizontal-alignment="right" vertical-alignment="top" text="\d+">/);
   assert.ok(html.includes('text="Mensen die gevoelig zijn voor flitsen"'));
-  assert.ok(!html.includes('text="Zwaarste gebreken"'), "with a weighing the summary says who is stopped instead");
-  // A defect in the work list says who is hit hardest in a line, and names the core task; the full account per group stands with the finding.
-  assert.ok(html.includes("<p>Mensen die niet zien kunnen dit niet gebruiken. Ook één andere groep heeft er last van. Kerntaak: Een vergunning aanvragen.</p>"));
-  assert.match(html, /<strong>Wie heeft er last van<\/strong><\/p><p>Mensen die niet zien kunnen dit niet gebruiken\. Ze gaan met de schermlezer van kop naar kop door de pagina\. Het onderdeel heeft geen naam, dus ze weten niet wat het is\.<\/p><p>/);
-  assert.ok(html.includes("<p>Dit deel is nodig voor de kerntaak “Een vergunning aanvragen”. Zonder dit onderdeel is de aanvraag niet te versturen. Daarom is de ernst blokkerend.</p>"));
-  assert.ok(html.includes("<p>De ernst kan anders uitvallen. Of dezelfde tekst ook elders op de pagina staat, is niet bekend.</p>"));
-  assert.match(html, /<p>Uit de bevinding blijkt geen gevolg voor een groep bezoekers\.<\/p><p>Mensen die [^<]+ krijgen hier hetzelfde als andere bezoekers\. /);
+  // A card says who is hit hardest and how, and names the core task; the full account per group stands with the finding in appendix A.
+  assert.ok(html.includes("<strong>Wie er last van heeft</strong></p><p>Mensen die niet zien kunnen dit niet gebruiken. Ze gaan met de schermlezer van kop naar kop door de pagina. Het onderdeel heeft geen naam, dus ze weten niet wat het is. Met extra moeite: alle bezoekers.</p>"));
+  assert.ok(html.includes(" · Kerntaak: Een vergunning aanvragen · "));
+  assert.match(html, /<p>Wie er last van heeft: Mensen die niet zien kunnen dit niet gebruiken\. Ze gaan met de schermlezer van kop naar kop door de pagina\. Het onderdeel heeft geen naam, dus ze weten niet wat het is\. /);
+  assert.ok(html.includes("Dit deel is nodig voor de kerntaak “Een vergunning aanvragen”. Zonder dit onderdeel is de aanvraag niet te versturen. Daarom is de ernst blokkerend."));
+  assert.ok(html.includes("De ernst kan anders uitvallen. Of dezelfde tekst ook elders op de pagina staat, is niet bekend.</p>"));
+  assert.match(html, /Uit de bevinding blijkt geen gevolg voor een groep bezoekers\. Mensen die [^<]+ krijgen hier hetzelfde als andere bezoekers\. /);
   assert.ok(!/Niet vastgesteld:|Dit hoort bij|van de drie gevolgen/.test(html));
 });
 
-test("without a stopped task the account is short, and the tables per core task and per group stand in the overview of the defects", () => {
+test("without a stopped task the account is short, and the tables per core task and per group stand in appendix C", () => {
   const evaluation = weighed(grouped());
   evaluation.weighing!.together = [];
   for (const finding of evaluation.criteria.flatMap((criterion) => criterion.findings)) if (finding.weighing!.task !== null && finding.weighing!.affected.some((entry) => entry.consequence === "cannot")) Object.assign(finding.weighing!, { task: null, blocksNl: undefined });
   const full = renderHtml(evaluation);
   const html = full.slice(full.indexOf("<body>"), full.indexOf("<script>"));
   assert.match(html, /<nldd-simple-section padding-top="0"><nldd-title size="display-4" heading-level="3" text="Wie loopt vast"><\/nldd-title><nldd-spacer size="8"><\/nldd-spacer><nldd-text size="lg" weight="medium"><p>Bij geen van de 2 kerntaken loopt een groep bezoekers vast\.<\/p><\/nldd-text>/);
-  // The table per core task is in the chapter before the work list, not in the summary.
-  assert.ok(html.indexOf('text="Gebreken per kerntaak"') > html.lastIndexOf('id="overzicht"'), "the tables stand in the overview");
-  assert.ok(html.lastIndexOf('id="overzicht"') < html.lastIndexOf('id="wat-nu"'), "the overview stands before the work list");
+  assert.ok(html.indexOf('text="Gebreken per kerntaak"') > html.indexOf('id="bijlage-c"'), "the tables stand in appendix C");
   assert.ok(!html.includes('<nldd-list accessible-label="Waardoor ze vastlopen"'), "no card without a stopped task");
   // The headings stay in order: no level is skipped.
   const levels = headingLevels(full);
@@ -172,7 +170,7 @@ test("the report is the same in its own page and as a fragment; only the frame d
   const standalone = renderHtml(evaluation, undefined, pictures(evaluation));
   const fragment = renderHtml(evaluation, undefined, pictures(evaluation), { frame: "embedded" });
   assert.ok(content(standalone, "<nldd-page-footer").length > 1000);
-  assert.equal(content(fragment, '<nldd-sheet id="detail"'), content(standalone, "<nldd-page-footer"));
+  assert.equal(content(fragment, "<script>"), content(standalone, "<nldd-page-footer"));
   assert.ok(standalone.includes("<nldd-hero") && !fragment.includes("<nldd-hero"), "a cover only on a page of its own");
   // The site around it has its own page, bar, footer and design system.
   for (const part of ["<html", "<head", "<body", "<nldd-shell", "<nldd-top-navigation-bar", "<nldd-page-footer", "<nldd-skip-link", "@font-face", "customElements"]) assert.ok(!fragment.includes(part), `no ${part} in the fragment`);
@@ -226,17 +224,16 @@ test("a page of the sample is shown with a numbered mark at each defect, and the
   assert.ok(renderHtml(evaluation).includes(`id="pagina-${label}"`));
 });
 
-test("a card shows the first sentence of the fix; the rest waits behind a button, and printing shows it", () => {
-  assert.equal(firstSentence("Geef de link een naam. Doe dat in de kop."), "Geef de link een naam.");
-  assert.equal(firstSentence("Zet bijv. een label op het veld. Daarna meer."), "Zet bijv. een label op het veld.");
-  assert.equal(firstSentence("Gebruik `a.skip. link` als doel. En meer."), "Gebruik `a.skip. link` als doel.");
-  assert.equal(firstSentence("Eén zin zonder punt"), "Eén zin zonder punt");
+test("a card shows everything a reader needs: nothing waits behind a button (#504)", () => {
   const evaluation = grouped();
   const html = renderHtml(evaluation);
-  const defect = evaluation.defects![0]!;
-  assert.ok(html.includes(`id="meer-${defect.mainFindingId}"`), "a button per card");
-  assert.match(html, new RegExp(`<nldd-container id="details-${defect.mainFindingId.replace(/[.]/g, "\\.")}" hidden`), "the rest is in the card, hidden");
-  assert.ok(html.includes('window.addEventListener("beforeprint"') && html.includes("details.hidden = false"), "printing shows the rest");
+  for (const defect of evaluation.defects!) {
+    const start = html.indexOf(`<nldd-card id="${defect.id}"`);
+    const card = html.slice(start, html.indexOf("</nldd-card>", start));
+    assert.deepEqual([...card.matchAll(/<p role="heading" aria-level="5"><strong>([^<]+)</g)].map((match) => match[1]), ["Wat er mis is", "Wie er last van heeft", "Oplossing", "Waar"], defect.id);
+    assert.doesNotMatch(card, /<nldd-button|\shidden[\s>]/, defect.id);
+  }
+  assert.ok(html.includes('window.addEventListener("beforeprint"'), "printing shows the appendices too");
 });
 
 test("the tabs of the report listen to the event the tab bar of the installed design system fires", () => {
@@ -248,38 +245,11 @@ test("the tabs of the report listen to the event the tab bar of the installed de
   assert.ok(source.includes(`new CustomEvent('${listened}'`), `nldd-tab-bar fires ${listened}`);
 });
 
-test("the findings under a criterion are a list under the heading Bevindingen, and a card there has no heading of its own (WCAG 1.3.1)", () => {
-  let cards = 0;
-  for (const evaluation of [exampleEvaluation(), grouped()]) {
-    const full = renderHtml(evaluation);
-    const html = full.slice(full.indexOf("<body>"), full.indexOf("<script>"));
-    assert.doesNotMatch(html, /<p><strong>Bevindingen/, "Bevindingen is a heading everywhere");
-    for (const match of html.matchAll(/<p role="heading" aria-level="6" data-level="6"><strong>Bevindingen \(\d+\)<\/strong><\/p>/g)) {
-      const rest = html.slice(match.index! + match[0].length);
-      // The labels in the hidden rest of a card are no part of this: they show in the sheet, at level 3.
-      const next = rest.match(/<nldd-title\b[^>]*\bheading-level="(\d)"/);
-      assert.ok(!next || Number(next[1]) < 6, "no title at level 6 follows Bevindingen before the next criterion");
-      assert.match(rest, /^<\/nldd-rich-text><nldd-spacer[^>]*><\/nldd-spacer>(<nldd-list |<nldd-container (?:[^>]* )?list[ >])/, "a list follows the heading");
-    }
-    cards += [...html.matchAll(/<nldd-card id="[^"]+">/g)].length;
-  }
-  assert.ok(cards > 0, "the example has a criterion with a card under it");
-});
-
-test("the sheet with the rest of a card has a heading that wraps, and its bar takes the title over from it (WCAG 1.4.12)", () => {
-  const html = renderHtml(grouped());
-  assert.match(html, /<nldd-top-title-bar [^>]*id="detail-titel"[^>]*collapse-anchor="detail-kop"/);
-  assert.match(html, /<nldd-simple-section id="detail-inhoud" tabindex="0" role="region" aria-label="Meer over dit gebrek"><nldd-title [^>]*heading-level="2"[^>]*slot="header"[^>]*id="detail-kop"|<nldd-simple-section id="detail-inhoud" tabindex="0" role="region" aria-label="Meer over dit gebrek"><nldd-title [^>]*id="detail-kop"/);
-  assert.ok(html.includes("#detail > nldd-page { --context-scroll-mode: nested; }"), "the page in the sheet scrolls itself, whatever mode it read from the shell (WCAG 2.1.1)");
-  assert.ok(html.includes('sheetBody.setAttribute("aria-label", sheetHeading.text)'), "the region in the sheet is named after the defect");
-  assert.ok(html.includes("sheetBar.text = sheetHeading.text ="), "the script sets both to the title of the card");
-});
-
-test("the tag with the verification of a finding is a few words, since a tag does not wrap (WCAG 1.4.10)", () => {
+test("a tag is a few words, since a tag does not wrap (WCAG 1.4.10)", () => {
   const html = renderHtml(grouped());
   const labels = [...html.matchAll(/<nldd-tag [^>]*text="([^"]+)"/g)].map((match) => match[1]!);
   assert.ok(labels.length > 0);
-  for (const label of labels.filter((text) => !text.startsWith("Leverancier: "))) assert.ok(label.length <= 30, `tag "${label}" is ${label.length} characters`);
+  for (const label of labels) assert.ok(label.length <= 30, `tag "${label}" is ${label.length} characters`);
 });
 
 test("a defect card shows the severity of the defect, and says which finding gives it when that is not the one shown", () => {
@@ -303,11 +273,11 @@ test("a defect card shows the severity of the defect, and says which finding giv
   const full = renderHtml(evaluation, undefined, pictures(evaluation));
   const card = full.slice(full.indexOf(`<nldd-card id="${defect.id}"`), full.indexOf("</nldd-card>", full.indexOf(`<nldd-card id="${defect.id}"`)));
   assert.ok(card.includes('text="Ernst: blokkerend"') && !card.includes('text="Ernst: laag"'), "the tag is the severity of the defect");
-  assert.ok(card.includes(`<p>De ernst blokkerend komt van bevinding <a href="#${other.id}">${other.id}</a>.</p>`));
+  assert.ok(card.includes(`<a href="#${other.id}">`) && card.includes(`. De ernst blokkerend komt van de bevinding bij ${other.criterion}.</p>`), card);
   // The same severity on the main finding: nothing to explain.
   const same = twice();
   for (const finding of same.criteria.flatMap((criterion) => criterion.findings)) if (same.defects!.find((entry) => entry.findingIds.length > 1)!.findingIds.includes(finding.id)) finding.severity = "blokkerend";
-  assert.ok(!renderHtml(same, undefined, pictures(same)).includes("komt van bevinding"));
+  assert.ok(!renderHtml(same, undefined, pictures(same)).includes("komt van de bevinding"));
 });
 
 test("a picture of a page at its own width of 1280 keeps marks as large on screen as on one of 1024 (#524)", () => {

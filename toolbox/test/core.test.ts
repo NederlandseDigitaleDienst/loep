@@ -639,7 +639,7 @@ test("two evaluations side by side: solved, stayed and new, linked by place and 
   assert.equal(again.pagesOnlyNow.length, 1);
 });
 
-test("the report names an earlier evaluation only when that one was signed, and never compares", async () => {
+test("the report names an earlier evaluation only when that one was signed", async () => {
   const { renderMarkdown, deriveReport } = await import("../src/lib/report-markdown.ts");
   const plain = exampleEvaluation();
   assert.equal(deriveReport(plain).followsUpNl, null);

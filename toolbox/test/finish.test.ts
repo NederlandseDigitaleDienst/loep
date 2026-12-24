@@ -237,16 +237,13 @@ test("a valid finishing verdict is the final outcome, the earlier verdict is kep
   evaluation.criteria.find((criterion) => criterion.id === CRITERIA.budget)!.findings[0]!.verification = { status: "repeated", evidence: [] };
   const markdown = renderMarkdown(evaluation);
   const derived = deriveReport(evaluation);
-  assert.equal(derived.briefs[CRITERIA.sweep]!.establishedNl, "aanvullende meting");
-  assert.equal(derived.briefs[CRITERIA.passed]!.establishedNl, "controle");
   assert.match(derived.briefs[CRITERIA.sweep]!.certaintyNl, /^Vastgesteld in een aanvullende meting: .* Daarvoor kwam de controle op kan niet bepalen\.$/);
   assert.equal(derived.briefs[CRITERIA.sweep]!.coverageNl, "Gemeten op 2 van de 2 pagina's, breed en op 320 pixels, met het menu open.");
-  assert.match(markdown, /^\| \[1\.3\.4 [^|]+\| AA \| ● Voldoet \| aanvullende meting \| 0 \|$/m);
+  assert.match(markdown, /^\| <a id="sc-1\.3\.4"><\/a>\[1\.3\.4 [^|]+\| AA \| ● Voldoet \|  \|$/m);
   assert.ok(markdown.includes("Eerste beoordeling: Kan niet bepalen. Controle: Kan niet bepalen. Aanvullende meting, tevens eindoordeel: Voldoet."));
   assert.ok(markdown.includes(`- Stond open: ${SWEEP.replace(/\.$/, "")}`), "what stood open before the round is kept in the appendix");
   assert.ok(markdown.includes("Controle: Uit de aanvullende meting, twee keer gezien door één beoordelaar"));
   assert.match(markdown, /\*\*Afmaken\.\*\* Bleef een criterium na de controle open door een beperking van het onderzoek/);
-  assert.ok(!derived.quiet.includes(CRITERIA.sweep), "an outcome from the finishing round keeps its block in the main part");
 });
 
 test("the report counts honestly: what asks a person apart from what the evaluation did not establish, and says when it is not finished", async () => {
@@ -260,7 +257,7 @@ test("the report counts honestly: what asks a person apart from what the evaluat
   assert.equal(line.unfinished, true);
   assert.match(line.openNl, new RegExp(`^Open criteria: ${open.owner.length + open.evaluation.length}\\. ${open.owner.length} vra(agt|gen) een mens of een keuze van de eigenaar \\([^)]*1\\.4\\.5[^)]*\\); ${open.evaluation.length} (is|zijn) door dit onderzoek niet vastgesteld \\([^)]*1\\.4\\.12[^)]*\\)\\. Zolang er een criterium open is, is status A of B niet mogelijk\\.`));
   const markdown = renderMarkdown(evaluation);
-  assert.ok(markdown.indexOf("**Het onderzoek is onvolledig.** Open criteria:") < markdown.indexOf("## Samenvatting"), "it stands at the top, with the status");
+  assert.ok(markdown.split("## Samenvatting")[1]!.split("\n## ")[0]!.includes("**Het onderzoek is onvolledig.** Open criteria:"), "it stands in the summary, with the status");
   // With nothing open through the evaluation itself the report says what is left for a person, and nothing about unfinished.
   const closed = evaluation.criteria.map((criterion) => (open.evaluation.includes(criterion.id) ? { ...criterion, outcome: "passed" as const, missingNl: [] } : criterion));
   const done = deriveReport({ ...evaluation, criteria: closed, summary: summarise(closed) }).statusLine;
@@ -337,11 +334,11 @@ test("the answer of a person closes a criterion, stands in the report and under 
   const evaluation = await evaluationOfRun();
   const markdown = renderMarkdown(evaluation);
   assert.ok(!markdown.includes(PERSON_NAME), "the report does not name the person");
-  assert.match(markdown, /^\| \[1\.4\.5 [^|]+\| AA \| ● Voldoet \| een persoon \| 0 \|$/m);
+  assert.match(markdown, /^\| <a id="sc-1\.4\.5"><\/a>\[1\.4\.5 [^|]+\| AA \| ● Voldoet \| Vastgesteld door een persoon \|$/m);
   assert.ok(markdown.includes("Zekerheid: Vastgesteld door een persoon, niet door een instrument (functie: Toetser, Eigenaar van de site)."));
   assert.ok(markdown.includes("Een persoon, niet een instrument, tevens eindoordeel: Voldoet."));
   assert.match(markdown, /Antwoord van een persoon \(functie: Toetser, bevestigd in een terminal op \d+ \w+ \d{4} om \d{2}:\d{2}\): Met VoiceOver in Safari het formulier op de contactpagina verstuurd; de melding wordt voorgelezen\. Uitkomst op dit punt: voldoet\./);
-  assert.match(markdown, /\*\*Door een persoon vastgesteld\*\*\n\n[^\n]+\n\n- \[2\.2\.1 [^\]]+\]\(#sc-2\.2\.1\): Met NVDA in Firefox het formulier verstuurd; de melding wordt niet voorgelezen \(functie: Toetser\)/);
+  assert.match(markdown, /### Door een persoon vastgesteld\n\n[^\n]+\n\n- \[2\.2\.1 [^\]]+\]\(#sc-2\.2\.1\): Met NVDA in Firefox het formulier verstuurd; de melding wordt niet voorgelezen \(functie: Toetser\)/);
   assert.ok(!openCriteria(evaluation.criteria).owner.includes(CRITERIA.person), "an answered criterion is no longer open");
 
   await writeEvaluation(join(dir, "evaluation.json"), evaluation);

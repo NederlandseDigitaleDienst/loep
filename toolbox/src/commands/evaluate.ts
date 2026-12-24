@@ -4,11 +4,12 @@ import { purposeForRun } from "../lib/purpose.ts";
 import { BASIS_NL, criterionBasis, placeBasis, type Basis } from "../lib/basis.ts";
 import { replaysNl } from "../lib/recordings.ts";
 import { findingCutout, type CutoutContext } from "../lib/cutout.ts";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { approvedReads, frameStanding, type AcceptedGapDecider } from "../lib/sitemodel.ts";
 import { readJson, sha256File } from "../lib/canonical.ts";
-import { aiGeneratedMark, allCriteriaSorted, carryFindingIds, ESTABLISHED_BY_NL, evaluationHash, idsAcrossVersionsNl, knownCommit, measuredWithProblems, OUTCOME_LABEL, markVendor, openCriteria, openPointsInFailedNl, resolveCriterion, summarise, TRIAL_NAME, versionAccuracyProblems, type BrowserUse, type CriterionInput, type CriterionResult, type Evaluation, type PointAnswer, type RoundVerdicts, type VersionAccuracy } from "../lib/evaluation.ts";
+import { aiGeneratedMark, allCriteriaSorted, carryFindingIds, ESTABLISHED_BY_NL, idsAcrossVersionsNl, knownCommit, measuredWithProblems, OUTCOME_LABEL, markVendor, openCriteria, openPointsInFailedNl, resolveCriterion, summarise, TRIAL_NAME, versionAccuracyProblems, type BrowserUse, type CriterionInput, type CriterionResult, type Evaluation, type PointAnswer, type RoundVerdicts, type VersionAccuracy } from "../lib/evaluation.ts";
 import { matchFindings, sideOf } from "../lib/difference.ts";
+import { keepEarlierRound } from "../lib/follow-up.ts";
 import { keyCheckDeviates, keyCheckFor, keyCheckLinesNl } from "../lib/keycheck.ts";
 import { documentScopeNl, evaluationDocuments, omittedByPageLimit, siteDocuments } from "../lib/documents.ts";
 import { excludedPathNl, loginServicesLinked, pagesInScopeNl, siteAddressFor, siteOrigins, thirdPartiesOutOfScopeNl } from "../lib/origins.ts";
@@ -32,7 +33,7 @@ import { slowedAfter429Nl } from "../lib/pace.ts";
 import { METHODS } from "../instruments/methods/registry.ts";
 import type { Gate } from "./gate.ts";
 import { refuseWhileSealed } from "./verify.ts";
-import { readEvaluation, signatureIsCurrent, writeEvaluation } from "./sign.ts";
+import { readEvaluation, writeEvaluation } from "./sign.ts";
 import { mergeInto } from "./merge.ts";
 import { summaryInto, summaryLineNl } from "./summarize.ts";
 import { weighInto, weighingLineNl } from "./weigh.ts";
@@ -425,7 +426,7 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
     const result = carryFindingIds(criteria, matchFindings(sideOf(evaluation), sideOf(earlier)));
     process.stderr.write(`${result.carried} bevindingen houden hun identificatie, ${result.fresh} zijn nieuw\n`);
     // Only a signed evaluation is named in the report: nobody can look up a concept.
-    if (signatureIsCurrent(earlier)) evaluation.followsUp = { evaluatedAt: earlier.evaluatedAt, sha256: evaluationHash(earlier), signedAt: earlier.signature!.signedAt };
+    await keepEarlierRound(evaluation, earlier, dirname(options.previous!));
   }
   // The guard at the start of the command saw an unsealed run; the seal may have appeared since. Checked here, before
   // mergeInto writes the first file into the run, so the race cannot leave half a change behind the seal.

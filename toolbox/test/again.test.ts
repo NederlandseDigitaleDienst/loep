@@ -165,8 +165,8 @@ test("a part of the site that did not load gets a finishing round, and stays ope
   assert.equal(derived.statusLine.unfinished, true);
   assert.match(derived.statusLine.openNl, /bleef er 1 open doordat een deel van de site tijdens het onderzoek niet bereikbaar was \([^)]*2\.4\.3[^)]*\)/);
   assert.deepEqual(derived.todo.investigate.unreachable.map((group) => [group.criterion, group.pointsNl]), [[CRITERIA.unreachable, [UNREACHABLE.replace(/^niet bereikbaar: h/, "H")]]]);
-  assert.ok(!derived.todo.investigate.toolbox.some((group) => group.criterion === CRITERIA.unreachable), "not counted as a limit of loep");
-  assert.match(renderMarkdown(withRun), /\*\*Niet bereikbaar tijdens het onderzoek\*\*\n\n[^\n]+\n\n- (<a id="[^"]+"><\/a>)?\[2\.4\.3 [^\n]+\n {2}- Het chatvenster op P2 \(https:\/\/chat\.example\.nl\/widget\) laadde niet, ook los geopend, tussen 14:05 en 14:40/);
+  assert.ok(!derived.todo.investigate.toolboxNl?.includes(CRITERIA.unreachable), "not counted as a limit of loep");
+  assert.match(renderMarkdown(withRun), /### Niet bereikbaar tijdens het onderzoek\n\n[^\n]+\n\n- (<a id="[^"]+"><\/a>)?\[2\.4\.3 [^\n]+\n {2}- Het chatvenster op P2 \(https:\/\/chat\.example\.nl\/widget\) laadde niet, ook los geopend, tussen 14:05 en 14:40/);
 });
 
 test("tasks --again refuses a criterion that is not open with a part that did not load or a probe that did not work", async () => {

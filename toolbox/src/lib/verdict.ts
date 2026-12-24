@@ -401,6 +401,14 @@ export function notSentPointProblems(
 export const SENDING_BUDGET_OUT = /budget voor versturen/i;
 
 
+/** The report shows these three texts of a finding in its main part; longer than this and nobody reads them (#504). */
+export const MAX_FINDING_WORDS = 50;
+
+/** Words as a reader counts them. A piece of code between backticks is one: a finding has to quote it to the letter. */
+export function wordsOf(text: string): number {
+  return text.replace(/`[^`]*`/g, "code").split(/\s+/).filter(Boolean).length;
+}
+
 interface ShapeContext {
   criterion: string;
   pageLabels: string[];
@@ -453,6 +461,10 @@ function validateShape(input: unknown, context: ShapeContext): string[] {
     const at = `findings[${index}]`;
     for (const field of ["titleNl", "observedNl", "impactNl", "fixNl", "pagesAffected"] as const) {
       if (!isText(finding[field], 3)) problems.push(`${at}: ${field} is missing`);
+    }
+    for (const field of ["observedNl", "impactNl", "fixNl"] as const) {
+      const words = isText(finding[field]) ? wordsOf(finding[field]) : 0;
+      if (words > MAX_FINDING_WORDS) problems.push(`${at}.${field}: at most ${MAX_FINDING_WORDS} words, and this one has ${words} (code between backticks counts as one). Say only what is wrong, who it hinders or what to do; how it was measured belongs in observations, and what was not done in missingNl`);
     }
     if (!(SEVERITIES as readonly string[]).includes(finding.severity)) problems.push(`${at}: severity must be one of ${SEVERITIES.join(", ")}`);
     if (!["content", "design", "techniek", "leverancier"].includes(finding.owner)) problems.push(`${at}: owner must be content, design, techniek or leverancier`);

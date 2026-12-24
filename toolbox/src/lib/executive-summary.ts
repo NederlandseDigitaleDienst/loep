@@ -45,8 +45,8 @@ export const SUMMARY_PARAGRAPHS_MAX = 4;
 export const SUMMARY_PARTS = {
   status: "de status en de aantallen criteria",
   vastlopen: "wie bij welke kerntaak vastloopt",
-  groepen: "de gebreken per groep bezoekers en per kerntaak",
-  "wat-nu": "de werklijst en wat nog uit te zoeken is",
+  groepen: "welke groepen bezoekers last hebben van welke gebreken",
+  "wat-nu": "de gebreken met hun oplossing, de eigenaar en wat nog uit te zoeken is",
   open: "wat het onderzoek niet heeft vastgesteld",
   beperkingen: "de beperkingen van het onderzoek",
 } as const;
