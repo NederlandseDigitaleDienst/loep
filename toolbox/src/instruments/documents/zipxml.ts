@@ -1,4 +1,5 @@
 import { inflateRawSync } from "node:zlib";
+import { BeyondLimit } from "../../lib/documents.ts";
 
 /**
  * Reading office files with what Node has. An OOXML or ODF file is a zip archive of XML
@@ -38,11 +39,19 @@ export function openZip(bytes: Buffer): Zip {
   const read = (name: string): Buffer | null => {
     const entry = entries.get(name);
     if (!entry) return null;
-    if (entry.size > MAX_PART_BYTES) throw new Error(`het onderdeel ${name} is groter dan ${MAX_PART_BYTES / 1024 / 1024} MB en is niet gelezen`);
+    const beyondLimit = (): BeyondLimit => new BeyondLimit(`het onderdeel ${name} in het bestand is groter dan de ${MAX_PART_BYTES / 1024 / 1024} MB die loep per onderdeel inleest`);
+    if (entry.size > MAX_PART_BYTES) throw beyondLimit();
     const start = entry.offset + 30 + bytes.readUInt16LE(entry.offset + 26) + bytes.readUInt16LE(entry.offset + 28);
     const packed = bytes.subarray(start, start + entry.packed);
     if (entry.method === 0) return Buffer.from(packed);
-    if (entry.method === 8) return inflateRawSync(packed, { maxOutputLength: MAX_PART_BYTES });
+    if (entry.method === 8) {
+      try {
+        return inflateRawSync(packed, { maxOutputLength: MAX_PART_BYTES });
+      } catch (error) {
+        // The archive can give a smaller size than the part has.
+        throw (error as NodeJS.ErrnoException).code === "ERR_BUFFER_TOO_LARGE" ? beyondLimit() : error;
+      }
+    }
     throw new Error(`het onderdeel ${name} is ingepakt op een manier die niet wordt gelezen (methode ${entry.method})`);
   };
   return { names: [...entries.keys()], read, text: (name) => read(name)?.toString("utf8") ?? null };

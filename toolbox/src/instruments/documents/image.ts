@@ -2,22 +2,35 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { decode } from "jpeg-js";
 import { PNG } from "pngjs";
-import type { DocumentFacts, ImageFacts } from "../../lib/documents.ts";
+import { BeyondLimit, type DocumentFacts, type ImageFacts } from "../../lib/documents.ts";
 import { ocr } from "../methods/ocr.ts";
 
 /** A picture larger than this is not decoded: it would take more memory than a measurement may. */
 const MAX_PIXELS = 50_000_000;
+const MAX_JPEG_MEMORY_MB = 512;
+
+/** A jpg, with the two limits of the decoder told apart from a file that is broken. */
+function decodeJpeg(bytes: Buffer) {
+  try {
+    return decode(bytes, { useTArray: true, formatAsRGBA: true, maxResolutionInMP: MAX_PIXELS / 1_000_000, maxMemoryUsageInMB: MAX_JPEG_MEMORY_MB });
+  } catch (error) {
+    const message = (error as Error).message ?? "";
+    if (message.startsWith("maxResolutionInMP limit exceeded")) throw new BeyondLimit(`de afbeelding is groter dan de ${MAX_PIXELS / 1_000_000} miljoen pixels die loep inleest`);
+    if (message.startsWith("maxMemoryUsageInMB limit exceeded")) throw new BeyondLimit(`de afbeelding vraagt meer dan de ${MAX_JPEG_MEMORY_MB} MB geheugen die loep ervoor gebruikt`);
+    throw error;
+  }
+}
 
 /** The picture of a PNG or JPEG file as a PNG, by the signature of the file, not its name. */
 function decodePicture(bytes: Buffer): { format: ImageFacts["format"]; picture: PNG } {
   if (bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
     // The size is in the header chunk that follows the signature: checked before the whole picture is decoded.
     const pixels = bytes.length >= 24 ? bytes.readUInt32BE(16) * bytes.readUInt32BE(20) : 0;
-    if (pixels > MAX_PIXELS) throw new Error(`de afbeelding is ${Math.round(pixels / 1_000_000)} miljoen pixels; de grens is ${MAX_PIXELS / 1_000_000} miljoen`);
+    if (pixels > MAX_PIXELS) throw new BeyondLimit(`de afbeelding is met ${Math.ceil(pixels / 1_000_000)} miljoen pixels groter dan de ${MAX_PIXELS / 1_000_000} miljoen die loep inleest`);
     return { format: "png", picture: PNG.sync.read(bytes) };
   }
   if (bytes[0] === 0xff && bytes[1] === 0xd8) {
-    const jpeg = decode(bytes, { useTArray: true, formatAsRGBA: true, maxResolutionInMP: MAX_PIXELS / 1_000_000 });
+    const jpeg = decodeJpeg(bytes);
     const picture = new PNG({ width: jpeg.width, height: jpeg.height });
     picture.data = Buffer.from(jpeg.data);
     return { format: "jpeg", picture };
