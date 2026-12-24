@@ -72,9 +72,10 @@ const pictureFile = (facts: DocumentFacts): Record<string, unknown> =>
       }
     : {};
 
-/** The captions of the figures in which a page links to a picture: they can describe it. */
+/** The captions of the figures in which a page, or an opened state of one, links to a picture: they can describe it. */
 function captionsOf(run: RunData, url: string): { figureCaptions?: string[] } {
-  const found = new Set((run.pages ?? []).flatMap((page) => page.facts.links.filter((link) => link.figureCaption && link.href?.split("#")[0] === url).map((link) => link.figureCaption!)));
+  const facts = [...(run.pages ?? []).map((page) => page.facts), ...Object.values(run.stateEvidence ?? {}).flatMap((state) => state.facts ?? [])];
+  const found = new Set(facts.flatMap(({ links }) => links.filter((link) => link.figureCaption && link.href?.split("#")[0] === url).map((link) => link.figureCaption!)));
   return found.size > 0 ? { figureCaptions: [...found].slice(0, 4) } : {};
 }
 

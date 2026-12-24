@@ -38,6 +38,9 @@ test("a picture that a page links to comes with the caption of its figure, and a
   const run = runOf({ links: [link("#a", "Bekijk", "https://site.nl/een.png", { figureCaption: "Het plateau is vierkant." })] }, {}, { documents: [picture("https://site.nl/een.png"), picture("https://site.nl/twee.png")] });
   const rows = (documents(run, "1.1.1") as { documents: { figureCaptions?: string[] }[] }).documents;
   assert.deepEqual(rows.map((row) => row.figureCaptions), [["Het plateau is vierkant."], undefined]);
+  // Also when the link only shows in an opened part of the page.
+  const inState = runOf({}, {}, { documents: [picture("https://site.nl/een.png")], stateEvidence: { "component-faq": { facts: facts({ links: [link("#a", "Bekijk", "https://site.nl/een.png", { figureCaption: "Het plateau is rond." })] }) } } });
+  assert.deepEqual((documents(inState, "1.1.1") as { documents: { figureCaptions?: string[] }[] }).documents[0]!.figureCaptions, ["Het plateau is rond."]);
 });
 
 test("a table comes with its columns, and a block styled as a heading is a candidate with its own words", () => {
