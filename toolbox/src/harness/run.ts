@@ -198,6 +198,16 @@ export function lastWords(transcript: string, lines: number = 8): string[] {
 }
 
 /**
+ * The last thing an agent said on its error stream, from this place in the transcript on, or null. A regie that
+ * stopped before its first step left nothing else to say why, such as a locked database (#962).
+ */
+export function lastErrorLine(transcript: string, from: number): string | null {
+  if (!existsSync(transcript)) return null;
+  const line = readFileSync(transcript).subarray(from).toString("utf8").split("\n").findLast((entry) => entry.startsWith("# ") && entry.slice(2).trim() !== "");
+  return line === undefined ? null : line.slice(2).trim().slice(0, 160);
+}
+
+/**
  * The whole transcript as lines a person can read. The agent that wrote a line is read from the line itself, so
  * `loep log` and `loep status` work on a run of any backend, also one whose state was written before the choice.
  */

@@ -116,6 +116,19 @@ test("de regie begint in de map van de site en de run staat in de state", async 
   assert.ok(state.run?.startsWith(join(home, "tweede.example")));
 });
 
+test("een regie die voor haar eerste stap met een fout stopt, zegt welke fout dat was (#962)", async () => {
+  const home = fakeHome("echo 'oude fout' >&2\nexit 1");
+  const first = await runSite({ site: site({ slug: "derde.example" }) });
+  assert.equal(first.step, "start, fout van de agent: oude fout");
+  writeFileSync(join(home, "bin", "claude"), "#!/bin/sh\nprintf 'Error: Unexpected error\\ndatabase is locked\\n' >&2\nexit 1\n", { mode: 0o755 });
+  const state = await runSite({ site: site({ slug: "derde.example" }) });
+  assert.equal(state.phase, "fout");
+  assert.equal(state.step, "start, fout van de agent: database is locked");
+  // Without a word on its error stream nothing is made up, also not the error of an earlier start.
+  writeFileSync(join(home, "bin", "claude"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  assert.equal((await runSite({ site: site({ slug: "derde.example" }) })).step, null);
+});
+
 test("de vraag van een vorige stop wordt bewaard, niet overschreven", async () => {
   const home = fakeHome("echo '{\"type\":\"result\",\"result\":\"niets\"}'");
   const dir = join(home, ".loep", "voorbeeld.nl");

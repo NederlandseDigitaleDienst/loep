@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, renameSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, renameSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { siteChoice, type Site } from "./backlog.ts";
 import { choiceNl, dataHomeFor, gateFor, isClaude, notReadyNl, providerOf, regieArgs, regieEnvOf, sameChoice, type Choice } from "./backend.ts";
@@ -9,7 +9,7 @@ import { freeFloorGb, freeGb } from "./doctor.ts";
 import { isPacked } from "../lib/pack.ts";
 import { cliArgs, homeDir, reportsDir, runDirFor, siteDir, stateDir, statePath, toolboxCli } from "./paths.ts";
 import { continueNl, regiePrompt } from "./regie.ts";
-import { isSealed, readQuestion, runSnapshot, startRegie } from "./run.ts";
+import { isSealed, lastErrorLine, readQuestion, runSnapshot, startRegie } from "./run.ts";
 import { changeSite, readStateOrThrow, regieRuns, siteState, updateSite, type SiteState } from "./state.ts";
 import { groupRuns, letSignalsIn } from "./process.ts";
 import { closeStarted, openStarted, STARTED_ENV, startedNl, startedRuns, stopStarted } from "./started.ts";
@@ -462,6 +462,7 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
     for (;;) {
       let regiePid: number | null = null;
       const before = runSnapshot(run);
+      const saidBefore = statSync(transcriptPath(site), { throwIfNoEntry: false })?.size ?? 0;
       let result: Awaited<ReturnType<typeof startRegie>>;
       // The data folder of opencode for this turn: a resume starts a new session, so nothing in it outlives the regie.
       let dataHome: string | null = null;
@@ -520,6 +521,8 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
       const grew = runSnapshot(run) !== before;
       log(`regie stopt (code ${String(result.code)}${result.signal ? `, signaal ${result.signal}` : ""}, laatste stap ${step ?? "geen"})`);
       const half = question === null && !sealed;
+      const error = step === null && result.code !== 0 ? lastErrorLine(transcriptPath(site), saidBefore) : null;
+      if (error !== null) log(`de agent stopte met: ${error}`);
       // `verify` above kept loep busy for seconds, and a stop in that time has to be heard before the next turn.
       await letSignalsIn();
       if (stopped()) {
@@ -545,7 +548,7 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
       for (const file of handouts) log(`rapport: ${file}`);
       if (phase === "klaar" && handouts.length === 0) log("geen rapport om uit te geven: de run heeft geen evaluation.json, of handout faalde");
       log(`stand: ${phase}`);
-      return settle({ phase, pid: null, toldNl: null, step, question, handouts, continues: phase === "klaar" || phase === "vraagt" ? 0 : continues });
+      return settle({ phase, pid: null, toldNl: null, step: phase === "fout" && error !== null ? `start, fout van de agent: ${error}` : step, question, handouts, continues: phase === "klaar" || phase === "vraagt" ? 0 : continues });
     }
   } finally {
     // A throw after the timer exists leaves it behind otherwise, and loep would keep writing the warning
