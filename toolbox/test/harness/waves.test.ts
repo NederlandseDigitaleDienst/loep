@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { isAbsolute, join } from "node:path";
 import { after, test } from "node:test";
 import { AGENTS_LOG, readJudgedOn } from "../../src/lib/judged-on.ts";
@@ -102,6 +103,34 @@ test("een agent die een antwoord geeft levert het antwoord", async () => {
   const dir = fakeClaude(`printf '%s\\n' '{"type":"result","result":"klaar"}'`);
   const answer = await withPath(dir, async () => runAgent(CLAUDE, "vraag", {}, dir, "/x/run"));
   assert.equal(answer, "klaar");
+});
+
+test("na het einde van een agent stopt loep de sessies die hij open liet, ook als hij geen antwoord gaf (#972)", async () => {
+  const run = tempDir("waves-release-");
+  const socket = join(run, "sessie.sock");
+  const asked: { op: string; owner?: string }[] = [];
+  const server = createServer((connection) => {
+    connection.on("data", (chunk) => {
+      asked.push(JSON.parse(String(chunk)) as { op: string });
+      connection.end(`${JSON.stringify({ ok: true, print: { stopped: ["b-324"] } })}\n`);
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(socket, resolve));
+  writeFileSync(join(run, "session-daemon.json"), JSON.stringify({ socket }));
+  const lines: string[] = [];
+  try {
+    const good = fakeClaude(`echo "$LOEP_AGENT" > '${run}/owner'\nprintf '%s\\n' '{"type":"result","result":"klaar"}'`);
+    await withPath(good, async () => runAgent(CLAUDE, "vraag", { label: "judges 3.2.4" }, good, run, (line) => lines.push(line)));
+    assert.deepEqual(asked, [{ op: "release", owner: readFileSync(join(run, "owner"), "utf8").trim() }]);
+    assert.match(asked[0]!.owner!, new RegExp(`^${process.pid}:`));
+    assert.deepEqual(lines, ["judges 3.2.4: sessie b-324 stond nog open en is gestopt"]);
+    const bad = fakeClaude("exit 1");
+    await assert.rejects(withPath(bad, async () => runAgent(CLAUDE, "vraag", {}, bad, run)));
+    assert.equal(asked.length, 2);
+    assert.notEqual(asked[1]!.owner, asked[0]!.owner, "every start is an agent of its own");
+  } finally {
+    server.close();
+  }
 });
 
 test("een fout van het model telt als geen antwoord, ook met code 0", async () => {

@@ -20,6 +20,7 @@ import { Blockade, loginExpiredNl, readBlockades, refusalNl } from "../src/sessi
 import { DEFAULT_DAEMON_LIMITS, TEST_VALUES } from "../src/session/safety.ts";
 import { coveredPage, coveredRun } from "./fixtures/covered-run.ts";
 import { tempDir } from "./temp-dir.ts";
+import { NO_PLACE_ANSWER_NL } from "../src/session/daemon.ts";
 
 // The descriptions drifted away from the code once. This test guards the part a script can
 // see: the commands and tasks a description names exist, every command is described, every
@@ -435,7 +436,7 @@ interface WorkflowResult {
  * `seen` is what `pending --site-said` answers for such an agent: whether its session ran into a blockade, or
  * else a field of pending that says the site is down or refuses; by default its session saw it (#912).
  */
-async function runWorkflow(atOnce: number | undefined, states: WorkflowState[], seconds: (task: string) => number = () => 0.002, models?: unknown, extra: { toolbox?: FakeToolbox; standError?: string; loginAnswer?: string; trouble?: (what: string, call: number) => "throw" | "null" | "site" | "refused" | "login" | "fine" | "blind" | undefined; seen?: (key: string) => boolean | Partial<WorkflowState> } = {}) {
+async function runWorkflow(atOnce: number | undefined, states: WorkflowState[], seconds: (task: string) => number = () => 0.002, models?: unknown, extra: { toolbox?: FakeToolbox; standError?: string; loginAnswer?: string; trouble?: (what: string, call: number) => "throw" | "null" | "site" | "refused" | "login" | "fine" | "blind" | "noplace" | undefined; seen?: (key: string) => boolean | Partial<WorkflowState> } = {}) {
   const AsyncFunction = Object.getPrototypeOf(async () => undefined).constructor as new (...names: string[]) => (...values: unknown[]) => Promise<WorkflowResult>;
   const script = new AsyncFunction("args", "agent", "parallel", "log", read("skills/nldd-a11y-audit/onderzoek.workflow.js").replace(/^export const meta/m, "const meta"));
   const toolbox = extra.toolbox ?? { attempts: {}, skips: [] };
@@ -495,6 +496,7 @@ async function runWorkflow(atOnce: number | undefined, states: WorkflowState[], 
     if (trouble === "refused") return "De site weigert deze run.";
     if (trouble === "login") return extra.loginAnswer ?? "De inlogsessie van de site is verlopen: elke `open` leidt om naar het inlogscherm. Ik heb geen oordeel geschreven.";
     if (trouble === "blind") return "Kan geen afbeeldingen zien.";
+    if (trouble === "noplace") return `${NO_PLACE_ANSWER_NL}.`;
     if (trouble === "fine") return "Oordeel opgeschreven, de controle is geslaagd.\nEr werd geen commando geweigerd en er was geen storing van de site.";
     return "klaar";
   };
@@ -627,6 +629,18 @@ test("a limit or a failure of the model pauses the workflow: it skips nothing an
   assert.equal(once.started(taskOf("judges", "1.1.2")), 2);
   assert.deepEqual(once.toolbox.attempts, { "judges:1.1.1": 1, "judges:1.1.3": 1, "judges:1.1.2": 1 });
   assert.equal(once.result.last, "done");
+});
+
+test("an agent that found no place for its session is no attempt, and the workflow says what to look at (#972)", async () => {
+  const task = taskOf("judges", "1.1.2");
+  let refused = false;
+  const flow = await runWorkflow(2, [{ phase: "judges", judges: ["1.1.1", "1.1.2"] }, { phase: "judges", judges: ["1.1.2"] }, { phase: "done" }], undefined, undefined, { trouble: (what) => (what === task && !refused ? ((refused = true), "noplace") : undefined) });
+  assert.equal(flow.started(task), 2, "the next round gives the task again");
+  assert.deepEqual(flow.toolbox.attempts, { "judges:1.1.1": 1, "judges:1.1.2": 1 });
+  assert.ok(flow.logs.some((line) => /geen plaats voor een sessie voor 1\.1\.2; .*session list/.test(line)));
+  const full = await runWorkflow(1, [{ phase: "judges", judges: ["1.1.1", "1.1.2", "1.1.3", "1.2.1"] }], undefined, undefined, { trouble: (what) => (what === "stand" ? undefined : "noplace") });
+  assert.match(full.result.paused!, /geen plaats voor een sessie/);
+  assert.deepEqual([full.toolbox.attempts, full.toolbox.skips], [{}, []]);
 });
 
 test("the workflow pauses only on what pending itself says: a field the stand fills in on its own does not pause (#710)", async () => {

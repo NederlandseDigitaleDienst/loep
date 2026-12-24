@@ -113,7 +113,7 @@ export async function runOneAgent(options: OneAgentOptions): Promise<OneAgentRes
     const answer = await runAgent(
       choice,
       workPrompt(task, options.neverOpen ?? []),
-      { label: basename(task), transcript: agentLog.transcript },
+      { label: basename(task), transcript: agentLog.transcript, ...(isRecheckTask(run, task) ? { sessionsIn: dirname(task) } : {}) },
       cwd,
       run,
     );

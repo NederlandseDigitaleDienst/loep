@@ -73,6 +73,7 @@ import { makeWorkDir } from "../lib/workdir.ts";
 import { refuseUnderSeal } from "../lib/seal.ts";
 import { siteHosts, siteLabel } from "../lib/origins.ts";
 import { sweepIncompleteNl } from "../lib/sweep-coverage.ts";
+import { stopSessions } from "../session/client.ts";
 
 /*
  * The flow of a run with a site model: an agent walks every page type and leaves candidates,
@@ -1848,17 +1849,17 @@ export interface TaskName {
 }
 
 /** The output of the walk or the round that is named, and the key its attempts are counted under; null when the run has no such task. */
-function partNamed(index: InstrumentIndex, what: TaskName): { output: string; key: string } | null {
+function partNamed(index: InstrumentIndex, what: TaskName): { output: string; session: string; key: string } | null {
   if (what.pageType) {
     const walk = index.walks.find((entry) => entry.pageType === what.pageType);
-    return walk ? { output: walk.output, key: `walks:${walk.pageType}` } : null;
+    return walk ? { output: walk.output, session: walk.session, key: `walks:${walk.pageType}` } : null;
   }
   const task = what.criterion ? index.tasks.find((entry) => entry.criterion === what.criterion) : undefined;
   if (!task) return null;
   const round = what.round ?? "judge";
   const part = round === "judge" ? task.judge : round === "final" ? task.verify : round === "finish" ? task.finish : null;
   const phase: Phase = round === "final" ? "verifiers" : round === "finish" ? "finishers" : "judges";
-  return part ? { output: part.output, key: `${phase}:${task.criterion}` } : null;
+  return part ? { output: part.output, session: part.session, key: `${phase}:${task.criterion}` } : null;
 }
 
 const NAMED_NL = "--page-type <id> or --criterion <id> [--round judge|final|finish] that exists in this run";
@@ -1902,12 +1903,14 @@ export async function recordAttempts(runDir: string, keys: string[]): Promise<Re
   const attempts = { ...(index.attempts ?? {}) };
   const attemptsFrom = { ...(index.attemptsFrom ?? {}) };
   const rounds: Record<Phase, string | undefined> = { walks: undefined, judges: "judge", verifiers: "final", finishers: "finish" };
+  const sessions: string[] = [];
   for (const key of keys) {
     const at = key.indexOf(":");
     const phase = key.slice(0, at) as Phase;
     const id = key.slice(at + 1);
     const part = at < 0 || !PHASES.includes(phase) ? null : partNamed(index, phase === "walks" ? { pageType: id } : { criterion: id, round: rounds[phase] });
     if (!part) throw new Error(`--attempted: "${key}" is no task of this run; write <phase>:<id>, with phase ${PHASES.join(", ")}`);
+    sessions.push(part.session);
     // An agent that could not see the images did not get to try: the task keeps its attempts for a model that sees them (#800).
     // Its session did work and leaves no result once a person took the answer away, so `pending` would count it as a stalled
     // session (#751): the stalled sessions of the task count from here on, as after `unskip`.
@@ -1918,5 +1921,7 @@ export async function recordAttempts(runDir: string, keys: string[]): Promise<Re
     attempts[key] = (attempts[key] ?? 0) + 1;
   }
   await writeJson(join(runDir, INDEX), { ...index, attempts, ...(Object.keys(attemptsFrom).length > 0 ? { attemptsFrom } : {}) });
+  // These agents came back. A session one of them left open would hold a place of the next round (#972).
+  await stopSessions(runDir, sessions);
   return attempts;
 }
