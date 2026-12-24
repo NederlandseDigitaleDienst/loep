@@ -205,3 +205,25 @@ test("3.3.8 looks behind the login for a memory question or a code, and says whi
   assert.doesNotMatch(rules, /legt het nog niet vast/);
   assert.match(rules, /Wachtwoord vergeten\?"\) telt bij het inloggen en bij het huidige wachtwoord niet als andere manier/);
 });
+
+test("3.3.8 fails a field that asks for part of a memorised secret even when pasting works, and spares what can be read or pasted whole", () => {
+  const { body } = loadProcedure("3.3.8");
+  const rules = body.split("## Beslisregels")[1]!.split("## Bewijs bij goedkeuring")[0]!;
+  const r1 = rules.split("\n- R2.")[0]!;
+  const partOfSecret = r1.split("\n").find((line) => line.includes("een deel of bewerking van een geheim"));
+  assert.ok(partOfSecret, "R1 has no case for part of a secret");
+  assert.match(partOfSecret, /faalt ook met `arrived: true`/);
+  assert.match(partOfSecret, /eigen bevinding/);
+  // The whole secret and what the user can read off or knows without memorising it are left to the paste, which has an outcome for them.
+  assert.match(partOfSecret, /het hele geheim of om een eigen gegeven, dan beslist de plakproef/);
+  const refusedPaste = r1.split("\n").find((line) => line.includes("weigert plakken"))!;
+  assert.match(refusedPaste, /eigen gegeven[^.]*klantnummer, geboortedatum, de laatste vier cijfers van een pas[^.]*alleen met `prevented`/);
+  // Another way to log in without a cognitive test clears every case of R1, and N2 keeps to that condition.
+  assert.match(r1.split("\n").find((line) => line.startsWith("- R1."))!, /geen andere manier zonder denktaak[^:]*bevestigen in een app/);
+  const n2 = body.split("\n").find((line) => line.startsWith("- **N2."))!;
+  assert.match(n2, /een deel van een geheim vraagt, zonder andere manier op de pagina: R1/);
+  assert.match(n2, /`arrived: true`, en geen ander geval van R1: een waarneming/);
+  // A paste that works does not turn such a field into an open point, and the pitfall on split boxes is about a whole code.
+  assert.match(rules.split("\n- R4.")[1]!, /dat niet onder R1 valt en waar plakken werkt/);
+  assert.match(body, /Een code die in haar geheel wordt gevraagd en over losse vakjes/);
+});
