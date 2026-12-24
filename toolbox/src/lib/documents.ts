@@ -417,6 +417,9 @@ export interface ImageFacts {
   recognisedText: string | null;
 }
 
+/** Thrown when a file is beyond what loep reads: a limit of loep, no fault in the file. The message goes into the facts and follows "want" in the report. */
+export class BeyondLimit extends Error {}
+
 /** Everything measured in one document. Nothing here judges anything. */
 export interface DocumentFacts {
   label: string;

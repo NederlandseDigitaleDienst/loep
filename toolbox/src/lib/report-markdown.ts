@@ -740,7 +740,7 @@ function openCount(evaluation: Evaluation): { openNl: string; unfinished: boolea
   if (total === 0) {
     // A document nobody read has no verdict, so "none open" says nothing about it.
     const unread = (evaluation.documents?.items ?? []).filter((item) => item.status !== "read").length;
-    const unreadNl = unread === 0 ? "" : ` Dat oordeel geldt niet voor ${unread === 1 ? "het document dat niet is" : `de ${unread} documenten die niet zijn`} ingelezen.`;
+    const unreadNl = unread === 0 ? "" : ` Dat oordeel geldt niet voor ${unread === 1 ? "het document uit de steekproef dat niet is" : `de ${unread} documenten uit de steekproef die niet zijn`} ingelezen.`;
     return { openNl: `Open criteria: geen. Elk criterium heeft een oordeel.${unreadNl}`, unfinished: false };
   }
   // The count is across WCAG 2.1 and 2.2 together, the summary sentence counts WCAG 2.2 alone: an id in one version says so, or the two numbers seem to disagree.
