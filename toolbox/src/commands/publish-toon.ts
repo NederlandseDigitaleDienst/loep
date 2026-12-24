@@ -4,7 +4,8 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { readJson } from "../lib/canonical.ts";
-import { PUBLICATION_FILE, ROUNDS_FILE, roundsOf, writeSiteIndex, type Publication, type Rounds, type SiteOf } from "./publish.ts";
+import type { Round, SiteOf } from "../lib/rounds.ts";
+import { PUBLICATION_FILE, ROUNDS_FILE, roundsOf, writeSiteIndex, type Rounds } from "./publish.ts";
 
 /** Runs the Toon CLI with these arguments and gives what it printed. */
 export type ToonRunner = (args: string[]) => Promise<{ stdout: string; stderr: string }>;
@@ -93,7 +94,7 @@ async function reconcile(siteDir: string, url: string, live: boolean, replaceUns
       await mkdir(join(siteDir, round.dir), { recursive: true });
       await writeFile(join(siteDir, round.dir, file), Buffer.from(await response.arrayBuffer()));
     }
-    const publication = await readJson<Publication>(join(siteDir, round.dir, PUBLICATION_FILE));
+    const publication = await readJson<Round["publication"]>(join(siteDir, round.dir, PUBLICATION_FILE));
     if (publication.evaluationSha256 !== round.evaluationSha256) throw new Error(`${round.dir}/${PUBLICATION_FILE} op ${url} hoort niet bij de lijst van ronden`);
     fetched.push(round.dir);
   }

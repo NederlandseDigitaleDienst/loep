@@ -87,7 +87,7 @@ test("rounds that are online and not here are fetched first, so the new version 
   assert.deepEqual(result.fetched, ["2025-01-01"]);
   assert.equal(readFileSync(join(dir, "2025-01-01", "index.html"), "utf8"), "<h1>Het rapport van toen</h1>");
   const index = readFileSync(join(dir, "index.html"), "utf8");
-  assert.equal(index.match(/<tr><th scope="row">/g)?.length, 2);
+  assert.equal(index.split("</table>")[0]!.match(/<tr><th scope="row">/g)?.length, 2);
   assert.equal((JSON.parse(readFileSync(join(dir, ROUNDS_FILE), "utf8")) as Rounds).rounds.length, 2);
   assert.equal(published.length, 1);
 });

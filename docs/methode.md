@@ -438,6 +438,16 @@ Bij elke bevinding staat in het rapport een uitsnede: het element met wat marge,
 
 `audit handout` kopieert het rapport naar een map buiten de run, onder een naam die de site en de dag noemt: `audit handout --run <run> --out <map>` geeft `rapport-<site>-<datum>.pdf`, `rapport-kort-<site>-<datum>.pdf` en `rapport-<site>-<datum>.html`, met `-concept` zolang het rapport niet is afgetekend. In de run heten de bestanden voor elke site gelijk, en dat blijft zo: het zegel, een publicatie en de verwijzingen in het rapport rusten op die namen. Na het tekenen kopieert het de afgetekende versie. Met `--name <naam>` zegt de naam die opgave in plaats van de host van de url, voor een site die op een IP-adres staat of die de opdrachtgever bij een eigen naam kent.
 
+## Ronden vergelijken
+
+`audit publish` zet ronden van dezelfde site naast elkaar. De index van de site toont per ronde hoeveel criteria niet voldoen (niveau A en AA, voor WCAG 2.2 en 2.1), hoeveel er open zijn en hoeveel gebreken er zijn. Daaronder staat per criterium wat er veranderde: nieuw, voldoet nog steeds niet, opgelost, was open en heeft nu een oordeel, had een oordeel en is nu open, of nog steeds open. Een criterium dat van "voldoet niet" naar "open" gaat, heet dus niet opgelost, en een afkeuring na een open uitkomst heet niet nieuw.
+
+De vergelijking gaat per criterium en niet per bevinding. Een bevinding wordt in elk onderzoek opnieuw beschreven, een criterium is steeds hetzelfde. Volgt een ronde een eerdere op (`evaluate --previous`) en staat die erbij, dan is dat de ronde waarmee ze wordt vergeleken; anders is het de ronde ervoor.
+
+Een lager getal is niet vanzelf vooruitgang. Verschilt de versie van loep, de afbakening of de steekproef, dan zegt de index dat bij de vergelijking, met de reden, en staat er in de grafiek een streepjeslijn tussen de twee ronden. De vergelijking blijft staan, omdat wie haar weglaat ook een echte verbetering verbergt.
+
+De gegevens staan per ronde in `publicatie.json` (`loep/publication/2`): de uitkomst per criterium, de afbakening, de onderzochte adressen en de versie van loep. Een ronde die met schema 1 is gepubliceerd, staat wel in de index maar niet in de vergelijking. De balk boven een rapport hoort niet bij het rapport: `publish` zet haar er bij elke publicatie opnieuw omheen, en de handtekening gaat over de evaluatie en niet over de balk. (#528)
+
 ## Aanbevelingen
 
 Niet alles wat een site beter maakt, eist de norm. Een aanbeveling is een patroon dat helpt en dat WCAG niet vraagt: bijvoorbeeld de datum van een kaart in de code na haar titel, zodat wie met een schermlezer van kop naar kop springt haar hoort. Het rapport zet aanbevelingen apart, in het eigen hoofdstuk "Aanbevelingen", na wat fout of open is. Ze tellen niet mee voor de uitkomst van een criterium, niet voor de status en niet in de verklaring.
