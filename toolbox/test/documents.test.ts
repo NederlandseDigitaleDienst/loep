@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { encode as encodeJpeg } from "jpeg-js";
 import { PNG } from "pngjs";
 import { crc32, deflateRawSync } from "node:zlib";
-import { documents as measureDocuments, MAX_DOCUMENT_BYTES } from "../src/commands/documents.ts";
+import { documents as measureDocuments, MAX_DOCUMENT_BYTES, measureDocument } from "../src/commands/documents.ts";
 import { sweepStep } from "../src/commands/sweep.ts";
 import { inventory, probeDocument, type Inventory } from "../src/commands/inventory.ts";
 import { buildSample, chooseDocuments, DOCUMENT_CENSUS_LIMIT, withDocuments } from "../src/commands/sample.ts";
@@ -22,7 +22,7 @@ import { documents as documentsExtractor } from "../src/lib/document-evidence.ts
 import { render } from "../src/commands/render.ts";
 import { canonicalJson } from "../src/lib/canonical.ts";
 import { mergeFindings } from "../src/lib/defects.ts";
-import { documentKind, documentScopeNl, evaluationDocuments, kindOfContent, kindOfContentType, loadDocuments, REDIRECTS_ELSEWHERE_NL, type DocumentFacts, type EvaluationDocuments, type InventoryDocument } from "../src/lib/documents.ts";
+import { documentDir, documentKind, documentScopeNl, evaluationDocuments, kindOfContent, kindOfContentType, loadDocuments, REDIRECTS_ELSEWHERE_NL, type DocumentFacts, type EvaluationDocuments, type InventoryDocument, type SampleDocument } from "../src/lib/documents.ts";
 import { renderHtml } from "../src/lib/report-html.ts";
 import { deriveReport, renderMarkdown } from "../src/lib/report-markdown.ts";
 import { exampleEvaluation } from "./fixtures/example-evaluation.ts";
@@ -293,6 +293,61 @@ test("a Word document without structure: bold as heading, no alternative, no hea
   assert.deepEqual(facts.images.map((image) => image.alt), [null]);
   assert.equal(facts.tables[0]!.hasHeader, false);
   assert.deepEqual(facts.office.lists, { real: 0, typed: 1 });
+});
+
+/** A run with one measured document in its sample, to look at with the command `document`. */
+async function runWithDocument(name: string, kind: SampleDocument["kind"], bytes: Buffer): Promise<string> {
+  const run = join(scratch, `look-${name}`);
+  mkdirSync(join(run, "observations", "main"), { recursive: true });
+  const item = { label: "D01", slug: name, url: `https://a.test/${name}`, kind } as SampleDocument;
+  await writeJson(join(run, "sample.json"), { documents: [item] });
+  const facts = await measureDocument(run, item, write(scratch, name, bytes), bytes.length, kind === "text" ? "text/plain; charset=utf-8" : null);
+  assert.equal(facts.status, "read");
+  await writeJson(join(run, documentDir(item), "facts.json"), facts);
+  return run;
+}
+const lookAt = async (run: string, page: string) => (await documentOutcome(run, ["D01"], { page }, new Images(run, "observations/main/0001"))).print;
+
+for (const [name, kind, bytes, words] of [
+  ["kijk.docx", "docx", GOOD_DOCX, /^# Beleidsnota parkeren\nLees de regels voor vergunningen\./],
+  ["kijk.odt", "odt", ODT, /^# Verslag wijkraad\nBesluiten\nZie de agenda/],
+] as const) {
+  test(`document --page on ${kind}, which has no pages, shows the text and the facts and says why`, async () => {
+    const run = await runWithDocument(name, kind, bytes);
+    for (const page of ["1", "3"]) {
+      const print = await lookAt(run, page);
+      assert.match(String(print.text), words);
+      assert.match(String(print.note), /geen pagina-indeling/);
+      assert.equal((print.headings as unknown[]).length > 0, true, "the facts have no page either and are shown as well");
+      assert.equal((print.links as unknown[]).length, 1);
+      assert.equal(print.pagina, undefined, "no page number to quote in a finding");
+    }
+    await assert.rejects(lookAt(run, "0"), /--page moet een nummer zijn/);
+    const overview = await documentOutcome(run, ["D01"], {}, new Images(run, "observations/main/0002"));
+    assert.match(String(overview.print.note), /met --page 1 zie je de tekst van het hele document/);
+  });
+}
+
+test("document --page on a long Word document cuts the text and names the file with the rest; an empty one still has no text", async () => {
+  const body = (text: string): Buffer => zip({ "word/document.xml": `<w:document ${W}><w:body><w:p><w:r><w:t>${text}</w:t></w:r></w:p></w:body></w:document>` });
+  const long = await lookAt(await runWithDocument("lang.docx", "docx", body("woord ".repeat(5000))), "1");
+  assert.ok(String(long.text).length < 6100);
+  assert.match(String(long.text), /\(\+\d+ tekens; zie het bestand\)$/);
+  assert.match(String(long.textFile), /text\.txt$/);
+  assert.equal((await lookAt(await runWithDocument("leeg-kijk.docx", "docx", body("")), "1")).text, "(geen tekst)");
+});
+
+test("document --page on slides and sheets shows only that one, and one that is not there is refused", async () => {
+  const slides = await runWithDocument("kijk.pptx", "pptx", PPTX);
+  assert.match(String((await lookAt(slides, "2")).text), /^=== dia 2 ===\nEen dia zonder titel/);
+  await assert.rejects(lookAt(slides, "3"), /--page moet een nummer zijn van 1 tot 2/);
+  const sheets = await runWithDocument("kijk.xlsx", "xlsx", XLSX);
+  assert.equal((await lookAt(sheets, "1")).text, "=== blad 1: Begroting ===\nPost | Bedrag");
+});
+
+test("document --page on a text file keeps what comes after a line of its own that starts with ===", async () => {
+  const run = await runWithDocument("kijk.txt", "text", Buffer.from("Inleiding\n=== Tarieven\nZone A kost 3 euro.\n"));
+  assert.match(String((await lookAt(run, "1")).text), /Inleiding\n=== Tarieven\nZone A kost 3 euro\./);
 });
 
 test("a presentation: a title per slide, the reading order and the pictures", async () => {

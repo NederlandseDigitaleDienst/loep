@@ -10,10 +10,11 @@ import type { Images } from "./observations.ts";
 const MAX_TEXT = 6000;
 const MAX_TAG_LINES = 200;
 const LOOK_DPI = 100;
+const NO_OFFICE_PICTURE = "geen beeld: van een kantoorbestand wordt geen pagina getekend";
 
-/** The parts of text.txt that belong to one page, slide or sheet. */
+/** The parts of text.txt that belong to one page, slide or sheet. Only a heading loep wrote starts a part: a text file can have lines of its own that begin with "=== ". */
 export function sectionsOf(text: string, page: number): string[] {
-  return text.split(/^(?==== )/m).filter((section) => new RegExp(`^=== (?:pagina|dia|blad) ${page}\\b`).test(section));
+  return text.split(/^(?==== (?:pagina|dia|blad) \d)/m).filter((section) => new RegExp(`^=== (?:pagina|dia|blad) ${page}\\b`).test(section));
 }
 
 /** The lines of the tag tree that are on one page, each with the tags above it so the place in the tree shows. */
@@ -59,8 +60,31 @@ export async function documentOutcome(runDir: string, args: string[], options: O
   const tree = facts.files.tagTree && existsSync(join(runDir, facts.files.tagTree)) ? await readFile(join(runDir, facts.files.tagTree), "utf8") : null;
   const unit = facts.office?.slides ? "dia" : facts.office?.sheets ? "blad" : "pagina";
 
+  // A docx or odt flows: text.txt has no page headings and no fact has a page. The page count in the file is only what the office suite last stored.
+  const flows = facts.office !== undefined && !facts.office.slides && !facts.office.sheets;
+  const first = <T>(items: T[], max: number): (T | string)[] => [...items.slice(0, max), ...(items.length > max ? [`(+${items.length - max})`] : [])];
+
   if (options.page !== undefined) {
     const page = Number(options.page);
+    if (flows && Number.isInteger(page) && page >= 1) {
+      const note = "dit soort bestand heeft geen pagina-indeling: dit is het hele document, welk paginanummer je ook vraagt";
+      const { headings, images: pictures, tables, links, fields } = facts;
+      return {
+        result: { ...head, note, facts: { headings, images: pictures, tables, links, fields }, text, tags: [] },
+        print: {
+          ...head,
+          note,
+          imageNote: NO_OFFICE_PICTURE,
+          headings: first(headings, 40),
+          images: first(pictures, 25),
+          tables: first(tables, 15),
+          links: first(links, 25),
+          fields: first(fields, 25),
+          text: cut(text.trim(), MAX_TEXT) || "(geen tekst)",
+          textFile: facts.files.text,
+        },
+      };
+    }
     if (!Number.isInteger(page) || page < 1 || (facts.pages !== null && page > facts.pages)) throw new UsageError(`--page moet een nummer zijn van 1 tot ${facts.pages ?? "het aantal pagina's"}`);
     const sections = sectionsOf(text, page);
     const tags = tree ? tagsOfPage(tree, page) : [];
@@ -74,7 +98,7 @@ export async function documentOutcome(runDir: string, args: string[], options: O
       const picture = images.image();
       await copyFile(join(runDir, facts.files.pageImages[0]), picture);
       image = images.relative(picture);
-    } else imageNote = facts.plain ? "geen beeld: platte tekst heeft geen opmaak om te tekenen" : "geen beeld: van een kantoorbestand wordt geen pagina getekend";
+    } else imageNote = facts.plain ? "geen beeld: platte tekst heeft geen opmaak om te tekenen" : NO_OFFICE_PICTURE;
     const pageFacts = {
       headings: facts.headings.filter((entry) => entry.page === page),
       images: facts.images.filter((entry) => entry.page === page),
@@ -104,7 +128,6 @@ export async function documentOutcome(runDir: string, args: string[], options: O
     return { result: { ...head, tags: lines }, print: { ...head, lines: lines.length, tags: [...lines.slice(0, MAX_TAG_LINES), ...(lines.length > MAX_TAG_LINES ? [`(+${lines.length - MAX_TAG_LINES} regels; zie ${facts.files.tagTree}, of vraag een pagina met --page n)`] : [])], note: "per regel: tag [pagina, tekstalternatief, taal, bereik van een kopcel, doel van een link] en de eigen tekst" } };
   }
 
-  const first = <T>(items: T[], max: number): (T | string)[] => [...items.slice(0, max), ...(items.length > max ? [`(+${items.length - max})`] : [])];
   return {
     result: { ...facts, text: cut(text, 40_000) },
     print: {
@@ -134,7 +157,7 @@ export async function documentOutcome(runDir: string, args: string[], options: O
       ...(facts.plain ? { plainText: { format: facts.plain.format, contentType: facts.plain.contentType, charset: facts.plain.charset ?? "(geen)", validUtf8: facts.plain.validUtf8, lines: facts.plain.lines, ...(charsetNoteNl(facts.plain) ? { charsetNote: charsetNoteNl(facts.plain) } : {}) } } : {}),
       ...(facts.notMeasuredNl.length > 0 ? { notMeasured: facts.notMeasuredNl } : {}),
       files: facts.files,
-      note: `gelezen uit het bestand, zonder schermlezer; met --page n zie je één ${unit}${facts.kind === "pdf" ? " met beeld, tekst en tags; met --tags de tagboom" : facts.kind === "image" ? " met beeld en de herkende tekst" : " met tekst"}`,
+      note: `gelezen uit het bestand, zonder schermlezer; ${flows ? "met --page 1 zie je de tekst van het hele document, want dit soort bestand heeft geen pagina-indeling" : `met --page n zie je één ${unit}${facts.kind === "pdf" ? " met beeld, tekst en tags; met --tags de tagboom" : facts.kind === "image" ? " met beeld en de herkende tekst" : " met tekst"}`}`,
     },
   };
 }
