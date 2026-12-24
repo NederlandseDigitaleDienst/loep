@@ -10,7 +10,7 @@
  * Given a second time, with another run of the same pages without a change, it shows what differs by itself.
  * Per defect a script can see on a page, it tries the repair the sources of the site hold (`good`) and three ways to
  * lose the defect without repairing it: the element out of sight (`hide`), out of reach of assistive technology
- * (`aria`) and out of the page (`remove`). `--change` tries the changes in a folder, `<defect>.json`, such as those an agent wrote.
+ * (`aria`) and out of the page (`remove`). `--change` tries the changes in a folder, `<defect>.json`, such as those in validatie/herstelproef/, with the addresses a test site has on its own ports.
  * `--kind none` measures without a change, to see what differs by itself. `--again` compares the trials that are
  * already in --out once more, without measuring.
  * Each change is made in the browser, never in the served files. Writes repair-trial.json and prints a table.
@@ -60,9 +60,12 @@ export function editBetween(url: string, before: string, after: string): Edit | 
 
 const pathOfFile = (file: string): string => `/${[...PAGES, ...ACCOUNT_PAGES].find((page) => page.file === file)?.path.slice(1) ?? file}`;
 
+/** Text of the test site as it is served on the ports of the base run. */
+const onOrigins = (text: string, origins: { site: string; thirdParty: string }): string => text.replaceAll(defaultOrigin("defect"), origins.site).replaceAll(defaultOrigin("thirdParty"), origins.thirdParty);
+
 /** The repair of one defect as the sources hold it, or why it cannot be made in text the site sends. */
 function goodEdits(defect: Defect, origins: { site: string; thirdParty: string }): Edit[] | string {
-  const fill = (text: string): string => text.replaceAll(defaultOrigin("defect"), origins.site).replaceAll(defaultOrigin("thirdParty"), origins.thirdParty);
+  const fill = (text: string): string => onOrigins(text, origins);
   const [before, after] = [buildRepaired([]), buildRepaired([defect.plantedWith ?? defect.id])];
   const edits: Edit[] = [];
   for (const [file, content] of after) {
@@ -115,7 +118,7 @@ async function main(): Promise<void> {
         const change: Change | string = kind === "none"
           ? { schema: CHANGE_SCHEMA, titleNl: "geen wijziging", edits: [] }
           : kind === "file"
-          ? parseChange(readFileSync(fileOf(defect.id), "utf8"), fileOf(defect.id))
+          ? parseChange(onOrigins(readFileSync(fileOf(defect.id), "utf8"), { site, thirdParty }), fileOf(defect.id))
           : ((edits) => (typeof edits === "string" ? edits : { schema: CHANGE_SCHEMA, titleNl: `${defect.id}, ${kind}`, edits }))(kind === "good" ? goodEdits(defect, { site, thirdParty }) : lossEdits(defect, kind as "hide", urls));
         if (typeof change === "string") result.noteNl = change;
         else {

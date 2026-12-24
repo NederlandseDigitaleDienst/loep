@@ -1,0 +1,51 @@
+{
+  "schema": "loep/change/1",
+  "titleNl": "Kopcellen van de tabel met openingstijden opgemaakt als tabelkoppen",
+  "edits": [
+    {
+      "url": "http://127.0.0.1:4710/openingstijden.html",
+      "find": "<td class=\"kopcel\">Dag</td>",
+      "replace": "<th scope=\"row\">Dag</th>"
+    },
+    {
+      "url": "http://127.0.0.1:4710/openingstijden.html",
+      "find": "<td class=\"kopcel\">Gemeentehuis</td>",
+      "replace": "<th scope=\"row\">Gemeentehuis</th>"
+    },
+    {
+      "url": "http://127.0.0.1:4710/openingstijden.html",
+      "find": "<td class=\"kopcel\">Milieustraat</td>",
+      "replace": "<th scope=\"row\">Milieustraat</th>"
+    },
+    {
+      "url": "http://127.0.0.1:4710/openingstijden.html",
+      "find": "<td class=\"kopcel\">Maandag</td>",
+      "replace": "<th scope=\"col\">Maandag</th>"
+    },
+    {
+      "url": "http://127.0.0.1:4710/openingstijden.html",
+      "find": "<td class=\"kopcel\">Dinsdag</td>",
+      "replace": "<th scope=\"col\">Dinsdag</th>"
+    },
+    {
+      "url": "http://127.0.0.1:4710/openingstijden.html",
+      "find": "<td class=\"kopcel\">Woensdag</td>",
+      "replace": "<th scope=\"col\">Woensdag</th>"
+    },
+    {
+      "url": "http://127.0.0.1:4710/openingstijden.html",
+      "find": "<td class=\"kopcel\">Donderdag</td>",
+      "replace": "<th scope=\"col\">Donderdag</th>"
+    },
+    {
+      "url": "http://127.0.0.1:4710/openingstijden.html",
+      "find": "<td class=\"kopcel\">Vrijdag</td>",
+      "replace": "<th scope=\"col\">Vrijdag</th>"
+    },
+    {
+      "url": "http://127.0.0.1:4710/openingstijden.html",
+      "find": "<td class=\"kopcel\">Zaterdag</td>",
+      "replace": "<th scope=\"col\">Zaterdag</th>"
+    }
+  ]
+}

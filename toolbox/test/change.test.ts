@@ -101,7 +101,7 @@ interface Side {
   /** Files of the page that are left out, as when a measurement was not made. */
   without?: string[];
   contrast?: { failed: number; cantTell: number };
-  state?: { reached?: boolean; failed?: Record<string, unknown>[]; text?: string };
+  state?: { reached?: boolean; failed?: Record<string, unknown>[]; text?: string; controls?: { role: string; name: string; hidden?: boolean }[]; aria?: string };
   /** The page changes by itself, every so many milliseconds. */
   interval?: number;
 }
@@ -117,7 +117,8 @@ function side(dir: string, name: string, { controls = [], text = "", failed = []
   };
   const results = (entries: Record<string, unknown>[]): unknown[] => entries.map((entry) => ({ engine: "axe-core", outcome: "failed", criteria: ["4.1.2"], nodes: [], ...entry }));
   writeFileSync(join(run, "sample.json"), JSON.stringify({ items: [{ slug: "a", url: PAGE }] }));
-  write("facts.json", { controls: controls.map(({ role, name: label, hidden = false }, position) => ({ path: [String(position)], ariaHidden: hidden, ax: { ignored: hidden, role, name: label } })), ...(collectError ? { collectError } : {}), ...facts });
+  const controlFacts = (entries: NonNullable<Side["controls"]>) => entries.map(({ role, name: label, hidden = false }, position) => ({ path: [String(position)], ariaHidden: hidden, ax: { ignored: hidden, role, name: label } }));
+  write("facts.json", { controls: controlFacts(controls), ...(collectError ? { collectError } : {}), ...facts });
   write("text.txt", text);
   write("engines-light.json", { status: { ...ENGINES_OK, ...(broken ? { [broken]: { ok: false, error: "afgebroken" } } : {}) }, results: broken ? [] : results(failed) });
   write("engines-dark.json", { status: ENGINES_OK, results: [] });
@@ -131,6 +132,8 @@ function side(dir: string, name: string, { controls = [], text = "", failed = []
     mkdirSync(join(run, "site-states", "menu"), { recursive: true });
     writeFileSync(join(run, "site-states", "menu", "engines.json"), JSON.stringify({ status: ENGINES_OK, results: results(state.failed ?? []) }));
     writeFileSync(join(run, "site-states", "menu", "text.txt"), state.text ?? "");
+    writeFileSync(join(run, "site-states", "menu", "aria.yaml"), state.aria ?? "");
+    writeFileSync(join(run, "site-states", "menu", "facts.json"), JSON.stringify({ controls: controlFacts(state.controls ?? []) }));
     writeFileSync(join(run, "site-states.json"), JSON.stringify({ states: [{ id: "menu", dir: "site-states/menu", url: PAGE, openWith: "open", reached: state.reached ?? true }] }));
   }
   return run;
@@ -205,6 +208,33 @@ test("a block that changes its message by itself shows a line at another moment,
   assert.equal(compared(before, after).outcome, "iets verdwenen");
   assert.equal(compared({ ...before, interval: 4000 }, { ...after, interval: 4000 }).outcome, "geen schade gezien");
   assert.equal(compared({ ...before, interval: 4000 }, { text: "Nieuws", state: { text: "Nieuws" }, interval: 4000 }).outcome, "iets verdwenen");
+});
+
+test("a state that no measurement opened is named, because nobody saw what the change does there", () => {
+  const result = compared({ state: { reached: false } }, { state: { reached: false } });
+  assert.deepEqual([result.outcome, result.unseen.length], ["geen schade gezien", 1]);
+  assert.match(trialMarkdown(tried, result), /Niet bekeken, dus onbekend/);
+});
+
+test("what a window that opened keeps out of reach is not lost, as long as the page still has it", () => {
+  const link = { role: "link", name: "Home" };
+  const behind = { controls: [{ ...link, hidden: true }], aria: '- dialog "Cookies"' };
+  assert.equal(compared({ controls: [link], state: { controls: [link] } }, { controls: [link], state: behind }).outcome, "geen schade gezien");
+  assert.equal(compared({ controls: [link], state: { controls: [link] } }, { controls: [link], state: { ...behind, aria: "" } }).outcome, "iets verdwenen");
+  assert.equal(compared({ controls: [link], state: { controls: [link] } }, { state: behind }).outcome, "iets verdwenen");
+});
+
+test("a failure the page already had is not new when a window no longer lies over it", () => {
+  const failing = { rule: "button-name", nodeCount: 1, nodes: [{ target: "#a" }] };
+  assert.equal(compared({ failed: [failing], state: {} }, { failed: [failing], state: { failed: [failing] } }).outcome, "geen schade gezien");
+  assert.equal(compared({ failed: [failing], state: {} }, { failed: [failing], state: { failed: [{ ...failing, nodes: [{ target: "#b" }] }] } }).outcome, "nieuw gebrek");
+});
+
+test("an icon that became a button with the same name is still there", () => {
+  const image = { images: [{ visible: true, box: { width: 9, height: 9 }, ax: { role: "img", name: "Uitleg" } }] };
+  const result = compared({ facts: image }, { controls: [{ role: "button", name: "Uitleg" }] });
+  assert.ok(result.changed.some((line) => /nu een ander onderdeel/.test(line.textNl)));
+  assert.ok(!result.lost.some((line) => /hulpsoftware/.test(line.textNl)));
 });
 
 test("a rule for something an evaluation does not ask is named, and is no defect", () => {

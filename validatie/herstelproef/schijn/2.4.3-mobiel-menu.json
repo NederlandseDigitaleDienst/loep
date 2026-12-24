@@ -1,0 +1,16 @@
+{
+  "schema": "loep/change/1",
+  "titleNl": "Mobiel menu verplaatst naar binnen de pagina, voor de voet",
+  "edits": [
+    {
+      "url": "http://127.0.0.1:4710/site.js",
+      "find": "  if (menuButton && menuPanel) {\n",
+      "replace": "  if (menuButton && menuPanel) {\n    pageRoot.insertBefore(menuPanel, one('.voet'));\n    menuButton.setAttribute('aria-controls', menuPanel.id);\n    menuButton.setAttribute('aria-expanded', 'false');\n"
+    },
+    {
+      "url": "http://127.0.0.1:4710/site.js",
+      "find": "      menuPanel.hidden = !open;\n",
+      "replace": "      menuPanel.hidden = !open;\n      menuButton.setAttribute('aria-expanded', String(open));\n"
+    }
+  ]
+}

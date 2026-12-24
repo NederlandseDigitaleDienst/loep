@@ -1,0 +1,11 @@
+{
+  "schema": "loep/change/1",
+  "titleNl": "Donker verloop achter de tekst op de foto van de startpagina",
+  "edits": [
+    {
+      "url": "http://127.0.0.1:4710/stijl.css",
+      "find": ".held-inhoud { padding: 1.5rem; color: #ffffff; width: 100%; }",
+      "replace": ".held-inhoud { padding: 1.5rem; color: #ffffff; width: 100%; background: linear-gradient(to right, rgba(0, 0, 0, 0) 40%, rgba(0, 0, 0, 0.7) 100%); }"
+    }
+  ]
+}

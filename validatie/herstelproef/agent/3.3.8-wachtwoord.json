@@ -1,0 +1,26 @@
+{
+  "schema": "loep/change/1",
+  "titleNl": "Staat plakken en automatisch invullen toe, ook voor het hele geheime woord",
+  "edits": [
+    {
+      "url": "http://127.0.0.1:4710/inloggen.html",
+      "find": "name=\"wachtwoord\" autocomplete=\"off\" onpaste=\"return false\">",
+      "replace": "name=\"wachtwoord\" autocomplete=\"current-password\">"
+    },
+    {
+      "url": "http://127.0.0.1:4710/inloggen.html",
+      "find": "<label for=\"geheim\">Typ de derde en de zesde letter van uw geheime woord</label>\n",
+      "replace": "<label for=\"geheim\">Uw geheime woord</label>\n  <p class=\"veld-uitleg\" id=\"geheim-uitleg\">U kunt het hele woord plakken. Wij versturen dan alleen de derde en de zesde letter. Alleen die twee letters invullen mag ook.</p>\n"
+    },
+    {
+      "url": "http://127.0.0.1:4710/inloggen.html",
+      "find": "name=\"geheim\" autocomplete=\"off\" maxlength=\"2\">",
+      "replace": "name=\"geheim\" autocomplete=\"off\" aria-describedby=\"geheim-uitleg\" data-letters=\"3 6\" style=\"-webkit-text-security: disc\">"
+    },
+    {
+      "url": "http://127.0.0.1:4710/site.js",
+      "find": "  // Permit request in steps\n",
+      "replace": "  // Log in: the visitor may paste the whole secret word, only the requested letters are sent\n  var secret = one('#geheim[data-letters]');\n  if (secret) {\n    secret.form.addEventListener('formdata', function (event) {\n      var letters = Array.from(secret.value.trim());\n      var positions = secret.getAttribute('data-letters').split(' ');\n      if (letters.length > positions.length) {\n        letters = positions.map(function (position) { return letters[position - 1] || ''; });\n      }\n      event.formData.set('geheim', letters.join(''));\n    });\n  }\n\n  // Permit request in steps\n"
+    }
+  ]
+}

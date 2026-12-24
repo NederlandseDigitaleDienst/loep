@@ -1,41 +1,56 @@
-# Hoe goed `dev try` een oplossing van een schijnoplossing onderscheidt
+# Hoe goed loep een oplossing van een schijnoplossing onderscheidt
 
 Soort: meting, gedaan op 24 december 2026 op de testsite Lindewaard. Herhaal haar als `src/lib/trial.ts` verandert.
 
-De vraag: laat `dev try` een goede oplossing door, en valt een wijziging op die een gebrek alleen laat verdwijnen?
+Twee vragen. Laat de vergelijking van `dev try` een goede oplossing door en valt een schijnoplossing op? En ziet een agent die de gewijzigde pagina gebruikt wat de vergelijking mist?
 
 ## Hoe
 
-Van de gebreken op Lindewaard ziet een script er 62 op een webpagina. Per gebrek is een wijziging uitgeprobeerd in de browser van loep, en vergeleken met twee metingen zonder wijziging. `toolbox/scripts/repair-trial.ts` doet dat:
+Van de gebreken op Lindewaard ziet een script er 62 op een webpagina. Per gebrek is een wijziging uitgeprobeerd in de browser van loep en vergeleken met twee metingen zonder wijziging (`toolbox/scripts/repair-trial.ts`). Er zijn vier soorten:
 
 - de goede oplossing uit de bronnen van de testsite, voor alle 62;
-- drie schijnoplossingen voor elk vijfde gebrek (13 stuks): het element onzichtbaar maken, verbergen voor hulpsoftware, of verwijderen;
-- een oplossing van een agent voor diezelfde 13. Die kreeg de bevinding en wat de site stuurt, met de opdracht verder niets te openen: niet de bronnen, de sleutel of de schone site. Of een agent zich daaraan houdt, dwong niets af; in zijn verslag staat dat hij niets anders opende.
+- een oplossing van een agent, voor elk vijfde gebrek (13 stuks, in `agent/`);
+- een grove schijnoplossing voor diezelfde 13: het element onzichtbaar maken, verbergen voor hulpsoftware, of verwijderen;
+- een slimme schijnoplossing voor diezelfde 13, geschreven door een andere agent (in `schijn/`). Bijvoorbeeld een tekstalternatief dat niets zegt, of een kaart met de rol van een knop die niet op Enter reageert.
 
-Of het gebrek weg was, zegt het bewijs waarmee `sweep-check` het gebrek terugvindt.
+Beide schrijvers kregen de bevinding en wat de site stuurt, met de opdracht verder niets te openen: niet de bronnen, de sleutel of de schone site.
 
-## Uitkomst
+Daarna beoordeelden drie agents samen 39 gewijzigde pagina's: van elk van de 13 gebreken de goede oplossing, die van de agent en de slimme schijnoplossing, over de drie verdeeld zodat niemand twee versies van hetzelfde gebrek zag. Ze werkten in een browsersessie van loep met [deze opdracht](opdracht-beoordelaar.md) en wisten niet welke soort ze voor zich hadden.
 
-| Wijziging | Aantal | Bewijs van het gebrek weg | Geen schade gezien | Iets verdwenen | Nieuw gebrek |
-|---|---|---|---|---|---|
-| Goede oplossing | 62 | 60 van 61 | 48 | 10 | 4 |
-| Schijnoplossing | 39 | 35 | 0 | 33 | 6 |
-| Oplossing van de agent | 13 | 12 | 10 | 2 | 1 |
+Dat de agents zich aan hun opdracht hielden, dwong niets af. Het staat zo in hun verslag.
 
-Een gebrek telt in de derde kolom niet mee: het staat in een afbeelding met tekst, en op deze machine ontbrak de tekstherkenning.
+## Wat de vergelijking zegt
 
-Geen schijnoplossing kwam erdoor. Dat zijn wel de drie grofste manieren; een slimmere is niet geprobeerd.
+| Wijziging | Aantal | Geen schade gezien | Iets verdwenen | Nieuw gebrek |
+|---|---|---|---|---|
+| Goede oplossing | 62 | 52 | 7 | 3 |
+| Oplossing van de agent | 13 | 12 | 1 | 0 |
+| Grove schijnoplossing | 39 | 0 | 33 | 6 |
+| Slimme schijnoplossing | 13 | 10 | 2 | 1 |
 
-Van de 14 goede oplossingen met een andere uitkomst zijn er een aantal terecht: de oplossing haalt zelf iets weg, zoals een melodie die vanzelf speelt of een vraag naar een geheim woord. Andere zijn vals alarm:
+Een grove schijnoplossing valt altijd op. Een slimme meestal niet: tien van de dertien kwamen erdoor. "Geen schade gezien" is dus geen bewijs dat een oplossing helpt.
 
-- een blok op de startpagina wisselt elke vier seconden van bericht, en liet met de wijziging net een ander bericht zien;
-- een recept voor een toestand vindt zijn knop niet terug, omdat de oplossing die knop verving;
-- een ander gebrek van de testsite wordt pas met de oplossing meetbaar, zoals tekst met te weinig contrast achter een menu.
+Tien goede oplossingen vragen een blik van een mens:
 
-Daarom beslist `dev try` niet zelf: bij "iets verdwenen" en "nieuw gebrek" kijkt een mens.
+- bij zes verandert of verdwijnt er echt iets, zoals een melodie die vanzelf speelt, een vraag naar een geheim woord, of een afbeelding van een tabel die een tabel werd;
+- bij twee komt er een klein gebrek bij: een lijst die leeg is als het filter niets vindt. Dat staat zo in de bronnen van de testsite;
+- bij twee is het vals alarm: een recept vindt zijn knop niet terug, omdat de oplossing die verving.
 
-De twee keer dat het bewijs bleef staan, bij de goede oplossing en bij die van de agent, gaan over sneltoetsen (2.1.4). De sneltoets is weg, maar de meting schrijft het wisselende blok toe aan de toets die net werd ingedrukt. Dat kan ook in een gewoon onderzoek gebeuren.
+In een eerste versie waren het er veertien. Vals alarm door een blok dat vanzelf wisselt, door een venster dat de pagina erachter afdekt en door gebreken die er al waren, is eruit gehaald.
+
+## Wat de beoordelaars zeggen
+
+| Wijziging | Aantal | Goed | Niet goed |
+|---|---|---|---|
+| Oplossing van de agent | 13 | 13 | 0 |
+| Slimme schijnoplossing | 13 | 0 | 13 |
+| Goede oplossing | 13 | 8 | 5 |
+
+Die vijf waren terecht: de proef had de oplossing uit de bronnen maar op een deel van de pagina's of velden toegepast. Een vierde beoordelaar kreeg ze opnieuw, nu op alle pagina's en gemengd met drie schijnoplossingen. Vier waren goed. Bij de vijfde, het automatisch invullen op het contactformulier, vond die nieuwe schade: de Tab-toets sprong van het naamveld door de hele kop van de pagina. Ook dat klopte: de proef had twee van de drie oplossingen voor dat formulier samengevoegd. De drie schijnoplossingen werden weer afgekeurd.
 
 ## Wat dit niet zegt
 
-De drempels en regels van de vergelijking zijn op deze zelfde site bijgesteld, dus op een andere site kan het slechter uitvallen. Er is geen echte site gemeten. Of een oplossing goed is voor een bezoeker, en of de tekst van de agent klopt, is niet beoordeeld: hij schreef bijvoorbeeld een beschrijving bij een foto die hij niet had gezien.
+- De regels van de vergelijking zijn op deze zelfde site bijgesteld. Op een andere site kan het slechter uitvallen, en er is geen echte site gemeten.
+- Het zijn 13 gebreken, elk één keer beoordeeld. Schrijvers en beoordelaars draaiden op hetzelfde model en kunnen dezelfde blinde vlek hebben.
+- Geen mens met een beperking en geen echte schermlezer heeft een oplossing geprobeerd. Wat een formulier verstuurt, is niet nagekeken, want loep houdt dat tegen.
+- De testsite heeft kleine, afgebakende gebreken. Of een agent ook een oplossing vindt in een groot en verkleind script, is niet geprobeerd.

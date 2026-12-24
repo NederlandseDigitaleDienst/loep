@@ -1,0 +1,11 @@
+{
+  "schema": "loep/change/1",
+  "titleNl": "Aantal gevonden producten voorzien van de rol status",
+  "edits": [
+    {
+      "url": "http://127.0.0.1:4710/producten.html",
+      "find": "<p class=\"aantal\">",
+      "replace": "<p class=\"aantal\" role=\"status\" aria-live=\"off\">"
+    }
+  ]
+}

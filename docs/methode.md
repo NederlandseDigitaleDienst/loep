@@ -535,7 +535,7 @@ Een nameting valt niet onder de controle op de versie van loep (`--other-toolbox
 
 Meestal heeft wie een site onderzoekt geen toegang tot de broncode. `loep dev try --run <run> --change <bestand> --out <map>` probeert een oplossing daarom uit in de browser van loep. Dit is een proef om aan loep te werken, geen stap van een onderzoek.
 
-Een wijziging is een bestand met per bewerking een adres, de tekst die er nu staat (`find`) en de tekst die ervoor in de plaats komt (`replace`). Die tekst moet precies één keer staan in wat de site stuurt:
+Een wijziging is een bestand met per bewerking een adres, de tekst die er nu staat (`find`) en de tekst die ervoor in de plaats komt (`replace`). Die tekst moet precies één keer staan in wat de site stuurt. Een adres geldt letterlijk; met een `*` aan het eind geldt het ook voor adressen die zo beginnen, zoals dezelfde pagina met een zoekvraag erachter:
 
 ```json
 {
@@ -555,9 +555,9 @@ loep past het antwoord van de server aan voordat de browser het krijgt. De scrip
 - **iets verdwenen**: er is minder tekst, beeld, media of bediening, hulpsoftware krijgt minder koppen, afbeeldingen of andere onderdelen, of contrast is niet meer te bepalen. Wie een element verbergt, is het gebrek ook kwijt; daarom staat dit er altijd bij. Het kan de bedoeling zijn, en dan zegt een mens dat;
 - **geen schade gezien**.
 
-Geen van de vijf zegt dat het gebrek is opgelost. Dat vraagt een nameting van de bevinding, en na het doorvoeren een nieuwe meting op de site zelf. Wat er gebeurt bij aanwijzen, invullen en versturen legt de stap `states` wel vast, maar vergelijkt loep niet.
+Geen van de vijf zegt dat het gebrek is opgelost voor een bezoeker. Dat is geen formaliteit: op de testsite kregen tien van dertien slimme schijnoplossingen, zoals een nietszeggend tekstalternatief, "geen schade gezien". Laat daarom iemand die de oplossing niet schreef de gewijzigde pagina gebruiken, in een browsersessie op de map `met`. Na het doorvoeren hoort er een nieuwe meting op de site zelf bij. Zie [validatie/herstelproef](../validatie/herstelproef/README.md). Wat er gebeurt bij aanwijzen, invullen en versturen legt de stap `states` wel vast, maar vergelijkt loep niet.
 
-Een proef kan nooit een onderzoek worden: elk commando dat naar een oordeel, een rapport of een zegel leidt, weigert de mappen. Een browsersessie (`session start`) kan wel, om de gewijzigde pagina te bekijken. Het voorstel is om te delen, de metingen ernaast niet: die horen bij het onderzoek.
+Een proef kan nooit een onderzoek worden: elk commando dat naar een oordeel, een rapport of een zegel leidt, weigert de mappen. Het voorstel is om te delen, de metingen ernaast niet: die horen bij het onderzoek.
 
 Niet zo uit te proberen: een document, een video of ondertitels, wat de server zelf doet, tekst in een andere codering dan UTF-8, een bestand met een `integrity`-controle, een adres waar de browser via een doorverwijzing komt, en een site achter een inlog die niet op een lokaal adres staat.
 
