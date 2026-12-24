@@ -20,6 +20,7 @@ import {
   writesAllowedNl,
   writesForRun,
   type PassedWrite,
+  testEnvironmentsOf,
   type WritePermission,
 } from "../src/lib/writes.ts";
 import { tempDir } from "./temp-dir.ts";
@@ -124,8 +125,8 @@ test("a write to the declared chat needs the declaration", () => {
   assert.equal(isWriteOrigin(writeAccess("/nonexistent", localOnly, "test"), `${CHAT}/api`), false);
   assert.equal(isWriteOrigin(writeAccess("/nonexistent", both(), "test"), "wss://chat.example.nl/ws"), true);
   // A login on the chat is allowed only on the declared grant, never because the site is local.
-  assert.match(loginRefusalNl(CHAT, localOnly) ?? "", /verklaarde testomgeving/);
-  assert.equal(loginRefusalNl(CHAT, both()), null);
+  assert.match(loginRefusalNl(CHAT, testEnvironmentsOf(localOnly)) ?? "", /verklaarde testomgeving/);
+  assert.equal(loginRefusalNl(CHAT, testEnvironmentsOf(both())), null);
 });
 
 test("each grant counts its own budget, pause and share of senders that sent nothing yet", () =>

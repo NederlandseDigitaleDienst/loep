@@ -4,7 +4,7 @@ import { createInterface } from "node:readline/promises";
 import { chromium, type Page } from "playwright";
 import { RENDERING } from "../browser/session.ts";
 import { IDLE_SESSION_FILE, LOGIN_SESSION_FILE, landingFellBack, loggedOutReasonNl, loginForRun, loginRefusalNl, samePage as samePageAs, settledUrl, loginSessionProblems, markOf, passwordFieldShows, readLoginFile, siteOriginOfRun, storeLoginSession, writeLoginFile, type LoginMark, type LoginSession } from "../lib/login.ts";
-import { isLocalHost, writesForRun } from "../lib/writes.ts";
+import { isLocalHost, writesForRun, testEnvironmentsForRun } from "../lib/writes.ts";
 
 export interface LoginOptions {
   /** The run that gets the session. Left out, the session is only written to `out`. */
@@ -61,7 +61,7 @@ function refuseForRun(runDir: string | undefined, origin: string, say: (line: st
   const site = siteOriginOfRun(runDir);
   if (site && site !== origin) throw new Error(`de sessie is voor ${origin} en deze run onderzoekt ${site}`);
   if (site) {
-    const refusal = loginRefusalNl(origin, writesForRun(runDir));
+    const refusal = loginRefusalNl(origin, testEnvironmentsForRun(runDir));
     if (refusal) throw new Error(refusal);
   } else if (!isLocalHost(new URL(origin).hostname)) {
     say(`Let op: ${origin} is geen lokaal adres. inventory weigert deze run tenzij wie over de omgeving gaat verklaart dat het een testomgeving is: --test-environment ${origin} --declared-by "<naam>, <functie>". Vul die verklaring nooit zelf in.`);

@@ -709,6 +709,22 @@ export function writesForRun(runDir: string): WritePermission | null {
   return (JSON.parse(readFileSync(path, "utf8")) as { writes?: WritePermission }).writes ?? null;
 }
 
+/** The test environments a person declared in a permission: for each, the origins declared together. A local grant is none. */
+export const testEnvironmentsOf = (permission: WritePermission | null): string[][] =>
+  permission ? grantsOf(permission).filter((grant) => !grant.local && grant.declaredBy).map(grantOriginsOf) : [];
+
+/**
+ * The test environments declared for a run: those of its permission to send. A recheck has no permission to send,
+ * and its manifest names the environments of the evaluation under `testEnvironments` (#988): that a person declared
+ * them opens a site behind a login, and says nothing about sending.
+ */
+export function testEnvironmentsForRun(runDir: string): string[][] {
+  const path = join(runDir, "manifest.json");
+  if (!existsSync(path)) return [];
+  const manifest = JSON.parse(readFileSync(path, "utf8")) as { writes?: WritePermission; testEnvironments?: string[][] };
+  return manifest.writes ? testEnvironmentsOf(manifest.writes) : (manifest.testEnvironments ?? []);
+}
+
 /** Store the permission with the run, or take it away: an inventory without the flags is a run without permission. */
 export async function recordWrites(runDir: string, permission: WritePermission | null): Promise<void> {
   const path = join(runDir, "manifest.json");
