@@ -609,6 +609,13 @@
     "note": "where the narrow screenshot stops; the screenshots extractor names only the default one",
     "why": "NOT_JUDGED"
   },
+  "pages/*/probes/notloaded.json:parts": {
+    "children": [
+      "[].party",
+      "[].requests"
+    ],
+    "why": "SOMETIMES"
+  },
   "pages/*/probes/operables-narrow.json": {
     "issue": 854,
     "why": "GATE"

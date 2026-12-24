@@ -12,7 +12,7 @@ import { readTemplate } from "../lib/templates.ts";
 import { canonicalCommand, LOOK_COMMANDS, MEASURE_COMMANDS, OBSERVATION_ID, sessionOfObservation } from "../lib/verdict.ts";
 import { criterionById } from "../lib/wcag.ts";
 import { testEnvironmentsForRun } from "../lib/writes.ts";
-import { makeWorkDir } from "../lib/workdir.ts";
+import { draftOf, makeWorkDir, takeDraft } from "../lib/workdir.ts";
 import { cliCall } from "../lib/commands.ts";
 import { loadObservations } from "./instrument-tasks.ts";
 import { fill } from "../lib/templates.ts";
@@ -220,7 +220,7 @@ export async function recheck(runDir: string, what: { finding?: string | undefin
       workName: session,
       maxCommands: String(maxCommands),
       maxMinutes: String(maxMinutes),
-      output: join(workspace, OUTPUT),
+      output: draftOf(workspace, OUTPUT),
       check: cliCall(cli, "check-recheck", "--run", resolve(runDir), `--${what.finding !== undefined ? "finding" : "criterion"}`, target, "--at", momentOf(now)),
       procedure: procedure.body,
     }),
@@ -290,6 +290,7 @@ export function validateRecheck(input: unknown, order: RecheckOrder, records: Re
 export async function checkRecheck(runDir: string, target: string, at?: string): Promise<{ dir: string; problems: string[] }> {
   const dir = recheckDir(runDir, target, at);
   const order = await readJson<RecheckOrder>(join(dir, ORDER));
+  await takeDraft(dir, OUTPUT);
   if (!existsSync(join(dir, OUTPUT))) return { dir, problems: [`${relative(runDir, join(dir, OUTPUT))} is not there yet`] };
   const text = readFileSync(join(dir, OUTPUT), "utf8");
   let input: unknown;
@@ -325,7 +326,7 @@ export interface CheckedRecheck {
   evaluationToolboxVersion: string;
 }
 
-/** Every recheck of the run whose outcome passed its check and is unchanged since, and how many did not. */
+/** Every recheck of the run whose outcome passed its check, is unchanged since and passes that check now, and how many did not. */
 export function loadRechecks(runDir: string): { checked: CheckedRecheck[]; unchecked: number } {
   const root = join(runDir, RECHECKS_DIR);
   const checked: CheckedRecheck[] = [];
@@ -340,7 +341,7 @@ export function loadRechecks(runDir: string): { checked: CheckedRecheck[]; unche
       const stamp = existsSync(join(dir, STAMP)) ? (JSON.parse(readFileSync(join(dir, STAMP), "utf8")) as { outputSha256: string; observations: Record<string, string | null> }) : null;
       const text = existsSync(join(dir, OUTPUT)) ? readFileSync(join(dir, OUTPUT), "utf8") : null;
       const observations = loadObservations(dir);
-      const holds = stamp !== null && text !== null && stamp.outputSha256 === sha256(text) && Object.entries(stamp.observations).every(([id, hash]) => observations.sha(id) === hash);
+      const holds = stamp !== null && text !== null && stamp.outputSha256 === sha256(text) && Object.entries(stamp.observations).every(([id, hash]) => hash !== null && observations.sha(id) === hash) && validateRecheck(JSON.parse(text), order, observations.records as unknown as Map<string, RecordLike>).length === 0;
       if (!holds) {
         unchecked++;
         continue;

@@ -122,6 +122,7 @@ const sessions = new WeakMap<Page | Frame, Promise<CDPSession | null>>();
 function sessionOf(owner: Page | Frame, page: Page): Promise<CDPSession | null> {
   let session = sessions.get(owner);
   if (!session) {
+    // empty: a frame of the same process has none of its own, and the caller takes that of the page
     session = page.context().newCDPSession(owner).catch((error: unknown) => {
       if (owner === page) throw error;
       return null;
@@ -177,6 +178,7 @@ export async function sharedContext(frame: Frame): Promise<{ session: CDPSession
     await session.send("Runtime.evaluate", { expression: "0" }).catch(() => undefined);
     const found: { contextId: number; frameId: string }[] = [];
     for (const [contextId, { frameId }] of [...contexts]) {
+      // empty: a context that went away is not that of the frame, and without exactly one this throws
       const answer = await session.send("Runtime.evaluate", { expression: "window.__loepFrame", contextId, returnByValue: true }).catch(() => null);
       if (answer?.result.value === mark) found.push({ contextId, frameId });
     }

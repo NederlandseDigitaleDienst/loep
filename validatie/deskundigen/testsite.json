@@ -1,0 +1,8 @@
+{
+  "schema": "loep/expert-study/1",
+  "noteNl": "Proef van het rekenwerk op de meting van 0.38.0 (21 november 2026): de testsite Lindewaard (T1, twee runs) en de schone tweeling Berkenveen (T2). De referentie is de sleutel van de testsite, niet het oordeel van een deskundige.",
+  "sites": [
+    { "label": "T1", "findings": "../testsite/2026-11-21-meting-0.38.0/vergelijking-l1/bevindingen.json", "again": "../testsite/2026-11-21-meting-0.38.0/vergelijking-l2/bevindingen.json" },
+    { "label": "T2", "findings": "../testsite/2026-11-21-meting-0.38.0/vergelijking-b1/bevindingen.json" }
+  ]
+}

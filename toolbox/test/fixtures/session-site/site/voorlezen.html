@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="nl">
+  <head>
+    <meta charset="utf-8" />
+    <title>Een pagina met een voorleesfunctie</title>
+  </head>
+  <body>
+    <main>
+      <h1>Een pagina met een voorleesfunctie</h1>
+      <p id="uitleg">De tekst van de site zelf.</p>
+      <p id="wissel">Bericht een</p>
+      <p id="geladen"></p>
+    </main>
+    <script>
+      // The site itself changes text by itself, and adds some once the page is loaded, which waits for the script of the other party too.
+      const berichten = ["Bericht een", "Bericht twee", "Bericht drie"];
+      let at = 0;
+      setInterval(() => (document.getElementById("wissel").textContent = berichten[++at % 3]), 1100);
+      addEventListener("load", () => (document.getElementById("geladen").textContent = "Deze regel komt van de site zelf"));
+      const script = document.createElement("script");
+      script.src = `__OTHER_ORIGIN__/voorlezen.js${location.search}`;
+      document.head.append(script);
+    </script>
+  </body>
+</html>

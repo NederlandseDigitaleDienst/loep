@@ -7,6 +7,7 @@ import type { MethodFailure, MethodResult } from "../methods.ts";
 import { ownWorld } from "../../browser/world.ts";
 import { axeSource, exportsOnThis, inOwnCapsule, packageSource } from "./capsule.ts";
 import { knownError, runMethod, sortRan, toolboxRequire, type BrowserVersions } from "./registry.ts";
+import { isNotMeasured, orNotMeasured, type NotMeasured } from "../../lib/not-measured.ts";
 
 export type EngineId = "axe-core" | "alfa" | "ibm" | "qualweb";
 export const ENGINE_IDS: EngineId[] = ["axe-core", "alfa", "ibm", "qualweb"];
@@ -54,7 +55,7 @@ export interface RulesRun {
   methods: MethodResult<EngineAnswer>[];
   failed: MethodFailure[];
   /** False when the page was not the same after the engines as before: one of them left something behind. */
-  domUnchanged: boolean;
+  domUnchanged: boolean | NotMeasured;
   /** The page uses light-dark() in its styles; some engines misread such colours. */
   usesLightDark: boolean;
   /** What the pointer was on and what had focus while the engines ran. An engine that works on a copy of the DOM does not see either. */
@@ -408,10 +409,7 @@ async function runQualweb(page: Page): Promise<EngineAnswer> {
   return summarise(raw.rules, raw.findings, ["schrijft tijdens het draaien attributen in de DOM; die zijn daarna weer weggehaald"]);
 }
 
-const snapshotOf = (page: Page): Promise<string | null> =>
-  ownWorld(page)
-    .evaluate(() => (window as unknown as { __loep: { contentSnapshot: () => string } }).__loep.contentSnapshot())
-    .catch(() => null);
+const snapshotOf = (page: Page): Promise<string | NotMeasured> => orNotMeasured("of de regel-engines de pagina veranderden", ownWorld(page).evaluate(() => (window as unknown as { __loep: { contentSnapshot: () => string } }).__loep.contentSnapshot()));
 
 const ENGINE_LIMIT_MS = 45_000;
 
@@ -433,11 +431,9 @@ export async function runRuleEngines(page: Page, browsers: BrowserVersions, shar
         }
       }
       return [...document.querySelectorAll("[style]")].some((element) => uses(element.getAttribute("style")));
-    })
-    .catch(() => false);
+    });
   const live = await ownWorld(page)
-    .evaluate(() => (window as unknown as { __loepm: { liveState: () => { hover: string | null; focus: string | null } } }).__loepm.liveState())
-    .catch(() => ({ hover: null, focus: null }));
+    .evaluate(() => (window as unknown as { __loepm: { liveState: () => { hover: string | null; focus: string | null } } }).__loepm.liveState());
   // An engine may scroll or move focus while it runs. `between` puts the page back in the state it was in, so each engine sees the same.
   const ran = [];
   ran.push(await runMethod("axe-core", browsers, () => runAxe(page), ENGINE_LIMIT_MS));
@@ -448,7 +444,7 @@ export async function runRuleEngines(page: Page, browsers: BrowserVersions, shar
   ran.push(await runMethod("qualweb", browsers, () => runQualweb(page), ENGINE_LIMIT_MS));
   await between();
   const after = await snapshotOf(page);
-  return { ...sortRan(ran), domUnchanged: before === after, usesLightDark, live };
+  return { ...sortRan(ran), domUnchanged: isNotMeasured(before) ? before : isNotMeasured(after) ? after : before === after, usesLightDark, live };
 }
 
 export const engineOf = (method: { implementation: string }): EngineId => (method.implementation === "accessibility-checker-engine" ? "ibm" : (method.implementation as EngineId));

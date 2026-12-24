@@ -13,18 +13,18 @@ install:
     cd {{toolbox}} && if [ "$(uname)" = Linux ] && command -v apt-get >/dev/null; then npx playwright install --with-deps chromium firefox webkit; else npx playwright install chromium firefox webkit; fi
     @just doctor
 
-# Installeer de hulpprogramma's voor pdf, documenten van de site, tekst in beeld, video en geluid, en haal het spraakmodel op. Met Homebrew (macOS) alles; op Debian en Ubuntu wat de pakketbron heeft
+# Installeer de hulpprogramma's voor pdf, documenten van de site, tekst in beeld, video en geluid, op Linux ook bubblewrap voor de grens om een agent, en haal het spraakmodel op. Met Homebrew (macOS) alles; op Debian en Ubuntu wat de pakketbron heeft
 tools:
     #!/usr/bin/env sh
     set -e
     if command -v brew >/dev/null; then
-      brew install typst poppler qpdf verapdf openjdk ffmpeg tesseract tesseract-lang whisper-cpp
+      brew install typst poppler qpdf verapdf openjdk ffmpeg tesseract tesseract-lang whisper-cpp ripgrep
     elif command -v apt-get >/dev/null; then
       sudo apt-get update -qq
-      sudo apt-get install -y -qq poppler-utils qpdf ffmpeg tesseract-ocr tesseract-ocr-nld default-jre-headless
+      sudo apt-get install -y -qq poppler-utils qpdf ffmpeg tesseract-ocr tesseract-ocr-nld default-jre-headless ripgrep bubblewrap
       echo "typst, verapdf en whisper-cpp zitten niet in de pakketbron: zie https://github.com/typst/typst, https://verapdf.org en https://github.com/ggml-org/whisper.cpp. Zonder werkt de rest; just doctor zegt wat ontbreekt."
     else
-      echo "Geen Homebrew of apt gevonden. Installeer zelf: typst, poppler, qpdf, verapdf, java, ffmpeg, tesseract (met Nederlands) en whisper-cpp. just doctor zegt wat ontbreekt."
+      echo "Geen Homebrew of apt gevonden. Installeer zelf: typst, poppler, qpdf, verapdf, java, ffmpeg, tesseract (met Nederlands), whisper-cpp, ripgrep en op Linux bubblewrap. just doctor zegt wat ontbreekt."
     fi
     if command -v whisper-cli >/dev/null; then
       mkdir -p "$HOME/.cache/whisper"
@@ -68,6 +68,9 @@ doctor:
     if command -v java >/dev/null; then vanaf "java (geldige HTML met de Nu-validator, en verapdf)" "$(eerste java -version | sed -n 's/.*version "\([^"]*\)".*/\1/p')" 11.0 "de Nu-validator (vnu.jar) is gebouwd voor Java 11 of hoger"; else mist "java (geldige HTML met de Nu-validator, en verapdf)" "just tools"; fi
     if command -v tesseract >/dev/null; then ok "tesseract (tekst in afbeeldingen, contrast van tekst in beeld, scans in pdf-bestanden): versie $(eerste tesseract --version | awk '{print $2}')"; else mist "tesseract (tekst in afbeeldingen, scans in pdf-bestanden)" "just tools"; fi
     if command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null; then ok "ffmpeg en ffprobe (video en geluid): versie $(eerste ffmpeg -version | awk '{print $3}')"; else mist "ffmpeg en ffprobe (video en geluid)" "just tools"; fi
+    if command -v rg >/dev/null; then ok "ripgrep (OpenCode doorzoekt er bestanden mee): versie $(eerste rg --version | awk '{print $2}')"; else mist "ripgrep (OpenCode doorzoekt er bestanden mee)" "just tools; alleen nodig als loep OpenCode start en OpenCode het zelf nog niet ophaalde"; fi
+    # On macOS sandbox-exec is part of the system. Whether the fence holds, loep doctor tries.
+    if [ "$(uname)" = Linux ]; then if command -v bwrap >/dev/null; then ok "bubblewrap (de grens om een agent die loep start): versie $(eerste bwrap --version | awk '{print $2}')"; else mist "bubblewrap (de grens om een agent die loep start)" "just tools; zonder bubblewrap start loep geen agent, zie docs/harnas.md"; fi; fi
     if command -v whisper-cli >/dev/null; then ok "whisper-cli (spraak uitschrijven): versie $(whisper-cli --version 2>&1 | sed -n 's/.*version:* *v*\([0-9][0-9A-Za-z.-]*\).*/\1/p' | head -1)"; else mist "whisper-cli (spraak uitschrijven)" "just tools"; fi
     model="${LOEP_WHISPER_MODEL:-$HOME/.cache/whisper/ggml-small.bin}"
     # The name of a model says little: the sha256 says which file it is. A run records the same hash with every measurement that listens.
@@ -102,10 +105,11 @@ test-shard i n:
 test-quick:
     cd {{toolbox}} && node --test $(node scripts/test-shard.ts --light)
 
-# Controleer de types, en dat een mislukte meting geen lege uitkomst wordt (toolbox/scripts/empty-catch.ts)
+# Controleer de types, dat een mislukte meting geen lege uitkomst wordt (toolbox/scripts/empty-catch.ts), en dat elke pagina via de laag opent (toolbox/scripts/page-layer.ts)
 check:
     cd {{toolbox}} && npx tsc --noEmit
     cd {{toolbox}} && node scripts/empty-catch.ts
+    cd {{toolbox}} && node scripts/page-layer.ts
 
 # Controleer de procedurecatalogus
 procedures:
@@ -124,6 +128,11 @@ quick url run *flags:
 # Tel hoeveel ingebouwde gebreken van de testsite de vergelijking van quick vangt: de run van de variant met gebreken, gemeten met --baseline van de schone tweeling. Zie validatie/snelle-meting/README.md
 quick-key run:
     node {{toolbox}}/scripts/quick-key.ts {{run}}
+
+# De vergelijking met onderzoeken van deskundigen: package maakt een blind formulier en een sleutel, check controleert een ingevuld formulier, outcome rekent de uitkomst uit. Zie validatie/deskundigen/README.md
+[no-cd]
+expert-comparison *args:
+    node {{toolbox}}/scripts/expert-comparison.ts {{args}}
 
 # Na de verkenner: controleer het sitemodel, trek de steekproef opnieuw (vensters van derden vallen eruit), meet alles, ook de documenten, en vraag de poort. Een tweede keer meet alleen wat veranderd is en slaat de controle over als niets veranderde sinds een geslaagde controle in de laatste zes uur; met --fresh alles opnieuw, ook de controle. Met --at-once <n> meet de veegronde n pagina's tegelijk, als de eigenaar van de site meer agents toestaat: nooit meer dan het sessieproces van de run toelaat, met dezelfde tijd tussen twee navigaties
 sweep run *flags:

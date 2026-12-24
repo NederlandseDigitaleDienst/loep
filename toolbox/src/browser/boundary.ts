@@ -451,6 +451,7 @@ class Boundary {
     const origins = permission ? writeOriginsOf(permission) : [];
     let next = shield.reaching(url).outwardUrl(url);
     for (let hop = 0; hop < MAX_PARTY_HOPS; hop++) {
+      // empty: without an answer there is no way to the site, and the address is refused
       const answer = await trialFetch(next, { redirect: "manual", signal: AbortSignal.timeout(PARTY_TIMEOUT_MS) }).catch(() => null);
       await answer?.body?.cancel().catch(() => undefined);
       const location = answer?.headers.get("location");
@@ -583,7 +584,9 @@ class Boundary {
       const page = await context.newPage();
       const reaches = async (start: string): Promise<boolean> => {
         const before = this.bypassed;
+        // empty: a browser that does not get through does not use the boundary, and is refused for it
         const answer = await page.goto(start, { timeout: CHECK_TIMEOUT_MS }).catch(() => null);
+        // empty: an answer that cannot be read is not that of the boundary
         return answer !== null && (await answer.text().catch(() => "")) === CHECK_MARK && this.bypassed === before;
       };
       if (!(await reaches(`http://${CHECK_HOST}${CHECK_START}`))) return `${name} gebruikt de grens van deze run niet, ook niet op een adres dat alleen de grens kent`;

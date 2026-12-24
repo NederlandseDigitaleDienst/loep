@@ -25,9 +25,10 @@ import { guardedDownload, scopeForRun, type Guard } from "../session/safety.ts";
 import type { SiteStates } from "./modelsweep.ts";
 import type { Sample } from "./sample.ts";
 import { StreamRecorder } from "./stream-recorder.ts";
+import { type NotMeasured } from "../lib/not-measured.ts";
 
 /** Raise when what a row holds or how it is measured changes: a row of another version is listened to again. */
-export const LISTEN_VERSION = 4;
+export const LISTEN_VERSION = 5;
 export const LISTENED_FILE = RUN_FILES.mediaListened.file;
 
 export { LISTEN_LIMITS };
@@ -71,8 +72,8 @@ export interface ListenedFile {
   key: string;
   /** For a stream: that it was recorded while it played, and which part of it. */
   streamNl?: string;
-  /** Set when the recording holds only some moments of the stream. */
-  sampled?: true;
+  /** Set when the recording holds only some moments of the stream. `wordsKnown`: whether subtitles give the words outside them, null when the stream has no sound track. */
+  sampled?: { wordsKnown: boolean | null };
   /** What of the stream should have been recorded and was not: the row is no full measurement, and the next sweep tries again. */
   missedNl?: string[];
   /** For a stream: pictures of the player on the page while it played, with what it draws over the picture. */
@@ -81,7 +82,7 @@ export interface ListenedFile {
   picture?: boolean | null;
   soundTrack?: boolean | null;
   /** What whisper heard, in the language of the element or page as in `media --listen` (else in the one it chose). `detected` is the language it hears by itself; `languageDiffers` says when that is not the language of the element or page. */
-  speech?: { words: number; language: string; detected: string | null; start: string } | null;
+  speech?: { words: number; language: string; detected: string | null; detectedNotRead?: NotMeasured; start: string } | null;
   /** The language the page gives the element (two letters), or null. */
   elementLanguage?: string | null;
   languageDiffers?: boolean;
@@ -232,7 +233,7 @@ function sourceOf(element: MediaElement, pageUrl: string | null): string | null 
 
 /** The row of one file that was listened to: what the dossiers need, short. */
 export function listenedRow(base: Pick<ListenedFile, "src" | "tag" | "seenOn" | "key">, facts: ElementFacts, listening: Listening, files: { transcript: string | null; result: string; recording?: RecordingRecord | undefined }): ListenedFile {
-  const { heard, decoded, known, pageTracks, best, onPage, otherSound, pictures, burnedIn, partial, cut, sampledNl, nearby, measured, differences, result } = listening;
+  const { heard, decoded, known, pageTracks, best, onPage, otherSound, pictures, burnedIn, partial, cut, sampledNl, wordsKnown, nearby, measured, differences, result } = listening;
   const notRead = typeof result.notRead === "string" ? result.notRead : null;
   if (notRead) return { ...base, status: "notRead", reasonNl: notRead, result: files.result };
   // notSpoken already left out what the subtitles say: here only the text of the page is added.
@@ -254,13 +255,13 @@ export function listenedRow(base: Pick<ListenedFile, "src" | "tag" | "seenOn" | 
     ...base,
     status: "listened",
     ...(sampledNl ? { streamNl: sampledNl } : {}),
-    ...(files.recording && !files.recording.whole ? { sampled: true as const } : {}),
+    ...(wordsKnown === undefined ? {} : { sampled: { wordsKnown } }),
     ...(files.recording && files.recording.missedNl.length > 0 ? { missedNl: files.recording.missedNl } : {}),
     ...(files.recording && files.recording.onPage.length > 0 ? { playerPictures: files.recording.onPage } : {}),
     durationSeconds: round(known?.durationSeconds),
     picture: known ? known.video.length > 0 : null,
     soundTrack: known ? known.audio.length > 0 : null,
-    speech: heard ? { words: heard.words, language: heard.language, detected: heard.detected ?? null, start: short(heard.text, 160) } : null,
+    speech: heard ? { words: heard.words, language: heard.language, detected: heard.detected ?? null, ...(heard.detectedNotRead ? { detectedNotRead: heard.detectedNotRead } : {}), start: short(heard.text, 160) } : null,
     elementLanguage,
     languageDiffers,
     speechPresent: heard ? heard.words >= MIN_SPEECH_WORDS : known && known.audio.length === 0 ? false : null,
@@ -315,6 +316,7 @@ export async function listenToRunMedia(runDir: string, options: { fresh?: Fresh;
   const limits = { ...LISTEN_LIMITS, ...options.limits };
   const found = await mediaOfRun(runDir);
   const path = join(runDir, LISTENED_FILE);
+  // empty: what an earlier call heard and cannot be read is listened to again
   const before = standsUnder(path, options.fresh) && existsSync(path) ? await readJson<Listened>(path).catch(() => null) : null;
   // Only a row that was listened to in full is kept: a file that could not be fetched, a tool that gave no answer, or one that ran out of time is tried again.
   const kept = new Map((before?.version === LISTEN_VERSION ? before.files : []).filter((row) => row.status === "listened" && !row.noAnswer && !row.missedNl && !(row.cut ?? []).some((line) => TIME_CUT.test(line)) && !(row.tracks ?? []).some((track) => track.reason && track.reason !== NO_TRACK_FILE_NL && track.reason !== NO_CUES_NL)).map((row) => [row.key, row]));

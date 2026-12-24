@@ -4,8 +4,9 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import type { BrowserContext } from "playwright";
-import { PageBusy, PageContexts, SETTLE_ANSWER_MS, withinPageTime } from "../src/browser/session.ts";
+import type { Browser } from "playwright";
+import { openContext, openTab, timeIsUp, tryPages, withPages } from "../src/browser/open.ts";
+import { PageBusy, SETTLE_ANSWER_MS } from "../src/browser/session.ts";
 import { collect } from "../src/commands/collect.ts";
 import { contrast, type NotMeasured } from "../src/commands/contrast.ts";
 import { inventory } from "../src/commands/inventory.ts";
@@ -57,36 +58,76 @@ async function runFor(name: string, paths: string[]): Promise<string> {
 
 const BUSY_REASON = new RegExp(`geen antwoord binnen ${SETTLE_ANSWER_MS / 1000} seconden na het laden: een script van de pagina houdt de browser misschien bezig`);
 
-test("work on a page that never answers stops at the time limit: what it ran on is closed and the reason is given", async () => {
+/** A browser that opens nothing real: it says what was opened and closed. */
+function fakeBrowser(log: string[]): Browser {
+  let count = 0;
+  const target = (name: string): object => {
+    const calls: Record<string, () => Promise<unknown>> = { close: async () => void log.push(`dicht ${name}`), newPage: async () => target(`tab ${++count}`) };
+    // Whatever else is asked of it does nothing; it is no promise itself.
+    return new Proxy(calls, { get: (own, call) => (call === "then" ? undefined : (own[String(call)] ?? (async () => undefined))) });
+  };
+  return { newContext: async () => target(`context ${++count}`), browserType: () => ({ name: () => "chromium" }), contexts: () => [] } as unknown as Browser;
+}
+
+test("work on a page that never answers stops at the time limit: what was open before it closes too, and the reason is given", async () => {
   let discarded = false;
   // Like a call to a page: it only ends when the page is closed.
   let close = (): void => undefined;
   const call = (): Promise<never> => new Promise<never>((_, reject) => void (close = () => reject(new Error("Target page, context or browser has been closed"))));
-  const started = Date.now();
-  await assert.rejects(
-    withinPageTime(200, call, async () => {
+  const tab = {
+    close: async () => {
       discarded = true;
       close();
-    }),
-    (error: unknown) => error instanceof PageBusy && /^geen antwoord binnen 0.2 seconden: een script van de pagina houdt de browser misschien bezig$/.test(error.message),
-  );
+    },
+  };
+  const untouched = { close: async () => assert.fail("not discarded") };
+  const started = Date.now();
+  await assert.rejects(withPages(200, call, tab), (error: unknown) => error instanceof PageBusy && /^geen antwoord binnen 0.2 seconden: een script van de pagina houdt de browser misschien bezig$/.test(error.message));
   assert.ok(discarded);
   assert.ok(Date.now() - started < 5000);
   // Work that answers in time is left alone, and its own error comes through unchanged.
-  assert.equal(await withinPageTime(1000, async () => 7, async () => assert.fail("not discarded")), 7);
-  await assert.rejects(withinPageTime(1000, async () => Promise.reject(new Error("eigen fout")), async () => assert.fail("not discarded")), /^Error: eigen fout$/);
+  assert.equal(await withPages(1000, async () => 7, untouched), 7);
+  await assert.rejects(withPages(1000, async () => Promise.reject(new Error("eigen fout")), untouched), /^Error: eigen fout$/);
 });
 
-test("once the time is up, the contexts of a try are closed and no new one is opened", async () => {
-  const closed: string[] = [];
-  const fake = (name: string) => ({ close: async () => void closed.push(name) }) as unknown as BrowserContext;
-  const contexts = new PageContexts();
-  contexts.add(fake("eerste"));
-  await contexts.closeAll();
-  assert.deepEqual(closed, ["eerste"]);
-  assert.throws(() => contexts.add(fake("later")), PageBusy);
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(closed, ["eerste", "later"]);
+test("what work opened is closed when it ends, fails or runs out of time, and after that it opens nothing more", async () => {
+  const log: string[] = [];
+  const browser = fakeBrowser(log);
+  assert.equal(await withPages(null, async () => (await openContext(browser), "klaar")), "klaar");
+  assert.deepEqual(log.splice(0), ["dicht context 1"]);
+  await assert.rejects(withPages(1000, async () => {
+    await openTab(await openContext(browser));
+    throw new Error("eigen fout");
+  }), /^Error: eigen fout$/);
+  assert.deepEqual(log.splice(0), ["dicht context 2", "dicht tab 3"]);
+  // The time is up while a page keeps the work waiting: a page it wants afterwards does not come.
+  let late: unknown = null;
+  const outcome = await tryPages(50, async () => {
+    const context = await openContext(browser);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    assert.equal(timeIsUp(), true);
+    late = await openTab(context).catch((error: unknown) => error);
+  });
+  assert.deepEqual(outcome, { ok: false, reason: "geen antwoord binnen 0.05 seconden" });
+  assert.ok(late instanceof PageBusy, String(late));
+  assert.deepEqual(log.splice(0), ["dicht context 4"]);
+});
+
+test("work within work ends with the work around it, and closes only its own pages when it ends first", async () => {
+  const log: string[] = [];
+  const browser = fakeBrowser(log);
+  await withPages(null, async () => {
+    const context = await openContext(browser);
+    await withPages(1000, async () => openTab(context));
+    assert.deepEqual(log.splice(0), ["dicht tab 2"], "the context stays for the next page");
+  });
+  assert.deepEqual(log.splice(0), ["dicht context 1"]);
+  await tryPages(50, () => withPages(null, async () => {
+    await openContext(browser);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  }));
+  assert.deepEqual(log.splice(0), ["dicht context 3"]);
+  await assert.rejects(openContext(browser), /withPages/, "nothing opens a page that nobody closes");
 });
 
 test("inventory goes on after a page that keeps the browser busy, names it as skipped with the reason, and visits the other pages", { timeout: 300_000 }, async () => {

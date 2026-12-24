@@ -2,14 +2,15 @@ import { existsSync, readFileSync } from "node:fs";
 import { recordTimeline, timelineSpan } from "../lib/timeline.ts";
 import { mkdir, readdir, rename } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { confirmLogin, launchBrowser } from "../browser/session.ts";
+import { confirmLogin, PAGE_LIMITS_MS, tryPages, withPages } from "../browser/open.ts";
+import { launchBrowser } from "../browser/session.ts";
 import { canonicalJson, readJson, sha256, sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
 import { type Manifest, stepStart, toolboxSource, toolboxVersion, writeManifest } from "../lib/manifest.ts";
 import { fill, readTemplate } from "../lib/templates.ts";
 import { EXPLORE_TOTAL_MINUTES, exploreRoundBudget, exploreTime, exploreTimeSpentNl, exploreTotalMinutes, sweepMinutes } from "../lib/explore-budget.ts";
 import { agentLoginNl, loginForRun } from "../lib/login.ts";
 import { heldBackSearches, heldBackSearchNl, recordReads, type HeldBackSearch } from "../lib/reads.ts";
-import { makeWorkDir } from "../lib/workdir.ts";
+import { draftOf, makeWorkDir, takeDraft } from "../lib/workdir.ts";
 import { notFoundProbes, siteLabel } from "../lib/origins.ts";
 import { mailboxForRun } from "../lib/mailbox.ts";
 import { isNotMeasured, orNotMeasured, type NotMeasured } from "../lib/not-measured.ts";
@@ -19,14 +20,14 @@ import { writeOriginsOf, writesForRun, writesSentForRun } from "../lib/writes.ts
 import { acceptedGapFor, approvedReads, frameAddress, isErrorStatus, literalSearchTermNl, NOT_OPENED_ON_PAGE_TYPE, POSTCONDITION_NOT_HELD_NL, SEARCH_TERM_PLACEHOLDER, notOpenedAdviceNl, pageTypeOf, pageTypesToCheck, readSiteModel, REVIEW_MISSING, searchTermForRun, sendsToCandidates, sendsToReplayProblem, SITE_CHECK_FILE, SITE_MODEL_FILE, validateSiteModel, withRunTerms, type ModelContext, type PageType, type Postcondition, type SiteCheck, type SiteModel } from "../lib/sitemodel.ts";
 import { cliCall } from "../lib/commands.ts";
 import { LOOK_COMMANDS } from "../lib/verdict.ts";
-import { readObservation } from "../session/observations.ts";
+import { readAllObservations, readObservation } from "../session/observations.ts";
 import { endOf, isLasting, readBlockades, refusalNl, refusedRunNl, siteOutages, sitePauseNl } from "../session/blockade.ts";
 import { HELD_BEFORE_NL, holds, loadRecipes, MAX_RECIPE_STEPS, replayEnv, replayFromClean, replaySteps } from "../session/recipe.ts";
 import { effectRefusalNl, type Effect } from "../session/effect.ts";
 import { openSurface, type Env } from "../session/surface.ts";
 import { pageLooksOperable, pageOperables } from "../instruments/operables.ts";
 import { controlsBetweenWidths, MEASURED_WIDTHS, widthToTry, type WidthsForExplorer } from "../instruments/widths.ts";
-import { mergeWidths, uncoveredOperables, type CountedPage } from "../lib/operables.ts";
+import { framesNotRead, mergeWidths, uncoveredOperables, type CountedPage } from "../lib/operables.ts";
 import type { Recipe } from "../session/daemon.ts";
 import type { BrowserContext } from "playwright";
 import type { Gate } from "./gate.ts";
@@ -123,6 +124,8 @@ export async function explore(runDir: string, options: ExploreOptions = {}): Pro
 
   const breakpointsSummary = breakpointsNl(context);
 
+  // An explorer that stopped before its check left its model in its own folder.
+  await takeDraft(runDir, SITE_MODEL_FILE);
   // A later round: the gate said what is missing. The explorer improves the model it made, it does not start over.
   const gatePath = join(runDir, "gate.json");
   const gate = existsSync(gatePath) && existsSync(join(runDir, SITE_MODEL_FILE)) ? await readJson<Gate>(gatePath) : null;
@@ -133,6 +136,7 @@ export async function explore(runDir: string, options: ExploreOptions = {}): Pro
   // And the search questions any session held back because no rule of the checked model covers their address.
   const searches = existsSync(join(runDir, SITE_MODEL_FILE)) ? await searchesHeldBack(runDir) : [];
   // How long the last check took, so the explorer gives the command a time limit that fits, or runs it in the background (#460).
+  // empty: without a check that can be read the task gives no time for it
   const lastCheck = existsSync(join(runDir, SITE_CHECK_FILE)) ? await readJson<SiteCheck>(join(runDir, SITE_CHECK_FILE)).catch(() => null) : null;
   const lastCheckNl = lastCheck?.seconds !== undefined ? lastCheckDurationNl(lastCheck.seconds, lastCheck.replays.length) : null;
   const previous = !existsSync(join(runDir, SITE_MODEL_FILE))
@@ -140,7 +144,7 @@ export async function explore(runDir: string, options: ExploreOptions = {}): Pro
     : [
         "## Dit is een vervolgronde",
         "",
-        `Er is al een \`site.json\` (${join(absoluteRun, SITE_MODEL_FILE)}). Lees het bestaande model en pas het aan op de punten hieronder. Begin niet opnieuw: wat klopt, blijft staan. Recepten die al werken hoef je niet opnieuw op te nemen.`,
+        `Er is al een \`site.json\` (${join(absoluteRun, SITE_MODEL_FILE)}). Kopieer dat bestaande model naar ${draftOf(runDir, SITE_MODEL_FILE)} en pas het daar aan op de punten hieronder. Begin niet opnieuw: wat klopt, blijft staan. Recepten die al werken hoef je niet opnieuw op te nemen.`,
         "",
         ...(lastCheckNl ? [lastCheckNl, ""] : []),
         ...(modelProblems.length > 0 ? ["De controle keurt het model nu af op:", "", ...modelProblems.map((problem) => `- ${problem}`), ""] : []),
@@ -159,7 +163,7 @@ export async function explore(runDir: string, options: ExploreOptions = {}): Pro
     run: absoluteRun,
     cli,
     context: join(absoluteRun, contextPath),
-    output: join(absoluteRun, SITE_MODEL_FILE),
+    output: draftOf(runDir, SITE_MODEL_FILE),
     check: cliCall(cli, "check-site", "--run", absoluteRun),
     session,
     workDir: await makeWorkDir(runDir, session),
@@ -241,6 +245,7 @@ export async function requestsSeen(runDir: string): Promise<Record<string, { met
   for (const rule of Array.isArray(rules) ? (rules as unknown[]) : []) {
     const id = (rule as { observation?: unknown } | null)?.observation;
     if (typeof id !== "string" || id in seen) continue;
+    // empty: an observation that is not there is no ground, and the validator refuses what names it
     const observation = await readObservation(runDir, id).catch(() => null);
     if (!observation) continue;
     seen[id] = [
@@ -267,6 +272,7 @@ export async function looksSeen(runDir: string): Promise<Record<string, string |
   for (const gap of Array.isArray(gaps) ? (gaps as unknown[]) : []) {
     const { check, observation: id } = (gap ?? {}) as { check?: unknown; observation?: unknown };
     if (check !== REVIEW_MISSING || typeof id !== "string" || id in seen) continue;
+    // empty: an observation that is not there is no ground, and the validator refuses what names it
     const observation = await readObservation(runDir, id).catch(() => null);
     if (!observation) continue;
     seen[id] = (LOOK_COMMANDS as readonly string[]).includes(observation.command) && observation.error === null ? (observation.page?.url ?? null) : null;
@@ -276,26 +282,11 @@ export async function looksSeen(runDir: string): Promise<Record<string, string |
 
 /** The search questions the sessions of this run held back that no read request of the checked model covers. */
 export async function searchesHeldBack(runDir: string): Promise<HeldBackSearch[]> {
-  const observations = [];
-  for (const id of [...(await observationIds(runDir))].sort()) {
-    const observation = await readObservation(runDir, id).catch(() => null);
-    if (observation) observations.push(observation);
-  }
-  return heldBackSearches(observations, approvedReads(runDir));
+  return heldBackSearches(await readAllObservations(runDir), approvedReads(runDir));
 }
 
-async function observationIds(runDir: string): Promise<Set<string>> {
-  const ids = new Set<string>();
-  const dir = join(runDir, "observations");
-  if (!existsSync(dir)) return ids;
-  for (const session of await readdir(dir)) {
-    for (const file of await readdir(join(dir, session)).catch(() => [] as string[])) {
-      const nr = /^(\d+)\.json$/.exec(file)?.[1];
-      if (nr) ids.add(`${session}-${nr}`);
-    }
-  }
-  return ids;
-}
+/** The observations of the run that count: those the session process wrote (#178). */
+const observationIds = async (runDir: string): Promise<Set<string>> => new Set((await readAllObservations(runDir)).map((observation) => observation.id));
 
 /** Where `check-site` keeps what it counted on every page type, for whoever wants to see why it reports a part as missing. */
 export const OPERABLES_FILE = join("explore", "operables.json");
@@ -346,33 +337,33 @@ export async function countOperables(env: Env, model: SiteModel, recipes: Record
   const widths: ({ pageType: string } & (WidthsForExplorer | NotMeasured))[] = [];
   for (const type of model.pageTypes) {
     stop?.();
-    let surface: Awaited<ReturnType<typeof openSurface>>["surface"] | null = null;
     try {
-      ({ surface } = await openSurface(env, { url: type.representative, ...WIDE, scheme: "light" }));
-      for (const blocker of model.blockers) {
-        if ((await holds(surface.page, blocker.postcondition)).holds) continue;
-        const steps = recipes[blocker.recipe]!.steps;
-        const leaves = steps.findIndex((step) => step.command === "goto");
-        await replaySteps(env, surface, leaves === -1 ? steps : steps.slice(0, leaves), blocker.postcondition);
-      }
-      // What only reads comes first: the focus probe of the counts below can leave something open that a focus handler showed.
-      const looksOperable = await pageLooksOperable(surface.page);
-      // The wide count on the page as it loaded, before the widths scan resizes it: a layout set once at load stays as it was.
-      const wide = await pageOperables(surface.page, { focusProbe: true });
-      // The same scan of the widths in between as the sweep makes: a control that only shows there is tried at such a width.
-      // Whatever the probe above left open shows at every width, so the scan does not report it as only between widths.
-      widths.push({ pageType: type.id, ...(await orNotMeasured("welke bedieningselementen alleen tussen de gemeten breedtes in beeld staan", controlsBetweenWidths(surface.page))) });
-      await surface.page.setViewportSize(NARROW);
-      await surface.page.waitForTimeout(300);
-      const narrow = await pageOperables(surface.page, { focusProbe: true });
-      counted.push({ pageType: type.id, url: type.representative, groups: mergeWidths(wide, narrow), ...(looksOperable.length > 0 ? { looksOperable } : {}) });
+      await withPages(PAGE_LIMITS_MS.operables, async () => {
+        const { surface } = await openSurface(env, { url: type.representative, ...WIDE, scheme: "light" });
+        for (const blocker of model.blockers) {
+          if ((await holds(surface.page, blocker.postcondition)).holds) continue;
+          const steps = recipes[blocker.recipe]!.steps;
+          const leaves = steps.findIndex((step) => step.command === "goto");
+          await replaySteps(env, surface, leaves === -1 ? steps : steps.slice(0, leaves), blocker.postcondition);
+        }
+        // What only reads comes first: the focus probe of the counts below can leave something open that a focus handler showed.
+        const looksOperable = await pageLooksOperable(surface.page);
+        // The wide count on the page as it loaded, before the widths scan resizes it: a layout set once at load stays as it was.
+        const wide = await pageOperables(surface.page, { focusProbe: true });
+        // The same scan of the widths in between as the sweep makes: a control that only shows there is tried at such a width.
+        // Whatever the probe above left open shows at every width, so the scan does not report it as only between widths.
+        widths.push({ pageType: type.id, ...(await orNotMeasured("welke bedieningselementen alleen tussen de gemeten breedtes in beeld staan", controlsBetweenWidths(surface.page))) });
+        await surface.page.setViewportSize(NARROW);
+        await surface.page.waitForTimeout(300);
+        const narrow = await pageOperables(surface.page, { focusProbe: true });
+        leftScope.push(...framesNotRead(wide, narrow).map((mark) => `paginatype "${type.id}", ${type.representative}: ${mark.reasonNl}. De veegronde probeert dat venster opnieuw; lukt dat niet, dan blijft het een beperking van de meting.`));
+        counted.push({ pageType: type.id, url: type.representative, groups: mergeWidths(wide, narrow), ...(looksOperable.length > 0 ? { looksOperable } : {}) });
+      });
     } catch (error) {
       const message = (error as Error).message.split("\n")[0]!;
       const line = `paginatype "${type.id}": op ${type.representative} was niet te tellen wat er te bedienen is: ${message}`;
       if (redirectLeftScope(message)) leftScope.push(`${line}. Dit adres verwijst door naar een adres buiten de run; het blijft een beperking van de meting.`);
       else problems.push(line);
-    } finally {
-      await surface?.context.close().catch(() => undefined);
     }
   }
   return { counted, problems, widths, leftScope };
@@ -471,8 +462,7 @@ async function componentOnPageTypes(env: Env, model: SiteModel, id: string, reci
   for (const typeId of pageTypesToCheck(component)) {
     const type = model.pageTypes.find((entry) => entry.id === typeId);
     if (!type) continue;
-    const opened = await openComponentOn(env, recipe, post, type.representative, size);
-    await opened.surface?.context.close().catch(() => undefined);
+    const opened = await withPages(null, () => openComponentOn(env, recipe, post, type.representative, size));
     const accepted = acceptedGapFor(model, { check: NOT_OPENED_ON_PAGE_TYPE, page: type.representative, component: id }) !== undefined;
     rows.push({ pageType: typeId, url: type.representative, viewport: size, reached: opened.reached, reasonNl: opened.reasonNl, accepted });
   }
@@ -496,15 +486,14 @@ const watchAddresses =
 
 /** Whether the page the explorer named shows the search term in its text. Null when it does. */
 async function searchTermProblem(env: Env, chosen: { term: string; page: string }): Promise<string | null> {
-  let surface: Awaited<ReturnType<typeof openSurface>>["surface"] | null = null;
   try {
-    ({ surface } = await openSurface(env, { url: chosen.page, ...WIDE, scheme: "light" }));
-    const text = await surface.page.evaluate(() => document.body?.innerText ?? "");
+    const text = await withPages(PAGE_LIMITS_MS.state, async () => {
+      const { surface } = await openSurface(env, { url: chosen.page, ...WIDE, scheme: "light" });
+      return surface.page.evaluate(() => document.body?.innerText ?? "");
+    });
     return textHasTerm(text, chosen.term) ? null : `searchTerm: het woord "${chosen.term}" staat niet in de tekst van ${chosen.page}; kies een woord dat op die pagina staat, of een andere pagina`;
   } catch (error) {
     return `searchTerm: ${chosen.page} laadt niet (${(error as Error).message.split("\n")[0]}); kies een pagina die laadt`;
-  } finally {
-    await surface?.context.close().catch(() => undefined);
   }
 }
 
@@ -515,6 +504,7 @@ async function searchTermProblem(env: Env, chosen: { term: string; page: string 
  * outcome is written next to the model; the sweep only accepts a model that passed.
  */
 export async function checkSite(runDir: string, options: { navigationDelayMs?: number; progress?: (line: string) => void; fresh?: boolean } = {}): Promise<SiteCheck> {
+  await takeDraft(runDir, SITE_MODEL_FILE);
   if (!options.fresh) {
     const standing = await checkStands(runDir);
     if (standing) {
@@ -569,6 +559,7 @@ export async function checkInputs(runDir: string, toolbox: { commit: string | nu
 export async function checkStands(runDir: string, now = Date.now(), toolbox: { commit: string | null; dirty: boolean } = toolboxSource()): Promise<SiteCheck | null> {
   const checkPath = join(runDir, SITE_CHECK_FILE);
   if (!existsSync(checkPath) || !existsSync(join(runDir, SITE_MODEL_FILE))) return null;
+  // empty: a check that cannot be read does not stand, and is done again
   const check = await readJson<SiteCheck>(checkPath).catch(() => null);
   if (!check?.ok || !check.inputsSha256) return null;
   const age = now - Date.parse(check.checkedAt);
@@ -641,10 +632,18 @@ async function checkSiteRecorded(runDir: string, options: { navigationDelayMs?: 
             const addresses: string[] = [];
             seen.push(addresses);
             // A component that sends nothing runs its steps even when its postcondition holds before them: what they change is a second problem to tell in the same round.
-            const replay = await replayFromClean(env, recipe, entry.postcondition, {}, entry.sendsTo ? watchAddresses(addresses) : undefined, undefined, { stepsWhenHeld: entry.kind === "component" && !entry.sendsTo });
-            // A part may connect a moment after the last step.
-            if (entry.sendsTo) await replay.surface?.page.waitForTimeout(500).catch(() => undefined);
-            await replay.surface?.context.close().catch(() => undefined);
+            const played = await tryPages(PAGE_LIMITS_MS.state, async () => {
+              const replay = await replayFromClean(env, recipe, entry.postcondition, {}, entry.sendsTo ? watchAddresses(addresses) : undefined, undefined, { stepsWhenHeld: entry.kind === "component" && !entry.sendsTo });
+              // A part may connect a moment after the last step.
+              if (entry.sendsTo) await replay.surface?.page.waitForTimeout(500).catch(() => undefined);
+              return replay;
+            });
+            if (!played.ok) {
+              if (played.error) throw played.error;
+              reasonNl = `de stappen kwamen niet tot een eind: ${played.reason}`;
+              break;
+            }
+            const replay = played.value;
             reasonNl = replay.reasonNl;
             before = replay.before?.detail ?? "";
             after = replay.after?.detail ?? "";
