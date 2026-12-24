@@ -755,6 +755,23 @@ export function openCriteria(criteria: Pick<CriterionResult, "id" | "outcome" | 
 }
 
 /**
+ * The open points in criteria that already fail, counted per kind. `openCriteria` leaves these criteria
+ * out, because the outcome is settled; what a point is about was still not established. Null when there are none.
+ */
+export function openPointsInFailedNl(criteria: Pick<CriterionResult, "id" | "outcome" | "missingNl" | "versions">[]): string | null {
+  const failed = criteria.filter((criterion) => criterion.outcome === "failed" && criterion.missingNl.length > 0);
+  if (failed.length === 0) return null;
+  const kinds = new Map<string, number>();
+  for (const point of failed.flatMap((criterion) => criterion.missingNl)) {
+    const kind = openPoint(point).kind?.prefix ?? "zonder soort";
+    kinds.set(kind, (kinds.get(kind) ?? 0) + 1);
+  }
+  const total = [...kinds.values()].reduce((sum, count) => sum + count, 0);
+  const perKind = [...kinds].map(([kind, count]) => `${count} keer "${kind}"`).join(", ");
+  return `open binnen een afgekeurd criterium: ${total} ${total === 1 ? "punt" : "punten"} bij ${idsAcrossVersionsNl(failed.map((criterion) => criterion.id), criteria)} (${perKind}). De afkeuring blijft staan, maar wat deze punten noemen is niet vastgesteld.`;
+}
+
+/**
  * Criterion ids for a list that counts across WCAG 2.1 and 2.2 together: an id in only one of
  * the two says which, so a count per version elsewhere in the report adds up. "2.5.2, 3.3.8
  * alleen in WCAG 2.2, 4.1.1 alleen in WCAG 2.1".
