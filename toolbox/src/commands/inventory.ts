@@ -10,6 +10,7 @@ import type { Vendor } from "../lib/evaluation.ts";
 import { isLocalHost, trialFetch } from "../lib/writes.ts";
 import { ignoreSecrets, isLogout, loginCookieHeader, LoginExpired, noteLogoutUrl, runLoginMark } from "../lib/login.ts";
 import { stepStart, writeManifest } from "../lib/manifest.ts";
+import { loginScreenReason, notHtmlReason } from "../lib/left-out.ts";
 import { excludedBy, excludedPathsOfRun, isInScope, isOwnAddress, notFoundProbes, originsOfRun, privateFromPublicSite, scopePrefix, siteOrigins } from "../lib/origins.ts";
 import { rankSearchTerms, type SearchTermPage } from "../lib/searchterm.ts";
 
@@ -721,13 +722,13 @@ async function anchorLanding(page: Page, finalUrl: string): Promise<AnchorLandin
   }, id);
 }
 
-type Inspected = Omit<InventoryPage, "foundVia" | "slug"> & { links: string[]; frames: string[]; snapshot: string; html: string; linksWithText: Anchor[]; contentType: string | null; searchText: string | null };
+type Inspected = Omit<InventoryPage, "foundVia" | "slug"> & { links: string[]; frames: string[]; snapshot: string; html: string; linksWithText: Anchor[]; contentType: string | null; searchText: string | null; landed: string; asksLogin: boolean };
 
 /**
  * A page as the browser shows it, or the kind of document the server sent instead of HTML.
  * `offered`: a link offers the address as a download; then anything but HTML is a document.
  */
-async function inspect(page: Page, url: string, mayBeDocument: boolean, offered: boolean, origins: readonly string[]): Promise<Inspected | { document: DocumentKind }> {
+async function inspect(page: Page, url: string, mayBeDocument: boolean, offered: boolean, origins: readonly string[]): Promise<Inspected | { document: DocumentKind } | { leftOut: string }> {
   const began = performance.now();
   const loaded = await loadPage(page, url);
   const loadMs = Math.round(performance.now() - began);
@@ -735,6 +736,8 @@ async function inspect(page: Page, url: string, mayBeDocument: boolean, offered:
   const sent = mayBeDocument ? kindOfContentType(loaded.contentType) : null;
   if (sent) return { document: sent };
   if (mayBeDocument && offered && loaded.contentType !== null && !isHtml(loaded.contentType)) return { document: "other" };
+  // A feed or data, which the browser shows as text or a tree: no page a visitor reads, and nothing to judge as one.
+  if (mayBeDocument && loaded.contentType !== null && !isHtml(loaded.contentType)) return { leftOut: notHtmlReason(loaded.contentType) };
   const anchor = loaded.finalUrl !== url ? await anchorLanding(page, loaded.finalUrl) : undefined;
   const html = await page.content();
   const result = await page.evaluate((own) => {
@@ -748,6 +751,7 @@ async function inspect(page: Page, url: string, mayBeDocument: boolean, offered:
       template: loep.templateSignature!() as string,
       snapshot: loep.contentSnapshot!() as string,
       links: loep.sameOriginLinks!(own) as string[],
+      asksLogin: (loep.deepQueryAll as unknown as (selector: string) => Element[])("input[type=password],input[autocomplete~=username]").some((field) => field.checkVisibility()),
       frames: loep.frameSources!() as string[],
       breakpoints: loep.layoutBreakpoints!() as number[],
       words: (loep.flatText as unknown as (node: Node) => string[])((loep.deepQueryAll as unknown as (selector: string) => Element[])("main,[role=main]")[0] ?? document.body)
@@ -794,6 +798,8 @@ async function inspect(page: Page, url: string, mayBeDocument: boolean, offered:
     ...(loaded.settle ? { settle: loaded.settle } : {}),
     operable: result.operable,
     links: result.links,
+    landed: loaded.finalUrl,
+    asksLogin: result.asksLogin,
     frames: result.frames,
     snapshot: result.snapshot,
     html,
@@ -1044,6 +1050,16 @@ export async function inventory(options: InventoryOptions): Promise<Inventory> {
           noteDocument(next, result.document);
           continue;
         }
+        if ("leftOut" in result) {
+          skipped.push({ url: next, reason: result.leftOut });
+          continue;
+        }
+        // The start address, an address somebody chose, and in a run with a login every page stay in: there the screen is meant.
+        const loginReason = next === start || login || !ownOrigin(next) || fixed?.includes(next) || chosen?.includes(next) ? null : loginScreenReason(next, result.landed, result.asksLogin, origins.map((each) => new URL(each).hostname));
+        if (loginReason !== null) {
+          skipped.push({ url: next, reason: loginReason });
+          continue;
+        }
         // A redirect that lands below an excluded path: what is there stays out of the run, as the address itself would have.
         const landedIn = result.finalUrl === undefined ? null : excludedBy(result.finalUrl, excludedPaths);
         if (landedIn !== null) {
@@ -1053,7 +1069,7 @@ export async function inventory(options: InventoryOptions): Promise<Inventory> {
         const slug = slugForUrl(next);
         await writeFileAtomic(join(options.out, "pages", slug, "snapshot.txt"), result.snapshot);
         await writeFileAtomic(join(options.out, "pages", slug, "page.html"), result.html);
-        const { links, frames, snapshot: _snapshot, html: _html, linksWithText: anchors, contentType, searchText, ...record } = result;
+        const { links, frames, snapshot: _snapshot, html: _html, linksWithText: anchors, contentType, searchText, landed: _landed, asksLogin: _asksLogin, ...record } = result;
         pageTypes.set(next, contentType);
         for (const anchor of login ? anchors.filter(isLogout) : []) {
           logoutLinks.add(normaliseUrl(anchor.href));

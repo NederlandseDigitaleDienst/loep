@@ -6,6 +6,7 @@ import { after, before, test } from "node:test";
 import { startFixture } from "../fixtures/serve.ts";
 import { addressLevels, inventory, linksToFollow, nextAddress, noteVisited, pageLimitNl, pageLimitReason, readsOutsideRunNl, readsOutsideRunOfRunNl, type Inventory } from "../src/commands/inventory.ts";
 import { buildSample } from "../src/commands/sample.ts";
+import { EDITOR_LOGIN_REASON, ELSEWHERE_LOGIN_REASON, leftOutNl } from "../src/lib/left-out.ts";
 import { omittedByPageLimit } from "../src/lib/documents.ts";
 import { tempDir } from "./temp-dir.ts";
 
@@ -520,4 +521,49 @@ test("linksToFollow: a site under a path of a shared host stays under that path"
 test("linksToFollow: the start address may redirect", () => {
   const links = ["https://www.site.example/a"];
   assert.deepEqual(linksToFollow(links, ["https://site.example"], true), links);
+});
+
+test("a feed, data and the login screen of the editors are no pages of the sample; a login page of the site is (#976)", async (context) => {
+  const login = (title: string): string => `<!doctype html><html lang="nl"><head><title>${title}</title></head><body><main><h1>${title}</h1><form><label>Naam <input autocomplete="username"></label><label>Wachtwoord <input type="password"></label></form></main></body></html>`;
+  const other = createServer((_request, response) => void response.writeHead(200, { "content-type": "text/html" }).end(login("Aanmelden bij de dienst")));
+  await new Promise<void>((resolve) => other.listen(0, "127.0.0.1", resolve));
+  const elsewhere = `http://localhost:${(other.address() as { port: number }).port}/authorize`;
+  const site = createServer((request, response) => {
+    const path = new URL(request.url!, "http://x").pathname;
+    const answers: Record<string, [string, string]> = {
+      "/": ["text/html", html("Start", ["/feed", "/atom", "/data", "/beheer", "/wp-login.php", "/inloggen", "/contact"])],
+      "/contact": ["text/html; charset=utf-8", html("Contact", ["/"])],
+      "/feed": ["application/rss+xml; charset=utf-8", '<?xml version="1.0"?><rss version="2.0"><channel><title>Nieuws</title></channel></rss>'],
+      "/atom": ["text/xml", '<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><title>Nieuws</title></feed>'],
+      "/data": ["application/json", '{"a":1}'],
+      "/wp-login.php": ["text/html", login("Inloggen redactie")],
+      "/inloggen": ["text/html", login("Inloggen")],
+    };
+    if (path === "/beheer") return void response.writeHead(302, { location: elsewhere }).end();
+    const [type, body] = answers[path] ?? ["text/html", html("Niet gevonden", ["/"])];
+    response.writeHead(answers[path] ? 200 : 404, { "content-type": type }).end(body);
+  });
+  await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
+  context.after(() => {
+    site.close();
+    other.close();
+  });
+  const at = `http://127.0.0.1:${(site.address() as { port: number }).port}`;
+  const found = await inventory({ baseUrl: `${at}/`, out: join(scratch, "left-out"), maxPages: 20 });
+  const paths = found.pages.map((page) => new URL(page.url).pathname);
+  for (const kept of ["/", "/contact", "/inloggen"]) assert.ok(paths.includes(kept), kept);
+  assert.deepEqual(Object.fromEntries(found.skipped.map((entry) => [new URL(entry.url).pathname, entry.reason])), {
+    "/atom": "not an HTML page: text/xml",
+    "/beheer": ELSEWHERE_LOGIN_REASON,
+    "/data": "not an HTML page: application/json",
+    "/feed": "not an HTML page: application/rss+xml",
+    "/wp-login.php": EDITOR_LOGIN_REASON,
+  });
+  assert.deepEqual(found.documents, []);
+  const said = leftOutNl(found.skipped);
+  assert.equal(said.length, 3);
+  assert.match(said[0]!, /^Niet onderzocht, want geen webpagina maar een feed of gegevens: .*\/feed\.$/);
+  // Whoever names the address means it.
+  const chosen = await inventory({ baseUrl: `${at}/`, out: join(scratch, "left-out-chosen"), maxPages: 20, chosenUrls: [`${at}/wp-login.php`] });
+  assert.ok(chosen.pages.some((page) => page.url === `${at}/wp-login.php`));
 });

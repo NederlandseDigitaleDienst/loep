@@ -698,6 +698,7 @@ async function main(): Promise<void> {
       if (origins.length > 1) process.stdout.write(`één site op ${origins.length} origins: ${originsNl(origins)}\n`);
       process.stdout.write(`${result.pages.length} pages, ${result.skipped.length} skipped, ${result.sitemapUrls} in sitemap\n`);
       // Right below the totals: a limit that goes unnoticed changes which site is evaluated.
+      for (const line of (await import("./lib/left-out.ts")).leftOutNl(result.skipped)) process.stdout.write(`${line}\n`);
       const limited = pageLimitNl(result, Number(values["max-pages"]));
       if (limited) process.stdout.write(`${limited}\n`);
       const totals = result.documentTotals;

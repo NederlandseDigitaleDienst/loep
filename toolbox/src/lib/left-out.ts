@@ -1,0 +1,39 @@
+/**
+ * What an inventory opened and kept out of the pages: an answer that is no HTML (a feed, data), and the screen where
+ * the editors of the site log in. Neither is a page for a visitor, so a page criterion says nothing about it, and the
+ * report names it as not examined (#976).
+ */
+
+/** Paths under which well-known content management systems keep the screens of their editors. A path where visitors log in as well, such as /user/login, is not among them. */
+const EDITOR_PATH = /(?:^|\/)(?:wp-login\.php|wp-admin|umbraco|typo3|administrator|sitecore|episerver|optimizely|cms|siteadmin|craft\/admin)(?:\/|$)/i;
+
+export const notHtmlReason = (contentType: string): string => `not an HTML page: ${contentType.split(";")[0]!.trim().toLowerCase()}`;
+export const EDITOR_LOGIN_REASON = "login screen of the editors";
+export const ELSEWHERE_LOGIN_REASON = "login screen on another site";
+
+/**
+ * Why a page is a login screen that is no part of the site for its visitors, or null. `login`: the page asks for a
+ * password or a user name. A redirect to a login screen on another host is the service that knows the editors, or the
+ * visitors, and not the site; a login page on the site itself stays, unless its path is that of a content management system.
+ */
+export function loginScreenReason(requested: string, landed: string, login: boolean, hosts: readonly string[]): string | null {
+  if (!login) return null;
+  const there = new URL(landed);
+  if (!hosts.includes(there.hostname)) return ELSEWHERE_LOGIN_REASON;
+  return [new URL(requested), there].some((url) => EDITOR_PATH.test(url.pathname)) ? EDITOR_LOGIN_REASON : null;
+}
+
+const named = (urls: string[]): string => `${urls.slice(0, 5).join(", ")}${urls.length > 5 ? ` en ${urls.length - 5} andere` : ""}`;
+
+/** One sentence per kind for the limitations of the report and for the terminal; empty when nothing was kept out. */
+export function leftOutNl(skipped: readonly { url: string; reason: string }[]): string[] {
+  const of = (test: (reason: string) => boolean): string[] => skipped.filter((entry) => test(entry.reason)).map((entry) => entry.url);
+  const notHtml = of((reason) => reason.startsWith("not an HTML page: "));
+  const editors = of((reason) => reason === EDITOR_LOGIN_REASON);
+  const elsewhere = of((reason) => reason === ELSEWHERE_LOGIN_REASON);
+  return [
+    ...(notHtml.length > 0 ? [`Niet onderzocht, want geen webpagina maar een feed of gegevens: ${named(notHtml)}.`] : []),
+    ...(editors.length > 0 ? [`Buiten de afbakening: het inlogscherm voor redacteuren op ${named(editors)}. Loggen bezoekers daar ook in, geef het adres dan mee met --chosen.`] : []),
+    ...(elsewhere.length > 0 ? [`Buiten de afbakening: ${named(elsewhere)} ${elsewhere.length === 1 ? "verwijst" : "verwijzen"} door naar een inlogscherm op een andere site.`] : []),
+  ];
+}
