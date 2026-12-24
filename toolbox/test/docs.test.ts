@@ -1030,6 +1030,11 @@ test("every task that lets an agent press a send button says that a GET is not h
   }
 });
 
+test("procedure 3.3.4 leaves a held-back request open only after the decision rules did not fail it", () => {
+  const step = read("procedures/3.3.4.md").split("\n").find((line) => line.startsWith("7. "))!;
+  assert.match(step, /Pas eerst de beslisregels toe; keurt geen daarvan af, dan blijft het een open punt `versturen niet toegestaan:`/);
+});
+
 /** The words of a person in general and the pronouns that gender them come from `src/lib/gender.ts`: the same recognition as `render` uses (#735). */
 /** Sentences where the pronoun is about a thing, not a person: they may stay. */
 const ABOUT_A_THING = [
