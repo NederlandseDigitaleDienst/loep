@@ -236,12 +236,25 @@ function record(page: Page, moment: { from: number; seconds: number }): Promise<
       let opened: { at: number; from: number } | null = null;
       let last = { at: performance.now(), time: player.currentTime };
       let skipped = 0;
+      const recordedBefore = state.recorded;
+      // The film and the clock go equally fast. A player that jumps by itself, or plays faster, leaves out what it passes.
+      const advance = (): void => {
+        if (!opened) return;
+        const now = { at: performance.now(), time: player.currentTime };
+        const ahead = now.time - opened.from - (now.at - opened.at) / 1000;
+        if (Math.abs(ahead) > 0.5) {
+          if (last.time > opened.from) parts.push({ from: opened.from, to: last.time, inFile: state.recorded });
+          state.recorded += (now.at - opened.at) / 1000;
+          skipped += Math.max(0, ahead);
+          opened = { at: now.at, from: now.time };
+        }
+        last = now;
+      };
       const close = (): void => {
         if (!opened) return;
-        if (recorder.state === "recording") {
-          recorder.pause();
-          if (same()) last = { at: performance.now(), time: player.currentTime };
-        }
+        // During a jump the time is already that of where it goes, which was not recorded.
+        if (same() && !player.seeking && (recorder.state === "recording" || player.ended)) advance();
+        if (recorder.state === "recording") recorder.pause();
         if (last.time > opened.from) parts.push({ from: opened.from, to: last.time, inFile: state.recorded });
         state.recorded += Math.max(0, last.at - opened.at) / 1000;
         opened = null;
@@ -265,24 +278,14 @@ function record(page: Page, moment: { from: number; seconds: number }): Promise<
           if (recorder.state === "inactive") recorder.start(1000);
           else recorder.resume();
           opened = { at: performance.now(), from: player.currentTime };
+          // It stood still and went on further along.
+          if (state.recorded > recordedBefore && opened.from - last.time > 0.5) skipped += opened.from - last.time;
         } else if (!plays && opened) close();
-        if (opened) {
-          // The film and the clock go equally fast. A player that jumps by itself, or plays faster, leaves out what it passes.
-          const now = { at: performance.now(), time: player.currentTime };
-          const ahead = now.time - opened.from - (now.at - opened.at) / 1000;
-          if (Math.abs(ahead) > 0.5) {
-            if (last.time > opened.from) parts.push({ from: opened.from, to: last.time, inFile: state.recorded });
-            state.recorded += (now.at - opened.at) / 1000;
-            skipped += Math.max(0, ahead);
-            opened = { at: now.at, from: now.time };
-          }
-          last = now;
-        }
+        advance();
         if (player.paused) await resume();
         await tick();
       }
       const atEnd = player.ended && same();
-      if (atEnd) last = { at: performance.now(), time: player.currentTime };
       close();
       // What ended may have been an advertisement: then the player goes on by itself.
       if (atEnd) for (const until = performance.now() + 3000; same() && player.ended && performance.now() < until; ) await tick();
