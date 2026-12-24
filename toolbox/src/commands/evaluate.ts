@@ -40,7 +40,7 @@ import { summaryInto, summaryLineNl } from "./summarize.ts";
 import { weighInto, weighingLineNl } from "./weigh.ts";
 import { neededDocuments } from "../lib/exemption.ts";
 import { countingVerdict, loadAnswers } from "./answer.ts";
-import { instrumentVerdictIsCurrent, isInstrumentRun, loadInstrumentIndex, crossLoops, loadObservations, NO_TASKS_NL, skippedForOutage, strandedFindings, unruledCrossPoints, type InstrumentTask, type MeasuredRecords } from "./instrument-tasks.ts";
+import { verdictStanding, isInstrumentRun, loadInstrumentIndex, crossLoops, loadObservations, NO_TASKS_NL, skippedForOutage, strandedFindings, unruledCrossPoints, type InstrumentTask, type MeasuredRecords } from "./instrument-tasks.ts";
 
 export interface EvaluateOptions {
   run: string;
@@ -90,14 +90,16 @@ export interface GatheredVerdicts {
   outsideHeldOpen?: boolean;
   /** Verdicts and answers that are there but do not count, each with the reason. */
   rejected: string[];
+  /** Verdicts that count although the rules of now refuse them (see `VerdictStanding`), each with the first reason. */
+  olderRules: string[];
 }
 
 /**
  * Everything that decides the outcome of one criterion, read from the run: the verdict of the
  * judge (slot "a"), the final verdict of the verifier, that of the finishing round when the
  * criterion had one, and the answers of a person to what was still open after that. A verdict
- * counts only with a stamp that matches the current dossier, procedure and prompt: one that was
- * never validated, or was reached with other evidence, is treated as absent.
+ * counts only with a stamp that matches the current dossier, procedure and prompt, on observations
+ * the session process wrote, and when the rules of now accept it: any other is treated as absent.
  */
 /**
  * Sessions that measured with other code than the run was made with, so the report does not name one version for all of it.
@@ -120,16 +122,22 @@ export function otherCodeNl(runDir: string, runCommit: string | null): string[] 
 /** How the task of an agent says that a point outside the scope leaves nothing open (templates/bevinding.md, #965). */
 const OUTSIDE_HOLDS_NOTHING_NL = /`buiten de afbakening:` en houdt niets open/;
 
+/** How `rejected` names a verdict whose stamp holds and that does not count all the same (#178). */
+const REFUSED = { origin: "observation not from the session process", rules: "refused by the rules" } as const;
+
 export async function gatherVerdicts(runDir: string, task: InstrumentTask, observations = loadObservations(runDir)): Promise<GatheredVerdicts> {
   const verdicts: RoundVerdicts = { a: null, final: null };
   const hashes: Record<string, string | null> = { a: null, b: null, final: null };
   const rejected: string[] = [];
+  const olderRules: string[] = [];
   for (const [round, slot, part] of [["judge", "a", task.judge], ["final", "final", task.verify], ["finish", "finish", task.finish ?? null]] as const) {
     if (!part || !existsSync(join(runDir, part.output))) continue;
-    if (!(await instrumentVerdictIsCurrent(runDir, task, round, observations))) {
-      rejected.push(`${task.criterion}/${round}: no current stamp`);
+    const standing = await verdictStanding(runDir, task, round, observations);
+    if (!standing.counts) {
+      rejected.push(standing.why === "stamp" ? `${task.criterion}/${round}: no current stamp` : `${task.criterion}/${round}: ${REFUSED[standing.why]}: ${standing.detailNl}`);
       continue;
     }
+    if (standing.olderRulesNl) olderRules.push(`${task.criterion}/${round}: ${standing.olderRulesNl}`);
     verdicts[slot] = await readJson<Verdict>(join(runDir, part.output));
     hashes[slot] = await sha256File(join(runDir, part.output));
   }
@@ -141,7 +149,7 @@ export async function gatherVerdicts(runDir: string, task: InstrumentTask, obser
   // What the agent of the verdict that counts was told about a point outside the scope stands in its task. Without it nobody knows, and the point keeps the criterion open.
   const counting = verdicts.finish ? task.finish : task.verify;
   const told = counting && existsSync(join(runDir, counting.prompt)) ? readFileSync(join(runDir, counting.prompt), "utf8") : null;
-  return { verdicts, hashes, answers, rejected, ...(counting && (told === null || !OUTSIDE_HOLDS_NOTHING_NL.test(told)) ? { outsideHeldOpen: true } : {}) };
+  return { verdicts, hashes, answers, rejected, olderRules, ...(counting && (told === null || !OUTSIDE_HOLDS_NOTHING_NL.test(told)) ? { outsideHeldOpen: true } : {}) };
 }
 
 /** The name of the trial on the evaluation that is in the run, or undefined. */
@@ -199,6 +207,7 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
   const exemptDocuments = new Map((documents?.items ?? []).flatMap((item): [string, string][] => (item.exempt ? [[item.label, item.lastModified!]] : [])));
   const criteria: CriterionResult[] = [];
   const rejected: string[] = [];
+  const olderRules: string[] = [];
   const readAloud = voiceOverSessions(observations.records);
   const gatheredAll = new Map<string, GatheredVerdicts>();
   for (const task of instrumentTasks) gatheredAll.set(task.criterion, await gatherVerdicts(options.run, task, observations));
@@ -209,9 +218,10 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
     const procedure = procedures.find((entry) => entry.id === criterion.id);
     const instrumentTask = instrumentTasks.find((entry) => entry.criterion === criterion.id);
     // The judge's verdict is slot "a". Only the verifier's verdict gives an outcome, or after it that of the finishing round.
-    const gathered: GatheredVerdicts = gatheredAll.get(criterion.id) ?? { verdicts: { a: null, final: null }, hashes: { a: null, b: null, final: null }, answers: [], rejected: [] };
+    const gathered: GatheredVerdicts = gatheredAll.get(criterion.id) ?? { verdicts: { a: null, final: null }, hashes: { a: null, b: null, final: null }, answers: [], rejected: [], olderRules: [] };
     const { verdicts, hashes } = gathered;
     rejected.push(...gathered.rejected);
+    olderRules.push(...gathered.olderRules);
     const input: CriterionInput = {
       criterion,
       verdicts,
@@ -332,6 +342,9 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
     ...(slowedNl ? [slowedNl] : []),
     "De beoordeling per criterium is gedaan door een taalmodel, op basis van bewijs dat scripts hebben verzameld en van eigen waarnemingen met meetinstrumenten. Elke handeling en meting van het model is vastgelegd als waarneming en kan worden nagespeeld.",
     "Metingen zijn gedaan op de pagina's van de steekproef, met meldingen open en gesloten, en met de onderdelen geopend die een verkenner vooraf heeft vastgelegd. Een onderdeel dat de verkenner niet vond of niet open kreeg, is door de scripts niet gemeten. Het model heeft zelf in een steekproef van pagina's en toestanden gekeken en gemeten, niet op elke pagina in elke toestand.",
+    // Whose observations these are, and which verdicts the rules of now would refuse: what could not be checked is said (#178).
+    ...observations.origin.notesNl(),
+    ...(olderRules.length > 0 ? [olderRulesNl(olderRules.map((entry) => entry.split(":")[0]!))] : []),
     ...leftOutNl(run.inventory.skipped ?? []),
     run.login ? `${loginNl(run.login)}.` : NOT_LOGGED_IN_NL,
     ...mailboxLimitationsNl(options.run),
@@ -473,6 +486,12 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
   for (const problem of rejected) process.stderr.write(`rejected ${problem}\n`);
   // A verdict that no longer belongs to its task does not count, and its criterion has no outcome: say so where it is read, with what to do (#318).
   const stale = rejected.filter((problem) => problem.endsWith(": no current stamp")).map((problem) => problem.split(":")[0]!);
+  for (const why of ["origin", "rules"] as const) {
+    const refused = rejected.filter((problem) => problem.includes(`: ${REFUSED[why]}: `)).map((problem) => problem.split(":")[0]!);
+    if (refused.length > 0) process.stdout.write(`LET OP: ${refused.length === 1 ? "een oordeel telt" : `${refused.length} oordelen tellen`} niet, want ${refused.length === 1 ? "het" : "ze"} ${why === "origin" ? `${refused.length === 1 ? "rust" : "rusten"} op een waarneming die het sessieproces niet schreef` : `${refused.length === 1 ? "voldoet" : "voldoen"} niet aan de regels van deze versie van loep`} (${refused.join(", ")}). De regels met "rejected" zeggen waarom. Draai tasks opnieuw: dat zet de opdracht opnieuw klaar.\n`);
+  }
+  for (const entry of olderRules) process.stderr.write(`onder oudere regels ${entry}\n`);
+  for (const note of observations.origin.notesNl()) process.stderr.write(`herkomst: ${note}\n`);
   if (stale.length > 0) {
     // stale holds "<criterion>/<round>": only a criterion that ended without an outcome lost it to this; at another a later round still counts (#361).
     const lost = [...new Set(stale.map((entry) => entry.split("/")[0]!))].filter((id) => criteria.find((criterion) => criterion.id === id)?.outcome === "untested");
@@ -504,6 +523,10 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
   await writeManifest(options.run, { command: "evaluate", startedAt, criteria: criteria.length, rejectedVerdicts: rejected.length, ...(rejected.length > 0 ? { rejected } : {}), defects: merged.defects, mergeProposal: merged.proposal, establishedBy: { verification: by("verification").length, finishing: finished.length, person: byPerson.length }, open, extensions, agentPhases: agentPhaseTimings(options.run) });
   return evaluation;
 }
+
+/** Which verdicts of a run from before the rules had a version would be refused now. `verdicts` holds "<criterion>/<round>". */
+const olderRulesNl = (verdicts: string[]): string =>
+  `${verdicts.length === 1 ? "1 oordeel is" : `${verdicts.length} oordelen zijn`} aangenomen onder oudere regels en ${verdicts.length === 1 ? "voldoet" : "voldoen"} niet aan de regels van deze versie van loep (${[...new Set(verdicts.map((entry) => entry.split("/")[0]!))].join(", ")}). ${verdicts.length === 1 ? "Het telt" : "Ze tellen"} mee zoals ${verdicts.length === 1 ? "het" : "ze"} toen ${verdicts.length === 1 ? "is" : "zijn"} aangenomen.`;
 
 // What a second browser repeated, in the words of the report. `ax` and `name` ask the same of a second browser: what it hands to assistive technology.
 const WHAT_NL: Record<string, string> = { taborder: "de Tab-volgorde", tabwalk: "de Tab-volgorde", name: "de toegankelijke naam en rol", ax: "de toegankelijke naam en rol", reflow: "reflow op 320 pixels", zoom: "vergroten tot 200%", spacing: "de tekstafstand" };

@@ -24,6 +24,7 @@ import type { SendRefusal, SentWrite } from "../src/lib/sendrefusals.ts";
 import { acceptedGapFor, frameStanding, literalSearchTermNl, loadSiteModel, NOT_OPENED_ON_PAGE_TYPE, notOpenedAdviceNl, readSiteModel, REVIEW_MISSING, searchTermForRun, siteDescription, validateSiteModel, type ModelContext, type SiteModel } from "../src/lib/sitemodel.ts";
 import type { WritePermission } from "../src/lib/writes.ts";
 import { Daemon } from "../src/session/daemon.ts";
+import { writeSignedObservation } from "./fixtures/signed-observation.ts";
 import { tempDir } from "./temp-dir.ts";
 import { type SpokenByItself } from "../src/instruments/methods/speech.ts";
 
@@ -1472,8 +1473,7 @@ test("explore, check-site, the sweep and the gate work together on a site with a
   writeFileSync(modelPath, modelBefore);
 
   // A search question a judge met that no read request covers.
-  mkdirSync(join(run, "observations", "beoordeel-2.4.5"), { recursive: true });
-  writeFileSync(join(run, "observations", "beoordeel-2.4.5", "0003.json"), JSON.stringify({ id: "beoordeel-2.4.5-0003", blocked: [{ at: "", kind: "method", method: "POST", url: "https://ab12cd34ef.algolia.net/1/indexes/site/query?q=x", resourceType: "fetch", search: ["algolia"] }] }));
+  writeSignedObservation(run, "beoordeel-2.4.5", 3, { blocked: [{ at: "", kind: "method", method: "POST", url: "https://ab12cd34ef.algolia.net/1/indexes/site/query?q=x", resourceType: "fetch", search: ["algolia"] }] });
 
   // A later round: the explorer gets the gaps.
   const again = await explore(run);

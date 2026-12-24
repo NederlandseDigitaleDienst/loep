@@ -20,7 +20,7 @@ import { writeOriginsOf, writesForRun, writesSentForRun } from "../lib/writes.ts
 import { acceptedGapFor, approvedReads, frameAddress, isErrorStatus, literalSearchTermNl, NOT_OPENED_ON_PAGE_TYPE, POSTCONDITION_NOT_HELD_NL, SEARCH_TERM_PLACEHOLDER, notOpenedAdviceNl, pageTypeOf, pageTypesToCheck, readSiteModel, REVIEW_MISSING, searchTermForRun, sendsToCandidates, sendsToReplayProblem, SITE_CHECK_FILE, SITE_MODEL_FILE, validateSiteModel, withRunTerms, type ModelContext, type PageType, type Postcondition, type SiteCheck, type SiteModel } from "../lib/sitemodel.ts";
 import { cliCall } from "../lib/commands.ts";
 import { LOOK_COMMANDS } from "../lib/verdict.ts";
-import { readObservation } from "../session/observations.ts";
+import { readAllObservations, readObservation } from "../session/observations.ts";
 import { endOf, isLasting, readBlockades, refusalNl, refusedRunNl, siteOutages, sitePauseNl } from "../session/blockade.ts";
 import { HELD_BEFORE_NL, holds, loadRecipes, MAX_RECIPE_STEPS, replayEnv, replayFromClean, replaySteps } from "../session/recipe.ts";
 import { effectRefusalNl, type Effect } from "../session/effect.ts";
@@ -280,28 +280,11 @@ export async function looksSeen(runDir: string): Promise<Record<string, string |
 
 /** The search questions the sessions of this run held back that no read request of the checked model covers. */
 export async function searchesHeldBack(runDir: string): Promise<HeldBackSearch[]> {
-  const observations = [];
-  for (const id of [...(await observationIds(runDir))].sort()) {
-    // empty: an observation that is still being written or was damaged held back no search that can be read
-    const observation = await readObservation(runDir, id).catch(() => null);
-    if (observation) observations.push(observation);
-  }
-  return heldBackSearches(observations, approvedReads(runDir));
+  return heldBackSearches(await readAllObservations(runDir), approvedReads(runDir));
 }
 
-async function observationIds(runDir: string): Promise<Set<string>> {
-  const ids = new Set<string>();
-  const dir = join(runDir, "observations");
-  if (!existsSync(dir)) return ids;
-  for (const session of await readdir(dir)) {
-    // empty: a file between the maps of the sessions holds no observations
-    for (const file of await readdir(join(dir, session)).catch(() => [] as string[])) {
-      const nr = /^(\d+)\.json$/.exec(file)?.[1];
-      if (nr) ids.add(`${session}-${nr}`);
-    }
-  }
-  return ids;
-}
+/** The observations of the run that count: those the session process wrote (#178). */
+const observationIds = async (runDir: string): Promise<Set<string>> => new Set((await readAllObservations(runDir)).map((observation) => observation.id));
 
 /** Where `check-site` keeps what it counted on every page type, for whoever wants to see why it reports a part as missing. */
 export const OPERABLES_FILE = join("explore", "operables.json");

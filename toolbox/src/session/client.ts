@@ -203,7 +203,8 @@ export async function serve(runDir: string, options: ServeOptions): Promise<void
   const limits = Object.fromEntries(Object.entries({ maxSessions: options.maxSessions, navigationDelayMs: options.navigationDelayMs, commandTimeoutMs: options.commandTimeoutMs, idleTimeoutMs: options.idleTimeoutMs, secondBrowsers: options.secondBrowsers }).filter(([, value]) => value !== undefined));
   // Everything a session can do is loaded here, once, when the process starts.
   const { Daemon } = await import("./daemon.ts");
-  const daemon = await Daemon.create(runDir, scope, limits);
+  const { keysDir } = await import("./provenance.ts");
+  const daemon = await Daemon.create(runDir, scope, limits, keysDir());
   let closing = false;
   let server: Server;
   const shutdown = async (): Promise<void> => {
