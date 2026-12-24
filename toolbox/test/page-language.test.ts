@@ -90,7 +90,7 @@ const piece = (text: string, words: number, declared: string | null, verdict: La
 test("only blocks that point at another language are rows, the strongest first", () => {
   const dutch = piece("Een lange Nederlandse zin over de stalling", 20, null, "undeclared", "nl", "nl");
   const english = piece("A long English sentence about the bicycle parking", 9, null, "undeclared", "en", "en");
-  assert.deepEqual(mainLanguageOf([dutch, english]), { language: "nl", share: 20 / 29 });
+  assert.deepEqual(mainLanguageOf([dutch, english]), { language: "nl", share: 20 / 29, unmarkedShare: 20 / 29 });
   assert.equal(blockStrength(dutch, "nl", null, null), 0);
   assert.equal(blockStrength(english, "nl", null, null), 2);
   assert.equal(blockStrength(piece("Een Nederlandse zin die als Engels staat", 8, "en", "mismatch", "nl", "nl"), "nl", "nl", null), 2);
@@ -152,6 +152,8 @@ test("a page whose English text stands in an element with lang=en is no row for 
   assert.deepEqual((language(runOf(page), "3.1.2") as { textBlocks: Blocks }).textBlocks.rows.map((row) => row.text), ["An English line in the footer"]);
   const small = pageOf(english("A long English text without its language", 90, "nl"), english("A quote with its language", 10, "en"));
   assert.equal((language(runOf(small), "3.1.1") as Pages).pagesInAnotherLanguage.rows.length, 1, "one marked quote does not make up for the rest");
+  const third = pageOf(english("A long English text without its language", 70, "nl"), english("A block with its language", 30, "en"));
+  assert.equal((language(runOf(third), "3.1.1") as Pages).pagesInAnotherLanguage.rows.length, 1, "nor does a third of the text");
 });
 
 test("beyond 60 rows the dossier shows the strongest and every row goes to a file next to it", () => {

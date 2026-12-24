@@ -830,10 +830,11 @@ export function mainLanguageOf(blocks: LanguagePiece[]): MainLanguage | null {
 /**
  * The language the text of a page is in as a whole, when it is not the one its lang names: a matter for
  * 3.1.1. Null otherwise. Text inside an element with the right lang of its own, such as `<main lang="en">`,
- * already tells assistive technology its language and does not count (#979); what is left outside it is for 3.1.2.
+ * already tells assistive technology its language (#979): when that holds for at least half of the words,
+ * what is left outside it is for 3.1.2.
  */
 export function wholePageInOtherLanguage(main: MainLanguage | null, pageLang: string | null): string | null {
-  return main && pageLang && main.unmarkedShare >= WHOLE_PAGE_SHARE && main.language !== primaryLang(pageLang) ? main.language : null;
+  return main && pageLang && main.share >= WHOLE_PAGE_SHARE && main.unmarkedShare > main.share / 2 && main.language !== primaryLang(pageLang) ? main.language : null;
 }
 
 /**
@@ -880,7 +881,7 @@ function pagesInAnotherLanguage(run: RunData): Record<string, unknown> {
   });
   return {
     examined: true,
-    method: `Op elke pagina zijn de zichtbare tekstblokken van ${measured[0]!.languages!.minWords} woorden of meer door twee taalherkenners gelezen. Een pagina staat hier als minstens ${WHOLE_PAGE_SHARE * 100}% van de woorden waarover de herkenners het eens zijn, in een andere taal is dan haar lang-attribuut noemt (\`share\`) en geen element binnen de pagina die taal opgeeft. Een pagina waar een lang op een element binnen de pagina dat wel doet, staat onder \`markedInCode\`, met het deel van die woorden waarvoor het geldt (\`markedShare\`). Elk blok met wat de herkenners vonden, staat in \`blocksFile\`.`,
+    method: `Op elke pagina zijn de zichtbare tekstblokken van ${measured[0]!.languages!.minWords} woorden of meer door twee taalherkenners gelezen. Een pagina staat hier als minstens ${WHOLE_PAGE_SHARE * 100}% van de woorden waarover de herkenners het eens zijn, in een andere taal is dan haar lang-attribuut noemt (\`share\`) en het grootste deel van die woorden niet in een element staat dat die taal opgeeft. Een pagina waar dat wel zo is, staat onder \`markedInCode\`, met het deel van die woorden waarvoor het geldt (\`markedShare\`). Elk blok met wat de herkenners vonden, staat in \`blocksFile\`.`,
     pagesExamined: measured.length,
     rows,
     markedInCode,
@@ -1501,8 +1502,10 @@ const focusTargetOnly = (control: ControlFact, targets: Set<string>): boolean =>
 export function requiredInWords(name: string, description: string | null | undefined): "naam" | "beschrijving" | null {
   const marked = (text: string): boolean => {
     const plain = norm(text);
-    const word = "(?:verplicht(?: veld)?|required(?: field)?)";
-    return !new RegExp(`(?:niet|not) ${word}`).test(plain) && (new RegExp(`[([](?:[^)\\]]*[^a-z)\\]])?${word}(?![a-z])`).test(plain) || new RegExp(`(?:^|[^a-z])${word}[\\s.:*]*$`).test(plain));
+    const word = "(?:verplicht(?: veld| in te vullen| invullen)?|vereist|required(?: field)?|mandatory)";
+    // "Niet verplicht" and "geen verplicht veld" deny it; "velden met een * zijn verplicht" is about the form.
+    const otherwise = /(?:^|[^a-z])(?:(?:niet|geen|zonder|not|non)[^a-z][^.;()]{0,30}|(?:velden|fields)[^a-z][^.;()]*)(?:verplicht|vereist|required|mandatory)/;
+    return !otherwise.test(plain) && (new RegExp(`[([](?:[^)\\]]*[^a-z)\\]])?${word}(?![a-z])`).test(plain) || new RegExp(`(?:^|[^a-z])${word}[\\s.:*]*$`).test(plain));
   };
   return marked(name) ? "naam" : marked(description ?? "") ? "beschrijving" : null;
 }
@@ -2827,31 +2830,39 @@ export function headingsAsBypass(page: PageData, run: RunData): Record<string, u
 
 const LANDMARK_BEFORE_CONTENT = new Set(["banner", "navigation"]);
 const regionIs = (stop: { region: string | null }, ...names: string[]): boolean => names.includes((stop.region ?? "").split(":")[0]!);
-const sameBlockKey = (stop: TabStop): string => [stop.tag, norm(axName(stop) || stop.text), stop.href ?? ""].join("|");
+/** What a stop is on every page of the site. The address is resolved and without its query: a menu can write it relative or add the page it is on. */
+function sameBlockKey(stop: TabStop, page: PageData): string {
+  const href = stop.href !== null && URL.canParse(stop.href, page.item.url) ? new URL(stop.href, page.item.url) : null;
+  if (href) href.search = "";
+  return [stop.tag, norm(axName(stop) || stop.text), href?.href ?? stop.href ?? ""].join("|");
+}
 
 /** The Tab stops of a page without the links at the start that jump within the page: a skip link is no block to skip. */
 function stopsAfterSkipLinks(page: PageData): TabStop[] {
   const own = page.item.url.split("#")[0]!;
-  const jumpsWithin = (stop: TabStop): boolean => /^#./.test(stop.href ?? "") || (stop.href ?? "").startsWith(`${own}#`);
+  // An address such as #/contact is a page of an application with its routes in the hash, not a jump.
+  const jumpsWithin = (stop: TabStop): boolean => (/^#./.test(stop.href ?? "") || (stop.href ?? "").startsWith(`${own}#`)) && !/#!?\//.test(stop.href ?? "");
   const first = page.tabwalk.stops.findIndex((stop, index) => !(jumpsWithin(stop) || (index === 0 && page.skiplink?.isSkipLink)));
   return first < 0 ? [] : page.tabwalk.stops.slice(first);
 }
 
 /**
  * What comes before the content of a page and on other pages too: only such a block needs a way to
- * skip it (2.4.1). The content starts at the first stop inside `main` that no other page has, or
- * else at the last such stop outside the footer. So a menu inside `main` still counts, and too much
- * counts rather than too little: a page is only cleared when nothing repeated was found.
+ * skip it (2.4.1). Counted are the repeated stops up to the last stop outside the footer that no other
+ * page has. A first own stop is no safe start of the content: a language switch in the header has an
+ * address per page, and a positive tabindex puts a field before the menu. So a repeated link inside
+ * the content counts too: a page is only cleared when nothing repeated was found.
  */
 export function repeatedBeforeContent(page: PageData, run: RunData): Record<string, unknown> {
   const others = run.pages.filter((other) => other !== page && other.item.kind !== "embedded");
   if (page.item.kind === "embedded" || others.length === 0) return { examined: false, reasonNl: page.item.kind === "embedded" ? "een ingesloten venster" : "geen andere pagina om mee te vergelijken" };
-  const elsewhere = new Set(others.flatMap((other) => stopsAfterSkipLinks(other).map(sameBlockKey)));
+  const elsewhere = new Set(others.flatMap((other) => stopsAfterSkipLinks(other).map((stop) => sameBlockKey(stop, other))));
   const stops = stopsAfterSkipLinks(page);
-  const ownContent = stops.map((stop, index) => ({ stop, index })).filter(({ stop }) => !elsewhere.has(sameBlockKey(stop)) && !regionIs(stop, "footer", "contentinfo"));
-  const start = ownContent.find(({ stop }) => regionIs(stop, "main")) ?? ownContent.at(-1);
-  if (!start && page.tabwalk.outcome !== "completed") return { examined: false, reasonNl: "de loop met Tab is niet afgemaakt en kwam niet bij de inhoud" };
-  const repeated = stops.slice(0, start?.index ?? stops.length).filter((stop) => elsewhere.has(sameBlockKey(stop)) && !regionIs(stop, "footer", "contentinfo"));
+  const isRepeated = (stop: TabStop): boolean => elsewhere.has(sameBlockKey(stop, page));
+  const inFooter = (stop: TabStop): boolean => regionIs(stop, "footer", "contentinfo");
+  const lastOwn = stops.findLastIndex((stop) => !isRepeated(stop) && !inFooter(stop));
+  const repeated = stops.slice(0, lastOwn < 0 ? stops.length : lastOwn).filter((stop) => isRepeated(stop) && !inFooter(stop));
+  if (lastOwn < 0 && repeated.length === 0 && page.tabwalk.outcome !== "completed") return { examined: false, reasonNl: "de loop met Tab is niet afgemaakt en kwam niet bij de inhoud" };
   const landmarksOf = (of: PageData): string[] => of.facts.landmarks.filter((landmark) => LANDMARK_BEFORE_CONTENT.has(landmark.ax?.role ?? "")).map((landmark) => `${landmark.ax!.role}${axName(landmark) ? ` "${axName(landmark)}"` : ""}`);
   const landmarksElsewhere = new Set(others.flatMap(landmarksOf));
   return {
@@ -2872,7 +2883,7 @@ function skipElement(element: SkipLinkAim["target"], href: string | null): strin
 /** Does the skip link exist, and does activating it move focus past the repeated blocks? */
 export const bypass: Extractor = (run) => ({
   pagesExamined: run.pages.length,
-  method: "Eerste Tab-stop bepaald, het doel van de skiplink gelezen (het element dat de href noemt en het element dat in de code op de skiplink volgt, elk met of het wordt weergegeven), met Enter geactiveerd, daarna opnieuw op Tab gedrukt en vastgelegd waar de focus landt. repeatedBeforeContent: welke Tab-stops vóór de inhoud ook op een andere pagina van de steekproef staan (zelfde element, naam en adres), en welke oriëntatiepunten banner en navigation de pagina met een andere deelt.",
+  method: "Eerste Tab-stop bepaald, het doel van de skiplink gelezen (het element dat de href noemt en het element dat in de code op de skiplink volgt, elk met of het wordt weergegeven), met Enter geactiveerd, daarna opnieuw op Tab gedrukt en vastgelegd waar de focus landt. repeatedBeforeContent: welke Tab-stops vóór de laatste eigen link of knop van de pagina ook op een andere pagina van de steekproef staan (zelfde element, naam en adres zonder zoekdeel), en welke oriëntatiepunten banner en navigation de pagina met een andere deelt.",
   pages: run.pages.map((page) => {
     const probe = page.skiplink;
     return {

@@ -38,7 +38,15 @@ test("a field that says in words that it is required carries that in its row, so
     ["E-mailadres, verplicht", null, "naam"],
     ["Name (this field is required)", null, "naam"],
     ["Postcode", "Verplicht veld.", "beschrijving"],
+    ["Naam (vereist)", null, "naam"],
+    ["Naam verplicht invullen", null, "naam"],
     ["Telefoon (niet verplicht)", null, null],
+    ["Telefoon (niet-verplicht)", null, null],
+    ["Telefoon (geen verplicht veld)", null, null],
+    ["BSN (u bent niet wettelijk verplicht)", null, null],
+    ["Phone (not a required field)", null, null],
+    ["Naam", "Dit veld is niet altijd verplicht", null],
+    ["Naam", "Velden met een * zijn verplicht.", null],
     ["Bent u verplicht verzekerd?", null, null],
     ["Bent u verzekeringsplichtig", null, null],
     ["Naam", null, null],
@@ -116,6 +124,19 @@ test("a page is only cleared of repeated blocks when nothing before its content 
   assert.deepEqual(rows.map((row) => row.tabStops), [2, 2, 0, 2, 2, 2]);
   assert.deepEqual(rows[0]!.landmarks, ['navigation "Hoofdmenu"']);
   assert.deepEqual(rows[2]!.landmarks, []);
+  // Menus that a comparison of the raw addresses, or the first own stop as start of the content, would miss.
+  const two = (one: unknown[], other: unknown[], base = ""): (number | undefined)[] =>
+    (bypass(runOf(page("P1", `https://example.nl/${base}p1`, {}, walk(...one)), page("P2", "https://example.nl/p2", {}, walk(...other))), "2.4.1") as { pages: { repeatedBeforeContent: Before }[] }).pages.map((row) => row.repeatedBeforeContent.tabStops);
+  const link = (text: string, href: string, region: string | null = null) => element("a", `a[href="${href}"]`, { text, href, region });
+  const own = (name: string) => link(name, `/${name}`, "main");
+  const switched = (name: string) => [link("English", `/en/${name}`, "main"), ...menu("main"), own(name)];
+  assert.deepEqual(two(switched("p1"), switched("p2")), [2, 2], "a language switch per page inside main");
+  const field = element("input", "#naam", { text: "", href: null, region: "main", ax: { role: "textbox", name: "Naam", ignored: false, properties: {} } });
+  assert.deepEqual(two([field, ...menu(null), own("p1")], [...menu(null), own("p2")]), [2, 2], "a positive tabindex puts a field first");
+  assert.deepEqual(two([link("Contact", "../contact"), own("p1")], [link("Contact", "contact"), own("p2")], "map/"), [1, 1], "relative addresses at two depths");
+  const routed = bypass(runOf(...["p1", "p2"].map((name) => page(name, `https://example.nl/#/${name}`, {}, walk(link("Contact", "#/contact"), link(name, `#/${name}/meer`))))), "2.4.1") as { pages: { repeatedBeforeContent: Before }[] };
+  assert.deepEqual(routed.pages.map((row) => row.repeatedBeforeContent.tabStops), [1, 1], "a menu of routes in the hash is no row of skip links");
+  assert.deepEqual(two([link("Contact", "/contact?van=p1"), own("p1")], [link("Contact", "/contact?van=p2"), own("p2")]), [1, 1], "the page it is on in the query");
   const alone = bypass(runOf(page("P1", "https://example.nl/", {}, walk(...menu("nav")))), "2.4.1") as { pages: { repeatedBeforeContent: Before }[] };
   assert.equal(alone.pages[0]!.repeatedBeforeContent.examined, false, "with one page nothing can be called repeated");
 });
