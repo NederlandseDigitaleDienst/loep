@@ -1086,18 +1086,7 @@ const MAX_TAB_STOPS = 120;
 const tabwalk: Handler = async (context, _args, options) => {
   const { surface, images } = context;
   const dir = images.dir("focus");
-  if (!context.target) {
-    // Start at the top of the document. A browser continues from where focus last was, also after
-    // a blur, so focus is put on the body for a moment.
-    await surface.page.evaluate(() => {
-      const previous = document.body.getAttribute("tabindex");
-      document.body.setAttribute("tabindex", "-1");
-      document.body.focus({ preventScroll: true });
-      if (previous === null) document.body.removeAttribute("tabindex");
-      else document.body.setAttribute("tabindex", previous);
-    });
-  }
-  const walk = (await tabWalk(surface.page, { focusDir: dir.absolute, focusPath: dir.relative, maxStops: numberOption(options, "max", DEFAULT_TAB_STOPS, MAX_TAB_STOPS), ...(context.target ? { from: context.target.path } : {}) })) as {
+  const walk = (await tabWalk(surface.page, { focusDir: dir.absolute, focusPath: dir.relative, maxStops: numberOption(options, "max", DEFAULT_TAB_STOPS, MAX_TAB_STOPS), ...(context.target ? { from: context.target.path } : { fromTop: true }) })) as {
     outcome: string;
     stopCount: number;
     stops: { path: string[]; tag: string; text: string; inViewport: boolean; coveredBy: string[] | null; focusPixelShare: number | null; indicatorRatio: number | null; focusNotMeasured?: string }[];

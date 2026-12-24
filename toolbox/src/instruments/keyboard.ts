@@ -5,6 +5,7 @@ import { wholePageScreenshot } from "../browser/screenshot.ts";
 import { RENDERING } from "../browser/session.ts";
 import { writeFileAtomic } from "../lib/canonical.ts";
 import { compareWithoutFocus, focusClip, focusPicture, type Clip, type FocusPicture } from "./focuspicture.ts";
+import { startAtTop } from "./focusstart.ts";
 import { ensureHelpers } from "./methods/capsule.ts";
 import { predictedOrder } from "./methods/taborder.ts";
 
@@ -262,23 +263,14 @@ async function walkWithTab(page: Page, options: TabWalkOptions): Promise<Record<
   const { focusDir, focusPath, maxStops = MAX_TAB_STOPS } = options;
   // A page can put focus somewhere itself on load; that element is reachable although Tab never lands on it first.
   const initialFocus = await call<Record<string, unknown> | null>(page, "focusState");
+  let started: (() => Promise<void>) | null = null;
   if (options.from) {
     await page.evaluate((chain) => (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLElement | null } }).__loep.resolve(chain)?.focus(), options.from);
-  } else {
-    await page.evaluate((fromTop) => {
-      window.scrollTo({ left: 0, top: 0, behavior: "instant" });
-      if (!fromTop) return;
-      // A browser continues from where focus last was, also after a blur, so focus is put on the body for a moment.
-      const previous = document.body.getAttribute("tabindex");
-      document.body.setAttribute("tabindex", "-1");
-      document.body.focus({ preventScroll: true });
-      if (previous === null) document.body.removeAttribute("tabindex");
-      else document.body.setAttribute("tabindex", previous);
-    }, options.fromTop === true);
-  }
+  } else if (options.fromTop) started = await startAtTop(page);
+  else await page.evaluate(() => window.scrollTo({ left: 0, top: 0, behavior: "instant" }));
   // Where the walk starts, as a place for a focus loss before the first stop: without it the next element
   // is looked for from the top, and an element right after the start that throws focus away reads as leaving the document.
-  const startPath = (await call<{ path: string[] } | null>(page, "focusState"))?.path ?? null;
+  const startPath = started ? null : ((await call<{ path: string[] } | null>(page, "focusState"))?.path ?? null);
   const startUrl = page.url();
   const stops: Record<string, unknown>[] = [];
   const focused: (FocusPicture | null)[] = [];
@@ -291,6 +283,7 @@ async function walkWithTab(page: Page, options: TabWalkOptions): Promise<Record<
   let completedBy: "back-at-first-stop" | "left-document" | null = null;
   for (let index = 0; index < maxStops; index++) {
     await page.keyboard.press("Tab");
+    if (index === 0) await started?.();
     let state = await call<(Record<string, unknown> & { path: string[] }) | null>(page, "focusState");
     let afterFocusLoss = false;
     if (state === null) {

@@ -5,6 +5,7 @@ import type { Browser, Page } from "playwright";
 import { INPAGE_PATH, launchBrowser, loadPage, newContext } from "../src/browser/session.ts";
 import { tabWalk } from "../src/instruments/keyboard.ts";
 import { mediaReport } from "../src/instruments/media.ts";
+import { lightWalk } from "../src/instruments/methods/taborder.ts";
 import type { Recipe } from "../src/session/daemon.ts";
 import { DEFAULT_DAEMON_LIMITS, Politeness } from "../src/session/safety.ts";
 import type { Env } from "../src/session/surface.ts";
@@ -50,5 +51,15 @@ test("a player that sets its file itself is started with its own button, not sto
   const playing = report.elements[0]!.whilePlaying!;
   assert.equal(playing.played, true, JSON.stringify(playing));
   assert.deepEqual(playing.captionControls.map((control) => [control.text, control.shownBefore]), [["Ondertitels", false]]);
+  await page.context().close();
+});
+
+test("a walk from the top starts with the positive tabindex, as in a browser", async () => {
+  const expected = ["#voorop", "#tweede", "#eerste", "#laatste"];
+  const page = await open("/tabindex-order.html");
+  const walk = await walkDown(page);
+  assert.deepEqual([walk.outcome, walk.stops.map(last)], ["completed", expected]);
+  assert.equal(await page.evaluate(() => document.body.hasAttribute("tabindex")), false, "the page is as it was");
+  assert.deepEqual((await lightWalk(page, { key: "Tab", max: 20 })).stops.map((stop) => stop.where), expected);
   await page.context().close();
 });

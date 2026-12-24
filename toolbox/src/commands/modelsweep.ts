@@ -1013,7 +1013,7 @@ export class ModelSweep {
     // Asked after focus went back: moving focus can close what was opened.
     const heldBefore = await stillThere();
     // Whether it held after is asked right after the last Tab, before the walk takes focus away to compare.
-    const walked = await tabWalk(page, { continueAfterFocusLoss: true, focusDir: join(absolute, "focus"), focusPath: join(dir, "focus"), maxStops: STATE_TAB_STOPS, stillOpen: stillThere });
+    const walked = await tabWalk(page, { continueAfterFocusLoss: true, ...(back === "top" ? { fromTop: true } : {}), focusDir: join(absolute, "focus"), focusPath: join(dir, "focus"), maxStops: STATE_TAB_STOPS, stillOpen: stillThere });
     await write("tabwalk", { ...walked, ...start, stateStillReachedBefore: heldBefore });
     // What can be a time limit in this state (2.2.1). Waiting timers are set off, which changes the page: after everything else but the paste.
     await extra("timeLimits", async () => ({ ...(await timeLimits(page, this.seededCookies)) }));
