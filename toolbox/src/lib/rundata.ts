@@ -200,7 +200,7 @@ export interface Facts {
    * `sentence` is the text of the enclosing sentence-level element named in `sentenceFrom`, or null when there is none.
    * Runs from before that restriction have no `sentenceFrom`; their `sentence` is the text of the parent, whatever it is.
    */
-  links: (Element & { href: string | null; target: string | null; context: string; contextFrom?: "block" | "preceding" | null; sentence: string | null; sentenceFrom?: string | null; parentTag?: string | null; coveredText?: string | null })[];
+  links: (Element & { href: string | null; target: string | null; context: string; contextFrom?: "block" | "preceding" | null; sentence: string | null; sentenceFrom?: string | null; parentTag?: string | null; coveredText?: string | null; /** The text of the list item above the one the link stands in, and the caption of the figure around it. Null when there is none, absent in older runs. */ parentItem?: string | null; figureCaption?: string | null })[];
   controls: (Element & {
     type: string | null;
     autocomplete: string | null;

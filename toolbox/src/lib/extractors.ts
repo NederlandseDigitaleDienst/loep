@@ -1247,7 +1247,7 @@ export const links: Extractor = (run, criterion) => {
   const notExamined = statesNotExaminedNl(run);
   return {
     sentenceScope: scoped
-      ? "`sentence` is de tekst van het dichtstbijzijnde element p, li, td, th, dd of figcaption om de link (zie `sentenceFrom`), en is leeg als de link niet in zo'n element staat of als dat element niets anders bevat dan de link zelf. `parent` is dan het soort ouderelement."
+      ? "`sentence` is de tekst van het dichtstbijzijnde element p, li, td, th, dd of figcaption om de link (zie `sentenceFrom`), en is leeg als de link niet in zo'n element staat of als dat element niets anders bevat dan de link zelf. `parentItem` is de tekst van het lijstitem waar de lijst met de link in staat: ook die context krijgt een lezer van hulpsoftware bij de link. `parent` is dan het soort ouderelement."
       : "Oudere run: `sentence` is de tekst van het ouderelement van de link, wat dat ook is (een hele kaart of kolom kan). Het telt niet als zin, alinea, lijstregel of tabelcel.",
     sentenceIsSentence: scoped,
     pagesExamined: run.pages.length,
@@ -1290,6 +1290,7 @@ function linkFlags(link: LinkFact, byName: Map<string, Set<string>>, scoped: boo
   const extra = flags.length
     ? {
         sentence,
+        ...(link.parentItem ? { parentItem: link.parentItem } : {}),
         sentenceFrom: scoped ? (link.sentenceFrom ?? null) : "ouderelement (niet beperkt tot zin of lijstregel)",
         parent: link.parentTag ?? undefined,
         contextFrom: link.contextFrom === "block" ? "kop van hetzelfde blok; de link staat in de code vóór die kop" : link.contextFrom === "preceding" ? "voorafgaande kop" : undefined,

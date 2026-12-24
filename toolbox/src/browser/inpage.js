@@ -870,6 +870,25 @@
   }
 
   /**
+   * The text of the list item above the one a link stands in, without the lists inside it: a question with its links in a
+   * nested list. Assistive technology gives that item with the link (technique H81). Null when the list is not nested.
+   */
+  function parentItemOf(element) {
+    const item = closestComposed(composedParent(element), "li,[role=listitem]");
+    const outer = item && closestComposed(composedParent(item), "li,[role=listitem]");
+    if (!outer) return null;
+    const pieces = [];
+    walkFlat(outer, (child) => child === outer || !child.matches("ul,ol,[role=list]"), (node) => pieces.push(squash(node.textContent)));
+    return pieces.join(" ").trim().slice(0, 160) || null;
+  }
+
+  /** The caption of the figure a link stands in: next to a link to a picture it can describe that picture. Null without one. */
+  function figureCaption(element) {
+    const caption = closestComposed(element, "figure")?.querySelector("figcaption");
+    return (caption && isVisible(caption) && text(caption, 600)) || null;
+  }
+
+  /**
    * What a sighted user reads in the clickable area of a link without text of its own: a link
    * stretched over a card shows the card. Null when the link has text or covers nothing.
    */
@@ -1230,6 +1249,8 @@
         contextFrom: context.from,
         sentence: sentence ? text(sentence, 160) : null,
         sentenceFrom: sentence ? sentence.localName : null,
+        parentItem: parentItemOf(element),
+        figureCaption: figureCaption(element),
         parentTag: composedParent(element)?.localName ?? null,
         coveredText: coveredText(element),
       };

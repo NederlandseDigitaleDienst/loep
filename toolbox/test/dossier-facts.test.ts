@@ -3,9 +3,11 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser, Page } from "playwright";
 import { INPAGE_PATH, launchBrowser, loadPage, newContext } from "../src/browser/session.ts";
+import { collectFacts } from "../src/instruments/facts.ts";
 import { tabWalk } from "../src/instruments/keyboard.ts";
 import { mediaReport } from "../src/instruments/media.ts";
 import { lightWalk } from "../src/instruments/methods/taborder.ts";
+import type { Facts } from "../src/lib/rundata.ts";
 import type { Recipe } from "../src/session/daemon.ts";
 import { DEFAULT_DAEMON_LIMITS, Politeness } from "../src/session/safety.ts";
 import type { Env } from "../src/session/surface.ts";
@@ -61,5 +63,16 @@ test("a walk from the top starts with the positive tabindex, as in a browser", a
   assert.deepEqual([walk.outcome, walk.stops.map(last)], ["completed", expected]);
   assert.equal(await page.evaluate(() => document.body.hasAttribute("tabindex")), false, "the page is as it was");
   assert.deepEqual((await lightWalk(page, { key: "Tab", max: 20 })).stops.map((stop) => stop.where), expected);
+  await page.context().close();
+});
+
+test("the facts of a page hold the item above a nested list and the caption of a figure", async () => {
+  const page = await open("/hidden-structure.html");
+  const facts = (await collectFacts(page)) as unknown as Facts;
+  const link = (id: string) => facts.links.find((entry) => last(entry) === `#${id}`)!;
+  assert.equal(link("hond").parentItem, "Mag mijn hond mee naar binnen?");
+  assert.equal(link("los").parentItem, null);
+  assert.match(link("tekening").figureCaption!, /^Het plateau is vierkant/);
+  assert.equal(link("los").figureCaption, null);
   await page.context().close();
 });

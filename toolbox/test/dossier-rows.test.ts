@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { documents } from "../src/lib/document-evidence.ts";
 import { headings, keyboard, links, siteStates, tables } from "../src/lib/extractors.ts";
 import type { PageData, RunData } from "../src/lib/rundata.ts";
 
@@ -25,6 +26,19 @@ const modelled = (closings?: unknown[]) => runOf({}, {}, {
   stateEvidence: { "component-filter": { facts: facts(), tabwalk: walk(), engines: { results: [] }, contrast: { measurements: [], controls: [], graphics: [] } } },
 });
 const json = (value: unknown): string => JSON.stringify(value);
+
+test("a link in a nested list comes with the item above that list", () => {
+  const twice = (parentItem?: string) => [link("#a", "Lees meer", "https://site.nl/hond", parentItem ? { parentItem } : {}), link("#b", "Lees meer", "https://site.nl/fiets")];
+  assert.match(json(links(runOf({ links: twice("Mag mijn hond mee?") }), "2.4.4")), /"parentItem":"Mag mijn hond mee\?"/);
+  assert.doesNotMatch(json((links(runOf({ links: twice() }), "2.4.4") as { flagged?: unknown }).flagged), /parentItem/);
+});
+
+test("a picture that a page links to comes with the caption of its figure, and another file does not", () => {
+  const picture = (url: string) => ({ item: { url, linkedFrom: [{ page: "https://site.nl/", text: "Bekijk" }] }, facts: { status: "read", kind: "image", images: [], pages: 1, files: {}, notMeasuredNl: [] } });
+  const run = runOf({ links: [link("#a", "Bekijk", "https://site.nl/een.png", { figureCaption: "Het plateau is vierkant." })] }, {}, { documents: [picture("https://site.nl/een.png"), picture("https://site.nl/twee.png")] });
+  const rows = (documents(run, "1.1.1") as { documents: { figureCaptions?: string[] }[] }).documents;
+  assert.deepEqual(rows.map((row) => row.figureCaptions), [["Het plateau is vierkant."], undefined]);
+});
 
 test("a tab outside the Tab order that no arrow key reaches is a candidate for 2.1.1 alone, and one that is reached is none", () => {
   const tabs = { controls: [control("#een", "tab", "Zomer", { tabindex: "0" }), control("#twee", "tab", "Winter", { tabindex: "-1" }), control("#menu", "button", "Los", { tabindex: "-1" })] };
