@@ -5,6 +5,7 @@ import { after, before, test } from "node:test";
 import type { Page } from "playwright";
 import { launchBrowser, loadPage, newContext, settlePage } from "../src/browser/session.ts";
 import { fixedReadsLog, fixedReadsOfSweep, fixedReadsUsed, READS_FIXED_LOG, setFixedReads, setRunReads, type FixedRead, type FixedReadPassed } from "../src/lib/reads.ts";
+import { LOGIN_SESSION_FILE } from "../src/lib/login.ts";
 import { Daemon } from "../src/session/daemon.ts";
 import { guardContext, scopeForRun, setRunScope, type Guard } from "../src/session/safety.ts";
 import { startServer, type FixtureServer } from "./fixtures/session-site/server.ts";
@@ -33,6 +34,7 @@ after(async () => {
 
 const SURVEY = "/survey-elsewhere.html";
 const PLAYER = "/player-elsewhere.html";
+const CHAT = "/chat-elsewhere.html";
 const PLAYER_FORM = "/player-form-elsewhere.html";
 const outside = (method: string, path: string): number => site.requests.filter((request) => request.host === "localhost" && request.method === method && request.path === path).length;
 // A fixed rule for the player on the other name of the fixture server; the real rules name hosts no test may reach.
@@ -116,6 +118,91 @@ test("a session on the same run shows the window too, passes the covered POST as
   } finally {
     await daemon.close();
     setFixedReads(null);
+  }
+});
+
+test("a session loads the window and connects the chat of another party without joining its host to the run, and sends nothing (#965)", async () => {
+  const daemon = await Daemon.create(run, await scopeForRun(run, {}), { navigationDelayMs: 0, secondBrowsers: false });
+  try {
+    await daemon.handle({ op: "start", session: "chat" });
+    const loep = (command: string, ...args: string[]) => daemon.handle({ op: "command", session: "chat", command, args, options: {} });
+    const refs = async (what: string): Promise<string[]> => ((await loep("find", what)).print as { found?: string[] }).found ?? [];
+    site.socketMessages.length = 0;
+    const opened = await loep("open", CHAT);
+    assert.equal(opened.ok, true, JSON.stringify(opened.print));
+    assert.equal(opened.print.blocked, undefined, "loading the page holds nothing back");
+    assert.equal((await refs("Verbonden")).length, 1, "the chat is connected");
+    assert.equal(site.requests.filter((request) => request.host === "localhost" && request.path === "/elsewhere.html").length, 1, "the window followed the redirect of its own party");
+
+    const sent = await loep("click", (await refs("role:button"))[0]!.split(" ")[0]!);
+    assert.deepEqual(sent.print.blocked, [`socket: SEND ${site.otherOrigin.replace("http", "ws")}/chat`], "a message is held back as sending, not as an address outside the run");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.deepEqual(site.socketMessages, [], "and it never arrived");
+
+    // The host is no page of the run: the tab itself does not go there, by a link or by its address.
+    const link = await loep("click", (await refs("Naar de andere partij"))[0]!.split(" ")[0]!);
+    assert.ok((link.print.blocked as string[]).includes(`scope: GET ${site.otherOrigin}/player.html`), JSON.stringify(link.print));
+    assert.equal((await loep("open", `${site.otherOrigin}/player.html`)).ok, false);
+    assert.equal(outside("GET", "/player.html"), 0);
+  } finally {
+    await daemon.close();
+  }
+});
+
+test("a strict session loads no window and connects no chat of another party", async () => {
+  const daemon = await Daemon.create(run, await scopeForRun(run, { strict: true }), { navigationDelayMs: 0, secondBrowsers: false });
+  try {
+    await daemon.handle({ op: "start", session: "streng" });
+    const connected = outside("GET", "/chat");
+    const framed = outside("GET", "/redirect-out");
+    const opened = await daemon.handle({ op: "command", session: "streng", command: "open", args: [CHAT], options: {} });
+    assert.deepEqual([...(opened.print.blocked as string[])].sort(), [`scope: GET ${site.otherOrigin}/redirect-out`, `scope: GET ${site.otherOrigin.replace("http", "ws")}/chat`]);
+    assert.deepEqual([outside("GET", "/chat"), outside("GET", "/redirect-out")], [connected, framed]);
+  } finally {
+    await daemon.close();
+  }
+});
+
+test("a chat of another party that would get a login token of the site is not connected", async () => {
+  // In a run with a login a token the site handed out can stand in the protocols a page names for its socket.
+  const browser = await launchBrowser();
+  try {
+    const guard: Guard = { blocked: [], outsideScopeLoaded: {}, sender: "test" };
+    const context = await newContext(browser, { writes: null });
+    await guardContext(context, await scopeForRun(run, {}), guard);
+    const page = await context.newPage();
+    await loadPage(page, `${site.origin}${PLAYER_FORM}`);
+    const connected = outside("GET", "/chat");
+    writeFileSync(join(run, LOGIN_SESSION_FILE), "{}");
+    await page.evaluate((origin) => void new WebSocket(`${origin.replace("http", "ws")}/chat`, ["bearer", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2lnbmF0dXJl"]), site.otherOrigin);
+    await page.waitForTimeout(300);
+    assert.equal(outside("GET", "/chat"), connected, "the socket was not opened");
+    assert.ok(guard.blocked.some((entry) => entry.kind === "scope" && entry.resourceType === "websocket" && /inlogtoken/.test(entry.reasonNl ?? "")), JSON.stringify(guard.blocked));
+  } finally {
+    rmSync(join(run, LOGIN_SESSION_FILE), { force: true });
+    await browser.close();
+  }
+});
+
+test("a site on the internet does not get a window or a socket on this machine loaded", async () => {
+  const browser = await launchBrowser();
+  try {
+    const guard: Guard = { blocked: [], outsideScopeLoaded: {}, sender: "test" };
+    const context = await newContext(browser, { writes: null });
+    await guardContext(context, { hosts: ["www.example.nl"], siteHosts: ["www.example.nl"], baseUrl: "https://www.example.nl/", strict: false }, guard);
+    const page = await context.newPage();
+    await page.evaluate((local) => {
+      for (const src of [`${local}/player.html`, "http://10.1.2.3/beheer"]) {
+        const frame = document.createElement("iframe");
+        frame.src = src;
+        document.body.append(frame);
+      }
+      new WebSocket(`${local.replace("http", "ws")}/chat`);
+    }, site.origin);
+    await page.waitForTimeout(500);
+    assert.deepEqual(guard.blocked.map((entry) => `${entry.kind} ${entry.url}`).sort(), [`scope ${site.origin}/player.html`, "scope http://10.1.2.3/beheer", `scope ${site.origin.replace("http", "ws")}/chat`].sort());
+  } finally {
+    await browser.close();
   }
 });
 
