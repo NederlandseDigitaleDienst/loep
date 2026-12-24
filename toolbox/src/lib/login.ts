@@ -576,7 +576,7 @@ export async function addressAfterLateRedirect(page: Page, mark: Pick<LoginMark,
       const entry = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
       return performance.now() - (entry && entry.loadEventEnd > 0 ? entry.loadEventEnd : 0);
     })
-    .catch(() => 0);
+    .catch(() => 0); // empty: counted as loaded just now, so the whole wait is taken
   const first = withoutHashOf(page.url());
   const end = Date.now() + Math.max(0, windowMs - sinceLoad);
   while (Date.now() < end) {
@@ -589,12 +589,23 @@ export async function addressAfterLateRedirect(page: Page, mark: Pick<LoginMark,
   return page.url();
 }
 
-/** Whether a password field shows on the page, through shadow roots. */
-export const passwordFieldShows = (page: Page): Promise<boolean> =>
-  page
-    .locator('input[type="password"]:visible')
-    .count()
-    .then((count) => count > 0, () => false);
+/** How often a page is asked whether a password field shows: it can be on its way to another page at the first question. */
+const FIELD_TRIES = 3;
+
+/**
+ * Whether a password field shows on the page, through shadow roots. Throws when the page keeps giving no answer: "no
+ * field" would say that the session still holds.
+ */
+export async function passwordFieldShows(page: Page): Promise<boolean> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return (await page.locator('input[type="password"]:visible').count()) > 0;
+    } catch (error) {
+      if (attempt >= FIELD_TRIES || page.isClosed()) throw error;
+      await page.waitForLoadState("domcontentloaded", { timeout: 5000 }).catch(() => undefined);
+    }
+  }
+}
 
 /** What a command says when the session of the run ran out on a page. */
 export const loginExpiredMessageNl = (address: string, reasonNl: string, runDir: string): string =>
