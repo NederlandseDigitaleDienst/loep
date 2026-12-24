@@ -10,7 +10,7 @@ import { requestVerdict } from "./sendrefusals.ts";
 import { writesAsDeclared } from "./writes.ts";
 import { acceptedGapFor, frameStanding, NOT_OPENED_ON_PAGE_TYPE } from "./sitemodel.ts";
 import { enginesWithoutResult, type EngineOutcome } from "./engines.ts";
-import { REGULAR_PATH, type ChoiceGroup, type Clickable, type DialogState, type Element, type Facts, type FormErrorState, type PageData, type RunData, type SkipLinkAim, type StructureCandidates } from "./rundata.ts";
+import { REGULAR_PATH, type ChoiceGroup, type Clickable, type DialogState, type Element, type Facts, type FormErrorState, type PageData, type RunData, type SkipLinkAim, type StructureCandidates, type TabStop } from "./rundata.ts";
 import { documents } from "./document-evidence.ts";
 import { listening } from "./listening-evidence.ts";
 import { judgeTimer, TIMER_RULE_NL, timerNl, watchNl, type TimeLimitProbe } from "./timelimits.ts";
@@ -802,24 +802,39 @@ function agreed(piece: LanguagePiece): string | null {
   return all.length > 0 && all.every((language) => language !== null) && sure.length === 1 ? sure[0]! : null;
 }
 
+/** The main language of a page, its share of the words, and the share that is in it while no lang in the code says so. */
+interface MainLanguage {
+  language: string;
+  share: number;
+  unmarkedShare: number;
+}
+
 /**
  * The language most of the words of a page are in, from the blocks the detectors agree on, with the
  * share of those words it has. Null when no block is long enough for them.
  */
-export function mainLanguageOf(blocks: LanguagePiece[]): { language: string; share: number } | null {
+export function mainLanguageOf(blocks: LanguagePiece[]): MainLanguage | null {
   const words = new Map<string, number>();
+  const unmarked = new Map<string, number>();
   for (const block of blocks) {
     const language = agreed(block);
-    if (language) words.set(language, (words.get(language) ?? 0) + block.words);
+    if (!language) continue;
+    words.set(language, (words.get(language) ?? 0) + block.words);
+    if (primaryLang(block.declared) !== language) unmarked.set(language, (unmarked.get(language) ?? 0) + block.words);
   }
   const total = [...words.values()].reduce((sum, count) => sum + count, 0);
   const [language, count] = [...words.entries()].sort((a, b) => b[1] - a[1])[0] ?? [];
-  return language ? { language, share: count! / total } : null;
+  return language ? { language, share: count! / total, unmarkedShare: (unmarked.get(language) ?? 0) / total } : null;
 }
 
-/** The language the text of a page is in as a whole, when it is not the one its lang names: a matter for 3.1.1. Null otherwise. */
-export function wholePageInOtherLanguage(main: { language: string; share: number } | null, pageLang: string | null): string | null {
-  return main && pageLang && main.share >= WHOLE_PAGE_SHARE && main.language !== primaryLang(pageLang) ? main.language : null;
+/**
+ * The language the text of a page is in as a whole, when it is not the one its lang names: a matter for
+ * 3.1.1. Null otherwise. Text inside an element with the right lang of its own, such as `<main lang="en">`,
+ * already tells assistive technology its language (#979): when that holds for at least half of the words,
+ * what is left outside it is for 3.1.2.
+ */
+export function wholePageInOtherLanguage(main: MainLanguage | null, pageLang: string | null): string | null {
+  return main && pageLang && main.share >= WHOLE_PAGE_SHARE && main.unmarkedShare > main.share / 2 && main.language !== primaryLang(pageLang) ? main.language : null;
 }
 
 /**
@@ -858,11 +873,18 @@ function pagesInAnotherLanguage(run: RunData): Record<string, unknown> {
     const other = wholePageInOtherLanguage(main, page.facts.lang ?? null);
     return other ? [{ page: page.label, lang: page.facts.lang, mainLanguage: other, share: Math.round(main!.share * 100) / 100, blocksFile: `${page.dir}/probes/languages.json` }] : [];
   });
+  const markedInCode = measured.flatMap((page) => {
+    const main = mainLanguageOf(page.languages!.textBlocks!);
+    const lang = page.facts.lang ?? null;
+    if (!main || !lang || main.share < WHOLE_PAGE_SHARE || main.language === primaryLang(lang) || wholePageInOtherLanguage(main, lang)) return [];
+    return [{ page: page.label, lang, mainLanguage: main.language, share: Math.round(main.share * 100) / 100, markedShare: Math.round((1 - main.unmarkedShare / main.share) * 100) / 100, blocksFile: `${page.dir}/probes/languages.json` }];
+  });
   return {
     examined: true,
-    method: `Op elke pagina zijn de zichtbare tekstblokken van ${measured[0]!.languages!.minWords} woorden of meer door twee taalherkenners gelezen. Een pagina staat hier als minstens ${WHOLE_PAGE_SHARE * 100}% van de woorden waarover de herkenners het eens zijn, in een andere taal is dan haar lang-attribuut noemt (\`share\`). Elk blok met wat de herkenners vonden, staat in \`blocksFile\`.`,
+    method: `Op elke pagina zijn de zichtbare tekstblokken van ${measured[0]!.languages!.minWords} woorden of meer door twee taalherkenners gelezen. Een pagina staat hier als minstens ${WHOLE_PAGE_SHARE * 100}% van de woorden waarover de herkenners het eens zijn, in een andere taal is dan haar lang-attribuut noemt (\`share\`) en het grootste deel van die woorden niet in een element staat dat die taal opgeeft. Een pagina waar dat wel zo is, staat onder \`markedInCode\`, met het deel van die woorden waarvoor het geldt (\`markedShare\`). Elk blok met wat de herkenners vonden, staat in \`blocksFile\`.`,
     pagesExamined: measured.length,
     rows,
+    markedInCode,
   };
 }
 
@@ -1472,6 +1494,22 @@ const focusTargetOnly = (control: ControlFact, targets: Set<string>): boolean =>
   return id !== null && targets.has(id);
 };
 
+/**
+ * Whether a field without `required` says in words that it must be filled in, and where: in its name or
+ * its description. Only as a marking, "(verplicht)" or "verplicht" at the end, so not in a question
+ * such as "Bent u verplicht verzekerd?" and not in "niet verplicht" (#960).
+ */
+export function requiredInWords(name: string, description: string | null | undefined): "naam" | "beschrijving" | null {
+  const marked = (text: string): boolean => {
+    const plain = norm(text);
+    const word = "(?:verplicht(?: veld| in te vullen| invullen)?|vereist|required(?: field)?|mandatory)";
+    // "Niet verplicht" and "geen verplicht veld" deny it; "velden met een * zijn verplicht" is about the form.
+    const otherwise = /(?:^|[^a-z])(?:(?:niet|geen|zonder|not|non)[^a-z][^.;()]{0,30}|(?:velden|fields)[^a-z][^.;()]*)(?:verplicht|vereist|required|mandatory)/;
+    return !otherwise.test(plain) && (new RegExp(`[([](?:[^)\\]]*[^a-z)\\]])?${word}(?![a-z])`).test(plain) || new RegExp(`(?:^|[^a-z])${word}[\\s.:*]*$`).test(plain));
+  };
+  return marked(name) ? "naam" : marked(description ?? "") ? "beschrijving" : null;
+}
+
 /** One control as a reviewer reads it, with the flags of 4.1.2, 1.3.5 and 2.5.3 on it. */
 function controlRow(control: ControlFact, targets: Set<string>) {
   const name = axName(control);
@@ -1503,7 +1541,8 @@ function controlRow(control: ControlFact, targets: Set<string>) {
         })),
       }
     : undefined;
-  return { hiddenInput, tag: control.tag, type: control.type, role: control.ax?.role ?? null, accessibleName: name || null, visibleText: visibleText.slice(0, 80) || null, label: control.labelText || null, description: control.ax?.description || null, required: control.required || undefined, autocomplete: control.autocomplete, states: control.ax?.properties, region: control.region, inForm: control.inForm || undefined, isField, flags };
+  const inWords = isField && !control.required && control.ax?.properties?.["required"] !== true ? requiredInWords(name, control.ax?.description) : null;
+  return { hiddenInput, tag: control.tag, type: control.type, role: control.ax?.role ?? null, accessibleName: name || null, visibleText: visibleText.slice(0, 80) || null, label: control.labelText || null, description: control.ax?.description || null, required: control.required || undefined, ...(inWords ? { requiredInWords: inWords } : {}), autocomplete: control.autocomplete, states: control.ax?.properties, region: control.region, inForm: control.inForm || undefined, isField, flags };
 }
 
 /**
@@ -2789,6 +2828,51 @@ export function headingsAsBypass(page: PageData, run: RunData): Record<string, u
   };
 }
 
+const LANDMARK_BEFORE_CONTENT = new Set(["banner", "navigation"]);
+const regionIs = (stop: { region: string | null }, ...names: string[]): boolean => names.includes((stop.region ?? "").split(":")[0]!);
+/** What a stop is on every page of the site. The address is resolved and without its query: a menu can write it relative or add the page it is on. */
+function sameBlockKey(stop: TabStop, page: PageData): string {
+  const href = stop.href !== null && URL.canParse(stop.href, page.item.url) ? new URL(stop.href, page.item.url) : null;
+  if (href) href.search = "";
+  return [stop.tag, norm(axName(stop) || stop.text), href?.href ?? stop.href ?? ""].join("|");
+}
+
+/** The Tab stops of a page without the links at the start that jump within the page: a skip link is no block to skip. */
+function stopsAfterSkipLinks(page: PageData): TabStop[] {
+  const own = page.item.url.split("#")[0]!;
+  // An address such as #/contact is a page of an application with its routes in the hash, not a jump.
+  const jumpsWithin = (stop: TabStop): boolean => (/^#./.test(stop.href ?? "") || (stop.href ?? "").startsWith(`${own}#`)) && !/#!?\//.test(stop.href ?? "");
+  const first = page.tabwalk.stops.findIndex((stop, index) => !(jumpsWithin(stop) || (index === 0 && page.skiplink?.isSkipLink)));
+  return first < 0 ? [] : page.tabwalk.stops.slice(first);
+}
+
+/**
+ * What comes before the content of a page and on other pages too: only such a block needs a way to
+ * skip it (2.4.1). Counted are the repeated stops up to the last stop outside the footer that no other
+ * page has. A first own stop is no safe start of the content: a language switch in the header has an
+ * address per page, and a positive tabindex puts a field before the menu. So a repeated link inside
+ * the content counts too: a page is only cleared when nothing repeated was found.
+ */
+export function repeatedBeforeContent(page: PageData, run: RunData): Record<string, unknown> {
+  const others = run.pages.filter((other) => other !== page && other.item.kind !== "embedded");
+  if (page.item.kind === "embedded" || others.length === 0) return { examined: false, reasonNl: page.item.kind === "embedded" ? "een ingesloten venster" : "geen andere pagina om mee te vergelijken" };
+  const elsewhere = new Set(others.flatMap((other) => stopsAfterSkipLinks(other).map((stop) => sameBlockKey(stop, other))));
+  const stops = stopsAfterSkipLinks(page);
+  const isRepeated = (stop: TabStop): boolean => elsewhere.has(sameBlockKey(stop, page));
+  const inFooter = (stop: TabStop): boolean => regionIs(stop, "footer", "contentinfo");
+  const lastOwn = stops.findLastIndex((stop) => !isRepeated(stop) && !inFooter(stop));
+  const repeated = stops.slice(0, lastOwn < 0 ? stops.length : lastOwn).filter((stop) => isRepeated(stop) && !inFooter(stop));
+  if (lastOwn < 0 && repeated.length === 0 && page.tabwalk.outcome !== "completed") return { examined: false, reasonNl: "de loop met Tab is niet afgemaakt en kwam niet bij de inhoud" };
+  const landmarksOf = (of: PageData): string[] => of.facts.landmarks.filter((landmark) => LANDMARK_BEFORE_CONTENT.has(landmark.ax?.role ?? "")).map((landmark) => `${landmark.ax!.role}${axName(landmark) ? ` "${axName(landmark)}"` : ""}`);
+  const landmarksElsewhere = new Set(others.flatMap(landmarksOf));
+  return {
+    examined: true,
+    tabStops: repeated.length,
+    examples: repeated.slice(0, 5).map((stop) => `${stop.tag} "${(axName(stop) || stop.text).slice(0, 40)}"`),
+    landmarks: [...new Set(landmarksOf(page).filter((landmark) => landmarksElsewhere.has(landmark)))],
+  };
+}
+
 /** Where a skip link points, in one line: the element and whether it is rendered, so whether it can take focus. */
 function skipElement(element: SkipLinkAim["target"], href: string | null): string | null {
   if (element === null) return href === null ? null : `href "${href}" noemt geen plek op deze pagina`;
@@ -2799,7 +2883,7 @@ function skipElement(element: SkipLinkAim["target"], href: string | null): strin
 /** Does the skip link exist, and does activating it move focus past the repeated blocks? */
 export const bypass: Extractor = (run) => ({
   pagesExamined: run.pages.length,
-  method: "Eerste Tab-stop bepaald, het doel van de skiplink gelezen (het element dat de href noemt en het element dat in de code op de skiplink volgt, elk met of het wordt weergegeven), met Enter geactiveerd, daarna opnieuw op Tab gedrukt en vastgelegd waar de focus landt.",
+  method: "Eerste Tab-stop bepaald, het doel van de skiplink gelezen (het element dat de href noemt en het element dat in de code op de skiplink volgt, elk met of het wordt weergegeven), met Enter geactiveerd, daarna opnieuw op Tab gedrukt en vastgelegd waar de focus landt. repeatedBeforeContent: welke Tab-stops vóór de laatste eigen link of knop van de pagina ook op een andere pagina van de steekproef staan (zelfde element, naam en adres zonder zoekdeel), en welke oriëntatiepunten banner en navigation de pagina met een andere deelt.",
   pages: run.pages.map((page) => {
     const probe = page.skiplink;
     return {
@@ -2815,6 +2899,7 @@ export const bypass: Extractor = (run) => ({
       hasMainLandmark: page.facts.landmarks.some((landmark) => landmark.ax?.role === "main"),
       h1Count: page.facts.headings.filter((heading) => heading.level === 1 && heading.visible).length,
       ...headingsAsBypass(page, run),
+      repeatedBeforeContent: repeatedBeforeContent(page, run),
     };
   }),
 });
@@ -3142,7 +3227,7 @@ export function knownPlayer(src: string | null): { player: string; singleKeyShor
 
 export const keyShortcuts: Extractor = (run, criterion) => ({
   embeddedPlayers: {
-    method: "Van elk ingesloten venster is het adres vergeleken met een lijst van bekende videospelers (Vimeo, YouTube). Die spelers hebben sneltoetsen van één teken die werken zodra de focus ergens in de speler staat, tenzij de site ze met een parameter in het adres uitzet. Dit is afgelezen van het adres; de speler hoeft er niet voor te laden. Andere spelers en vensters zijn niet herkend.",
+    method: "Van elk ingesloten venster is het adres vergeleken met een lijst van bekende videospelers (Vimeo, YouTube). Die spelers hebben sneltoetsen van één teken die werken zodra de focus ergens in de speler staat, en niet daarbuiten, tenzij de site ze met een parameter in het adres uitzet. Dit is afgelezen van het adres; de speler hoeft er niet voor te laden. Andere spelers en vensters zijn niet herkend.",
     framesExamined: run.pages.reduce((sum, page) => sum + page.facts.iframes.length, 0),
     rows: group(run, (page) => page.facts.iframes.filter((frame) => knownPlayer(frame.src) !== null), (frame) => `${frame.src}`).map((entry) => ({ src: entry.example.src, ...knownPlayer(entry.example.src)!, pages: pagesText(entry.pages, run.pages.length) })),
     unrecognisedFrames: group(run, (page) => page.facts.iframes.filter((frame) => knownPlayer(frame.src) === null), (frame) => `${frame.src}`).map((entry) => ({ src: entry.example.src, title: entry.example.title, pages: pagesText(entry.pages, run.pages.length) })),
