@@ -71,7 +71,7 @@ export const MAX_REFUSED_NAVIGATIONS = 2;
 /** Connections to an origin that served pages before which may be refused or reset before the run goes slower (#978). */
 export const MAX_BROKEN_CONNECTIONS = 2;
 /** How a browser says that the other side refused or reset the connection, as a firewall does with an address that asks too much. */
-const CONNECTION_BROKEN = /CONNECTION_REFUSED|CONNECTION_RESET|NET_RESET/;
+const CONNECTION_BROKEN = /CONNECTION_REFUSED|CONNECTION_RESET|NET_RESET|ECONNREFUSED|ECONNRESET/;
 /** Statuses that say the server refused the visit rather than served a page: 401 (login) and 403 (a firewall or bot filter). */
 export const REFUSAL_STATUSES = new Set([401, 403]);
 /** A refusal page is short, as a firewall or CDN error page is; a full page of the site itself is longer than this. */
@@ -443,6 +443,8 @@ export class Blockade {
   private readonly failures = new Map<string, { count: number; since: number; urls: Set<string> }>();
   /** The addresses that made an outage the site came back from: pages that never load, which say nothing about the next outage (see `failed`). */
   private readonly deadUrls = new Set<string>();
+  /** The addresses that answered in this process: each failure of one counts, also on the same address, for it is no page that never loads. */
+  private readonly reachedUrls = new Set<string>();
   /** The addresses of the streak that became the outage that holds now, per origin. */
   private readonly outageUrls = new Map<string, Set<string>>();
   /** How often a connection to each origin was refused or reset after it had served pages. */
@@ -620,7 +622,8 @@ export class Blockade {
         const back = typeof answer === "boolean" ? answer : answer.back;
         if (back) this.answered(pause, typeof answer === "boolean" ? undefined : answer.by);
         else if (pause.reason === "refused") this.noteRefusal(pause.origin, pause.url, pause.status);
-        else this.noteOutage(pause.origin, pause.url);
+        // The next question goes to the same page: the one that failed may be a page that never loads.
+        else this.noteOutage(pause.origin, pause.url, undefined, pause.probeUrl);
       })
       // A run that is gone has nothing to note.
       .catch(() => undefined)
@@ -632,7 +635,7 @@ export class Blockade {
   private answered(pause: BlockadeEntry, by?: "browser" | "request"): void {
     pause.back = new Date(this.now()).toISOString();
     if (by) pause.backBy = by;
-    for (const url of this.outageUrls.get(pause.origin) ?? []) this.deadUrls.add(url);
+    for (const url of this.outageUrls.get(pause.origin) ?? []) if (!this.reachedUrls.has(url)) this.deadUrls.add(url);
     this.outageUrls.delete(pause.origin);
     this.write();
   }
@@ -933,7 +936,6 @@ export class Blockade {
   }
 
   /**
-  /**
    * The site asked for less traffic: the rest of the run goes slower, also after the pause (#749). Only an
    * origin of the site counts: a window of another party on a page asks nothing of the site. The pace is told to
    * this process even when the run cannot take the mark, as on a full disk: going slower is the point, noting it
@@ -978,13 +980,22 @@ export class Blockade {
     this.noteRefusal(origin, url, status);
   }
 
+  /** The site answered at this address, with a page or a file: the failures before it were no outage, and the address is no dead one. */
+  reached(url: string): void {
+    const origin = originOf(url);
+    if (!origin) return;
+    this.loadedOrigins.set(origin, this.now());
+    this.failures.delete(origin);
+    this.deadUrls.delete(url);
+    this.reachedUrls.add(url);
+  }
+
   /** A navigation to this address loaded. */
   loaded(url: string): void {
     const origin = originOf(url);
     if (!origin) return;
-    this.loadedOrigins.set(origin, this.now());
+    this.reached(url);
     this.servedUrls.set(origin, url);
-    this.failures.delete(origin);
     this.refusedUrls.delete(origin);
     this.sync();
     // A page that loads is a navigation in a browser, of a session or of the sweep.
@@ -996,7 +1007,7 @@ export class Blockade {
 
   /**
    * A navigation to this address did not load: the connection failed or no answer came. The sweep counts each
-   * address once (`distinct`): it tries a page twice, and one or two pages that never load are no outage. The
+   * address that never answered once (`distinct`): it tries a page twice, and one or two pages that never load are no outage. The
    * addresses of an outage the site came back from do not count again there, or a few dead pages would stop the
    * sweep time after time. `error` is what the browser said.
    */
@@ -1010,7 +1021,7 @@ export class Blockade {
       if (broken >= MAX_BROKEN_CONNECTIONS) this.slow(origin, this.now(), "connection");
     }
     const streak = this.failures.get(origin) ?? { count: 0, since: this.now(), urls: new Set<string>() };
-    if (distinct && (this.deadUrls.has(url) || streak.urls.has(url))) return;
+    if (distinct && (this.deadUrls.has(url) || (streak.urls.has(url) && !this.reachedUrls.has(url)))) return;
     streak.urls.add(url);
     streak.count++;
     this.failures.set(origin, streak);

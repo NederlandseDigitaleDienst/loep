@@ -737,7 +737,8 @@ async function inspect(page: Page, url: string, mayBeDocument: boolean, offered:
   if (sent) return { document: sent };
   if (mayBeDocument && offered && loaded.contentType !== null && !isHtml(loaded.contentType)) return { document: "other" };
   // A feed or data, which the browser shows as text or a tree: no page a visitor reads, and nothing to judge as one.
-  if (mayBeDocument && loaded.contentType !== null && !isHtml(loaded.contentType)) return { leftOut: notHtmlReason(loaded.contentType) };
+  // Only when the server gave it as an answer: an error in another form says nothing about the page.
+  if (mayBeDocument && loaded.status !== null && loaded.status < 400 && loaded.contentType !== null && !isHtml(loaded.contentType)) return { leftOut: notHtmlReason(loaded.contentType) };
   const anchor = loaded.finalUrl !== url ? await anchorLanding(page, loaded.finalUrl) : undefined;
   const html = await page.content();
   const result = await page.evaluate((own) => {

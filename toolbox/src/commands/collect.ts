@@ -19,7 +19,7 @@ import { arrowReach, skipLinkProbe, tabWalk } from "../instruments/keyboard.ts";
 import { mediaReport } from "../instruments/media.ts";
 import { pageOperables } from "../instruments/operables.ts";
 import { controlsOnlyWithSpacing, overflowProbe, textSpacing, textUnderFixedLayers, visibleControlKeys, VIEWPORT_PROBES } from "../instruments/overflow.ts";
-import { CONTENT_VERSION, missedNl, missedResources, missedToRetry, pageContentPath, pageKey, pageStampPath, readStamp, remeasureReason, SWEEP_STAMP_VERSION, type ContentNow, type PageStamp } from "../lib/sweepstamp.ts";
+import { CONTENT_VERSION, missedNl, missedResources, missedToRetry, pageContentPath, pageKey, pageStampPath, readStamp, remeasureReason, standsUnder, SWEEP_STAMP_VERSION, type ContentNow, type Fresh, type PageStamp } from "../lib/sweepstamp.ts";
 import { runScope, watchNotLoaded, type NotLoaded } from "../session/safety.ts";
 import { languagesOf } from "../instruments/languages.ts";
 import { textScaling, textSizes, type TextSize } from "../instruments/textsize.ts";
@@ -47,7 +47,7 @@ export interface CollectOptions {
   /** Substring filter on the URL, for working on one page. */
   only?: string | undefined;
   /** Measure everything again, also what an earlier sweep measured and is still valid. */
-  fresh?: boolean | undefined;
+  fresh?: Fresh;
   /** Pages measured at the same time, at most what the session process of the run allows sessions. Default 1. */
   atOnce?: number | undefined;
 }
@@ -460,11 +460,12 @@ async function collectRecorded(options: CollectOptions): Promise<void> {
           const scope = sweep.fork();
           // A page an earlier sweep measured under the same blockers, and that still has the same content, is not measured again.
           const key = pageKey(sweep.blockersKey, entry);
-          const stamp = options.fresh ? null : await readStamp<PageStamp>(pageStampPath(options.run, entry.slug));
+          const again = !standsUnder(pageStampPath(options.run, entry.slug), options.fresh);
+          const stamp = again ? null : await readStamp<PageStamp>(pageStampPath(options.run, entry.slug));
           // A rule engine that ran out of time on this page before gets one more try; the measurement taken now is that try, whatever else made it.
           const timedOut = stamp ? enginesToRetry(await Promise.all((["enginesLight", "enginesDark"] as const).map((key) => readStamp<EngineRun>(evidencePath(join(options.run, "pages", entry.slug), PAGE_FILES, key))))) : [];
           let part: string | undefined;
-          const reason = options.fresh
+          const reason = again
             ? "met --fresh wordt alles opnieuw gemeten"
             : await remeasureReason(
                 stamp,
@@ -535,7 +536,7 @@ async function collectRecorded(options: CollectOptions): Promise<void> {
     // Each blocker as it stands on a page, and each component and process as its recipe opens it.
     const captured = !options.only
       ? await sayingItRuns("collect toestanden uit het sitemodel", async () => {
-          const states = await withSpacing(settings, () => sweep.captureStates({ fresh: options.fresh === true, atOnce: settings.atOnce, seenPictures }));
+          const states = await withSpacing(settings, () => sweep.captureStates({ fresh: options.fresh, atOnce: settings.atOnce, seenPictures }));
           // A state that did not open because the session ran out is not written down as one that cannot be reached.
           await confirmLogin(browser);
           return sweep.write(states);

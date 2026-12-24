@@ -16,7 +16,8 @@ import { EXTRA_FIXED_READS_FILE } from "../src/lib/reads.ts";
 import { otherToolboxNl, writeManifest, writeManifestTools } from "../src/lib/manifest.ts";
 import { underSeal } from "../src/lib/seal.ts";
 import { Daemon } from "../src/session/daemon.ts";
-import { scopeForRun } from "../src/session/safety.ts";
+import { guardContext, scopeForRun } from "../src/session/safety.ts";
+import { launchBrowser, newContext, setTestEnvironment, testEnvironmentOf } from "../src/browser/session.ts";
 import { exampleEvaluation } from "./fixtures/example-evaluation.ts";
 import { writesForRun } from "../src/lib/writes.ts";
 import { tempDir } from "./temp-dir.ts";
@@ -137,6 +138,18 @@ test("a site behind a login that was declared a test environment opens in a rech
     setRunLogin(workspace);
     assert.equal(runLoginState()?.cookies[0]?.name, "sid", "the session of the person opens the site");
     assert.equal(writesForRun(workspace), null, "a recheck may send nothing");
+    // The app behind the login reads its data and renews its session with a POST; those reads hold here as in the evaluation.
+    const browser = await launchBrowser();
+    try {
+      const context = await newContext(browser, { writes: null, runDir: workspace });
+      const declared = { origins: [site, "https://api.example.nl"], loggedIn: true };
+      assert.deepEqual(testEnvironmentOf(context), declared);
+      setTestEnvironment(context, null);
+      await guardContext(context, await scopeForRun(workspace, {}), { blocked: [], outsideScopeLoaded: {} });
+      assert.deepEqual(testEnvironmentOf(context), declared, "a session of the recheck too");
+    } finally {
+      await browser.close();
+    }
     assert.ok(!readFileSync(join(workspace, "manifest.json"), "utf8").includes("Een Naam"));
     setRunLogin(undeclared);
     assert.throws(() => runLoginState(), /verklaarde testomgeving/, "a run without a declaration has none to hand on");

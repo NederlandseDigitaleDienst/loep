@@ -97,7 +97,7 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          the agent's look at the pictures is due, 3 when a new sweep can close the gaps (a
                                          measurement failed or is missing). --out leaves the run untouched
   check-gate --run <run>                 Validate the agent's answers for the gate; non-zero exit on problems
-  tasks --run <run> [--only <ids>] [--page-types <ids>] [--again <ids>] [--reopen | --reopen-all] [--attempted <phase>:<id>,...]
+  tasks --run <run> [--only <ids>] [--page-types <ids>] [--again <ids>] [--reopen | --reopen-all] [--attempted <phase>:<id>,...] [--stop-sessions]
                                          Write the task files of the phase the run is in (walks, judges, verifiers, and a
                                          finishing round for what the evaluation itself left open), with a dossier per
                                          criterion; run it again after each phase. Needs the site model of explore.
@@ -110,7 +110,8 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          nothing and says what would change; --reopen lets it, for the criteria whose evidence changed,
                                          and names them; for more than 10 it asks for --reopen-all. --attempted walks:start,judges:1.4.3
                                          counts one attempt for each task whose agent came back (the workflow names them;
-                                         an agent that stopped with an error is no attempt)
+                                         an agent that stopped with an error is no attempt). --stop-sessions stops the
+                                         sessions of all tasks first: only when no agent of the run is at work
   check-walk --run <run> --page-type <id>
                                          Validate the candidates of a walk-through; non-zero exit on problems
   skip --run <run> (--page-type <id> | --criterion <id> [--round judge|final|finish]) --reason <text>
@@ -852,8 +853,9 @@ async function main(): Promise<void> {
     }
     case "tasks": {
       if (!values.run) throw new Error("tasks needs --run <run>");
-      const { instrumentTasks, recordAttempts } = await import("./commands/instrument-tasks.ts");
+      const { instrumentTasks, recordAttempts, stopTaskSessions } = await import("./commands/instrument-tasks.ts");
       const list = (text: string | undefined): string[] | undefined => text?.split(",").map((part) => part.trim()).filter(Boolean);
+      if (values["stop-sessions"]) await stopTaskSessions(values.run);
       if (values.attempted !== undefined) await recordAttempts(values.run, list(values.attempted) ?? []);
       const written = await instrumentTasks(values.run, { only: list(values.only), pageTypes: list(values["page-types"]), again: list(values.again), reopen: values.reopen, reopenAll: values["reopen-all"] });
       if (written.reopened) process.stdout.write(written.reopened.length === 0 ? "geen oordeel vervalt: het bewijs waar ze op rusten is niet veranderd\n" : `${written.reopened.length === 1 ? "1 oordeel vervalt" : `${written.reopened.length} oordelen vervallen`}, want het bewijs veranderde: ${written.reopened.join(", ")}\n`);

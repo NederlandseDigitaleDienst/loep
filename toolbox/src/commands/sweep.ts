@@ -4,6 +4,7 @@
  * such a run back; this takes the cause away). Each command stays as it is and can still be run alone.
  */
 import { whenSiteAnswers } from "../session/blockade.ts";
+import type { Fresh } from "../lib/sweepstamp.ts";
 import { collect } from "./collect.ts";
 import { contrast } from "./contrast.ts";
 import { documents } from "./documents.ts";
@@ -14,14 +15,23 @@ export type SweepStep = (typeof SWEEP_STEPS)[number];
 
 export interface SweepOptions {
   run: string;
-  fresh?: boolean | undefined;
+  fresh?: Fresh;
   atOnce?: number | undefined;
   /** Only for `collect` alone: the one page to measure. */
   only?: string | undefined;
 }
 
 /** One command of the sweep, which waits while the site is down or refuses the run. Returns what it says when it is done, one line each. */
-export const sweepStep = (step: SweepStep, options: SweepOptions): Promise<string[]> => whenSiteAnswers(() => runStep(step, options));
+export function sweepStep(step: SweepStep, options: SweepOptions): Promise<string[]> {
+  const began = Date.now();
+  let fresh = options.fresh;
+  return whenSiteAnswers(() => {
+    const now = runStep(step, { ...options, fresh });
+    // After a wait only what is older than this step is measured again.
+    if (fresh === true) fresh = began;
+    return now;
+  });
+}
 
 async function runStep(step: SweepStep, options: SweepOptions): Promise<string[]> {
   const { run, fresh } = options;

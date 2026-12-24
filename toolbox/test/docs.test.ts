@@ -636,6 +636,8 @@ test("an agent that found no place for its session is no attempt, and the workfl
   let refused = false;
   const flow = await runWorkflow(2, [{ phase: "judges", judges: ["1.1.1", "1.1.2"] }, { phase: "judges", judges: ["1.1.2"] }, { phase: "done" }], undefined, undefined, { trouble: (what) => (what === task && !refused ? ((refused = true), "noplace") : undefined) });
   assert.equal(flow.started(task), 2, "the next round gives the task again");
+  // Also at the very first stand: the workflow before this one can have been stopped halfway, and its agents are gone.
+  for (const stand of flow.stands) assert.match(stand, /audit tasks --run RUN.* --stop-sessions\n/);
   assert.deepEqual(flow.toolbox.attempts, { "judges:1.1.1": 1, "judges:1.1.2": 1 });
   assert.ok(flow.logs.some((line) => /geen plaats voor een sessie voor 1\.1\.2; .*session list/.test(line)));
   const full = await runWorkflow(1, [{ phase: "judges", judges: ["1.1.1", "1.1.2", "1.1.3", "1.2.1"] }], undefined, undefined, { trouble: (what) => (what === "stand" ? undefined : "noplace") });
@@ -725,7 +727,7 @@ test("an outage of the site pauses the workflow like one of the model: no agent 
 
   // Started again once the site answers: what got "niet bereikbaar" before gets a new finishing round, once per start.
   const back = await runWorkflow(2, [{ phase: "done", again: ["2.4.3", "3.3.1"] }, { phase: "finishers", finishers: ["2.4.3", "3.3.1"] }, { phase: "done", again: ["2.4.3"] }]);
-  assert.match(back.stands[1]!, /audit tasks --run RUN --again 2\.4\.3,3\.3\.1\n/);
+  assert.match(back.stands[1]!, /audit tasks --run RUN --again 2\.4\.3,3\.3\.1 --stop-sessions\n/);
   assert.ok(!back.stands[0]!.includes("--again") && !back.stands[2]!.includes("--again"));
   for (const id of ["2.4.3", "3.3.1"]) assert.equal(back.started(taskOf("finishers", id)), 1);
   assert.deepEqual(back.result.history.map((entry) => entry.phase), ["done", "finishers", "done"]);

@@ -113,6 +113,8 @@ export interface UnitsFile {
   /** What every unit depends on: when it differs, nothing is kept. */
   base: string;
   units: Record<string, Unit>;
+  /** Only of a command that stopped halfway: what it already sent to the site, so it is not sent again. */
+  sent?: unknown[];
 }
 
 /** Deep copy of what a unit gave, so a caller can change it without changing what is kept. */

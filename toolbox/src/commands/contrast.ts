@@ -15,7 +15,7 @@ import { forcedColoursProbe } from "../instruments/forced.ts";
 import { SMALLEST } from "./collect.ts";
 import { ModelSweep } from "./modelsweep.ts";
 import type { Sample } from "./sample.ts";
-import { CONTRAST_STAMP, measuredPages, pageKey, readStamp } from "../lib/sweepstamp.ts";
+import { CONTRAST_STAMP, measuredPages, pageKey, readStamp, standsUnder, type Fresh } from "../lib/sweepstamp.ts";
 import { Crowd, inOrder, sweepAtOnce, withSpacing } from "../lib/atonce.ts";
 
 export { FLAT_BACKGROUND_SHARE, measure, measureControl, measureGraphic, NON_TEXT_RATIO } from "../instruments/contrast.ts";
@@ -45,11 +45,11 @@ const PAGE_LIMIT_MS = 15 * 60_000;
  * one page is not measured again on the next: within a pass the order counts. With `atOnce` the
  * passes run at the same time, at most four; what is written is the same as with one after the other.
  */
-export async function contrast(runDir: string, options: { fresh?: boolean; atOnce?: number } = {}): Promise<PageContrast[]> {
+export async function contrast(runDir: string, options: { fresh?: Fresh; atOnce?: number } = {}): Promise<PageContrast[]> {
   return recordTimeline(runDir, "contrast", () => contrastRecorded(runDir, options));
 }
 
-async function contrastRecorded(runDir: string, options: { fresh?: boolean; atOnce?: number }): Promise<PageContrast[]> {
+async function contrastRecorded(runDir: string, options: { fresh?: Fresh; atOnce?: number }): Promise<PageContrast[]> {
   const startedAt = stepStart();
   const sample = await readJson<Sample>(join(runDir, "sample.json"));
   const settings = sweepAtOnce(runDir, options.atOnce ?? 1);
@@ -63,7 +63,7 @@ async function contrastRecorded(runDir: string, options: { fresh?: boolean; atOn
     const sweep = await ModelSweep.load(runDir, browser);
     // What `collect` says about each page now, against what it said when the contrast was last measured.
     const now = await measuredPages(runDir, sample.items);
-    const stamp = options.fresh ? null : await readStamp<{ pages: Measured }>(join(runDir, CONTRAST_STAMP));
+    const stamp = !standsUnder(join(runDir, CONTRAST_STAMP), options.fresh) ? null : await readStamp<{ pages: Measured }>(join(runDir, CONTRAST_STAMP));
     const previous = stamp && existsSync(join(runDir, "contrast.json")) ? await readJson<PageContrast[]>(join(runDir, "contrast.json")) : [];
     const kept = (item: Sample["items"][number], scheme: ColorScheme, width: number | null): PageContrast | null => {
       const [current, then] = [now[item.slug], stamp?.pages[item.slug]];

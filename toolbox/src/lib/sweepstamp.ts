@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { canonicalJson, readJson, sha256, writeJson } from "./canonical.ts";
 import type { Step } from "../session/observations.ts";
@@ -132,6 +132,19 @@ export async function readStamp<T>(path: string): Promise<T | null> {
   } catch {
     return null;
   }
+}
+
+/**
+ * Whether a command measures again what a sweep before it measured: `true` everything, a time (in milliseconds)
+ * everything from before it. The time is for a command with --fresh that waited for the site and goes on: what it
+ * measured itself before the site went down stands (#978).
+ */
+export type Fresh = boolean | number | undefined;
+
+/** Whether what this file says still stands under `fresh`. */
+export function standsUnder(path: string, fresh: Fresh): boolean {
+  if (typeof fresh !== "number") return !fresh;
+  return (statSync(path, { throwIfNoEntry: false })?.mtimeMs ?? 0) >= fresh;
 }
 
 export const pageStampPath = (runDir: string, slug: string): string => join(runDir, "pages", slug, PAGE_STAMP);

@@ -678,6 +678,8 @@ async function workBacklog(options: { sites?: string | undefined; only?: string 
         // Also for a site that did not start because its last outcome was still to be told.
         notStarted.delete(entry.slug);
         report(entry, result);
+        // The model may be what failed: the next site asks it again instead of taking the good answer from before.
+        if (result.phase === "fout") probes.clear();
         // A regie that stopped because somebody stopped loep is no reason to begin the next site.
         if (result.phase === "gepauzeerd") {
           stopped = true;

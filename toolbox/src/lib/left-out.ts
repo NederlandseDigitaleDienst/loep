@@ -4,8 +4,12 @@
  * report names it as not examined (#976).
  */
 
-/** Paths under which well-known content management systems keep the screens of their editors. A path where visitors log in as well, such as /user/login, is not among them. */
-const EDITOR_PATH = /(?:^|\/)(?:wp-login\.php|wp-admin|umbraco|typo3|administrator|sitecore|episerver|optimizely|cms|siteadmin|craft\/admin)(?:\/|$)/i;
+/**
+ * The addresses at which well-known content management systems let their editors log in. The address itself and not
+ * the folder: public pages can stand under /cms/, with a login box for visitors in their header. An address where
+ * visitors log in as well, such as /user/login, is not among them.
+ */
+const EDITOR_PATH = /(?:\/wp-login\.php|\/wp-admin(?:\/.*)?|^\/(?:umbraco|typo3|administrator|sitecore|episerver|episerver\/cms|optimizely|optimizely\/cms|cms|siteadmin|craft\/admin)(?:\/(?:index\.php|login(?:\.\w+)?))?)\/?$/i;
 
 export const notHtmlReason = (contentType: string): string => `not an HTML page: ${contentType.split(";")[0]!.trim().toLowerCase()}`;
 export const EDITOR_LOGIN_REASON = "login screen of the editors";

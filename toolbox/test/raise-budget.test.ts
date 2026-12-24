@@ -54,7 +54,7 @@ async function newRun() {
     return tried.length > 0 ? tried : undefined;
   };
   const judge = async (id: string, points: string[]): Promise<void> => {
-    const session = `b-${id.replaceAll(".", "")}`;
+    const { session } = (await task(id)).judge;
     const open = points.length > 0;
     write(join("verdicts", id, "oordeel.json"), { criterion: id, outcome: open ? "cantTell" : "passed", rule: "R9", summaryNl: "Wat de beoordeling vaststelde op de bekeken pagina's.", observations: [seen(open ? [observe(session, "look")] : await passEvidence(id, session), open ? "open" : "noIssue")], findings: [], ...(open ? { missingNl: points, attempts: attempts(points, session) } : {}) } satisfies Verdict);
     assert.deepEqual(await checkInstrumentVerdict(dir, id, "judge"), [], `judge ${id}`);
@@ -252,7 +252,7 @@ test("the permission after a number of raises reads as it did then, and a dossie
 });
 
 test("another word in the site model, another read request and a larger budget keep every verdict; changed evidence of one criterion opens only that one (#983)", async () => {
-  const { dir, run, options, task, toVerdicts, finishProbe, sessions, taskFile } = await newRun();
+  const { dir, run, options, task, judge, toVerdicts, finishProbe, sessions, taskFile } = await newRun();
   const shared = { note: "Opgeschreven door de verkenner.", changed: "" };
   const buildDossier = (_run: RunData, procedure: { id: string }): Record<string, unknown> => ({
     legend: { P1: {} },
@@ -281,6 +281,14 @@ test("another word in the site model, another read request and a larger budget k
   await assert.rejects(instrumentTasks(dir, options), /dit zou 1 beoordelingen \(1\.4\.11\).*het dossier van 1 criterium veranderde \(1\.4\.11\)/);
   assert.deepEqual((await instrumentTasks(dir, { ...options, reopen: true })).reopened, [CRITERIA.passed]);
   assert.deepEqual((await instrumentPending(dir)).judges.map((entry) => entry.criterion), [CRITERIA.passed]);
+
+  // While that judge is at work, and tasks runs once more, the verifiers and finishers of the others wait with their verdicts.
+  await instrumentTasks(dir, options);
+  await judge(CRITERIA.passed, []);
+  await instrumentTasks(dir, options);
+  const open = await instrumentPending(dir);
+  assert.deepEqual([open.phase, open.verifiers.map((entry) => entry.criterion)], ["verifiers", [CRITERIA.passed]], "only the criterion that was judged anew is verified anew");
+  assert.equal((await task(CRITERIA.finished)).verify?.session, "v-145");
 });
 
 test("explore and check-site are refused on a run with verdicts, until explore was asked for on purpose (#983)", async () => {

@@ -531,15 +531,19 @@ test("a feed, data and the login screen of the editors are no pages of the sampl
   const site = createServer((request, response) => {
     const path = new URL(request.url!, "http://x").pathname;
     const answers: Record<string, [string, string]> = {
-      "/": ["text/html", html("Start", ["/feed", "/atom", "/data", "/beheer", "/wp-login.php", "/inloggen", "/contact"])],
+      "/": ["text/html", html("Start", ["/feed", "/atom", "/data", "/beheer", "/wp-login.php", "/inloggen", "/contact", "/storing", "/cms/nieuws", "/cms/login"])],
       "/contact": ["text/html; charset=utf-8", html("Contact", ["/"])],
       "/feed": ["application/rss+xml; charset=utf-8", '<?xml version="1.0"?><rss version="2.0"><channel><title>Nieuws</title></channel></rss>'],
       "/atom": ["text/xml", '<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><title>Nieuws</title></feed>'],
       "/data": ["application/json", '{"a":1}'],
       "/wp-login.php": ["text/html", login("Inloggen redactie")],
       "/inloggen": ["text/html", login("Inloggen")],
+      // Public pages under the folder of a content management system, with a login box for visitors.
+      "/cms/nieuws": ["text/html", login("Nieuws")],
+      "/cms/login": ["text/html", login("Redactie")],
     };
     if (path === "/beheer") return void response.writeHead(302, { location: elsewhere }).end();
+    if (path === "/storing") return void response.writeHead(503, { "content-type": "application/json" }).end('{"error":"Service Unavailable"}');
     const [type, body] = answers[path] ?? ["text/html", html("Niet gevonden", ["/"])];
     response.writeHead(answers[path] ? 200 : 404, { "content-type": type }).end(body);
   });
@@ -551,10 +555,11 @@ test("a feed, data and the login screen of the editors are no pages of the sampl
   const at = `http://127.0.0.1:${(site.address() as { port: number }).port}`;
   const found = await inventory({ baseUrl: `${at}/`, out: join(scratch, "left-out"), maxPages: 20 });
   const paths = found.pages.map((page) => new URL(page.url).pathname);
-  for (const kept of ["/", "/contact", "/inloggen"]) assert.ok(paths.includes(kept), kept);
+  for (const kept of ["/", "/contact", "/inloggen", "/storing", "/cms/nieuws"]) assert.ok(paths.includes(kept), kept);
   assert.deepEqual(Object.fromEntries(found.skipped.map((entry) => [new URL(entry.url).pathname, entry.reason])), {
     "/atom": "not an HTML page: text/xml",
     "/beheer": ELSEWHERE_LOGIN_REASON,
+    "/cms/login": EDITOR_LOGIN_REASON,
     "/data": "not an HTML page: application/json",
     "/feed": "not an HTML page: application/rss+xml",
     "/wp-login.php": EDITOR_LOGIN_REASON,

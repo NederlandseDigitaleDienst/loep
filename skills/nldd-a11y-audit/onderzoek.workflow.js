@@ -144,7 +144,7 @@ async function recordWhatCameBack(done, phase, round) {
   if (done.length === 0) return
   const keys = done.map((item) => `${phase}:${item.id}`)
   const recorded = await tryAgent(
-    `Voer in een shell precies dit commando uit, één keer, en doe verder niets. Lees geen bestanden en wijzig niets. ${NEVER_OPEN}\nnode ${cli} audit tasks --run ${run} --attempted ${keys.join(',')}\nAntwoord met het woord ok als het gelukt is, of met de foutmelding als het niet lukte.`,
+    `Voer in een shell precies dit commando uit, één keer, en doe verder niets. Lees geen bestanden en wijzig niets. ${NEVER_OPEN}\nnode ${cli} audit tasks --run ${run} --attempted ${keys.join(',')} --stop-sessions\nAntwoord met het woord ok als het gelukt is, of met de foutmelding als het niet lukte.`,
     withModel('stand', { label: `pogingen ${round}`, phase: 'Stand', effort: 'low' }),
   )
   if (recorded.error) log(`de pogingen van ronde ${round} zijn niet vastgelegd: ${recorded.error}`)
@@ -288,9 +288,10 @@ let askedAgain = false
 
 for (let round = 1; round <= MAX_ROUNDS; round++) {
   rounds = round
+  // Between two rounds no agent runs: a session that is still open is of an agent that is gone, also of one that stopped with an error (#972).
   const commands = [
     ...pendingSkips.map((entry) => `node ${cli} audit skip --run ${run} ${entry.name} --kind "geen geldig resultaat" --reason "${entry.reason}"`),
-    `node ${cli} audit tasks --run ${run}${attempted.length > 0 ? ` --attempted ${attempted.join(',')}` : ''}${again.length > 0 ? ` --again ${again.join(',')}` : ''}`,
+    `node ${cli} audit tasks --run ${run}${attempted.length > 0 ? ` --attempted ${attempted.join(',')}` : ''}${again.length > 0 ? ` --again ${again.join(',')}` : ''} --stop-sessions`,
     `node ${cli} audit pending --run ${run} --brief`,
   ]
   const asked = await shell(commands, round)

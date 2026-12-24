@@ -6,7 +6,7 @@ import { CHALLENGE_RULE, isChallenge, servedByCloudflare } from "../lib/challeng
 import { confirmLoginOn, LoginExpired, loginForRun, logsOut, registerSessionSecrets, runLoginMark, runLoginState, runOfLogin, sessionWithAliases, throwIfLoginExpired, watchLogin } from "../lib/login.ts";
 import { environmentReadFor, inTestEnvironment, type EnvironmentRead, type TestEnvironment } from "../lib/environment-reads.ts";
 import { addressOf, fixedReadFor, noteFixedRead, noteRefusedRead, readDecision, readRuleFor, runReads, type ReadRequest } from "../lib/reads.ts";
-import { claimInTurn, claimLink, isThisMachine, isWriteOrigin, runWrites, SocketFrames, type PassedWrite, type SendDeadline, type WriteAccess } from "../lib/writes.ts";
+import { claimInTurn, claimLink, isThisMachine, isWriteOrigin, runWrites, testEnvironmentsForRun, SocketFrames, type PassedWrite, type SendDeadline, type WriteAccess } from "../lib/writes.ts";
 import { NO_ANSWER } from "../lib/no-answer.ts";
 import { OriginBlocked, REFUSAL_STATUSES, runBlockade, throwIfSiteUnavailable } from "../session/blockade.ts";
 import { excludedPageNl, guardSecretRedirects, loginScopeOf, siteHostsOfRun, MESSAGE_VALUES, noteRefusedByBlockade, onSite, runScope, secretLeavesRunNl, secretRedirectsWatched } from "../session/safety.ts";
@@ -648,8 +648,9 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
   const writes = options.writes === undefined ? runWrites() : options.writes;
   // A read of the test environment is no write: a context that may send nothing (writes: null), such as the one that checks
   // whether the login still holds, still reads as the app does, or the renewal of a short session would look like a logout.
-  const environment = writes ?? runWrites();
-  setTestEnvironment(context, environment ? { origins: environment.origins, loggedIn: login !== undefined } : null);
+  // A recheck has no permission at all, and reads on the environments the evaluation declared (#988).
+  const environment = (writes ?? runWrites())?.origins ?? (runDir !== undefined ? testEnvironmentsForRun(runDir).flat() : []);
+  setTestEnvironment(context, { origins: environment, loggedIn: login !== undefined });
   const reads = options.reads ?? runReads();
   // In a command of the sweep, the scope of the run as a session has it: a secret of the run stays off a host outside it, as in a session.
   // A context with the login of a run outside the sweep (the inventory, the check of the login) keeps it off every host but the site too.

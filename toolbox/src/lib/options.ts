@@ -54,6 +54,7 @@ export const CLI_OPTIONS = {
   summary: { type: "string" },
   kind: { type: "string" },
   attempted: { type: "string" },
+  "stop-sessions": { type: "boolean", default: false },
   "site-said": { type: "string" },
   brief: { type: "boolean", default: false },
   concept: { type: "boolean", default: false },

@@ -3,16 +3,21 @@
  * that says until when, and goes on where it was. A page that never loads is still a page that failed.
  */
 import assert from "node:assert/strict";
-import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { collect } from "../src/commands/collect.ts";
+import { documents } from "../src/commands/documents.ts";
+import { states } from "../src/commands/states.ts";
 import { launchBrowser, loadPage, newContext } from "../src/browser/session.ts";
 import { readJson, sha256File, writeJson } from "../src/lib/canonical.ts";
 import { runSlowedBy429, setSlowAfter429MsForFixture, slowedAfter429Nl } from "../src/lib/pace.ts";
 import { sweepIncompleteNl, sweepRunGaps } from "../src/lib/sweep-coverage.ts";
+import { pageStampPath, STATES_UNITS } from "../src/lib/sweepstamp.ts";
+import type { UnitsFile } from "../src/lib/units.ts";
+import { recordWrites, setRunWrites, writeAccess, type WritePermission } from "../src/lib/writes.ts";
 import { loadRun } from "../src/lib/rundata.ts";
 import { Blockade, BLOCKADES_FILE, OriginBlocked, readBlockades, setRunBlockade, SiteUnavailable, SITE_WAIT_SECONDS, whenSiteAnswers } from "../src/session/blockade.ts";
 import { setRunScope } from "../src/session/safety.ts";
@@ -23,6 +28,9 @@ let origin: string;
 let down = false;
 const dead = new Set<string>();
 const asked: string[] = [];
+/** What stands in the main region of a page, for a test that needs a form. */
+const content = new Map<string, string>();
+let submissions = 0;
 const runs: string[] = [];
 
 before(async () => {
@@ -30,7 +38,11 @@ before(async () => {
     const path = new URL(request.url ?? "/", "http://site").pathname;
     asked.push(path);
     if (down || dead.has(path)) return void request.socket.resetAndDestroy();
-    response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(`<!doctype html><html lang="nl"><head><title>Pagina ${path}</title></head><body><main><h1>${path}</h1></main></body></html>`);
+    if (request.method === "POST") {
+      submissions++;
+      down = true;
+    }
+    response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(`<!doctype html><html lang="nl"><head><title>Pagina ${path}</title></head><body><main><h1>${path}</h1>${content.get(path) ?? ""}</main></body></html>`);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -96,6 +108,51 @@ test("after an outage the site came back from, the pages that made it do not mak
   assert.equal(readBlockades(run).length, 2, "other pages that fail are a new outage");
 });
 
+test("a second outage is noticed on pages that were fine in between, and on one page the command keeps opening", async () => {
+  const run = await newRun(["/"]);
+  let clock = START;
+  let back = false;
+  const probed: string[] = [];
+  const blockade = new Blockade(run, () => clock, async (url) => (probed.push(new URL(url).pathname), back));
+  const fail = (...paths: string[]): void => paths.forEach((path) => blockade.failed(`${origin}${path}`, { distinct: true }));
+  blockade.loaded(`${origin}/`);
+  fail("/a", "/b", "/c");
+  clock += 301_000;
+  assert.ok(await blockade.sweepWaits());
+  clock += 601_000;
+  back = true;
+  assert.equal(await blockade.sweepWaits(), null);
+  assert.deepEqual(probed, ["/", "/"], "every question goes to a page that loaded, also after a first one without an answer");
+
+  for (const path of ["/a", "/b", "/c"]) blockade.loaded(`${origin}${path}`);
+  clock += 3_600_000;
+  fail("/a", "/b", "/c");
+  assert.equal(readBlockades(run).filter((entry) => !entry.back).length > 0 && blockade.heldUp() !== null, true, "the pages loaded in between, so they are no dead ones");
+  clock += 7_200_000;
+  assert.equal(await blockade.sweepWaits(), null);
+  // The states of a site often start on one and the same page.
+  fail("/", "/", "/");
+  assert.ok(blockade.heldUp());
+});
+
+test("documents that get no answer are an outage too, and the ones before it stay as they were read", async () => {
+  const run = await newRun(["/"]);
+  await writeJson(join(run, "sample.json"), { method: "fixed-list", seed: "seed", populationSize: 1, note: "", items: [], documents: Array.from({ length: 6 }, (_, index) => ({ id: `D${index + 1}`, label: `D${index + 1}`, url: `${origin}/bestand-${index + 1}.txt`, slug: `d${index + 1}`, kind: "other", bytes: null, foundOn: [] })) });
+  setRunScope(run);
+  setRunBlockade(run);
+  try {
+    for (const nr of [2, 3, 4, 5, 6]) dead.add(`/bestand-${nr}.txt`);
+    asked.length = 0;
+    await assert.rejects(documents(run), SiteUnavailable);
+    assert.deepEqual(asked, ["/bestand-1.txt", "/bestand-2.txt", "/bestand-3.txt", "/bestand-4.txt"], "after the third without an answer the site is left alone");
+    assert.ok(!existsSync(join(run, "manifest.json")));
+  } finally {
+    dead.clear();
+    setRunBlockade(null);
+    setRunScope(null);
+  }
+});
+
 test("a part of the site that is gone does not hold up the pages of the rest", async () => {
   const other = "https://oud.example.nl";
   const run = await newRun(["/"], [origin, other]);
@@ -152,13 +209,82 @@ test("a command waits for the site with a line each time, runs again, and gives 
   await assert.rejects(whenSiteAnswers(async () => Promise.reject(new Error("iets anders")), options), /^Error: iets anders$/);
 });
 
-test("collect stops at a site that went down, keeps what it measured, and measures the rest when the site is back", { timeout: 600_000 }, async () => {
-  const paths = ["/", "/een", "/twee", "/drie", "/vier"];
+/** A run with these pages, of one page type and without states, as the explorer and `sample` leave it. */
+const sampledRun = async (paths: string[]): Promise<string> => {
   const run = await newRun(paths);
   const url = `${origin}/`;
   writeFileSync(join(run, "site.json"), JSON.stringify({ version: 1, baseUrl: url, descriptionNl: "Een proefsite.", pageTypes: [{ id: "start", descriptionNl: "Pagina", representative: url, pages: paths.map((path) => `${origin}${path}`) }], blockers: [], components: [], processes: [], frames: [], notesNl: [] }));
   await writeJson(join(run, "site-check.json"), { ok: true, siteSha256: await sha256File(join(run, "site.json")), checkedAt: new Date().toISOString(), problems: [], replays: [], unusedRecipes: [] });
   await writeJson(join(run, "sample.json"), { method: "fixed-list", seed: "seed", populationSize: paths.length, note: "", items: paths.map((path, index) => ({ id: `P${index + 1}`, url: `${origin}${path}`, slug: `p${index + 1}`, kind: "page", reason: "test", templateHash: "t", contentHash: `c${index}`, title: path, status: 200, aliases: [] })) });
+  return run;
+};
+
+/** The site is back, and a process begins that knows it. */
+const siteIsBack = (run: string): void => {
+  down = false;
+  dead.clear();
+  const entries = readBlockades(run).map((entry) => ({ ...entry, back: new Date().toISOString(), backBy: "browser" }));
+  writeFileSync(join(run, BLOCKADES_FILE), JSON.stringify({ origins: entries }));
+  setRunBlockade(run);
+};
+
+test("a form that states sent before the site went down is not sent again, and what it measured stays", { timeout: 600_000 }, async () => {
+  const run = await sampledRun(["/", "/een", "/twee", "/formulier", "/drie", "/vier", "/vijf"]);
+  content.set("/", '<button type="button">Knop</button>');
+  content.set("/formulier", '<form method="post" action="/verstuurd"><label>Naam <input name="naam" required></label><button>Verstuur</button></form>');
+  setRunScope(run);
+  setRunBlockade(run);
+  try {
+    await collect({ run });
+    const permission: WritePermission = { origin, local: true, declaredBy: null, declaredAt: "2026-12-01T10:00:00.000Z", recordedVia: "terminal", maxWrites: 20, spacingSeconds: 0 };
+    await recordWrites(run, permission);
+    setRunWrites(writeAccess(run, permission, "states"));
+    submissions = 0;
+    await assert.rejects(states(run), SiteUnavailable);
+    assert.equal(submissions, 1);
+    const kept = await readJson<UnitsFile>(join(run, STATES_UNITS));
+    assert.ok("forms:p1" in kept.units);
+    assert.equal(kept.sent?.length, 1);
+    siteIsBack(run);
+    const result = await states(run);
+    assert.equal(submissions, 1, "the site gets the same submission once");
+    assert.equal(result.formErrors.filter((form) => form.action?.endsWith("/verstuurd")).length, 1, "what the first try saw of it is in the evidence");
+    assert.equal((await readJson<UnitsFile>(join(run, STATES_UNITS))).sent, undefined);
+  } finally {
+    down = false;
+    content.clear();
+    setRunWrites(null);
+    setRunBlockade(null);
+    setRunScope(null);
+  }
+});
+
+test("a sweep with --fresh that waited for the site keeps what it measured itself before", { timeout: 600_000 }, async () => {
+  const run = await sampledRun(["/", "/een"]);
+  setRunScope(run);
+  setRunBlockade(run);
+  const measuredAt = (nr: number): number => statSync(join(run, "pages", `p${nr}`, "facts.json")).mtimeMs;
+  try {
+    await collect({ run });
+    // The first page was measured by this step before the site went down, the second is from an earlier sweep.
+    const began = Date.now();
+    utimesSync(pageStampPath(run, "p2"), new Date(began - 60_000), new Date(began - 60_000));
+    utimesSync(pageStampPath(run, "p1"), new Date(began + 1000), new Date(began + 1000));
+    const before = [measuredAt(1), measuredAt(2)];
+    await collect({ run, fresh: began });
+    assert.equal(measuredAt(1), before[0]);
+    assert.ok(measuredAt(2) > before[1]!);
+    await collect({ run, fresh: true });
+    assert.ok(measuredAt(1) > before[0]!, "without a wait everything is measured again");
+  } finally {
+    setRunBlockade(null);
+    setRunScope(null);
+  }
+});
+
+test("collect stops at a site that went down, keeps what it measured, and measures the rest when the site is back", { timeout: 600_000 }, async () => {
+  const paths = ["/", "/een", "/twee", "/drie", "/vier"];
+  const run = await sampledRun(paths);
   setRunScope(run);
   setRunBlockade(run);
   try {

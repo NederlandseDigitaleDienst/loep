@@ -64,6 +64,22 @@ test("--sites n werkt de hele rij af met n tegelijk, en zonder --sites loopt er 
   assert.equal(mostAtOnce(dir), 2, "nooit meer dan gevraagd");
 });
 
+test("na een site die met een fout stopt, vraagt loep het model opnieuw voor de volgende begint (#961)", () => {
+  const { home: dir, call } = home();
+  for (const slug of ["tweede.nl", "derde.nl"]) call("add", `https://www.${slug}/`, "--agent", "claude", "--model", "proefmodel", "--organisation", "Ministerie van Voorbeeld", "--name", slug);
+  // Het model antwoordt één keer; daarna is de limiet bereikt, voor de regie en voor de volgende vraag.
+  writeFileSync(join(dir, "bin", "claude"), `#!/bin/sh
+case "$2" in "Open met Read dit bestand:"*)
+  if [ -f "$LOEP_HOME/op" ]; then echo "limiet bereikt" >&2; exit 1; fi
+  echo "{\\"type\\":\\"result\\",\\"result\\":\\"${SEE}\\"}"; exit 0 ;;
+esac
+touch "$LOEP_HOME/op"; echo "limiet bereikt" >&2; exit 1
+`, { mode: 0o755 });
+  call("run", "--sites", "1");
+  const { sites } = readState(join(dir, ".loep", "state.json"));
+  assert.deepEqual(["voorbeeld.nl", "tweede.nl", "derde.nl"].map((slug) => sites[slug]?.phase === "fout"), [true, false, false], "de andere sites zijn niet begonnen");
+});
+
 test("de opties van loep gaan ongelezen door, ook zonder --", () => {
   // `loep audit login <site> --idle` staat zo in de documentatie en in vraag.md; de backlog kende --idle niet en weigerde.
   const { call } = home();
