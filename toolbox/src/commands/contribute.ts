@@ -97,16 +97,23 @@ const jsonOr = <T>(path: string, fallback: T): T => {
   }
 };
 
+/** An evaluation played again with `quick --from` counts places nobody judged again: that is no quick measurement, and it has no sheet. */
+const quickSummaryOf = (runDir: string): string | null => {
+  const file = join(runDir, "quick", "summary.json");
+  return existsSync(file) && jsonOr<{ kind?: string }>(file, {}).kind !== "quick-from" ? file : null;
+};
+
 /** Whether a folder holds something a sheet can be made of: a finished evaluation, or a quick measurement. */
-export const hasSheet = (runDir: string): boolean => existsSync(join(runDir, "evaluation.json")) || existsSync(join(runDir, "quick", "summary.json"));
+export const hasSheet = (runDir: string): boolean => existsSync(join(runDir, "evaluation.json")) || quickSummaryOf(runDir) !== null;
 
 /** What of a run a sheet is built from. Null when the run has neither an evaluation nor a quick measurement: an unfinished run has nothing to contribute yet. */
 export function sheetSource(runDir: string): SheetSource | null {
   const evaluationFile = join(runDir, "evaluation.json");
-  const quickFile = join(runDir, "quick", "summary.json");
-  if (!existsSync(evaluationFile) && !existsSync(quickFile)) return null;
-  const evaluated = existsSync(evaluationFile);
-  const evaluationText = readFileSync(evaluated ? evaluationFile : quickFile, "utf8");
+  const quickFile = quickSummaryOf(runDir);
+  const mainFile = existsSync(evaluationFile) ? evaluationFile : quickFile;
+  if (mainFile === null) return null;
+  const evaluated = mainFile === evaluationFile;
+  const evaluationText = readFileSync(mainFile, "utf8");
   const sweepPages: SheetSource["sweepPages"] = [];
   const pages = join(runDir, "pages");
   for (const page of existsSync(pages) ? readdirSync(pages, { withFileTypes: true }).filter((entry) => entry.isDirectory()) : []) {
@@ -135,7 +142,7 @@ export function sheetSource(runDir: string): SheetSource | null {
   } catch {
     rechecks = undefined;
   }
-  const quick = existsSync(quickFile) ? { summary: jsonOr<NonNullable<SheetSource["quick"]>["summary"]>(quickFile, {} as never), comparison: jsonOr<NonNullable<SheetSource["quick"]>["comparison"]>(join(runDir, "quick", "verschil.json"), null) } : undefined;
+  const quick = quickFile !== null ? { summary: jsonOr<NonNullable<SheetSource["quick"]>["summary"]>(quickFile, {} as never), comparison: jsonOr<NonNullable<SheetSource["quick"]>["comparison"]>(join(runDir, "quick", "verschil.json"), null) } : undefined;
   return {
     evaluationText,
     evaluation: evaluated ? (JSON.parse(evaluationText) as SheetSource["evaluation"]) : { criteria: [] },

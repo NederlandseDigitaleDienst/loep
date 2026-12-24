@@ -661,6 +661,32 @@ Het commando eindigt met 0 als er geen basislijn is of niets slechter is, met 1 
 
 De run krijgt een bestand `quick.json`. `audit explore` weigert een run die dat heeft: de inventaris is klein gehouden, en waarnemingen die niemand beoordeelde horen niet in een onderzoek.
 
+### Een afgerond onderzoek als poort
+
+Met `--from <onderzoek>` bewaakt `quick` wat een onderzoek heeft vastgesteld. In een onderzoek wijst elk oordeel naar waarnemingen, en een waarneming legt vast hoe de pagina in haar toestand kwam, welk instrument er liep en op welk element. Een script kan dat opnieuw doen. Er komt geen taalmodel aan te pas: elke meting onder een goedgekeurd of afgekeurd criterium wordt met `session replay` opnieuw afgespeeld, en de twee uitkomsten worden naast elkaar gelegd.
+
+Per meting zijn er drie uitkomsten:
+
+- **Gelijk.** Wat het instrument vaststelde, stelt het weer vast.
+- **Anders.** Er is een verschil, met per onderdeel of het slechter is, of de gemeten fout weg is, of dat het alleen veranderd is. Een naam die veranderde kan beter of slechter zijn: dat ziet alleen iemand die leest.
+- **Niet meer te meten.** De pagina, de weg ernaartoe of het element is er niet meer, of het instrument komt er niet uit.
+
+Het woord "opgelost" komt er niet in voor. Een knop zonder naam die weg is, kan gerepareerd zijn of vervangen door een andere knop zonder naam. Daarvoor is `audit recheck`, waarin een agent opnieuw kijkt.
+
+**Wat de pipeline tegenhoudt.** Een meting die slechter uitvalt houdt altijd tegen. Een plek die niet meer te meten is, houdt alleen tegen onder een goedgekeurd criterium: daar rustte een goedkeuring op die nu nergens meer op rust. Met `--strict` houdt elk verschil onder een goedgekeurd criterium tegen. Wat niet gelijk uitviel, wordt een tweede keer gemeten, en alleen wat twee keer afweek telt. Met `--baseline` en de `summary.json` van een eerdere afspeling is een verschil dat toen al zo was, bekend.
+
+**Hetzelfde element.** `session replay` zoekt een element op zijn pad in de pagina. Eén kaart erbij en op dat pad staat de buurman. Daarom kijkt de poort per toestand eerst wat er nu op die paden staat, en zoekt ze een element dat er niet meer staat op zijn tekst. Staat er iets met een andere tekst en is de oude tekst nergens te vinden, dan telt een fout op die plek wel, maar heet ze nooit gelijk of beter. Een afbeelding of icoon heeft geen eigen tekst. Daar beslist de kop waar het onder staat, en twee afbeeldingen onder dezelfde kop die van plek wisselen houdt de poort niet uit elkaar.
+
+De weg naar een toestand kan ook langer zijn dan nodig. Het sluiten van een melding die er niet meer is, en het meten van de focus op een ander element dat er niet meer is, slaat de poort over als ze daarop vastloopt. Elke andere stap die niet meer lukt, maakt de meting niet meer te meten. Een meting die drie minuten geen antwoord geeft, wordt afgebroken en telt als niet meer te meten.
+
+**Wat niet wordt afgespeeld.** Schermafbeeldingen, broncode en waarnemingen van een schermlezer of een document, want daar is geen regel voor om twee uitkomsten te vergelijken. Ook niet: alles wat volgt op een handeling die iets verstuurde, en wat in beeld was na een wandeling met Tab. `onderzoek.md` noemt de aantallen per reden, en de criteria waarvan het oordeel op geen enkele afgespeelde meting rust. Een onderdeel dat er na het onderzoek bij kwam, ziet de poort niet. Draai daarom ook gewoon `quick`.
+
+**Het onderzoek blijft zoals het is.** De poort leest de run en schrijft in een eigen map, met een kopie van wat een sessie nodig heeft en zonder toestemming om te versturen. Zegel en handtekening blijven dus gelden. Klopt het zegel bij het lezen al niet, dan zegt de samenvatting dat. Een sessie van een ingelogd mens wordt niet gekopieerd, en een onderzoek met inlog is alleen op zijn eigen adres af te spelen.
+
+De toegankelijkheidsboom en de tabvolgorde per pagina vastleggen als basislijn (#583) zit er niet in. Of dat kan, hangt af van hoeveel die twee op een echte site van dag tot dag verschillen, en dat is niet gemeten. De tabwandelingen die een onderzoek zelf vastlegde, worden wel afgespeeld.
+
+Hoeveel de poort op de testsite vangt, en hoeveel ze meldt als er niets veranderd is, staat in [validatie/snelle-meting/README.md](../validatie/snelle-meting/README.md#een-afgerond-onderzoek-als-poort).
+
 ## Het meetblad en het regelregister
 
 loep legt vier regelsets naast elkaar. Hoe ver een regel te vertrouwen is, verschilt per regel, en dat is alleen te zien over veel onderzoeken. Daarvoor zijn er twee dingen. Geen van beide is een stap van een onderzoek, en niets in een onderzoek leest ze.
