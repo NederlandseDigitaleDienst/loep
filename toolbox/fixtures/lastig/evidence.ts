@@ -195,7 +195,6 @@ export const HARD_EVIDENCE: HardEvidence[] = [
       return singleKeys.examined === true && ![...rows(singleKeys.reactions).filter((row) => row.page === look.page("/")), ...rows(singleKeys.states).flatMap((state) => rows(state.reactions))].some((row) => HIGHLIGHT.test(row.change));
     },
     seen: (look) => rows(look.dossier("2.1.4").evidence.singleKeys.reactions).some((row) => row.page === look.page("/") && row.key === "m" && /Routes/.test(row.change)),
-    gap: { side: "right", reasonNl: "De tekst op de startpagina wisselt elke vier seconden vanzelf. De proef met losse toetsen schrijft die wissel toe aan de toets die op dat moment werd ingedrukt, en noteert dat als meting: een sneltoets die er niet is." },
   },
   {
     case: "2.1.4-speler", whereNl: "singleKeys: k en m werken in het venster van de speler en niet op de pagina eromheen",
