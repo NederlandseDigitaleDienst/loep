@@ -1,12 +1,11 @@
 import "./harness/no-fence.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { after, test } from "node:test";
+import { test } from "node:test";
 import { repairAll } from "../src/commands/repairs.ts";
 import { launchBrowser } from "../src/browser/session.ts";
 import type { OneAgentOptions, OneAgentResult } from "../src/harness/agent.ts";
@@ -15,15 +14,10 @@ import type { Judgement } from "../src/lib/judgement.ts";
 import { receivedIn, recordReceived } from "../src/lib/received.ts";
 import { batches, casesOf, confirmationProblems, mergeSame, overviewMarkdown, pagesFor, repairProblems, repairTask, together, type Repair, type RepairCase, type TriedRepair } from "../src/lib/repairs.ts";
 import type { TrialComparison } from "../src/lib/trial.ts";
+import { tempDir } from "./temp-dir.ts";
 
 const SITE = "https://voorbeeld.nl";
-const temporary: string[] = [];
-after(() => temporary.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
-const folder = (): string => {
-  const dir = mkdtempSync(join(tmpdir(), "loep-repairs-"));
-  temporary.push(dir);
-  return dir;
-};
+const folder = (): string => tempDir("loep-repairs-");
 
 const finding = (id: string, criterion: string, page: string, more: Record<string, unknown> = {}): Record<string, unknown> => ({ id, criterion, titleNl: `Gebrek ${id} op ${page}`, observedNl: `Gezien op ${page}.`, impactNl: "Een bezoeker loopt vast.", fixNl: `Herstel ${id} zo.`, severity: "hoog", owner: "techniek", component: null, locations: [{ page, where: `de knop op ${page}` }], pagesAffected: page, evidence: ["v-1"], ...more });
 const evaluation = (origin: string, findings: Record<string, unknown>[], defects: string[][], paths = ["/a", "/b"]): Evaluation =>
