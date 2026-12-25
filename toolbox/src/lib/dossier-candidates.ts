@@ -81,7 +81,8 @@ function rowsAt(value: unknown, keys: string[], state: string | null): { row: Ro
 function nameOf(row: Row): string {
   const example = Array.isArray(row.examples) && isRow(row.examples[0]) ? row.examples[0] : {};
   const words = [row.control, row.name, row.accessibleName, row.text, row.key, example.text, row.where, example.where].find((text) => typeof text === "string" && text.trim() !== "");
-  return typeof words === "string" ? words.replace(/\s+/g, " ").trim().slice(0, 80) : "de pagina";
+  if (typeof words === "string") return words.replace(/\s+/g, " ").trim().slice(0, 80);
+  return typeof row.tag === "string" ? `${row.tag} zonder naam` : "de pagina";
 }
 
 /** The first page of the legend that a row names. */

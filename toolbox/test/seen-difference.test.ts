@@ -102,6 +102,15 @@ test("1.4.13: text the page changed by itself, a longer label, and what meets bo
   assert.deepEqual(of(hovering([row({ dismissedByEscape: true, staysWhenPointerMovesOntoIt: true })]), "1.4.13"), []);
 });
 
+test("1.4.13: a clock and a block of news that moves on are no content on hover or focus; a tooltip that stays open is", () => {
+  const known = (control: string, newContent: string, staysUnknownNl?: string, trigger: "hover" | "focus" = "hover") => row({ control, newContent, trigger, staysWhenPointerMovesOntoIt: null, staysUnknownNl });
+  const stayed = "de content bleef staan toen de muis van het element af was";
+  const clock = [known('input "Naam"', "9:58", "de content verscheen niet opnieuw bij nog eens aanwijzen"), known('a "Hulp"', "9:31", undefined, "focus")];
+  const news = [known('a "Home"', "De Dorpsstraat krijgt asfalt", stayed), known('a "Nieuws"', "De Dorpsstraat krijgt asfalt", undefined, "focus")];
+  assert.deepEqual(of(hovering([...clock, ...news]), "1.4.13"), []);
+  assert.deepEqual(of(hovering([known('span "i"', "Op feestdagen dicht", stayed)]), "1.4.13").map((candidate) => candidate.aspect), ["escape"]);
+});
+
 const PLACES: Record<string, string[]> = { "b-1-0001": ["P01"], "b-1-0002": ["P03"], "b-1-0003": ["P03"], "v-1-0001": ["P01"], "v-1-0002": ["P03"] };
 const record = (id: string): ObservationRecordLike => ({ id, command: "look", error: null, state: { start: { url: "http://site.test/" } }, result: {} });
 const context = (candidate: Partial<Candidate>, criterion = "3.2.3"): JudgeContext => {

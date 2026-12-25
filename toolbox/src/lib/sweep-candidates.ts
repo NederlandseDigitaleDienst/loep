@@ -316,6 +316,26 @@ export function helpCandidates(run: RunData): SweepCandidate[] {
 /** Reasons the probe gave that say the text did not come from pointing: the page changed by itself, or the element only changed its own text. */
 const NOT_FROM_POINTING = new Set<string>([STAYS_UNKNOWN_NL.notAgain, STAYS_UNKNOWN_NL.ownTextOnly]);
 
+/** Text with its numbers left open: a clock says "9:58" at one control and "9:55" at the next. */
+const withoutNumbers = (text: string): string => text.replace(/\d+/g, "#");
+
+/**
+ * The texts that the page changes by itself: one that did not come back on pointing again, such as a clock, and one that
+ * showed at several controls and stayed without the pointer, such as a block of news that moves on. On focus the probe
+ * has no such reason, and the text is known by what it did on hover, anywhere in the run.
+ */
+function changingByItself(rows: { control: string; newContent: string; staysUnknownNl?: string | null }[]): Set<string> {
+  const byText = new Map<string, { controls: Set<string>; reasons: Set<string> }>();
+  for (const row of rows) {
+    const key = withoutNumbers(row.newContent);
+    const known = byText.get(key) ?? { controls: new Set<string>(), reasons: new Set<string>() };
+    byText.set(key, known);
+    known.controls.add(row.control);
+    if (row.staysUnknownNl) known.reasons.add(row.staysUnknownNl);
+  }
+  return new Set([...byText].filter(([, { controls, reasons }]) => controls.size > 1 && (reasons.has(STAYS_UNKNOWN_NL.notAgain) || reasons.has(STAYS_UNKNOWN_NL.stayedAway))).map(([key]) => key));
+}
+
 /**
  * Content that appears on hover or focus and breaks one of the requirements of 1.4.13 the probe measures: Escape does not
  * close it, or it goes away when the pointer moves onto it. One candidate per requirement and content, so each gets a
@@ -325,7 +345,8 @@ const NOT_FROM_POINTING = new Set<string>([STAYS_UNKNOWN_NL.notAgain, STAYS_UNKN
 export function hoverCandidates(run: RunData): SweepCandidate[] {
   const rows = run.states?.hover ?? [];
   const same = (a: (typeof rows)[number], b: (typeof rows)[number]): boolean => a.page === b.page && a.control === b.control && a.state === b.state && a.viewport === b.viewport;
-  const counts = rows.filter((row) => row.newContent !== "" && !rows.some((other) => same(row, other) && NOT_FROM_POINTING.has(other.staysUnknownNl ?? "")));
+  const byItself = changingByItself(rows);
+  const counts = rows.filter((row) => row.newContent !== "" && !byItself.has(withoutNumbers(row.newContent)) && !rows.some((other) => same(row, other) && NOT_FROM_POINTING.has(other.staysUnknownNl ?? "")));
   const states = new Map((run.siteStates?.states ?? []).map((state) => [state.id, state]));
   const labels = new Set(run.pages.map((page) => page.label));
   const pageOf = (row: (typeof rows)[number]): string | null => {
