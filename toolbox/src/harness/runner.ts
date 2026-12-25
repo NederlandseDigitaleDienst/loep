@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, renameSync, statSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { siteChoice, type Site } from "./backlog.ts";
 import { choiceNl, dataHomeFor, gateFor, isClaude, notReadyNl, providerOf, regieArgs, regieEnvOf, sameChoice, type Choice } from "./backend.ts";
@@ -11,7 +11,7 @@ import { cliArgs, homeDir, reportsDir, runDirFor, siteDir, stateDir, statePath, 
 import { fence, fenceNl, type Fence } from "./fence/fence.ts";
 import { continueNl, regiePrompt } from "./regie.ts";
 import { isSealed, lastErrorLine, readQuestion, runSnapshot, startRegie } from "./run.ts";
-import { changeSite, readStateOrThrow, regieRuns, siteState, updateSite, type SiteState } from "./state.ts";
+import { changeSite, readStateOrThrow, regieRuns, siteState, updateSite, type Question, type SiteState } from "./state.ts";
 import { groupRuns, letSignalsIn } from "./process.ts";
 import { closeStarted, openStarted, STARTED_ENV, startedNl, startedRuns, stopStarted } from "./started.ts";
 import { checkoutVersion, sameVersion, versionNl } from "./version.ts";
@@ -187,11 +187,50 @@ export function handOut(slug: string, run: string): string[] {
   return result.stdout.split("\n").filter((line) => line.startsWith("/"));
 }
 
-/** Keep the question of an earlier stop next to the new one: it says what a person answered. */
-function archiveQuestion(dir: string): void {
-  const path = join(dir, "vraag.md");
-  if (!existsSync(path)) return;
-  renameSync(path, join(dir, `vraag-${new Date().toISOString().replace(/[:.]/g, "-")}.md`));
+/** Where loep keeps the questions of earlier stops, inside the work folder of the regie. */
+const OLD_QUESTIONS_DIR = "vragen";
+
+/** The questions in the work folder of the regie under a name with something behind it, such as a date; the newest first. */
+function datedQuestions(dir: string): { name: string; writtenAt: number }[] {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && /^vraag-.*\.md$/.test(entry.name))
+    .map(({ name }) => ({ name, writtenAt: statSync(join(dir, name)).mtimeMs }))
+    .sort((one, other) => other.writtenAt - one.writtenAt);
+}
+
+/**
+ * Keep the question of an earlier stop: it says what a person answered. In a folder of its own, because
+ * loep used to keep it beside vraag.md as `vraag-<time>.md`, and a regie then wrote its next question under
+ * such a name. Whatever has one now goes along, so a dated question found after a turn is one of that turn.
+ */
+function archiveQuestions(dir: string): void {
+  const kept = join(dir, OLD_QUESTIONS_DIR);
+  const move = (name: string, as: string): void => {
+    mkdirSync(kept, { recursive: true, mode: 0o700 });
+    let to = join(kept, as);
+    for (let count = 2; existsSync(to); count += 1) to = join(kept, as.replace(/\.md$/, `-${String(count)}.md`));
+    renameSync(join(dir, name), to);
+  };
+  for (const { name } of datedQuestions(dir)) move(name, name);
+  if (existsSync(join(dir, "vraag.md"))) move("vraag.md", `vraag-${new Date().toISOString().replace(/[:.]/g, "-")}.md`);
+}
+
+/**
+ * The question the regie left, also when it stands under a dated name instead of in vraag.md: a person who
+ * only has to log in again would otherwise read that the regie stopped without a question. The newest one
+ * becomes vraag.md, the file loep and the documentation point at. `since` leaves out what is older than the
+ * last regie, for a start after a loep that was killed.
+ */
+function questionLeft(dir: string, since: string | null, log: (message: string) => void): Question | null {
+  const question = readQuestion(dir);
+  if (question !== null) return question;
+  const from = since === null ? -Infinity : Date.parse(since);
+  const found = datedQuestions(dir).find(({ name, writtenAt }) => writtenAt >= from && readFileSync(join(dir, name), "utf8").trim() !== "");
+  if (found === undefined) return null;
+  renameSync(join(dir, found.name), join(dir, "vraag.md"));
+  log(`de regie schreef haar vraag in ${found.name}; die staat nu in vraag.md`);
+  return readQuestion(dir);
 }
 
 /** What goes wrong here goes wrong before the first write. */
@@ -219,6 +258,8 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
   const problem = spaceProblemNl(freeGb(homeDir()));
   if (problem !== null) throw new NotStartedError(problem);
   const dir = siteDir(site.slug);
+  // The log is appended to, never restarted: it is the history of the site, not of one start.
+  const log = (message: string): void => appendFileSync(join(dir, "loep.log"), `${new Date().toISOString()} ${message}\n`, { mode: 0o600 });
   const recorded = siteState(orNotStarted(() => readStateOrThrow(statePath())), site.slug);
   // A loep that was killed with a signal it cannot catch leaves its regie running. A second start would
   // put a second regie in the same run, and both would write the same evidence.
@@ -230,7 +271,7 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
   // loep did not get to write down how the last regie ended: it was killed, or the state was broken. A
   // question that regie left was never shown, so it is now, and nothing starts over it.
   const unsettled = options.newRun !== true && recorded.phase === "loopt" && recorded.run !== null && existsSync(recorded.run);
-  const left = unsettled ? readQuestion(dir) : null;
+  const left = unsettled ? orNotStarted(() => questionLeft(dir, recorded.regieSince, log)) : null;
   if (left !== null) return orNotStarted(() => updateSite(statePath(), site.slug, { phase: "vraagt", question: left, toldNl: null, pid: null, regiePid: null, regieSince: null }));
   // What the last regie started can outlive it, and would write in the run together with what starts now, or
   // in a run that is called done (#797).
@@ -343,7 +384,7 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
     chmodSync(stateDir(), 0o700);
     mkdirSync(run, { recursive: true });
     started = openStarted(site.slug);
-    archiveQuestion(dir);
+    archiveQuestions(dir);
   } catch (error) {
     // Back to what it was, with the question and what a person said. Otherwise the site would say "loopt" for
     // as long as this loep works on the others, and the next regie would hear neither.
@@ -358,8 +399,6 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
   options.onBegin?.(choice);
 
   let step: string | null = null;
-  // The log is appended to, never restarted: it is the history of the site, not of one start.
-  const log = (message: string): void => appendFileSync(join(dir, "loep.log"), `${new Date().toISOString()} ${message}\n`, { mode: 0o600 });
   // What a loep that was killed left of the data of opencode, in any run of this site. Nothing of the site runs now.
   sweepDataHomes(siteDataDir(run), log);
   sweepDataHomes(runDataDir(null), log);
@@ -525,7 +564,7 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
         return settle({ phase: "gepauzeerd", pid: null, step, continues, toldNl: null });
       }
 
-      const question = readQuestion(dir);
+      const question = questionLeft(dir, null, log);
       const sealed = isSealed(run);
       const grew = runSnapshot(run) !== before;
       log(`regie stopt (code ${String(result.code)}${result.signal ? `, signaal ${result.signal}` : ""}, laatste stap ${step ?? "geen"})`);
