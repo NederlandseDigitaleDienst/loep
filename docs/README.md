@@ -30,5 +30,6 @@ Buiten deze map:
 | `toolbox/src/harness/onderzoek.workflow.js` | De werkstroom die rondgangen, beoordelaars, verifieerders en de afmaakronde start; `loep audit waves` draait haar op de agent en het model van de run |
 | [../toolbox/fixtures/README.md](../toolbox/fixtures/README.md) | De testsite met ingebouwde gebreken, met een deel achter een inlog |
 | [../toolbox/fixtures/lastig/README.md](../toolbox/fixtures/lastig/README.md) | De testsite met pagina's die fout lijken en goed zijn |
+| [../toolbox/fixtures/onverwacht/README.md](../toolbox/fixtures/onverwacht/README.md) | Testsites die iets onverwachts doen, om te meten hoe de regie daarmee omgaat |
 | [../toolbox/THIRD-PARTY.md](../toolbox/THIRD-PARTY.md) | Software van derden in de toolbox, met versie en licentie |
 | [../voorbeelden/LEESMIJ.md](../voorbeelden/LEESMIJ.md) | Het conceptrapport van de derde meting op de eigen site (11 oktober 2026), niet afgetekend en niet nagelopen door het team |

@@ -430,6 +430,10 @@ In het hoofdstuk over de sleutel staat dan het aandeel bevindingen op een plek w
 
 Zonder taalmodel zegt `just lastig-check` per geval of het dossier het feit bevat waarop goed en fout uit elkaar te houden zijn. Zie [toolbox/fixtures/lastig/README.md](../toolbox/fixtures/lastig/README.md).
 
+### Wat de regie doet als een site iets onverwachts doet
+
+De metingen hierboven gaan over bevindingen. `just scenarios` meet de regie zelf, op acht kleine nagemaakte sites die bijvoorbeeld verbindingen gaan weigeren, een pagina kwijtraken of in hun tekst toestemming geven voor iets wat niemand toestond. Per site ligt vooraf vast hoe de run eruit moet zien. Gebruik dit bij een wijziging aan de procedure of aan de manier waarop loep de regie start: dezelfde sites, voor en na. Hoe dat gaat staat in [toolbox/fixtures/onverwacht/README.md](../toolbox/fixtures/onverwacht/README.md).
+
 ## Waar alles staat
 
 | Wat | Waar |
