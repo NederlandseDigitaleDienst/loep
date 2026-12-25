@@ -32,6 +32,7 @@ De toolbox zelf valt onder EUPL-1.2. Dit overzicht noemt wat de toolbox van ande
 | `@nldd/design-system` | 0.28.0 | EUPL-1.2 | Het rapport als HTML (`src/lib/report-html.ts`): de componenten, de stylesheets en de lettertypen gaan in het bestand mee. Brengt 76 pakketten mee (MIT, BSD-2-Clause, BSD-3-Clause, ISC), geen daarvan onder GPL; het rapport bundelt daaruit `lit` (BSD-3-Clause) en `@floating-ui` (MIT) met de componenten die het toont. Toegevoegd op 11 november 2026, opnieuw gelezen op 30 november 2026 bij de stap naar 0.28.0; de pakketten eromheen zijn dezelfde gebleven |
 | `esbuild` | 0.28.2 | MIT | Bundelt voor het HTML-rapport alleen de componenten van `@nldd/design-system` die het rapport toont; de licenties van wat erin zit staan aan het eind van het script. Brengt het programma voor het eigen platform mee (`@esbuild/<platform>`, MIT). Toegevoegd en gelezen op 11 november 2026 |
 | `jpeg-js` | 0.4.4 | BSD-3-Clause | Schermafbeeldingen van pagina's als JPEG in het HTML-rapport (`src/lib/page-shots.ts`), zodat het bestand klein blijft. Geen eigen afhankelijkheden. Toegevoegd en gelezen op 11 november 2026 |
+| `@napi-rs/image` | 1.16.1 | MIT | Schermafbeeldingen van de veegronde zonder verlies kleiner maken (`src/lib/evidence-room.ts`), en WebP zonder verlies in een kleiner gemaakt archief (`src/lib/picture-codec.ts`; dat is dan zonder dit pakket niet te lezen), met oxipng en libdeflate (beide MIT) erin. Brengt het programma voor het eigen platform mee (`@napi-rs/image-<platform>`, ongeveer 22 MB). Ontbreekt dat, dan blijven de beelden zoals de browser ze schreef. Toegevoegd en gelezen op 25 december 2026 |
 | `@types/pngjs` | 6.0.5 | MIT | Typen |
 | `typescript` (alleen ontwikkeling) | 7.0.2 | Apache-2.0 | Typecontrole |
 | `@types/node` (alleen ontwikkeling) | 22.18.0 | MIT | Typen |
@@ -47,6 +48,18 @@ In het HTML-rapport staan twee lettertypen uit `@nldd/design-system`: Inter en J
 `npm audit` meldt drie kwetsbaarheden, alle drie via `nanoid` 2.1.11 dat met `cld3-asm` meekomt (`cld3-asm` > `emscripten-wasm-loader` > `nanoid`). De toolbox geeft daar geen invoer van buiten aan door: de lader gebruikt het om een naam te maken bij het starten van de WebAssembly-module. De zeventien pakketten die met `@guidepup/virtual-screen-reader` meekomen, voegen geen melding toe.
 
 `@guidepup/virtual-screen-reader` brengt `@testing-library/user-event` mee om met nagemaakte invoer te klikken en te typen. De toolbox gebruikt dat deel niet en haalt de aanroep die het start uit de code die in de pagina draait, omdat die het klembord en de focusfunctie van de pagina vervangt.
+
+## Wat in `png-exact.wasm` zit
+
+`src/lib/png-exact.wasm` is gebouwd uit `native/png-exact` met `native/png-exact/build.sh`; de versies liggen vast in `Cargo.lock`. Er zit code van anderen in, gelezen op 25 december 2026:
+
+| Pakket | Versie | Licentie | Waarvoor |
+|---|---|---|---|
+| `preflate-rs` | 0.7.6 | Apache-2.0, van Microsoft | Een gecomprimeerd beeld byte voor byte terugzetten |
+| `cabac` | 0.15.0 | LGPL-3.0-or-later, met delen van libde265 (LGPL-3.0) en libwebp (BSD-3-Clause) | Onderdeel van `preflate-rs` |
+| `bitcode`, `bytemuck`, `byteorder`, `default-boxed`, `deranged` | zie `Cargo.lock` | MIT, of een keuze waar MIT bij zit; `deranged` MIT of Apache-2.0 | Onderdeel van `preflate-rs` |
+
+De LGPL vraagt dat wie de module krijgt, `cabac` kan vervangen door een eigen versie. Dat kan met de broncode en het bouwscript in deze repository.
 
 ## Wat de toolbox aanroept en niet meelevert
 

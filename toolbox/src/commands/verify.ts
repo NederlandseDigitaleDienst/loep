@@ -9,7 +9,8 @@ import { recordedNl, type RecordedVia } from "../lib/recorded.ts";
 import { reportHashes } from "../lib/report-files.ts";
 import { DAEMON_POINTER, notHashed, outsideSeal, RECHECKS_DIR, SEAL_INDEX, sealedRunNl, SIGNED_DIR } from "../lib/seal.ts";
 import { registerSessionSecrets } from "../lib/login.ts";
-import { isPacked, openPack, readPackRecord, sizeNl, PACK_ARCHIVE, writeSummary } from "../lib/pack.ts";
+import { hashesOfPack } from "../lib/picture-pool.ts";
+import { isPacked, openPack, packedBytes, readPackRecord, recordOfArchive, sizeNl, PACK_ARCHIVE, writeSummary } from "../lib/pack.ts";
 import { leakRefusalNl, scanRun } from "../lib/secrets.ts";
 import { originOfRun } from "../session/provenance.ts";
 
@@ -270,18 +271,19 @@ export async function checkSeal(runDir: string): Promise<SealCheck | null> {
   const problems: string[] = [];
   // A packed run keeps its evidence in one archive. Every file in it is read back and hashed
   // here, so a packed run is checked as a run that was never packed: per file, against the seal.
-  const record = readPackRecord(runDir);
-  if (record !== null) {
+  const packed = readPackRecord(runDir);
+  if (packed !== null) {
     const archivePath = join(runDir, PACK_ARCHIVE);
     if (!existsSync(archivePath)) problems.push(`${PACK_ARCHIVE}: ontbreekt, terwijl ${SEAL_INDEX} verwijst naar een ingepakte run`);
     else {
-      if ((await sha256File(archivePath)) !== record.archiveSha256) problems.push(`${PACK_ARCHIVE}: het archief is veranderd sinds het inpakken`);
-      if ((await sha256File(join(runDir, INDEX))) !== record.sealSha256) problems.push(`${PACK_ARCHIVE}: hoort bij een ander zegel`);
+      const record = recordOfArchive(runDir, await sha256File(archivePath));
+      if (record === null) problems.push(`${PACK_ARCHIVE}: het archief is veranderd sinds het inpakken`);
+      if ((await sha256File(join(runDir, INDEX))) !== packed.sealSha256) problems.push(`${PACK_ARCHIVE}: hoort bij een ander zegel`);
       const reader = openPack(runDir);
       if (reader === null) problems.push(`${PACK_ARCHIVE}: het archief is niet te openen`);
       else {
         try {
-          for (const name of reader.names()) current.files[name] = sha256(reader.read(name));
+          Object.assign(current.files, await hashesOfPack(reader));
         } catch (error) {
           problems.push(`${PACK_ARCHIVE}: ${(error as Error).message}`);
         } finally {
@@ -356,7 +358,7 @@ export async function verify(runDir: string): Promise<boolean> {
     return false;
   }
   const record = readPackRecord(runDir);
-  if (record !== null) process.stdout.write(`ingepakt: ${record.files} bestanden in ${record.archive}, ${sizeNl(record.archiveBytes)} voor ${sizeNl(record.rawBytes)} aan bewijs\n`);
+  if (record !== null) process.stdout.write(`ingepakt: ${record.files} bestanden in ${record.archive}, ${sizeNl(packedBytes(record))} voor ${sizeNl(record.rawBytes)} aan bewijs\n`);
   const evaluation = await readJson<Evaluation>(join(runDir, "evaluation.json")).catch(() => null);
   const decisions = await checkDecisions(runDir, evaluation?.defects);
   const problems = [...check.problems, ...(decisions?.problems ?? [])];

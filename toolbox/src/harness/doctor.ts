@@ -38,6 +38,14 @@ export function freeFloorGb(): number {
   return Number.isFinite(given) ? given : MIN_FREE_GB;
 }
 
+/**
+ * The floor under which loep does not go on with a run that already began. Such a run wrote most of what it
+ * writes, and standing still for hours costs more than the room it still takes: twice the largest run seen
+ * (2.5 GB, #541). A machine that lowered the first floor keeps the lower one here too.
+ */
+export const CONTINUE_FREE_GB = 5;
+export const continueFloorGb = (): number => Math.min(CONTINUE_FREE_GB, freeFloorGb());
+
 const which = (name: string): string | null => {
   try {
     return execFileSync("which", [name], { encoding: "utf8" }).trim() || null;

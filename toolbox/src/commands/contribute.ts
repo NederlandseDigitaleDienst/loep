@@ -10,6 +10,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
+import { isPacked, openPack } from "../lib/pack.ts";
 import { engineName } from "../lib/quick.ts";
 import { loadRechecks } from "./recheck.ts";
 import { buildSheet, sheetLeaks, TRIAL_NAME, type RunSheet, type SheetSource } from "../lib/run-sheet.ts";
@@ -43,6 +44,43 @@ export function contributorKey(file = defaultKeyFile(), create = true): string {
   return key;
 }
 
+/**
+ * What the sessions of a run wrote under `observations/`, as `<session>/<name>`: from the folder, or from the
+ * archive when the run is packed. A sheet of a packed run is the same sheet, and the run stays packed.
+ * `read` gives null for a file that does not parse: one cut off while it was written.
+ */
+function* sessionFiles(runDir: string, name: RegExp): Generator<{ read: unknown }> {
+  const parsed = (text: () => string): unknown => {
+    try {
+      return JSON.parse(text());
+    } catch {
+      // empty: a file that was cut off is no reason to stop, the sheet counts what is there
+      return null;
+    }
+  };
+  if (isPacked(runDir)) {
+    const pack = openPack(runDir)!;
+    try {
+      for (const path of pack.names()) {
+        const [top, , file, ...deeper] = path.split("/");
+        if (top === "observations" && file !== undefined && deeper.length === 0 && name.test(file)) {
+          // An archive that broke is an error of its own, and not an observation that was cut off.
+          const bytes = pack.read(path);
+          yield { read: parsed(() => bytes.toString("utf8")) };
+        }
+      }
+    } finally {
+      pack.close();
+    }
+    return;
+  }
+  const sessions = join(runDir, "observations");
+  if (!existsSync(sessions)) return;
+  for (const session of readdirSync(sessions, { withFileTypes: true }).filter((entry) => entry.isDirectory())) {
+    for (const file of readdirSync(join(sessions, session.name)).filter((entry) => name.test(entry))) yield { read: parsed(() => readFileSync(join(sessions, session.name, file), "utf8")) };
+  }
+}
+
 interface RulesObservation {
   command?: string;
   page?: { url?: string };
@@ -60,29 +98,20 @@ interface RulesObservation {
  */
 export function sessionElements(runDir: string): SheetSource["sessionElements"] {
   const elements: SheetSource["sessionElements"] = [];
-  const sessions = join(runDir, "observations");
-  if (!existsSync(sessions)) return elements;
-  for (const session of readdirSync(sessions, { withFileTypes: true }).filter((entry) => entry.isDirectory())) {
-    for (const file of readdirSync(join(sessions, session.name)).filter((name) => /^\d+\.json$/.test(name))) {
-      let observation: RulesObservation;
-      // An observation that was cut off while it was written is no reason to stop: the sheet counts what is there.
-      try {
-        observation = readJson<RulesObservation>(join(sessions, session.name, file));
-      } catch {
-        continue;
-      }
-      if (observation.command !== "rules" && observation.command !== "engines") continue;
-      const failed = new Set<string>();
-      const methods = observation.result?.methods;
-      for (const method of methods ?? []) {
-        const engine = engineName(method.implementation ?? "");
-        for (const finding of method.result?.findings ?? []) if (finding.outcome === "failed") failed.add(`${engine}\n${finding.rule}\n${finding.where ?? ""}`);
-      }
-      for (const element of observation.result?.grouped?.elements ?? []) {
-        // Without the findings of the engines, as in a run of an old version, the rules under the element stand as they are.
-        const rules = methods ? Object.fromEntries(Object.entries(element.rules ?? {}).map(([engine, names]) => [engine, names.filter((rule) => failed.has(`${engine}\n${rule}\n${element.where ?? ""}`))])) : element.rules;
-        elements.push({ criterion: element.criterion, ...(observation.page?.url ? { page: observation.page.url } : {}), ...(element.where !== undefined ? { where: element.where } : {}), ...(element.verdicts ? { verdicts: element.verdicts } : {}), ...(rules ? { rules } : {}) });
-      }
+  for (const { read } of sessionFiles(runDir, /^\d+\.json$/)) {
+    if (read === null) continue;
+    const observation = read as RulesObservation;
+    if (observation.command !== "rules" && observation.command !== "engines") continue;
+    const failed = new Set<string>();
+    const methods = observation.result?.methods;
+    for (const method of methods ?? []) {
+      const engine = engineName(method.implementation ?? "");
+      for (const finding of method.result?.findings ?? []) if (finding.outcome === "failed") failed.add(`${engine}\n${finding.rule}\n${finding.where ?? ""}`);
+    }
+    for (const element of observation.result?.grouped?.elements ?? []) {
+      // Without the findings of the engines, as in a run of an old version, the rules under the element stand as they are.
+      const rules = methods ? Object.fromEntries(Object.entries(element.rules ?? {}).map(([engine, names]) => [engine, names.filter((rule) => failed.has(`${engine}\n${rule}\n${element.where ?? ""}`))])) : element.rules;
+      elements.push({ criterion: element.criterion, ...(observation.page?.url ? { page: observation.page.url } : {}), ...(element.where !== undefined ? { where: element.where } : {}), ...(element.verdicts ? { verdicts: element.verdicts } : {}), ...(rules ? { rules } : {}) });
     }
   }
   return elements;
@@ -198,14 +227,10 @@ function realDir(dir: string): string {
 
 /** The folder each session of an agent ran in, as the session wrote it down when it started. */
 function sessionDirs(runDir: string): Evidence["sessions"] {
-  const sessions = join(runDir, "observations");
-  if (!existsSync(sessions)) return [];
-  return readdirSync(sessions, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .flatMap((entry) => {
-      const session = jsonOr<{ startedAt?: unknown; scope?: { runDir?: unknown } }>(join(sessions, entry.name, "session.json"), {});
-      return typeof session.startedAt === "string" && typeof session.scope?.runDir === "string" ? [{ startedAt: session.startedAt, runDir: realDir(session.scope.runDir) }] : [];
-    });
+  return [...sessionFiles(runDir, /^session\.json$/)].flatMap(({ read }) => {
+    const session = (read ?? {}) as { startedAt?: unknown; scope?: { runDir?: unknown } };
+    return typeof session.startedAt === "string" && typeof session.scope?.runDir === "string" ? [{ startedAt: session.startedAt, runDir: realDir(session.scope.runDir) }] : [];
+  });
 }
 
 /** What writing a sheet changed in the folder it went to. Sending is a commit of that folder, so this is what the commit will hold. */
