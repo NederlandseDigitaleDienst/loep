@@ -234,6 +234,8 @@ export interface Facts {
   /** Audio and video in this state of the page. Absent in older runs. */
   media?: MediaReport;
   timers: { intervals: number[]; longTimeouts: number[] };
+  /** What the server answered when collect loaded the page for this measurement. Absent for a window measured on the page it stands on, and in older runs. */
+  status?: number;
   /** Set when the page in the default window was taller than a picture may be: its screenshots stop at `limit` CSS pixels. Absent when the whole page is in them. */
   screenshotClippedAt?: ScreenshotClip;
   /** Set when collect failed on this page, also on its second try: the first line of the error. The other files of the page are then not from this sweep. */
