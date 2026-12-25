@@ -43,6 +43,7 @@ Wat er per versie van loep is veranderd. De versie staat op het voorblad en onde
 - Een invoerveld zonder eigen rand voldoet bij 1.4.11 als het vak er direct omheen een duidelijke rand heeft; het dossier noemt dat vak (`enclosedBy`). Een focus die op `body` staat, bijvoorbeeld na het sluiten van een cookiemelding, is geen ontbrekende focusaanduiding (2.4.7) en hoort bij 2.4.3. (#976)
 - Een pagina die alleen opzij schuift door een te breed vlak zonder inhoud, heeft geen horizontale scroll meer bij 1.4.10. Schuift ze wel naar inhoud, dan noemt het dossier wat er voorbij de rand staat (`pastEdge`). (#974)
 - Tab die op dezelfde plek blijft rondlopen, is alleen nog een toetsenbordval (2.1.2) als Shift+Tab, de pijltjestoetsen en Escape er ook niet uit komen. Komt een van die toetsen er wel uit, dan staat dat in het dossier (`tabLoopsWithWayOut`). (#977)
+- Bekend punt, nog niet hersteld: bij 1.4.10 kan loep onterecht afkeuren op een ingesloten videospeler. In een smal venster staan de volumeschuif en de knop voor ondertitels soms lager in de speler; ze zijn met verticaal scrollen te bereiken, maar loep noemt ze verdwenen. Kijk zo'n bevinding na door in de speler naar beneden te scrollen. Dit kwam uit de meting op de testsite zonder gebreken.
 
 ### Verder
 
