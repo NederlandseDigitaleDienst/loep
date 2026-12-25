@@ -1,0 +1,1 @@
+De inventaris vraagt pagina's die geen antwoord gaven (een geweigerde verbinding, een time-out) na wachten opnieuw op, en eindigt met een fout als er dan nog een ontbreekt. Hetzelfde commando nog een keer vraagt alleen die pagina's op. Eerder vielen ze zonder melding uit het onderzoek. Er kunnen dus pagina's bij komen in de steekproef.
