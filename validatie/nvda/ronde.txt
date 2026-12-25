@@ -1,0 +1,4 @@
+1: eerste keer, om te zien of NVDA op de machine van GitHub start en voorleest.
+2: vier gevallen hersteld die door de aansturing niets zeiden, en de uitkomst ook in het logboek.
+3: NVDA leek na het cookievenster te hangen; poging met opnieuw starten, afgebroken.
+4: het was de eigen verbinding met NVDA, die na tien stille seconden dichtging. Hersteld, het opnieuw starten is weer weg.
