@@ -69,6 +69,56 @@ Bij deze proef hoort een voorbehoud:
 - Na de proef is de opdracht op drie punten verduidelijkt, omdat beoordelaars erover twijfelden. Ook telt nu een waarneming op de pagina waar een klik heen leidt; eerst keurde loep vijf antwoorden daarom ten onrechte af. De antwoorden zelf zijn niet veranderd en niet opnieuw gevraagd.
 - WebKit en Firefox ontbraken op de machine.
 
+## Een heel onderzoek
+
+Gedaan op 25 december 2026 met `loep dev repairs`, op het onderzoek van Lindewaard met loep 0.48.0: 103 bevindingen, samengevoegd tot 75 gebreken op 25 pagina's.
+
+| Stap | Uitkomst |
+|---|---|
+| Gebreken in een document, dus niet uit te proberen | 3 |
+| Nagegaan op de pagina zonder wijziging | 72 |
+| Teruggezien | 70 |
+| Niet teruggezien, dus geen voorstel | 2 |
+| Geen wijziging mogelijk in wat de site stuurt | 4 |
+| Eerste oplossing geschreven, gemeten en beoordeeld | 66 |
+| Goed bij de eerste poging | 63 |
+| Tweede poging | 3, waarvan 2 goed |
+| Samen gemeten | 57 oplossingen op 25 pagina's; 8 raakten dezelfde tekst als een andere, uitkomst: iets verdwenen, geen nieuw gebrek |
+| Samen beoordeeld | 44 opgelost, 11 opgelost met nieuwe schade, 2 niet te bepalen |
+
+De vier zonder wijziging vragen ondertitels, audiodescriptie, een uitgeschreven tekst, of een aanpassing op de server.
+
+Van de drie eerste oplossingen die niet goed waren, vond de beoordelaar er twee: een klik naast het productvenster sloot dat venster niet meer. De derde viel op in de meting, waar tekst met te weinig contrast bij kwam.
+
+De derde kreeg een tweede oplossing, die volgens de beoordelaar werkt. Toch staat ze bij "niet goed genoeg", want de meting vond op 320 pixels tekst met te weinig contrast. Dat is een fout van loep: die tekst ligt daar deels onder de vaste chatknop, en loep legde haar naast de kleur van die knop.
+
+De twee gebreken die niet zijn teruggezien, laten zien wat die stap kan en niet kan. Een beeldmerk met `role="logo"` krijgt in de browser toch de rol van een afbeelding; dat is een terechte twijfel. De tijdslimiet van de sessie bleef uit doordat de testserver voor deze proef met een sessie van zes uur draaide. Dat gebrek is er dus wel, en de proef miste het door haar eigen opstelling.
+
+De meting vond onderweg ook fouten in loep zelf. Een oplossing voor alle nieuwspagina's werd op geen enkele nieuwspagina geprobeerd. Een datum die al te weinig contrast had, telde als nieuw gebrek zodra ze achter een venster vandaan kwam. Beide zijn hersteld en de drie geraakte proeven zijn opnieuw gemeten.
+
+### Samen ging er iets mis dat apart niet te zien was
+
+Alle 13 oplossingen die samen niet goed bleven, hebben dezelfde oorzaak. Twee oplossingen voor de Afvalwijzer zetten in hetzelfde stuk script een variabele met dezelfde naam. Apart werken ze allebei, samen gaf het zoekveld altijd "Zoeken lukt nu niet". Zeven van de elf beoordelaars zagen dat, in 13 van de 57 vergelijkingen. De meting meldde op dat onderdeel alleen dat er tekst en afbeeldingen weg waren, zonder te weten dat het een fout was.
+
+Nagelopen in de browser met de zoekterm "batterij":
+
+| Versie | Zoekveld |
+|---|---|
+| Zonder wijziging | 1 afvalsoort gevonden |
+| Met één van de twee oplossingen | 1 afvalsoort gevonden, bij allebei |
+| Met alle 57 | Zoeken lukt nu niet |
+| Met 56, zonder een van de twee | 1 afvalsoort gevonden |
+
+loep laat nu een van twee oplossingen weg die op dezelfde plek in een script iets veranderen. Met die regel passen er 56 bij elkaar. Die bundel is niet opnieuw gemeten of beoordeeld; alleen het zoekveld is nagelopen. Het blijft mogelijk dat twee oplossingen elkaar op afstand breken, en daarvoor is de beoordeling aan het eind.
+
+### Voorbehouden bij deze meting
+
+- loep startte de agents niet zelf; dat waren subagents die elk een opdracht kregen. De grens die loep om zijn eigen agents zet, gold voor hen niet. Dat ze niets lazen wat ze niet mochten, staat alleen in hun verslag.
+- Een beoordelaar kreeg er zes achter elkaar in plaats van één. Zes van de elf vergeleken de versies ook via de HTML of per pixel. Zij konden zo zien wat er gewijzigd was, en daaruit raden welke versie de verbetering had.
+- In de laatste stap verschillen de versies op tientallen plekken. Eén versie is dan duidelijk beter, dus een beoordelaar die er meer deed wist al wat hij kon verwachten. Die stap toont vooral of oplossingen elkaar breken, minder of een oplossing echt werkt.
+- Van één bevestiging is een verwijzing naar een mislukte waarneming weggehaald; de rest van dat antwoord bleef staan. Bij drie tweede oplossingen ontbrak het veld met wat een mens moet nagaan. Dat is aangevuld, bij één met een punt uit het verslag van dezelfde agent.
+- Schrijver, bevestiger en beoordelaar draaiden op hetzelfde model. Dat 63 van de 66 in één keer goed waren, zegt vooral iets over deze testsite, met kleine en afgebakende gebreken.
+
 ## Wat dit niet zegt
 
 - De regels van de vergelijking zijn op deze zelfde site bijgesteld. Op een andere site kan het slechter uitvallen, en er is geen echte site gemeten.
