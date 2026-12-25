@@ -281,6 +281,9 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          the raw observations go in an archive, the same bytes of two files stored once; the
                                          evaluation, the verdicts, the measurements and the report stay readable, with a
                                          summary beside them. verify names what the archive holds
+  pack --older|--all [--under <folder>] [--dry-run]
+                                         Pack every finished, sealed run, the smallest first: --older leaves the newest of each site. Without
+                                         --under: all runs of loep. Nothing is thrown away; --dry-run only says which runs
   unpack --run <run>                     Put a packed run back, file for file, and remove the archive. Every step that
                                          reads the evidence unpacks a packed run by itself before it starts
   voiceover start|status|read|stop|setup Optional, outside an evaluation: a real screen reader (VoiceOver in a virtual Mac) as a
@@ -1363,7 +1366,18 @@ async function main(): Promise<void> {
       return;
     }
     case "pack": {
-      if (!values.run) throw new Error("pack vraagt --run <run>, of een site: loep audit pack <site>");
+      if (values.older || values.all) {
+        if (values.run) throw new Error("pack --older en pack --all kijken naar alle onderzoeken onder een map en nemen geen --run of site; kies een map met --under <map>");
+        const { packOlder, packedOlderNl } = await import("./commands/pack-older.ts");
+        const { homeDir } = await import("./harness/paths.ts");
+        const root = resolve(values.under ?? homeDir());
+        const older = await packOlder(root, { dryRun: values["dry-run"], all: values.all, say: (line) => process.stdout.write(`${line}\n`) });
+        process.stdout.write(packedOlderNl(older, root));
+        if (older.failed.length > 0) process.exitCode = 1;
+        return;
+      }
+      if (values["dry-run"]) throw new Error("--dry-run hoort bij pack --older en pack --all");
+      if (!values.run) throw new Error("pack vraagt --run <run>, of een site: loep audit pack <site>. Alle oudere onderzoeken: loep audit pack --older, en met het nieuwste van elke site erbij: --all");
       const { checkSeal } = await import("./commands/verify.ts");
       const { packRun, sizeNl, SUMMARY_FILE } = await import("./lib/pack.ts");
       const { readState, regieRuns, siteState } = await import("./harness/state.ts");

@@ -28,7 +28,7 @@ export const PACK_ARCHIVE = "gepakt.loep";
 /** The small summary of a run that stays readable: site, date, version and the outcome per criterion, also after packing. */
 export const SUMMARY_FILE = "samenvatting.json";
 /** The steps that work on what stayed readable in a packed run, or that manage the pack itself. */
-export const PACK_FRONT_COMMANDS = ["handout", "sign", "decide", "statement", "verify", "seal", "pack", "unpack"] as const;
+export const PACK_FRONT_COMMANDS = ["handout", "sign", "decide", "statement", "verify", "seal", "compare", "contribute", "pack", "unpack"] as const;
 
 const MAGIC = "LOEPPAK1";
 const HEADER_BYTES = 24;
@@ -308,7 +308,7 @@ export async function packRun(run: string, now: Date = new Date()): Promise<Pack
 }
 
 /** Free bytes on the volume of a path, or null when the system does not say. */
-function freeBytes(path: string): number | null {
+export function freeBytes(path: string): number | null {
   try {
     const stats = statfsSync(path);
     return Number(stats.bavail) * Number(stats.bsize);
