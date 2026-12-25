@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, linkSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { PNG } from "pngjs";
@@ -171,4 +171,17 @@ test("no picture of the sweep is written over the file that is there", () => {
   });
   assert.deepEqual(found.filter((place) => !(place.file in WRITES_OVER)), []);
   assert.deepEqual(Object.keys(WRITES_OVER).filter((file) => !found.some((place) => place.file === file)), [], "an exception that is no longer needed goes");
+});
+
+test("two writes of the same file beside each other both succeed, and leave one whole file", async () => {
+  const dir = tempDir("loep-same-file-");
+  try {
+    const path = join(dir, "beeld.png");
+    await Promise.all(Array.from({ length: 20 }, (_, index) => writeFileAtomic(path, Buffer.alloc(200_000, index))));
+    const bytes = readFileSync(path);
+    assert.ok(bytes.length === 200_000 && bytes.every((byte) => byte === bytes[0]));
+    assert.deepEqual(readdirSync(dir), ["beeld.png"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
