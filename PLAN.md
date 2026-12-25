@@ -36,7 +36,7 @@ Bij de opdrachtgever, niet bij wie bouwt:
 
 - De verzameling van meetbladen ([docs/meetblad.md](docs/meetblad.md)): wie toetst haar aan de Woo en de AVG voordat mensen buiten het eigen team insturen, wie haar beheert en toegang geeft, en of ze ooit openbaar kan. Op een meetblad staat geen site, maar het blijft een verzameling bij een overheidsdienst.
 - Het budget voor de metingen van het verbruik, ongeveer 500 tot 700 dollar, en of de beoordelaars ook op Sonnet gemeten worden ([validatie/verbruik/README.md](validatie/verbruik/README.md#gevraagd-besluit)).
-- Een proef met NVDA op een Windows-machine van GitHub Actions, de schermlezer die de meeste mensen gebruiken.
+- Of loep iets gaat doen met NVDA op een Windows-machine, de schermlezer die de meeste mensen gebruiken. De proef op GitHub Actions is gedaan, op de testsite; de cijfers staan in [validatie/nvda/README.md](validatie/nvda/README.md).
 - Een site met een testomgeving en een testaccount voor de eerste meting achter een inlog.
 - 2.1.4: tellen lettertoetsen in een videospeler als uitzondering (de speler is één onderdeel) of niet. Nu: niet.
 - Of na de afmaakronde toch een verifieerder moet komen. Nu: nee; een bevinding wordt twee keer door dezelfde agent vastgelegd en het rapport zegt dat erbij. Een meting moet uitwijzen of dat genoeg is.
