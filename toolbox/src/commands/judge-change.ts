@@ -106,7 +106,7 @@ export interface JudgeTrialOptions extends AskOptions {
 export type JudgeTrialResult = { state: "beoordeeld"; judgement: Judgement } | { state: "wacht"; task: string; busy: boolean } | { state: "overgeslagen"; reasonNl: string };
 
 /** The attempts before this one, with why each gave no judgement; null for one that did. */
-function attemptsOf(out: string): (string | null)[] {
+export function attemptsOf(out: string): (string | null)[] {
   return readdirSync(out)
     .filter((name) => /^beoordeling-\d+$/.test(name))
     .map((name) => join(out, name, NO_JUDGEMENT_FILE))
@@ -132,6 +132,8 @@ export async function judgeTrial(options: JudgeTrialOptions): Promise<JudgeTrial
 async function judgeLocked(options: JudgeTrialOptions): Promise<JudgeTrialResult> {
   const { out, choice } = options;
   const earlier = attemptsOf(out);
+  // After a stop right after the judgement the proposal does not have it yet.
+  if (existsSync(join(out, JUDGEMENT_FILE))) await writeProposal(out);
   if (existsSync(join(out, JUDGEMENT_FILE)) || earlier.includes(null)) throw new Error(`${out} is al beoordeeld; een proef krijgt één oordeel. Probeer een andere oplossing in een nieuwe proef`);
   const { outcome } = await readJson<TrialComparison>(join(out, COMPARISON_FILE));
   if (outcome === "niet toegepast" || outcome === "niet gemeten") return { state: "overgeslagen", reasonNl: `de uitkomst van de meting is "${outcome}", dus er is niets te beoordelen` };
@@ -144,12 +146,14 @@ async function judgeLocked(options: JudgeTrialOptions): Promise<JudgeTrialResult
     prepared = await prepareJudge({ source, change: parseChange(readFileSync(join(trial, CHANGE_FILE), "utf8"), CHANGE_FILE), urls: items.map((item) => item.url), findingNl: readFileSync(join(out, FINDING_FILE), "utf8"), neverOpen: options.neverOpen, defects: existsSync(join(out, DEFECTS_FILE)) ? await readJson<TrialDefect[]>(join(out, DEFECTS_FILE)) : [] });
     await writeJson(preparedPath, prepared);
     if (choice === null) leaveDesk(prepared);
-  } else if (choice !== null) takeDesk(prepared);
+  }
   const { dir } = prepared;
   // An agent somebody else started works in these folders as long as one of its sessions runs; its answer may not be whole yet.
   const busy = await isBusy(prepared);
   if (busy || (!isAnswered(prepared) && choice === null)) return { state: "wacht", task: join(dir, TASK_FILE), busy };
-  if (isAnswered(prepared)) answerOf(prepared);
+  if (choice !== null) takeDesk(prepared);
+  // Whoever wrote it may still put its form right; an agent of loep is gone, and its answer goes with the attempts.
+  else answerOf(prepared);
   // A stop while the agent works ends this process without the lines below: then nothing may stay that links to the session of a person.
   const current = prepared;
   const onExit = (): void => {

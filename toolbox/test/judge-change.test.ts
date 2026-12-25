@@ -132,6 +132,10 @@ test("without an agent the task waits, and the answer somebody else's agent leav
   const at = ["> De zoekknop heeft geen naam.", "## Wat loep heeft gemeten", "## Wat een agent heeft beoordeeld", "**opgelost.**", "## Wat een mens nog moet nagaan", "Kon de agent niet nagaan: Wat de server met de zoekvraag doet.", "## De wijziging"].map((part) => text.indexOf(part));
   assert.ok(at.every((position, index) => position > (at[index - 1] ?? -1)), at.join());
   await assert.rejects(judgeTrial({ out, choice: null }), /al beoordeeld/);
+  // A stop right after the judgement left the proposal without it.
+  writeFileSync(join(out, "voorstel.md"), "nog geen oordeel");
+  await assert.rejects(judgeTrial({ out, choice: null }), /al beoordeeld/);
+  assert.match(readFileSync(join(out, "voorstel.md"), "utf8"), /\*\*opgelost\.\*\*/);
   // Nor by throwing the judgement away: the folder of the agent that gave it is still there.
   rmSync(join(out, "beoordeling.json"));
   await assert.rejects(judgeTrial({ out, choice: null }), /al beoordeeld/);
@@ -144,6 +148,15 @@ test("an answer that is not whole stays with the agent that writes it", async ()
   await assert.rejects(judgeTrial({ out, choice: null }), /geen geldige JSON/);
   work(join(task, ".."), "nee");
   assert.equal((await judgeTrial({ out, choice: null })).state, "beoordeeld");
+});
+
+test("an agent of loep starts anew where another left half an answer", async () => {
+  const out = await measured();
+  const { task } = (await judgeTrial({ out, choice: null })) as { task: string };
+  writeFileSync(join(task, "..", "werk", "antwoord.json"), '{ "versies": [');
+  const judge = async ({ run }: { run: string }) => (work(run, "nee"), { answer: "klaar", error: null, logFile: "" });
+  const judged = await judgeTrial({ out, choice: CHOICE, run: judge }).catch(() => judgeTrial({ out, choice: CHOICE, run: judge }));
+  assert.equal(judged.state === "beoordeeld" && judged.judgement.outcome, "opgelost");
 });
 
 test("a page that did not come is no evidence, nor is what was seen on it, until another is opened", () => {

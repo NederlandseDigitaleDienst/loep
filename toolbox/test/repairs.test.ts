@@ -121,13 +121,25 @@ test("the overview counts every defect once and calls nothing solved that was no
     all: { comparison: compared("nieuw gebrek", { worse: [{ where: "/b", textNl: "pas samen" }], lost: [{ where: "/a", textNl: "een plaatje" }] }), names: ["goed"], leftOut: [], pages: 2 },
   });
   const count = (label: string): string | undefined => new RegExp(`\\| ${label}[^|]*\\| (\\d+) \\|`).exec(text)?.[1];
-  assert.deepEqual(["Opgelost in de proef", "Oplossing geprobeerd", "Niet op te lossen", "Niet teruggezien", "Niet na te gaan"].map(count), ["2", "2", "2", "1", "0"]);
+  assert.deepEqual(["Opgelost in de proef", "Oplossing geprobeerd", "Niet op te lossen", "Niet uitgeprobeerd", "Niet teruggezien", "Niet na te gaan"].map(count), ["2", "2", "1", "1", "1", "0"]);
   assert.match(text, /\*\*G-3\*\* Gebrek G-3\. 2 pogingen\. Nieuw in de meting: \/a: contrast/);
   assert.match(text, /\*\*G-7\*\*.*Geen agent gaf er een geldig oordeel over/);
   assert.match(text, /de losse metingen niet[^\n]*\n\n- \/b: pas samen\n\n/);
   assert.match(text, /samen met de andere volgens de agent niet meer:\n\n- Oplossing 1: niet opgelost/);
   assert.match(text, /Mag dit weg\? een plaatje/);
   assert.equal(text.match(/^### /gm)!.length, 1);
+});
+
+test("the overview tells once what differs with more repairs, and what only the measurement of all of them saw", () => {
+  const same = [{ where: "/a", textNl: "het menu verandert" }];
+  const tried = (naam: string, id: string): TriedRepair => ({ repair: repair(naam, [id], ["/a", "een", naam]), lastFor: [id], urls: [`${SITE}/a`], comparison: compared("geen schade gezien", { changed: same }), judgement: judged("opgelost"), inAll: { ...judged("opgelost"), uncheckedNl: ["de agent opende geen pagina"] } });
+  const text = overviewMarkdown({
+    site: { name: "Voorbeeld", baseUrl: SITE }, evaluatedAt: "2026-12-25", cases: [caseOn("G-1", "/a"), caseOn("G-2", "/a")], confirmations: [], tried: [tried("een", "G-1"), tried("twee", "G-2")], attempts: new Map(), none: [],
+    all: { comparison: compared("geen schade gezien", { changed: [...same, { where: "/c", textNl: "een andere kop" }, { where: "/d", textNl: "een andere kop" }] }), names: ["een", "twee"], leftOut: [], pages: 3 },
+  });
+  assert.equal(text.match(/het menu verandert/g)!.length, 1);
+  assert.match(text, /- een andere kop \(\/c en nog 1 plek\)/);
+  assert.equal(text.match(/Kon de agent niet nagaan: de agent opende geen pagina/g)!.length, 2);
 });
 
 test("a second repair for a part of the defects of the first counts each defect once, with why the rest has none", () => {

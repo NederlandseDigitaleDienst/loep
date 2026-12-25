@@ -20,7 +20,7 @@ import { batches, casesOf, changeOf, confirmationProblems, confirmTask, isGood, 
 import type { TrialComparison } from "../lib/trial.ts";
 import { isLocalHost } from "../lib/writes.ts";
 import { answerOf, askAgent, closeDesk, isAnswered, isBusy, keepDesk, leaveDesk, NoAnswer, openDesk, removeDesk, takeDesk, TASK_FILE, type AskOptions, type Desk } from "./desk.ts";
-import { judgeTrial, observationsOn } from "./judge-change.ts";
+import { attemptsOf, judgeTrial, observationsOn } from "./judge-change.ts";
 import { COMPARISON_FILE, DEFECTS_FILE, dropLinks, FINDING_FILE, finishTrial, JUDGEMENT_FILE, measureVersion, pagesToTry, trialRun, WITH, WITHOUT, WITHOUT_AGAIN } from "./try.ts";
 
 export const OVERVIEW_FILE = "overzicht.md";
@@ -192,6 +192,7 @@ async function judgeAll(whatNl: string, dirs: readonly string[], options: Repair
   const [waiting, problems]: [string[], string[]] = [[], []];
   for (const dir of dirs) {
     for (let start = 1; start <= STARTS && ![JUDGEMENT_FILE, NO_JUDGE_FILE].some((name) => existsSync(join(dir, name))); start++) {
+      const asked = attemptsOf(dir).length;
       try {
         const judged = await judgeTrial({ ...options, out: dir, hide: hiddenOf(options) });
         if (judged.state === "wacht") waiting.push(judged.task);
@@ -200,6 +201,8 @@ async function judgeAll(whatNl: string, dirs: readonly string[], options: Repair
         options.say?.((error as Error).message);
         if (error instanceof NoAnswer && start === STARTS) throw new Error(`${(error as Error).message}. Draai hetzelfde commando opnieuw als de agent weer werkt; wat klaar is, blijft staan`);
         if (options.choice !== null) {
+          // Only an agent that was asked and gave no judgement counts; a lock or a full disk says nothing about the repair.
+          if (attemptsOf(dir).length === asked) throw error;
           if (start === STARTS) await writeJson(join(dir, NO_JUDGE_FILE), { reasonNl: (error as Error).message });
           continue;
         }

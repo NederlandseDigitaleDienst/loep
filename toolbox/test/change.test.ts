@@ -260,6 +260,10 @@ test("a failure the page already had is not new when a window no longer lies ove
   const pale = (...texts: string[]) => ({ pale: ["12 mei", "28 april"], state: { pale: texts } });
   assert.equal(compared(pale("12 mei", "achter 28 april"), pale("12 mei", "28 april")).outcome, "geen schade gezien");
   assert.equal(compared(pale("12 mei"), pale("12 mei", "Sluiten")).outcome, "nieuw gebrek");
+  // The same words elsewhere on the page do not excuse a new place, nor does each of two measurements that had one.
+  assert.equal(compared(pale(), pale("28 april", "28 april")).outcome, "nieuw gebrek");
+  assert.equal(compared([pale("12 mei", "achter 28 april"), pale("12 mei", "achter 28 april")], pale("12 mei", "28 april", "28 april")).outcome, "nieuw gebrek");
+  assert.equal(compared([pale("12 mei", "achter 28 april"), pale("12 mei")], pale("12 mei", "28 april")).outcome, "nieuw gebrek");
   // What only failed in dark colours is new in a state in light ones.
   assert.equal(compared({ failed: [failing], state: { openWith: "open --scheme dark" } }, { failed: [failing], state: { openWith: "open --scheme dark", failed: [failing] } }).outcome, "nieuw gebrek");
 });

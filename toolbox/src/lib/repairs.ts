@@ -432,11 +432,17 @@ export function overviewMarkdown(overview: Overview): string {
   const togetherNl = (entry: TriedRepair): string => (leftOut.has(entry.repair.naam) ? "past er niet bij" : (entry.inAll?.outcome ?? (good.length === 1 ? "geen andere" : "niet beoordeeld")));
   const section = (titleNl: string, lines: string[]): string[] => (lines.length === 0 ? [] : [`## ${titleNl}`, "", ...lines, ""]);
   const at = (lines: TrialLine[]): string[] => lines.map((entry) => `- ${entry.where}: ${line(entry.textNl)}`);
+  /** The same on more places is one line. */
+  const grouped = (lines: TrialLine[]): string[] => {
+    const places = new Map<string, string[]>();
+    for (const { where, textNl } of lines) places.set(textNl, [...(places.get(textNl) ?? []), where]);
+    return [...places].map(([textNl, all]) => `- ${line(textNl)} (${all[0]}${all.length > 1 ? ` en nog ${plural(all.length - 1, "plek", "plekken")}` : ""})`);
+  };
   const sub = (titleNl: string, lines: string[]): string[] => (lines.length === 0 ? [] : [titleNl, "", ...lines, ""]);
   // Seen with all of them on every page, and with none of them on its own pages.
   const alone = new Set(good.flatMap((entry) => [...entry.comparison.worse, ...entry.comparison.lost].map(({ where, textNl }) => `${where} ${textNl}`)));
   const onlyInAll = all === null ? [] : [...all.comparison.worse, ...all.comparison.lost].filter(({ where, textNl }) => !alone.has(`${where} ${textNl}`));
-  // What differs with more than one repair the site does by itself, such as a block that changes in turn.
+  // What differs with more than one repair is told once, with the measurement of all of them.
   const keyOf = ({ where, textNl }: TrialLine): string => `${where} ${textNl}`;
   const changedBy = new Map<string, number>();
   for (const entry of tried) for (const key of new Set(entry.comparison.changed.map(keyOf))) changedBy.set(key, (changedBy.get(key) ?? 0) + 1);
@@ -459,7 +465,8 @@ export function overviewMarkdown(overview: Overview): string {
     `| Opgelost in de proef, met ${plural(good.length, "oplossing", "oplossingen")} | ${good.flatMap((entry) => entry.lastFor).length} |`,
     ...(setBack.length > 0 ? [`| Waarvan niet meer opgelost of met nieuwe schade zodra alle oplossingen samen erin zitten | ${setBack.flatMap((entry) => entry.lastFor).length} |`] : []),
     `| Oplossing geprobeerd, niet goed genoeg | ${bad.flatMap((entry) => entry.lastFor).length} |`,
-    `| Niet op te lossen met een wijziging in wat de site stuurt | ${count(untried.filter((entry) => !entry.noAgent)) + unfit.length} |`,
+    `| Niet op te lossen met een wijziging in wat de site stuurt | ${count(untried.filter((entry) => !entry.noAgent))} |`,
+    `| Niet uitgeprobeerd: het zit in een document, of het onderzoek noemt er geen pagina bij | ${unfit.length} |`,
     ...(untried.some((entry) => entry.noAgent) ? [`| Geen agent schreef een oplossing die past | ${count(untried.filter((entry) => entry.noAgent))} |`] : []),
     `| Niet teruggezien op de pagina, dus geen voorstel | ${notSeen.length} |`,
     `| Niet na te gaan of het gebrek er is, dus geen voorstel | ${unsure.length} |`,
@@ -476,6 +483,7 @@ export function overviewMarkdown(overview: Overview): string {
       `${plural(all.names.length, "goede oplossing is", "goede oplossingen zijn samen")} gemeten op ${plural(all.pages, "pagina", "pagina's")}: **${all.comparison.outcome}**.`,
       "",
       ...sub("Deze meting zag het volgende, en de losse metingen niet. Het kan van één oplossing komen, op een pagina waar zij niet apart is gemeten, of van een combinatie. Kijk ernaar voordat je iets doorvoert:", at(onlyInAll)),
+      ...sub("Anders dan eerst, en volgens loep geen schade. loep kan zich daarin vergissen, dus loop het na:", grouped(all.comparison.changed.filter(({ textNl }) => !textNl.includes(NO_REQUIREMENT_NL)))),
       ...sub("Hier kon loep niet kijken. Open het zelf, met de oplossingen erin:", at(all.comparison.unseen)),
       ...sub("Niet toegepast of niet gemeten:", [...all.comparison.notMade.map((entry) => `- ${line(entry)}`), ...at(all.comparison.notMeasured)]),
       ...sub("Deze werkten apart wel, en samen met de andere volgens de agent niet meer:", setBack.map((entry) => `- Oplossing ${number.get(entry.repair.naam)}: ${entry.inAll!.outcome}. ${[entry.inAll!.withNl, ...entry.inAll!.worseNl].join(" ")}`)),
@@ -493,12 +501,12 @@ export function overviewMarkdown(overview: Overview): string {
           ...entry.repair.nagaanNl,
           ...asked("Mag dit weg?", entry.comparison.lost.filter(({ textNl }) => !textNl.startsWith(UNTOLD_CONTRAST_NL))),
           ...asked("Kijk zelf of de tekst leesbaar is, want loep kon het hier minder vaak zeggen dan eerst:", entry.comparison.lost.filter(({ textNl }) => textNl.startsWith(UNTOLD_CONTRAST_NL))),
-          ...asked("Anders dan eerst, en volgens loep geen schade. Klopt dat?", entry.comparison.changed.filter((change) => changedBy.get(keyOf(change)) === 1 && !change.textNl.includes(NO_REQUIREMENT_NL))),
+          ...asked("Anders dan eerst, en volgens loep geen schade. Klopt dat?", entry.comparison.changed.filter((change) => (leftOut.has(entry.repair.naam) || changedBy.get(keyOf(change)) === 1) && !change.textNl.includes(NO_REQUIREMENT_NL))),
           // What the measurement of all of them could not see is told there; this one was not in it.
           ...asked("Niet bekeken:", leftOut.has(entry.repair.naam) ? entry.comparison.unseen : []),
           ...entry.lastFor.flatMap((id) => (caseOf(id).documents.length > 0 ? [`${id} zit ook in een document (${caseOf(id).documents.join("; ")}). Dat is hiermee niet opgelost.`] : [])),
           ...(entry.judgement!.earlierNl.length > 0 ? [`Dit is het oordeel van agent ${entry.judgement!.earlierNl.length + 1}; de eerdere gaven geen geldig oordeel.`] : []),
-          ...(entry.judgement?.uncheckedNl ?? []).map((text) => `Kon de agent niet nagaan: ${text}`),
+          ...[...new Set([...(entry.judgement?.uncheckedNl ?? []), ...(entry.inAll?.uncheckedNl ?? [])])].map((text) => `Kon de agent niet nagaan: ${text}`),
         ];
         return own.length === 0 ? [] : [`- Oplossing ${number.get(entry.repair.naam)}, ${line(entry.repair.titleNl)}`, ...own.map((text) => `  - ${line(text)}`)];
       })),

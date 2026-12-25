@@ -68,25 +68,30 @@ interface View {
   engines: [file: string, nameNl: string][];
   probes: string;
   /** Contrast as it was counted, per window. */
-  contrast: { nameNl: string; failed: number; cantTell: number; reasons: string[] }[];
+  contrast: { nameNl: string; failed: number; cantTell: number; reasons: string[]; covered: string[] }[];
 }
 
-/** Which text failed on contrast, without its place. Behind a window that is open in a state it is not counted there. */
-const contrastReasons = (measurements: unknown): string[] => list(measurements).filter((entry) => entry.outcome === "failed" && !entry.behindOverlay).map((entry) => `${entry.text} ${entry.foreground} op ${entry.background}`);
+/** Which text failed on contrast, without its place, and which lies behind the window that is open in a state: that is not counted there. */
+function contrastReasons(measurements: unknown): { reasons: string[]; covered: string[] } {
+  const failed = list(measurements).filter((entry) => entry.outcome === "failed");
+  const named = (entries: Entry[]): string[] => entries.map((entry) => `${entry.text} ${entry.foreground} op ${entry.background}`);
+  return { reasons: named(failed.filter((entry) => !entry.behindOverlay)), covered: named(failed.filter((entry) => entry.behindOverlay)) };
+}
+const contrastNl = (nameNl: string): string => `contrast${nameNl ? ` (${nameNl})` : ""}`;
 
 const pageView = (run: string, slug: string, url: string): View => ({
   engines: [["light", "licht"], ["dark", "donker"]].map(([scheme, nameNl]) => [join(run, "pages", slug, `engines-${scheme}.json`), nameNl!]),
   probes: join(run, "pages", slug, "probes"),
   contrast: list(readJsonOrNull(join(run, "contrast.json"))).filter((entry) => entry.url === url).map((entry) => {
     const count = (outcome: string): number => list(entry.measurements).filter((measurement) => measurement.outcome === outcome).length;
-    return { nameNl: `${entry.width ?? ""} ${entry.scheme ?? ""}`.trim(), failed: count("failed"), cantTell: count("cantTell"), reasons: contrastReasons(entry.measurements) };
+    return { nameNl: `${entry.width ?? ""} ${entry.scheme ?? ""}`.trim(), failed: count("failed"), cantTell: count("cantTell"), ...contrastReasons(entry.measurements) };
   }),
 });
 
 const stateView = (run: string, state: Entry): View => ({
   engines: [[join(run, String(state.dir), "engines.json"), "in deze toestand"]],
   probes: join(run, String(state.dir)),
-  contrast: ([["", state.contrast, "contrast.json"], ["dark", state.contrastDark, "contrast-dark.json"]] as const).flatMap(([nameNl, counted, file]) => (counted ? [{ nameNl, failed: counted.failed ?? 0, cantTell: counted.cantTell ?? 0, reasons: contrastReasons(readJsonOrNull(join(run, String(state.dir), file))?.measurements) }] : [])),
+  contrast: ([["", state.contrast, "contrast.json"], ["dark", state.contrastDark, "contrast-dark.json"]] as const).flatMap(([nameNl, counted, file]) => (counted ? [{ nameNl, failed: counted.failed ?? 0, cantTell: counted.cantTell ?? 0, ...contrastReasons(readJsonOrNull(join(run, String(state.dir), file))?.measurements) }] : [])),
 });
 
 const PROBES: [file: string, textNl: string, fails: (probe: Entry) => boolean][] = [
@@ -117,7 +122,7 @@ function failuresOf(view: View): Map<string, Failures> {
   for (const { nameNl, failed, reasons } of view.contrast) {
     const failures: Failures = new Map();
     if (failed > 0) add(failures, "contrast", `te weinig contrast${nameNl ? ` (${nameNl})` : ""}`, failed, [], [...reasons]);
-    measured.set(`contrast${nameNl ? ` (${nameNl})` : ""}`, failures);
+    measured.set(contrastNl(nameNl), failures);
   }
   for (const [file, textNl, fails] of PROBES) {
     const probe = readJsonOrNull(join(view.probes, `${file}.json`));
@@ -305,10 +310,11 @@ function comesAndGoes(runs: readonly string[], after: string, url: string, width
 const reasonOf = (node: Entry): string => `${node.target} ${node.message ?? ""}`;
 const failingPlaces = (view: View): Set<string> => new Set([...failuresOf(view).values()].flatMap((failures) => [...failures].flatMap(([key, failure]) => failure.reasons.map((reason) => `${key} ${reason}`))));
 
-/** Whether every failure that is new in a state stood on the page itself without the change. */
-function standsOnPage(failure: { count: number; reasons: string[] }, before: string[], key: string, known: Set<string>): boolean {
+/** Whether what is new in a state against one measurement without the change stood on the page itself, or, for contrast, lay behind the window there. */
+function wasThere(failure: { count: number; reasons: string[] }, before: string[], key: string, known: Set<string>, covered: string[]): boolean {
   const fresh = missingNames(failure.reasons, before);
-  return failure.reasons.length === failure.count && fresh.length > 0 && fresh.every((reason) => known.has(`${key} ${reason}`));
+  if (failure.reasons.length !== failure.count) return false;
+  return key === "contrast" ? missingNames(fresh, covered).length === 0 : fresh.every((reason) => known.has(`${key} ${reason}`));
 }
 
 /** What fails now against each of the measurements without the change; a count that one of them had too is no change. */
@@ -327,7 +333,7 @@ function compareFailures(befores: View[], after: View, where: string, expected: 
       const count = is.get(key)?.count ?? 0;
       if (!failure.asked) {
         if (count > Math.max(...counts) || count < Math.min(...counts)) comparison.changed.push({ where, textNl: `${failure.textNl}, ${NO_REQUIREMENT_NL}: van ${counts[0]} naar ${count}` });
-      } else if (count > Math.max(...counts) && standsOnPage(is.get(key)!, was.flatMap((failures) => failures!.get(key)?.reasons ?? []), key, known)) {
+      } else if (count > Math.max(...counts) && was.every((failures, position) => wasThere(is.get(key)!, failures!.get(key)?.reasons ?? [], key, known, befores[position]!.contrast.find((entry) => contrastNl(entry.nameNl) === nameNl)?.covered ?? []))) {
         comparison.changed.push({ where, textNl: `${failure.textNl}: van ${Math.max(...counts)} naar ${count}, en die stonden zonder de wijziging al op de pagina` });
       } else if (count > Math.max(...counts)) comparison.worse.push({ where, textNl: `${failure.textNl}: van ${Math.max(...counts)} naar ${count}` });
       else if (count < Math.min(...counts)) comparison.better.push({ where, textNl: `${failure.textNl}: van ${Math.min(...counts)} naar ${count}` });
