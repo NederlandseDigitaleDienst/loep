@@ -12,6 +12,7 @@ import { SiteUnavailable } from "../session/blockade.ts";
 import { readJson, sha256, writeFileAtomic, writeJson } from "../lib/canonical.ts";
 import { evidencePath, PAGE_FILES, PAGE_PROBES, writeEvidence } from "../lib/evidence-files.ts";
 import { enginesToRetry, runEngines, type EngineRun } from "../lib/engines.ts";
+import { isNotMeasured } from "../lib/not-measured.ts";
 import { stepStart, writeManifest } from "../lib/manifest.ts";
 import { ProgressFile } from "../lib/progress.ts";
 import { collectFacts, collectNamed } from "../instruments/facts.ts";
@@ -22,6 +23,7 @@ import { controlsOnlyWithSpacing, overflowProbe, textSpacing, textUnderFixedLaye
 import { CONTENT_VERSION, missedNl, missedResources, missedToRetry, pageContentPath, pageKey, pageStampPath, readStamp, remeasureReason, standsUnder, SWEEP_STAMP_VERSION, type ContentNow, type Fresh, type PageStamp } from "../lib/sweepstamp.ts";
 import { runScope, watchNotLoaded, type NotLoaded } from "../session/safety.ts";
 import { languagesOf } from "../instruments/languages.ts";
+import { partsNotLoadedOrReason, watchOutsideMisses, type OutsideMiss } from "../instruments/notloaded.ts";
 import { textScaling, textSizes, type TextSize } from "../instruments/textsize.ts";
 import { visualOrder } from "../instruments/order.ts";
 import { picturesWithText, recountRecognised, type PictureReport } from "../instruments/pictures.ts";
@@ -127,10 +129,14 @@ async function noteFailed(runDir: string, entry: SampleItem, error: string): Pro
 async function collectPage(browser: Browser, entry: SampleItem, runDir: string, sweep: ModelSweep, noted: Noted = {}, contexts = new PageContexts(), retriedAfterTimeout = false, retriedAfterMiss = false): Promise<Record<string, unknown>> {
   // Stylesheets and scripts of the site itself that did not arrive in any load of the page: what was measured then is not what a visitor gets.
   const missed: NotLoaded[] = [];
+  // Requests of other parties that did not get through here while they may well for a visitor.
+  const outsideMissed: OutsideMiss[] = [];
   const scope = runScope();
+  const siteHosts = scope?.siteHosts ?? scope?.hosts ?? [new URL(entry.embeddedOn?.[0] ?? entry.url).host];
   const open = async (options: ContextOptions): Promise<BrowserContext> => {
     const context = contexts.add(await newContext(browser, options, sweep.guard));
     if (scope) watchNotLoaded(context, scope, (entry) => missed.push(entry));
+    watchOutsideMisses(context, siteHosts, (miss) => outsideMissed.push(miss));
     await context.addInitScript({ path: INPAGE_PATH });
     await sweep.install(context);
     return context;
@@ -403,6 +409,21 @@ async function collectPage(browser: Browser, entry: SampleItem, runDir: string, 
   } finally {
     await context.close().catch(() => undefined);
   }
+  // What another party shows only because its request did not get through here is no content a visitor gets (#973).
+  if (outsideMissed.length > 0) {
+    const mark = sweep.mark();
+    const parts = await partsNotLoadedOrReason([...outsideMissed], async () => {
+      const fresh = await open({});
+      const tab = await fresh.newPage();
+      await sweep.watchRedirects(tab);
+      const load = async (mayDismiss: Promise<void>): Promise<Page> => (await loadSampled(tab, entry, (loaded) => mayDismiss.then(() => sweep.dismiss(fresh, loaded, "collect:notloaded")))).page;
+      return { context: fresh, tab, load };
+    });
+    // These loads are no measurement of the page itself: what they noted is not part of the sweep.
+    sweep.rewind(mark);
+    await writeEvidence(dir, PAGE_PROBES, "notloaded", parts);
+    summary.partsNotLoaded = isNotMeasured(parts) ? { failedNl: parts.reasonNl } : parts.parts.filter((part) => part.texts.length > 0).map((part) => part.party);
+  } else await rm(evidencePath(dir, PAGE_PROBES, "notloaded"), { force: true });
   // What did not arrive goes with the facts for the gate, and with the summary in the stamp: the next collect measures the page again.
   const notLoaded = missedResources(missed);
   if (notLoaded.length > 0) {

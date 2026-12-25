@@ -1,6 +1,7 @@
 import type { MediaElement, MediaReport } from "../instruments/media.ts";
 import type { ContentInventory } from "../instruments/overflow.ts";
 import type { ControlContrast, GraphicContrast } from "../instruments/contrast.ts";
+import type { PartNotLoaded } from "../instruments/notloaded.ts";
 import type { PasteField } from "../instruments/paste.ts";
 import type { ColourOnlyGroup, ColourOnlyReport } from "../instruments/colouronly.ts";
 import { SURE_WORDS } from "../instruments/methods/lang.ts";
@@ -10,7 +11,7 @@ import { requestVerdict } from "./sendrefusals.ts";
 import { writesAsDeclared } from "./writes.ts";
 import { acceptedGapFor, frameStanding, NOT_OPENED_ON_PAGE_TYPE } from "./sitemodel.ts";
 import { enginesWithoutResult, type EngineOutcome } from "./engines.ts";
-import { REGULAR_PATH, type ChoiceGroup, type Clickable, type DialogState, type Element, type Facts, type FormErrorState, type PageData, type RunData, type SkipLinkAim, type StructureCandidates, type TabStop } from "./rundata.ts";
+import { REGULAR_PATH, type ChoiceGroup, type Clickable, type DialogState, type Element, type Facts, type FormErrorState, type PageData, type RunData, type SkipLinkAim, type StructureCandidates, type TabStop, type States } from "./rundata.ts";
 import { isNotMeasured, measuredOr, type NotMeasured } from "./not-measured.ts";
 import { documents } from "./document-evidence.ts";
 import { listening } from "./listening-evidence.ts";
@@ -75,6 +76,38 @@ export function frameNotLoaded(page: PageData, run: RunData): string | null {
   const host = new URL(page.item.url).hostname;
   const whose = own.has(host) ? "van de site zelf" : `van een andere aanbieder (${host})`;
   return `Dit ingesloten venster ${whose} gaf bij het laden ${page.item.status === null ? "geen antwoord" : `foutstatus ${page.item.status}`} en is niet geladen. Wat onder dit label is vastgelegd, is een foutpagina en niet de inhoud van het venster. Het venster is daarom niet onderzocht. Noem dat als beperking. Laat dit label buiten beschouwing bij criteria die over de eigen pagina's van de site gaan (zoals taal, titel, koppen en structuur): het is daar geen reden voor 'kan niet bepalen'. Gaat een criterium over de inhoud van het venster zelf (zoals video en geluid), dan blijft die inhoud een open punt.`;
+}
+
+const WHY_MISSED_NL = { held: "door loep tegengehouden", lost: "de verbinding brak af of gaf geen antwoord", busy: "de server was te druk om te antwoorden" } as const;
+
+/** Why a part of another party did not load and what it shows because of that, in words. */
+export const partNotLoadedNl = (part: PartNotLoaded): string =>
+  `${part.requests.slice(0, 3).map((request) => `${request.method} ${request.address} is mislukt (${WHY_MISSED_NL[request.why]})`).join("; ")}${part.requests.length > 3 ? ` (+${part.requests.length - 3})` : ""}. Pas daarna verscheen: ${part.texts.slice(0, 5).map(({ text }) => `"${text.slice(0, 80)}"`).join(", ")}${part.texts.length > 5 ? ` (+${part.texts.length - 5})` : ""}.`;
+
+/** The parts of other parties on a page that did not load and show something because of that. */
+const brokenParts = (page: PageData): PartNotLoaded[] => (page.partsNotLoaded && !isNotMeasured(page.partsNotLoaded) ? page.partsNotLoaded.parts.filter((part) => part.texts.length > 0) : []);
+
+const PART_NOT_LOADED_NOTE = "Onderdelen van een andere partij die in deze run niet laadden. De genoemde teksten staan er alleen omdat een verzoek van dat onderdeel hier mislukte: ze ontbraken zolang het verzoek liep en verschenen in twee metingen pas nadat het mislukte. Een bezoeker bij wie het verzoek lukt, ziet ze niet. Keur niets af op deze teksten of op de plek waar ze staan; noem het onderdeel als niet geladen. Wat een onderdeel verder toont, beoordeel je gewoon.";
+
+function partsOnPage(page: PageData): Record<string, unknown> {
+  const parts = brokenParts(page);
+  const undecided = page.partsNotLoaded && !isNotMeasured(page.partsNotLoaded) ? page.partsNotLoaded.undecided : [];
+  return {
+    ...(parts.length > 0 ? { partsNotLoaded: { note: PART_NOT_LOADED_NOTE, rows: parts.map((part) => ({ party: part.party, reasonNl: partNotLoadedNl(part), texts: part.texts })) } } : {}),
+    ...(undecided.length > 0 ? { partsUndecided: { note: "Van deze andere partijen mislukte in deze run een verzoek, en niet is vastgesteld of er daardoor iets anders op de pagina staat.", rows: undecided } } : {}),
+  };
+}
+
+/** The party whose part that did not load stands at a place on a page. */
+function partyNotLoadedAt(run: RunData, label: string, place: string): string | undefined {
+  const page = run.pages.find((entry) => entry.label === label);
+  return page ? brokenParts(page).find((part) => part.texts.some((text) => text.where === place))?.party : undefined;
+}
+
+/** Whose part that did not load a row is about: on every page where the row occurs, the element holds or is what appeared because a request failed. */
+function inPartNotLoaded(run: RunData, labels: string[], place: string): { notLoaded: string } | null {
+  const parties = labels.map((label) => partyNotLoadedAt(run, label, place));
+  return parties.length > 0 && parties.every((party) => party !== undefined) ? { notLoaded: `onderdeel van ${parties[0]} dat in deze run niet laadde: zie partsNotLoaded in de legenda` } : null;
 }
 
 /**
@@ -394,7 +427,7 @@ export const legend: Extractor = (run) =>
   Object.fromEntries([
     ...run.pages.map((page) => {
       const notLoaded = frameNotLoaded(page, run);
-      return [page.label, { url: page.item.url, title: page.facts.title, status: page.item.status, ...(page.item.kind === "embedded" ? { embedded: page.item.reason } : {}), ...(page.placement ? { measured: measuredWhereNl(page.placement, run.states?.embedded?.find((entry) => entry.page === page.label)) } : {}), ...(notLoaded ? { notLoaded } : {}), files: page.dir, ...statesOfPage(page, run) }];
+      return [page.label, { url: page.item.url, title: page.facts.title, status: page.item.status, ...(page.item.kind === "embedded" ? { embedded: page.item.reason } : {}), ...(page.placement ? { measured: measuredWhereNl(page.placement, run.states?.embedded?.find((entry) => entry.page === page.label)) } : {}), ...(notLoaded ? { notLoaded } : {}), ...partsOnPage(page), files: page.dir, ...statesOfPage(page, run) }];
     }),
     // Documents of the sample stand next to the pages, under their own labels.
     ...(run.documents ?? []).map((document) => [document.label, { url: document.item.url, title: document.facts?.title ?? null, document: document.item.kind, measured: document.facts?.status ?? "notMeasured", ...(document.facts?.reasonNl ? { reasonNl: document.facts.reasonNl } : {}), files: document.dir }]),
@@ -916,7 +949,7 @@ function pageBlocksLanguage(run: RunData): Record<string, unknown> {
       return found > 0;
     });
   const rows = group({ ...run, pages: measured }, flagged, keyOf)
-    .map((entry) => ({ strength: strengths.get(keyOf(entry.example))!, words: entry.example.words, row: { ...pieceRow(entry.example), pointsAt: sureLanguages(entry.example), tag: entry.example.tag, region: entry.example.region, where: entry.example.path.join(" >>> "), pages: pagesText(entry.pages, measured.length) } }))
+    .map((entry) => ({ strength: strengths.get(keyOf(entry.example))!, words: entry.example.words, row: { ...pieceRow(entry.example), pointsAt: sureLanguages(entry.example), tag: entry.example.tag, region: entry.example.region, where: entry.example.path.join(" >>> "), pages: pagesText(entry.pages, measured.length), ...inPartNotLoaded(run, entry.pages, entry.example.path.join(" >>> ")) } }))
     .sort((a, b) => b.strength - a.strength || b.words - a.words)
     .map((entry) => entry.row);
   const cut = measured.filter((page) => page.languages!.maxBlocks !== undefined && page.languages!.textBlocks!.length >= page.languages!.maxBlocks).map((page) => page.label);
@@ -1899,10 +1932,12 @@ export const keyboard: Extractor = (run, criterion) => {
       // The same element in the narrow window or in a state has a crop of its own there.
       ...(entry.firstAt.length > 1 ? { elsewhere: entry.firstAt.slice(1, 1 + ELSEWHERE).map((item) => ({ seenAt: item.seenAt, pixelShare: item.stop.focusPixelShare, screenshot: item.screenshot, ...(item.page === null ? { open: openOfState(run, item.seenAt) } : {}) })), ...(entry.firstAt.length - 1 > ELSEWHERE ? { elsewhereCount: entry.firstAt.length - 1 } : {}) } : {}),
       where: where(stop),
+      ...inPartNotLoaded(run, entry.pages, where(stop)),
     };
   };
   const key = stopKey;
-  const stopsWhere = (items: PlacedStop[], pick: (stop: Stop) => boolean, by: (stop: Stop) => string = key) => groupPlaced(items.filter((item) => pick(item.stop)), (item) => by(item.stop));
+  // A stop in a part that did not load is a row of its own: the same kind of stop elsewhere is content of the site.
+  const stopsWhere = (items: PlacedStop[], pick: (stop: Stop) => boolean, by: (stop: Stop) => string = key) => groupPlaced(items.filter((item) => pick(item.stop)), (item) => `${by(item.stop)}|${item.page === null ? "" : (partyNotLoadedAt(run, item.page, where(item.stop)) ?? "")}`);
   // A site whose focus never shows has a row for every element. The rows kept are the ones that say most: buttons and
   // fields before links, then what only a state has, then what occurs most. The rest is listed in short, to measure.
   const leftOut: Record<string, { count: number; rows: { tag: string; name: string; seenAt: string[]; firstPage: string | null }[] }> = {};
@@ -3529,7 +3564,19 @@ function afterFilledSubmit(run: RunData): Record<string, unknown> {
 }
 
 /** Reactions to single printable keys pressed with focus on the page body. */
-export const singleKeys: Extractor = (run) => (run.states ? { examined: true, method: "Op elke pagina zijn, met de focus op de pagina zelf, alle letters, cijfers en gangbare leestekens één voor één ingedrukt. Elke reactie is vastgelegd: tekst die verschijnt of verdwijnt, een statusmelding, een toestand die wisselt (uitgeklapt, ingedrukt, aangevinkt, waarde), een dialoog, focus, scrollpositie of adres. Tekst die vanzelf verandert, zoals een klok, telt niet. Na elke reactie is verder gegaan op een verse pagina. In een run met een sitemodel zijn dezelfde toetsen ook ingedrukt in elke toestand uit dat model (`states`): elk onderdeel en proces zoals het recept het opent, en elke blokkade één keer. De focus blijft waar ze na het openen staat; staat ze in een invoerveld, dan is ze er eerst uit gehaald, omdat een letter daar invoer is en geen sneltoets. Na een reactie is de toestand opnieuw geopend voor de overige toetsen.", pagesExamined: run.states.singleKeys.pagesExamined, keysPressed: run.states.singleKeys.keysPressed, reactions: run.states.singleKeys.reactions.map(({ details: _details, ...reaction }) => reaction), states: run.siteModel ? (run.states.singleKeys.states ?? { examined: false, note: "In de toestanden van het sitemodel zijn in deze run geen toetsen ingedrukt." }) : { examined: false, note: "Deze run heeft geen sitemodel; er zijn geen toestanden om toetsen in te drukken." }, ...blockedStepsField(run, ["keys", "keysInStates"]) } : NOT_EXAMINED);
+/** Per page and reason: how often the page changed at a key that did not cause it, with the first few. */
+function unattributedRows(changes: NonNullable<States["singleKeys"]["unattributed"]>): { page: string; reasonNl: string; count: number; examples: { key: string; change: string }[] }[] {
+  const rows = new Map<string, { page: string; reasonNl: string; count: number; examples: { key: string; change: string }[] }>();
+  for (const { page, reasonNl, key, change } of changes) {
+    const row = rows.get(`${page}|${reasonNl}`) ?? { page, reasonNl, count: 0, examples: [] };
+    rows.set(`${page}|${reasonNl}`, row);
+    row.count++;
+    if (row.examples.length < 3 && !row.examples.some((example) => example.change === change)) row.examples.push({ key, change });
+  }
+  return [...rows.values()];
+}
+
+export const singleKeys: Extractor = (run) => (run.states ? { examined: true, method: "Op elke pagina zijn, met de focus op de pagina zelf, alle letters, cijfers en gangbare leestekens één voor één ingedrukt. Elke reactie is vastgelegd: tekst die verschijnt of verdwijnt, een statusmelding, een toestand die wisselt (uitgeklapt, ingedrukt, aangevinkt, waarde), een dialoog, focus, scrollpositie of adres. Een reactie telt pas als ze terugkomt: de toets is vanaf een verse pagina nog drie keer ingedrukt, elk na een andere tijd wachten, en wat in die wachttijd ook veranderde telt niet. Een klok, een blok dat vanzelf doorschuift of een melding die na een tijd verschijnt, staat daarom niet bij de reacties. Wat samenviel met een toets en niet terugkwam, staat in `notFromAKey`. Na elke reactie is verder gegaan op een verse pagina. In een run met een sitemodel zijn dezelfde toetsen ook ingedrukt in elke toestand uit dat model (`states`): elk onderdeel en proces zoals het recept het opent, en elke blokkade één keer. De focus blijft waar ze na het openen staat; staat ze in een invoerveld, dan is ze er eerst uit gehaald, omdat een letter daar invoer is en geen sneltoets. Na een reactie is de toestand opnieuw geopend voor de overige toetsen.", pagesExamined: run.states.singleKeys.pagesExamined, keysPressed: run.states.singleKeys.keysPressed, reactions: run.states.singleKeys.reactions.map(({ details: _details, ...reaction }) => reaction), ...(run.states.singleKeys.unattributed?.length ? { notFromAKey: unattributedRows(run.states.singleKeys.unattributed) } : {}), states: run.siteModel ? (run.states.singleKeys.states?.map(({ unattributed, ...state }) => ({ ...state, ...(unattributed?.length ? { notFromAKey: unattributedRows(unattributed.map((entry) => ({ page: state.state, ...entry }))).map(({ page: _state, ...row }) => row) } : {}) })) ?? { examined: false, note: "In de toestanden van het sitemodel zijn in deze run geen toetsen ingedrukt." }) : { examined: false, note: "Deze run heeft geen sitemodel; er zijn geen toestanden om toetsen in te drukken." }, ...blockedStepsField(run, ["keys", "keysInStates"]) } : NOT_EXAMINED);
 
 const HOVER_METHOD_ALL = "Elk uniek bedieningselement op alle pagina's is met de muis aangewezen en met het toetsenbord gefocust. Verscheen er nieuwe content, dan is vastgelegd of Escape die sluit en of die blijft staan als de muis erop komt.";
 const HOVER_METHOD_KINDS =

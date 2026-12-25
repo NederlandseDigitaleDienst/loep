@@ -18,7 +18,7 @@ import { contextState, newTextWatch, type Described, type TextWatch } from "../i
 import { DESKTOP, probeTrigger, type ModelPart, type RevealedEngines } from "../instruments/dialog.ts";
 import { formKey, formShotName, probeForms } from "../instruments/forms.ts";
 import { probeHoverTarget } from "../instruments/hover.ts";
-import { browserListeners, firstKeyReaction, KEYS, leaveTextEntry, probeArrowFocus } from "../instruments/keys.ts";
+import { browserListeners, firstKeyReaction, KEYS, leaveTextEntry, probeArrowFocus, type FreshPage } from "../instruments/keys.ts";
 import { arrowReach, triesArrows } from "../instruments/keyboard.ts";
 import { progressLine, sayingItRuns, StepStop, STILL_RUNNING_MS, withinTime as limited } from "../instruments/limit.ts";
 import { ProgressFile } from "../lib/progress.ts";
@@ -213,6 +213,8 @@ const MAX_KEY_REACTIONS_IN_STATE = 8;
 const EXAMPLES_NOT_EXAMINED = 25;
 
 const STEP_TIMEOUT_MS = 180_000;
+/** The single keys in a state: every key that did something is pressed again, each time in the state as it opens. */
+const KEYS_TIMEOUT_MS = 2 * STEP_TIMEOUT_MS;
 /** Each kind of setting is changed once in a run. */
 const seenSettings = new TracedSet("settings");
 /** The limit check of the settings probe on a set of states: noted, so that a unit holds also when the set is larger than before. */
@@ -496,30 +498,32 @@ async function probeSingleKeys(open: OpenContext, pages: PageData[]): Promise<St
     const data = pages[index]!;
     return memo.units.unit(`keys:${data.item.slug}`, memo.page(data), () => singleKeysOnPage(open, data, index, pages.length), laneNotes, { stands: (_found, noted) => notesClean(noted) });
   });
-  return { pagesExamined: pages.length, keysPressed: KEYS, reactions: perPageFound.flat() };
+  return { pagesExamined: pages.length, keysPressed: KEYS, reactions: perPageFound.flatMap((found) => found.reactions), unattributed: perPageFound.flatMap((found) => found.unattributed) };
 }
 
+type KeysOnPage = { reactions: States["singleKeys"]["reactions"]; unattributed: NonNullable<States["singleKeys"]["unattributed"]> };
+
 /** The single keys on one page of the sample: after a reaction the page loads again and the rest of the keys follow. */
-async function singleKeysOnPage(open: OpenContext, data: PageData, index: number, of: number): Promise<States["singleKeys"]["reactions"]> {
-  const reactions: States["singleKeys"]["reactions"] = [];
+async function singleKeysOnPage(open: OpenContext, data: PageData, index: number, of: number): Promise<KeysOnPage> {
+  const found: KeysOnPage = { reactions: [], unattributed: [] };
   await step("toetsen", index, of, data.label, () =>
     inContext(open, undefined, (context) =>
       inWindow(data, "losse toetsen", undefined, async () => {
-        let page = await freshPage(context, data);
-        let rest = KEYS;
-        for (;;) {
-          const reaction = await firstKeyReaction(page, rest);
-          if (!reaction) break;
-          reactions.push({ page: data.label, key: reaction.key, change: reaction.change, details: reaction.details });
-          rest = rest.slice(reaction.index + 1);
+        for (let rest = KEYS; rest.length > 0; ) {
+          const page = await freshPage(context, data);
+          const { reaction, unattributed, next } = await firstKeyReaction(page, rest, async () => {
+            const again = await freshPage(context, data);
+            return { page: again, close: () => again.close() };
+          });
           await page.close();
-          page = await freshPage(context, data);
+          found.unattributed.push(...unattributed.map((change) => ({ page: data.label, ...change })));
+          if (reaction) found.reactions.push({ page: data.label, key: reaction.key, change: reaction.change, details: reaction.details });
+          rest = next === null ? [] : rest.slice(next);
         }
-        await page.close();
       }),
     ),
   );
-  return reactions;
+  return found;
 }
 
 type StateKeys = NonNullable<States["singleKeys"]["states"]>[number];
@@ -527,11 +531,23 @@ type StateKeys = NonNullable<States["singleKeys"]["states"]>[number];
 /** The single keys in one state of the model. After a reaction the state is opened again and the rest of the keys follow. */
 async function keysInState(opener: StateOpener & { open: NonNullable<StateOpener["open"]> }, stop?: StepStop): Promise<StateKeys> {
   const row: StateKeys = { state: opener.base.id, examined: false, reasonNl: null, focusAfterOpening: null, focusTakenOutOfTextField: false, keysPressed: 0, reactions: [] };
-  let rest = KEYS;
-  for (let round = 0; round <= MAX_KEY_REACTIONS_IN_STATE; round++) {
+  const openState = async (): Promise<Awaited<ReturnType<typeof opener.open>>> => {
     const opened = await opener.open();
     // A key can submit a form: when the step runs out of time, this window closes (#723).
     if (opened.surface) stop?.watch(opened.surface.context);
+    return opened;
+  };
+  /** The state once more, with focus where the keys were pressed the first time; null when it is not there again. */
+  const again = async (): Promise<FreshPage | null> => {
+    const { reached, surface, post } = await openState();
+    const close = async (): Promise<void> => void (await surface?.context.close().catch(() => undefined));
+    if (reached && surface && (!(await leaveTextEntry(surface.page)).moved || !post || (await holds(surface.page, post)).holds)) return { page: surface.page, close };
+    await close();
+    return null;
+  };
+  let rest = KEYS;
+  while (rest.length > 0 && row.reactions.length <= MAX_KEY_REACTIONS_IN_STATE) {
+    const opened = await openState();
     try {
       if (!opened.reached || !opened.surface) return { ...row, reasonNl: opened.reasonNl ?? "de toestand is niet bereikt" };
       const { page } = opened.surface;
@@ -539,11 +555,11 @@ async function keysInState(opener: StateOpener & { open: NonNullable<StateOpener
       row.focusAfterOpening = focus.focusWas;
       row.focusTakenOutOfTextField = focus.moved;
       if (focus.moved && opened.post && !(await holds(page, opened.post)).holds) return { ...row, reasonNl: "na het openen stond de focus in een invoerveld, waar een letter invoer is; toen de focus eruit werd gehaald, sloot het onderdeel" };
-      const reaction = await firstKeyReaction(page, rest);
+      const { reaction, unattributed, next } = await firstKeyReaction(page, rest, again);
       row.examined = true;
-      if (!reaction) return { ...row, keysPressed: KEYS.length };
-      row.reactions.push({ key: reaction.key, change: reaction.change });
-      rest = rest.slice(reaction.index + 1);
+      if (unattributed.length > 0) row.unattributed = [...(row.unattributed ?? []), ...unattributed];
+      if (reaction) row.reactions.push({ key: reaction.key, change: reaction.change });
+      rest = next === null ? [] : rest.slice(next);
       row.keysPressed = KEYS.length - rest.length;
     } finally {
       await opened.surface?.context.close().catch(() => undefined);
@@ -569,7 +585,7 @@ export async function probeSingleKeysInStates(model: ModelSweep): Promise<StateK
           () => {
             say("toetsen in toestand", index, openers.length, opener.base.id);
             const stop = new StepStop();
-            return withinTime(opener.base.id, "toetsen in toestand", notExamined(`geen antwoord binnen ${STEP_TIMEOUT_MS / 1000} seconden`), () => keysInState({ ...opener, open }, stop), STEP_TIMEOUT_MS, stop);
+            return withinTime(opener.base.id, "toetsen in toestand", notExamined(`geen antwoord binnen ${KEYS_TIMEOUT_MS / 1000} seconden`), () => keysInState({ ...opener, open }, stop), KEYS_TIMEOUT_MS, stop);
           },
           laneNotes,
           { stands: (row, noted) => row.examined && notesClean(noted) },
