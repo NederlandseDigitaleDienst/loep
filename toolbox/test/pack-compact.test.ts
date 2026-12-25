@@ -147,6 +147,24 @@ test("a compacted run stands by itself: copied, unpacked, or beside a round that
   }
 });
 
+test("unpack and pack bring a compacted run back to the form that an older loep reads", async () => {
+  const { home, first, second } = await twoRounds();
+  try {
+    await compactPacks(home, { freeRoom: plenty });
+    unpackRun(first, plenty);
+    await packRun(first);
+    const { index, close } = openPack(first)!;
+    close();
+    assert.equal(index.version, 1);
+    assert.ok(Object.values(index.files).every((entry) => entry[4] === 0 || entry[4] === 1));
+    assert.equal(existsSync(join(first, PACK_PARTS)), false);
+    await holds(first, 2);
+    await holds(second, 3);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("a part that is gone or changed is named, by verify and by a reader", async () => {
   const { home, first, second } = await twoRounds();
   try {

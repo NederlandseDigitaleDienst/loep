@@ -564,7 +564,15 @@ Bijna alles in een archief is beeld. `audit pack --compact` maakt archieven die 
 - Een schermafbeelding wordt bewaard als WebP zonder verlies, met een klein recept ernaast waarmee dezelfde PNG weer byte voor byte te schrijven is (`toolbox/src/lib/picture-codec.ts`). Het zegel verandert daardoor niet, en `audit verify` rekent elk bestand na zoals voorheen. Een beeld dat niet precies zo terugkomt, blijft een PNG.
 - Een bestand dat in meer dan één onderzoek voorkomt, staat nog één keer op de schijf. Het staat in `gepakt.delen/` van elk onderzoek dat het gebruikt, als harde link naar hetzelfde bestand. Verwijder je een onderzoek, dan houden de andere hun deel. Kopieer je er een, dan gaat die map mee en is de kopie compleet.
 
-`--dry-run` verandert niets en schat vooraf hoeveel ruimte vrijkomt en hoe lang het duurt: het telt wat dubbel is en maakt een steekproef van de beelden echt kleiner. Het oude archief gaat pas weg als het nieuwe op de schijf staat, elk beeld erin is teruggezet tot een bestand met de hash uit het zegel en de geschreven bytes zijn teruggelezen. Na een onderbreking is elk onderzoek nog heel en gaat het commando een volgende keer verder. Tijdens het werk staat het nieuwe archief even naast het oude. Het rekent met hooguit acht beelden tegelijk en laat een kern vrij; met `--at-once <aantal>` kies je dat zelf. Een oudere versie van loep weigert zo'n archief met een melding.
+`--dry-run` verandert niets en schat vooraf hoeveel ruimte vrijkomt en hoe lang het duurt: het telt wat dubbel is en maakt een steekproef van de beelden echt kleiner. Het oude archief gaat pas weg als het nieuwe op de schijf staat, elk beeld erin is teruggezet tot een bestand met de hash uit het zegel en de geschreven bytes zijn teruggelezen. Na een onderbreking is elk onderzoek nog heel en gaat het commando een volgende keer verder. Tijdens het werk staat het nieuwe archief even naast het oude. Het rekent met hooguit acht beelden tegelijk en laat een kern vrij; met `--at-once <aantal>` kies je dat zelf. 
+Een oudere versie van loep weigert zo'n archief met de melding dat versie 2 niet wordt gelezen; er gaat dan niets stuk, en het rapport en de oordelen blijven gewoon leesbaar. Moet een oudere versie toch bij het bewijs, zet dat ene onderzoek dan met deze versie terug:
+
+```
+loep audit unpack --run <run>
+loep audit pack --run <run>
+```
+
+Na de eerste regel staan alle bestanden er weer zoals ze waren, voor elke versie leesbaar. De tweede pakt ze weer in, in de oude vorm. Het zegel blijft gelijk en andere onderzoeken merken er niets van. Uitpakken vraagt wel tijdelijk de volle ruimte.
 
 ## Maatregelen en beslissingen
 
