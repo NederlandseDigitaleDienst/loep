@@ -46,7 +46,9 @@ const speaks = (file: ListenedFile): boolean => file.speechPresent === true;
 function shownSignals(file: ListenedFile, key: "words" | "alsoNotInPageText", what: string): string[] {
   if ((file.descriptionTracks ?? 0) > 0 || file.languageDiffers) return [];
   // Of the rest of the file the words are not known: they may name it there (#979).
-  const unheard = file.partial && !file.partial.wordsKnown ? ` in het deel dat is beluisterd (tot ${minutes(file.partial.heardUntilSeconds)}); wat daarna wordt gezegd is niet bekend, dus dit is geen grond om af te keuren` : "";
+  const unheard = file.partial && !file.partial.wordsKnown ? ` in het deel dat is beluisterd (tot ${minutes(file.partial.heardUntilSeconds)}); wat daarna wordt gezegd is niet bekend, dus dit is geen grond om af te keuren`
+    // Of the moments between the recorded ones the words are not known either (#505).
+    : file.sampled?.wordsKnown === false ? " in de momenten die zijn opgenomen; wat daarbuiten wordt gezegd is niet bekend, dus dit is geen grond om af te keuren" : "";
   return (file.shownNotSpoken ?? []).filter((still) => still[key].length >= SHOWN_WORDS_MARGIN).map((still) => `kandidaat: op ${still.atSeconds}s staat tekst in beeld die ${what}${unheard}: ${still[key].join(" ")}. Open het beeld (${still.image}) en kijk of het informatie is`);
 }
 

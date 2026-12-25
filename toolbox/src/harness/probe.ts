@@ -104,6 +104,9 @@ export async function askModel(choice: Choice, options: ProbeOptions = {}): Prom
   return answer;
 }
 
+/** The agent with the question, in a process group of its own. */
+const startAgent = (choice: Choice, picture: string, cwd: string, env: NodeJS.ProcessEnv) => spawn(programOf(choice), probeArgs(choice, questionNl(picture)), { cwd, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
+
 /**
  * Ask it once.
  *
@@ -148,7 +151,20 @@ function askOnce(choice: Choice, { timeoutMs = PROBE_MS, signal, run }: ProbeOpt
   }
   const folder = cwd;
   return new Promise((resolve) => {
-    const child = spawn(programOf(choice), probeArgs(choice, questionNl(picture)), { cwd: folder, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
+    // Listening starts before the agent does: a signal that comes while it starts would end loep at once, and leave the
+    // picture and the agent behind. A listener runs only after this block, so what it uses is there by then.
+    const onSignal = (name: NodeJS.Signals): void => stopAll(name);
+    const listen = (on: boolean): void => {
+      for (const each of SIGNALS) on ? process.on(each, onSignal) : process.off(each, onSignal);
+    };
+    if (signal === undefined) listen(true);
+    let child: ReturnType<typeof startAgent>;
+    try {
+      child = startAgent(choice, picture, folder, env);
+    } catch (error) {
+      listen(false);
+      throw error;
+    }
     let placed: ReturnType<typeof putAgent> | null = null;
     let stdout = "";
     let stderr = "";
@@ -182,11 +198,10 @@ function askOnce(choice: Choice, { timeoutMs = PROBE_MS, signal, run }: ProbeOpt
     const stopAll = (name: NodeJS.Signals): void => {
       stop();
       cleanUp();
-      for (const each of SIGNALS) process.off(each, stopAll);
+      listen(false);
       process.kill(process.pid, name);
     };
-    if (signal === undefined) for (const each of SIGNALS) process.on(each, stopAll);
-    else signal.addEventListener("abort", stop, { once: true });
+    signal?.addEventListener("abort", stop, { once: true });
     if (run !== undefined && child.pid !== undefined) {
       try {
         placed = putAgent(child.pid, run);
@@ -210,7 +225,7 @@ function askOnce(choice: Choice, { timeoutMs = PROBE_MS, signal, run }: ProbeOpt
       killGroup();
       await letSignalsIn();
       clearTimeout(closing);
-      for (const each of SIGNALS) process.off(each, stopAll);
+      listen(false);
       signal?.removeEventListener("abort", stop);
       placed?.leave();
       cleanUp();
