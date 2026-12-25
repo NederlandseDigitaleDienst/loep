@@ -19,6 +19,8 @@ interface MeasuredList {
   noteNl: string;
   /** Which rows of the list count; without it, all. */
   only?: (row: Row) => boolean;
+  /** Leaves out an embedded window, which the sweep opened as a page of its own. */
+  notEmbedded?: true;
 }
 
 type Row = Record<string, unknown>;
@@ -56,7 +58,8 @@ const MEASURED_LISTS: MeasuredList[] = [
   { criterion: "1.4.4", path: "zoom.textScaling.byNeither", noteNl: TEXT_LOST_NL },
   // What letting go elsewhere undid is allowed; a slider or list of the browser moves on pressing by itself (#867).
   { criterion: "2.5.2", path: "pointer.downEventProbe.actedOnDown", noteNl: "Dit onderdeel deed al iets bij het indrukken van de muis, en loslaten ernaast draaide het niet terug. Ga na of dat hier niet anders kan.", only: (row) => row.undoneByReleasingElsewhere !== true && !(typeof row.kind === "string" && /^(input|select|textarea)\b/.test(row.kind)) },
-  { criterion: "2.1.4", path: "singleKeys.reactions", noteNl: KEY_NL },
+  // In an embedded window the key was pressed with the focus inside it, which the norm allows.
+  { criterion: "2.1.4", path: "singleKeys.reactions", noteNl: KEY_NL, notEmbedded: true },
   { criterion: "2.1.4", path: "singleKeys.states.reactions", noteNl: KEY_NL },
 ];
 
@@ -93,6 +96,7 @@ function pageIn(row: Row, labels: Set<string>): string | null {
 /** The candidates for one criterion from the evidence of its own dossier, `S-R01` and on. */
 export function dossierCandidates(run: RunData, criterion: string, evidence: Row): Candidate[] {
   const labels = new Set(run.pages.map((page) => page.label));
+  const embedded = new Set(run.pages.filter((page) => page.item.kind === "embedded").map((page) => page.label));
   return MEASURED_LISTS.flatMap((list, index) => {
     if (list.criterion !== criterion) return [];
     const found = rowsAt(evidence, list.path.split("."), null)
@@ -100,7 +104,7 @@ export function dossierCandidates(run: RunData, criterion: string, evidence: Row
       .flatMap(({ row, state }) => {
         const opened = state === null ? undefined : run.siteStates?.states.find((entry) => entry.id === state);
         const page = pageIn(row, labels) ?? (opened ? (pageOfState(run, opened)?.label ?? null) : null);
-        return page ? [{ page, place: `${state ?? page}: ${nameOf(row)}` }] : [];
+        return page && !(list.notEmbedded && embedded.has(page)) ? [{ page, place: `${state ?? page}: ${nameOf(row)}` }] : [];
       });
     const [first] = found;
     if (!first) return [];

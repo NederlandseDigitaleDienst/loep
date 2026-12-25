@@ -58,6 +58,14 @@ test("what the norm allows is no candidate", () => {
   assert.equal(dossierCandidates(run, "1.4.4", clipped(true)).length, 1);
 });
 
+test("a key that works in an embedded window is no candidate, on a page it is", () => {
+  const player = { ...page("P03"), item: { url: "http://video.test/speler", kind: "embedded" } };
+  const withPlayer = { ...run, pages: [...run.pages, player] } as unknown as RunData;
+  const reactions = (...pages: string[]) => ({ singleKeys: { reactions: pages.map((label) => ({ page: label, key: "k", change: "dialoog geopend" })) } });
+  assert.deepEqual(dossierCandidates(withPlayer, "2.1.4", reactions("P03")), []);
+  assert.equal(dossierCandidates(withPlayer, "2.1.4", reactions("P03", "P02"))[0]!.where, "P02: k");
+});
+
 test("a pass without a look at what was measured is refused", () => {
   const candidates = dossierCandidates(run, "2.5.8", { targetSize: { smallerThanMinimum: [target("Vorige", "P01")] } });
   const record = (id: string): ObservationRecordLike => ({ id, command: "crop", error: null, state: null, result: {} });
