@@ -284,6 +284,10 @@ const AUDIT_USAGE = `loep audit <stap> [options]
   pack --older|--all [--under <folder>] [--dry-run]
                                          Pack every finished, sealed run, the smallest first: --older leaves the newest of each site. Without
                                          --under: all runs of loep. Nothing is thrown away; --dry-run only says which runs
+  pack --compact [--under <folder>] [--dry-run] [--at-once <n>]
+                                         Make archives that exist smaller: screenshots in half the room, and what more runs hold
+                                         once on the disk. Every file still comes back byte for byte, so the seal holds. --dry-run
+                                         says what it would give. Takes hours for tens of gigabytes; it goes on where it stopped
   unpack --run <run>                     Put a packed run back, file for file, and remove the archive. Every step that
                                          reads the evidence unpacks a packed run by itself before it starts
   voiceover start|status|read|stop|setup Optional, outside an evaluation: a real screen reader (VoiceOver in a virtual Mac) as a
@@ -1366,6 +1370,18 @@ async function main(): Promise<void> {
       return;
     }
     case "pack": {
+      if (values.compact) {
+        if (values.run || values.older || values.all) throw new Error("pack --compact maakt ingepakte onderzoeken onder een map kleiner en neemt geen --run, site, --older of --all; kies een map met --under <map>");
+        const { compactPacks, compactedNl } = await import("./commands/pack-compact.ts");
+        const { homeDir } = await import("./harness/paths.ts");
+        const root = resolve(values.under ?? homeDir());
+        const atOnce = values["at-once"] === undefined ? undefined : Number(values["at-once"]);
+        if (atOnce !== undefined && !(Number.isInteger(atOnce) && atOnce > 0)) throw new Error("--at-once vraagt een heel getal vanaf 1");
+        const compacted = await compactPacks(root, { dryRun: values["dry-run"], atOnce, say: (line) => process.stdout.write(`${line}\n`) });
+        process.stdout.write(compactedNl(compacted, root));
+        if (compacted.failed.length > 0) process.exitCode = 1;
+        return;
+      }
       if (values.older || values.all) {
         if (values.run) throw new Error("pack --older en pack --all kijken naar alle onderzoeken onder een map en nemen geen --run of site; kies een map met --under <map>");
         const { packOlder, packedOlderNl } = await import("./commands/pack-older.ts");
@@ -1376,7 +1392,7 @@ async function main(): Promise<void> {
         if (older.failed.length > 0) process.exitCode = 1;
         return;
       }
-      if (values["dry-run"]) throw new Error("--dry-run hoort bij pack --older en pack --all");
+      if (values["dry-run"]) throw new Error("--dry-run hoort bij pack --older, --all en --compact");
       if (!values.run) throw new Error("pack vraagt --run <run>, of een site: loep audit pack <site>. Alle oudere onderzoeken: loep audit pack --older, en met het nieuwste van elke site erbij: --all");
       const { checkSeal } = await import("./commands/verify.ts");
       const { packRun, sizeNl, SUMMARY_FILE } = await import("./lib/pack.ts");

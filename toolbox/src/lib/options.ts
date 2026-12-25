@@ -11,6 +11,7 @@ export const CLI_OPTIONS = {
   under: { type: "string" },
   older: { type: "boolean", default: false },
   all: { type: "boolean", default: false },
+  compact: { type: "boolean", default: false },
   "dry-run": { type: "boolean", default: false },
   trial: { type: "string" },
   dismiss: { type: "string", multiple: true },

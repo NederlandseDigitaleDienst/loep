@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { HANDED_OVER_COMMANDS } from "../lib/commands.ts";
-import { readPackRecord, sizeNl } from "../lib/pack.ts";
+import { packedBytes, readPackRecord, sizeNl } from "../lib/pack.ts";
 import { bytesUnder, runDataDir } from "./opencode-data.ts";
 import { BACKENDS, choiceNl, choiceProblemNl, DEFAULT_AGENT, notReadyNl, sameChoice, toChoice, unusableNl, type Backend, type Choice, type RawChoice } from "./backend.ts";
 import { addSite, readBacklog, siteChoice, type Site } from "./backlog.ts";
@@ -190,7 +190,7 @@ function statusTextNl(site: Site, site_: SiteState, words: string[] = []): strin
   // Whether a run is packed is read from the run itself, never from the state: a run that a step
   // unpacked to work on is no longer packed, and the state would still say it is.
   const pack = site_.run === null ? null : readPackRecord(site_.run);
-  if (pack !== null) field("ingepakt", `${momentNl(pack.packedAt)}, ${sizeNl(pack.archiveBytes)}; uitpakken: loep audit unpack --run ${site_.run}`);
+  if (pack !== null) field("ingepakt", `${momentNl(pack.packedAt)}, ${sizeNl(packedBytes(pack))}; uitpakken: loep audit unpack --run ${site_.run}`);
   field("stap", site_.step);
   // The sessions of opencode for this run: loep removes them when the agent stops, so a large number is a regie that runs long.
   const opencodeBytes = site_.run === null ? 0 : bytesUnder(runDataDir(site_.run));

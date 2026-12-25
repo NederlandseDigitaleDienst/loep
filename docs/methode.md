@@ -559,6 +559,13 @@ Een onderzoek van uren laat honderden megabytes achter: schermafbeeldingen, pagi
 
 `audit pack --older` doet dit voor alle oudere onderzoeken tegelijk en laat het nieuwste van elke site zoals het is; `audit pack --all` pakt ook dat in. Het zoekt onder de map met onderzoeken van loep, of onder een andere map met `--under <map>`, en `--dry-run` noemt alleen welke onderzoeken het zou inpakken. Er gaat niets weg, dus rondes van dezelfde site blijven te vergelijken. Het kleinste onderzoek gaat eerst. Tijdens het inpakken staat het archief even naast de bestanden zelf; past dat niet op de schijf, dan slaat het commando dat onderzoek over en zegt het hoeveel ruimte er nodig is. Ook een onderzoek zonder zegel, met een zegel dat niet klopt, met een open vraag of waar loep nog aan werkt, blijft onaangeroerd, met de reden erbij.
 
+Bijna alles in een archief is beeld. `audit pack --compact` maakt archieven die er al zijn kleiner, onder de map met onderzoeken van loep of onder `--under <map>`, zonder dat er iets verdwijnt:
+
+- Een schermafbeelding wordt bewaard als WebP zonder verlies, met een klein recept ernaast waarmee dezelfde PNG weer byte voor byte te schrijven is (`toolbox/src/lib/picture-codec.ts`). Het zegel verandert daardoor niet, en `audit verify` rekent elk bestand na zoals voorheen. Een beeld dat niet precies zo terugkomt, blijft een PNG.
+- Een bestand dat in meer dan één onderzoek voorkomt, staat nog één keer op de schijf. Het staat in `gepakt.delen/` van elk onderzoek dat het gebruikt, als harde link naar hetzelfde bestand. Verwijder je een onderzoek, dan houden de andere hun deel. Kopieer je er een, dan gaat die map mee en is de kopie compleet.
+
+`--dry-run` verandert niets en schat vooraf hoeveel ruimte vrijkomt en hoe lang het duurt: het telt wat dubbel is en maakt een steekproef van de beelden echt kleiner. Het oude archief gaat pas weg als het nieuwe op de schijf staat, elk beeld erin is teruggezet tot een bestand met de hash uit het zegel en de geschreven bytes zijn teruggelezen. Na een onderbreking is elk onderzoek nog heel en gaat het commando een volgende keer verder. Tijdens het werk staat het nieuwe archief even naast het oude. Het rekent met hooguit acht beelden tegelijk en laat een kern vrij; met `--at-once <aantal>` kies je dat zelf. Een oudere versie van loep weigert zo'n archief met een melding.
+
 ## Maatregelen en beslissingen
 
 Na het tekenen begint voor de eigenaar van de site het werk: bij elk gebrek beslist de organisatie wat ermee gebeurt. Het register van toegankelijkheidsverklaringen kijkt ook of de maatregelen en alternatieven goed zijn beschreven. Een rapport met alleen bevindingen en voorstellen voor herstel is daarvoor niet genoeg.
