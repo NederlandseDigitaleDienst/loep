@@ -4,7 +4,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { writeAtomic } from "./atomic.ts";
-import { procedureFile, stateDir } from "./paths.ts";
+import { stateDir } from "./paths.ts";
 import { ensureGate, gateBaseUrl, gatePort, gateToken } from "./model-gate.ts";
 import { FENCE_ENV, fenceIsOff, fenceProblemNl } from "./fence/fence.ts";
 import { isolationEnv, readUserProvider } from "./opencode-config.ts";
@@ -216,7 +216,7 @@ export function behindGate(choice: Pick<Choice, "model" | "requestsAtOnce" | "re
   return { ...provider, options: { ...options, baseURL: gateBaseUrl({ upstream, limit: choice.requestsAtOnce, proxy: choice.requestsProxy ?? null }, gatePort(source), gateToken(source)) } };
 }
 
-export function opencodeConfig(choice: Pick<Choice, "model" | "images" | "opencodeProvider" | "requestsAtOnce" | "requestsProxy">, onlyRead = false, source: NodeJS.ProcessEnv = process.env, leads = false): string {
+export function opencodeConfig(choice: Pick<Choice, "model" | "images" | "opencodeProvider" | "requestsAtOnce" | "requestsProxy">, onlyRead = false, source: NodeJS.ProcessEnv = process.env, brief: string | null = null): string {
   const { model, images } = choice;
   const slash = model.indexOf("/");
   const takesImages = { attachment: true, modalities: { input: ["text", "image"], output: ["text"] } };
@@ -228,8 +228,8 @@ export function opencodeConfig(choice: Pick<Choice, "model" | "images" | "openco
   const config = {
     $schema: "https://opencode.ai/config.json",
     ...(provider !== null ? { provider: { [model.slice(0, slash)]: provider } } : {}),
-    // The procedure goes into the system prompt, so it is still there after OpenCode summarizes a long session.
-    ...(leads ? { instructions: [procedureFile] } : {}),
+    // The brief goes into the system prompt, so it is still there after OpenCode summarizes a long session.
+    ...(brief !== null ? { instructions: [brief] } : {}),
     // A snapshot is a copy of the working folder after every step, for undo; an agent of loep never undoes,
     // and in the folder of a run with its screenshots every copy costs space (opencode-data.ts).
     snapshot: false,
@@ -244,7 +244,7 @@ export function opencodeConfig(choice: Pick<Choice, "model" | "images" | "openco
       grep: "allow",
       list: "allow",
       // The regie starts an agent with `audit agent` or `audit waves`, which keep a log and the model of each one.
-      task: leads ? "deny" : "allow",
+      task: brief !== null ? "deny" : "allow",
       // The skills of loep are for the assistant of a person: one of them starts an audit with `loep run`.
       skill: "deny",
       todowrite: "allow",
@@ -343,10 +343,10 @@ export function regieEnvOf(choice: Choice, source: NodeJS.ProcessEnv = process.e
   return { ...env, ...isolationEnv(source, dataHome), ...gateNoProxy(choice, env), OPENCODE_CONFIG: opencodeConfig(choice, false, source), BASH_MAX_OUTPUT_LENGTH: BASH_OUTPUT_CHARS };
 }
 
-/** The environment of the regie: that of an agent of the run, with the procedure in the configuration of opencode. */
-export const leaderEnvOf = (choice: Choice, source: NodeJS.ProcessEnv = process.env, dataHome: string | null = null): NodeJS.ProcessEnv => ({
+/** The environment of the regie: that of an agent of the run, with her brief in the configuration of opencode. */
+export const leaderEnvOf = (choice: Choice, brief: string, source: NodeJS.ProcessEnv = process.env, dataHome: string | null = null): NodeJS.ProcessEnv => ({
   ...regieEnvOf(choice, source, dataHome),
-  ...(isClaude(choice.agent) ? {} : { OPENCODE_CONFIG: opencodeConfig(choice, false, source, true) }),
+  ...(isClaude(choice.agent) ? {} : { OPENCODE_CONFIG: opencodeConfig(choice, false, source, brief) }),
 });
 
 /** The gate is on this machine: a proxy of the person must not get the requests to it. */
@@ -417,13 +417,16 @@ function claudeFlags(run: string, tools: string[]): string[] {
   ];
 }
 
-/** The command line of the regie, as a stream of JSON that `startRegie` reads. */
-export function regieArgs({ agent, model }: Choice, prompt: string, run: string): string[] {
+/** All a regie is told in the conversation. The rest is in her brief, because a summary of the conversation would lose it. */
+const BEGIN_NL = "Voer je opdracht uit. Die staat in je systeemopdracht, na de procedure van de regie.";
+
+/** The command line of the regie, as a stream of JSON that `startRegie` reads. `brief` is the file `writeBrief` made. */
+export function regieArgs({ agent, model }: Choice, brief: string, run: string): string[] {
   if (isClaude(agent)) {
-    // In the system prompt, so the procedure is still there after Claude Code summarizes a long session.
-    return ["-p", prompt, "--append-system-prompt-file", procedureFile, "--no-session-persistence", ...claudeFlags(run, REGIE_TOOLS), "--model", model, "--output-format", "stream-json", "--verbose"];
+    // In the system prompt, so the brief is still there after Claude Code summarizes a long session.
+    return ["-p", BEGIN_NL, "--append-system-prompt-file", brief, "--no-session-persistence", ...claudeFlags(run, REGIE_TOOLS), "--model", model, "--output-format", "stream-json", "--verbose"];
   }
-  return ["run", "--format", "json", "--title", `loep ${run}`, "--model", model, prompt];
+  return ["run", "--format", "json", "--title", `loep ${run}`, "--model", model, BEGIN_NL];
 }
 
 /** The command line of one agent of the waves: one question, one answer, nothing kept. */

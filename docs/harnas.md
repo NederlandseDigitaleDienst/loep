@@ -187,7 +187,7 @@ loep kiest nooit zelf een model en wisselt nooit van agent:
 
 Staat je backlog er al langer, zet dan bij elke site `agent` en `model`, en als je ze gebruikt ook `command`, `pass-env` en `images`. Doe dat ook in de backlog van de meting, `~/onderzoeken/meting/backlog.yaml`. De variabele `LOEP_REGIE` werkt niet meer.
 
-De regie en elke agent van de golven draaien op dezelfde agent en hetzelfde model. loep geeft het model zelf mee. De regie krijgt haar procedure uit deze checkout in de systeemopdracht: op Claude Code met `--append-system-prompt-file`, op OpenCode met `instructions` in een configuratie die alleen zij krijgt. Zo staat de procedure er nog als de agent het gesprek onderweg samenvat. Geen agent in een onderzoek ziet een skill, ook niet die van loep, en de regie heeft geen gereedschap om zelf subagents te starten: elke agent komt van `audit waves` of `audit agent`, in een eigen grens. Op Claude Code staan de instellingen en de pluginlijst van de gebruiker buiten de run, met een eigen configuratiemap. OpenCode draait op een configuratie van loep, in `~/onderzoeken/.loep/opencode/`. Daarin staan de provider van het gekozen model en, met `images: true`, dat dat model afbeeldingen aankan. Elke combinatie van instellingen heeft een eigen bestand, zodat sites met een andere keuze tegelijk kunnen draaien. De configuratie zet de tools die een run niet mag gebruiken op deny (`webfetch`, `websearch`, `curl`, `wget`).
+De regie en elke agent van de golven draaien op dezelfde agent en hetzelfde model. loep geeft het model zelf mee. De regie krijgt haar opdracht in de systeemopdracht: de procedure uit deze checkout, met daarachter de site, de keuzes uit de backlog en de spelregels. loep schrijft die bij elke beurt opnieuw in `~/onderzoeken/.loep/<slug>/opdracht.md`, een bestand dat de regie zelf niet kan wijzigen, en geeft het mee: op Claude Code met `--append-system-prompt-file`, op OpenCode met `instructions` in een configuratie die alleen zij krijgt. Zo staat alles er nog als de agent het gesprek onderweg samenvat, ook dat ze bijvoorbeeld geen formulier mag versturen. Geen agent in een onderzoek ziet een skill, ook niet die van loep, en de regie heeft geen gereedschap om zelf subagents te starten: elke agent komt van `audit waves` of `audit agent`, in een eigen grens. Op Claude Code staan de instellingen en de pluginlijst van de gebruiker buiten de run, met een eigen configuratiemap. OpenCode draait op een configuratie van loep, in `~/onderzoeken/.loep/opencode/`. Daarin staan de provider van het gekozen model en, met `images: true`, dat dat model afbeeldingen aankan. Elke combinatie van instellingen heeft een eigen bestand, zodat sites met een andere keuze tegelijk kunnen draaien. De configuratie zet de tools die een run niet mag gebruiken op deny (`webfetch`, `websearch`, `curl`, `wget`).
 
 Twee verschillen die je merkt:
 
@@ -208,7 +208,7 @@ Elke agent die loep start, zit achter een grens: de regie, de agents van de golv
 |---|---|
 | Netwerk | Alleen naar de aanbieder van het model, via een proxy van loep. Bij de site komt hij alleen met de commando's van loep |
 | Schrijven in de run | Een agent met één taak: `rondgang/`, `verdicts/`, `gate/` en `werk/`. Een nameting en een vergelijking van twee rondes: alleen hun eigen map. De regie: dezelfde vier mappen. De rest van de run schrijft loep zelf |
-| Schrijven daarbuiten | Een eigen tijdelijke map, die na afloop verdwijnt, en de eigen gegevens van Claude Code of OpenCode. De regie ook in haar werkmap, behalve in het transcript en het log |
+| Schrijven daarbuiten | Een eigen tijdelijke map, die na afloop verdwijnt, en de eigen gegevens van Claude Code of OpenCode. De regie ook in haar werkmap, behalve in het transcript, het log en haar opdracht |
 | Lezen | De schijf, behalve plekken waar vaak geheimen staan en de sessiebestanden van de run |
 | Processen | Alleen die van hemzelf |
 
@@ -437,7 +437,7 @@ Zonder taalmodel zegt `just lastig-check` per geval of het dossier het feit beva
 | De backlog | `~/onderzoeken/backlog.yaml` |
 | De stand, per site | `~/onderzoeken/.loep/state.json` |
 | De slots van de sites die lopen | `~/onderzoeken/.loep/locks/` |
-| De vraag, het transcript, het log | `~/onderzoeken/.loep/<slug>/` |
+| De vraag, de opdracht, het transcript, het log | `~/onderzoeken/.loep/<slug>/` |
 | De run van loep | `~/onderzoeken/<slug>/<datum>/` |
 | De rapporten | `~/onderzoeken/rapporten/` |
 | De verzoekpoort en haar log, voor de hele machine | `~/.local/state/loep/model-gate/` |

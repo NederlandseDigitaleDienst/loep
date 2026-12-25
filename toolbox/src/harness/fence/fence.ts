@@ -105,13 +105,16 @@ function programOnPath(name: string, env: NodeJS.ProcessEnv): string {
   throw new Error(`${name} is niet gevonden`);
 }
 
+/** The transcript, the log and the brief: OpenCode reads the brief again at every question, so an agent that could write it could change her own rules. */
+const LOEP_WRITES = ["transcript.jsonl", "loep.log", "opdracht.md"];
+
 /** What only loep writes inside the folders an agent may write: made here, because what is not there cannot be closed. */
 function keptOf(work: string | null): string[] {
   if (work === null) return [];
   // The transcript and the log of the site are in the work folder of the regie, and are what a person reads back.
-  for (const name of ["transcript.jsonl", "loep.log"]) writeFileSync(join(work, name), "", { flag: "a", mode: 0o600 });
+  for (const name of LOEP_WRITES) writeFileSync(join(work, name), "", { flag: "a", mode: 0o600 });
   mkdirSync(join(work, "commands"), { recursive: true, mode: 0o700 });
-  return ["transcript.jsonl", "loep.log", "commands"].map((name) => join(work, name));
+  return [...LOEP_WRITES, "commands"].map((name) => join(work, name));
 }
 
 const present = (paths: string[]): string[] => paths.filter((path) => existsSync(path)).map(realPathOf);

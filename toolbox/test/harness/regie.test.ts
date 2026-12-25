@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { Site } from "../../src/harness/backlog.ts";
 import { regieArgs, regieEnvOf } from "../../src/harness/backend.ts";
-import { procedureFile, toolboxCli } from "../../src/harness/paths.ts";
+import { toolboxCli } from "../../src/harness/paths.ts";
 import { maxAnswer, SHELL_OUTPUT_DEFAULT } from "../../src/lib/dossier-view.ts";
 import { isLocalHost, listFile, regiePrompt } from "../../src/harness/regie.ts";
 import { tempDir } from "../temp-dir.ts";
@@ -33,7 +32,7 @@ const prompt = (overrides: Partial<Site> = {}, resumeNl: string | null = null): 
 
 test("de prompt noemt de site, de run en de procedure, en geen skill", () => {
   const text = prompt();
-  assert.match(text, /de procedure van de regie in je systeemopdracht/);
+  assert.match(text, /de procedure van de regie hierboven/);
   assert.doesNotMatch(text, /skill/i);
   assert.match(text, /Site: https:\/\/www\.voorbeeld\.nl\//);
   assert.match(text, /`RUN` deze map: \/runs\/voorbeeld\./);
@@ -118,15 +117,14 @@ test("de spelregels noemen de werkstroom, de tool en de stop bij een mens", () =
 });
 
 test("de commandoregel heeft de procedure, de tools en de weigeringen die een run nodig heeft", () => {
-  const args = regieArgs({ agent: "claude", model: "een-model", command: null, passEnv: [] }, "prompt", "/runs/voorbeeld");
+  const args = regieArgs({ agent: "claude", model: "een-model", command: null, passEnv: [] }, "/map/opdracht.md", "/runs/voorbeeld");
   const value = (flag: string): string | undefined => {
     const index = args.indexOf(flag);
     return index < 0 ? undefined : args[index + 1];
   };
   assert.equal(args[0], "-p");
-  assert.equal(args[1], "prompt");
-  assert.equal(value("--append-system-prompt-file"), procedureFile);
-  assert.ok(existsSync(procedureFile));
+  assert.match(args[1] ?? "", /systeemopdracht/);
+  assert.equal(value("--append-system-prompt-file"), "/map/opdracht.md");
   // Geen skill en geen tweede manier om een agent te starten: elke agent komt van loep, in zijn eigen grens.
   assert.ok(!args.includes("--plugin-dir"));
   assert.doesNotMatch(value("--tools") ?? "", /Workflow|Task|Agent|Skill/);

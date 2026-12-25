@@ -4,7 +4,6 @@ import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { agentArgs, backendOfLine, choiceProblemNl, finalTextOf, leaderEnvOf, notReadyNl, probeArgs, probeEnvOf, programOf, regieArgs, regieEnv, regieEnvOf, sameChoice, stepOf, toChoice, transcriptText, type Choice, type RawChoice } from "../../src/harness/backend.ts";
-import { procedureFile } from "../../src/harness/paths.ts";
 import { tempDir } from "../temp-dir.ts";
 
 /*
@@ -108,7 +107,8 @@ test("de commandoregel van de regie verschilt per agent, en de weigeringen zijn 
   assert.deepEqual(opencode.slice(0, 3), ["run", "--format", "json"]);
   // Zonder deze vlag zou een vraag om toestemming de run laten hangen: er is niemand om te antwoorden.
   assert.ok(!opencode.includes("--auto"));
-  assert.equal(opencode.at(-1), "prompt");
+  // Het gesprek wordt samengevat, dus de opdracht staat er niet in.
+  assert.match(opencode.at(-1) ?? "", /systeemopdracht/);
 });
 
 test("de omgeving van opencode is een laag over de configuratie van de gebruiker", () => {
@@ -124,10 +124,10 @@ test("de omgeving van opencode is een laag over de configuratie van de gebruiker
     // Een skill van loep start een onderzoek, dus geen agent in een onderzoek ziet er een.
     assert.equal(config.skills, undefined);
     assert.equal(config.permission["skill"], "deny");
-    // Alleen de regie krijgt de procedure, en zij start geen agents buiten loep om.
+    // Alleen de regie krijgt een opdracht in haar systeemopdracht, en zij start geen agents buiten loep om.
     assert.equal(config.instructions, undefined);
-    const leader = read(leaderEnvOf(OPENCODE, process.env, DATA));
-    assert.deepEqual(leader.instructions, [procedureFile]);
+    const leader = read(leaderEnvOf(OPENCODE, "/map/opdracht.md", process.env, DATA));
+    assert.deepEqual(leader.instructions, ["/map/opdracht.md"]);
     assert.equal(leader.permission["task"], "deny");
     assert.equal(leader.permission["skill"], "deny");
     // De site blijft buiten: geen webfetch, geen websearch, en de gewone vormen van een eigen verzoek.

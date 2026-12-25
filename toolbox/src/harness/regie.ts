@@ -1,18 +1,30 @@
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Site } from "./backlog.ts";
-import { cliCall, stateDir, toolboxCli, workflowFile } from "./paths.ts";
+import { cliCall, procedureFile, stateDir, toolboxCli, workflowFile } from "./paths.ts";
 
 /*
  * The prompt of the regie: this site, what the person decided about it, and the rules of a session
- * without anybody beside it. How an audit goes is not here but in her procedure, `templates/regie.md`,
- * which backend.ts puts in the system prompt. There it is still whole after the agent summarized the
- * conversation, and no tool call is needed to read it. Everything the procedure needs a person for
- * becomes a stop with a vraag.md.
+ * without anybody beside it. How an audit goes is not here but in her procedure, `templates/regie.md`.
+ * `writeBrief` puts the two in one file, and backend.ts puts that in the system prompt. There it is still
+ * whole after the agent summarized the conversation, and no tool call is needed to read it. Everything
+ * the procedure needs a person for becomes a stop with a vraag.md.
  *
  * The procedure comes from this checkout, so the procedure, the toolbox and the workflow of a run are
  * the same version as loep. The skill of the plugin is for the assistant of the person: it starts loep
  * and explains the outcome, and a regie never sees it.
  */
+
+/**
+ * Write what a regie works from: her procedure, and after it the prompt with this site and its rules. Both go into
+ * the system prompt. In the conversation the prompt would be gone after the first summary, and with it what the
+ * person allowed. Written again for every turn, because the prompt says how the last one ended.
+ */
+export function writeBrief(slug: string, prompt: string): string {
+  const path = join(stateDir(), slug, "opdracht.md");
+  writeFileSync(path, `${readFileSync(procedureFile, "utf8").trimEnd()}\n\n# Je opdracht\n\n${prompt}\n`, { mode: 0o600 });
+  return path;
+}
 
 /** Where the regie finds a list with addresses of the person: a copy in her work folder. */
 export const listFile = (slug: string, which: "urls" | "chosen"): string => join(stateDir(), slug, which === "urls" ? "adressen.txt" : "gekozen.txt");
@@ -79,7 +91,7 @@ export function continueNl(run: string): string {
 export function regiePrompt(options: RegieOptions): string {
   const { site, run } = options;
   const lines: string[] = [];
-  lines.push(`Je voert een toegankelijkheidsonderzoek uit volgens de procedure van de regie in je systeemopdracht, precies zoals die het beschrijft. Site: ${site.url}. In die procedure is \`RUN\` deze map: ${run}. \`LOEP\` is \`node ${toolboxCli}\`.`);
+  lines.push(`Je voert een toegankelijkheidsonderzoek uit volgens de procedure van de regie hierboven, precies zoals die het beschrijft. Site: ${site.url}. In die procedure is \`RUN\` deze map: ${run}. \`LOEP\` is \`node ${toolboxCli}\`.`);
   lines.push("");
   lines.push("De gebruiker maakte de keuzes hieronder vooraf. Stel ze niet opnieuw, en vraag niets wat de toolbox zelf vaststelt.");
   lines.push("");

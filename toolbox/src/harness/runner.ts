@@ -9,7 +9,7 @@ import { freeFloorGb, freeGb } from "./doctor.ts";
 import { isPacked } from "../lib/pack.ts";
 import { cliArgs, homeDir, reportsDir, runDirFor, siteDir, stateDir, statePath, toolboxCli } from "./paths.ts";
 import { fence, fenceNl, type Fence } from "./fence/fence.ts";
-import { continueNl, listFile, regiePrompt } from "./regie.ts";
+import { continueNl, listFile, regiePrompt, writeBrief } from "./regie.ts";
 import { isSealed, lastErrorLine, readQuestion, runSnapshot, startRegie } from "./run.ts";
 import { changeSite, readStateOrThrow, regieRuns, siteState, updateSite, type SiteState } from "./state.ts";
 import { groupRuns, letSignalsIn } from "./process.ts";
@@ -486,11 +486,12 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
         await gateFor(choice);
         dataHome = dataHomeFor(choice, run);
         // `audit waves` reads the choice of this run from the state, so the regie and the waves cannot differ.
-        const env = { ...leaderEnvOf(choice, process.env, dataHome), [STARTED_ENV]: started };
+        const brief = writeBrief(site.slug, regiePrompt({ site, run, atOnce: site.atOnce, resumeNl }));
+        const env = { ...leaderEnvOf(choice, brief, process.env, dataHome), [STARTED_ENV]: started };
         fenced = fence(env, { agent: choice.agent, model: choice.model, role: "regie", run, cwd: dir, origins: [site.url, ...site.alsoOrigins], previous: site.previous });
         result = await startRegie({
           choice,
-          args: regieArgs(choice, regiePrompt({ site, run, atOnce: site.atOnce, resumeNl }), run),
+          args: regieArgs(choice, brief, run),
           env: fenced.env,
           cwd: dir,
           transcript: transcriptPath(site),
