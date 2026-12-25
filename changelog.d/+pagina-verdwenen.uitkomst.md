@@ -1,0 +1,1 @@
+De bewijspoort gaat bij een pagina af op de status die ze bij het meten gaf. Een pagina die na de inventaris een 404 werd, telde als geladen en ging als gewone pagina naar de beoordelaars. Nu vraagt de poort eerst een nieuwe veegronde, en blijft de pagina weg, dan staat dat als beperking in het rapport.

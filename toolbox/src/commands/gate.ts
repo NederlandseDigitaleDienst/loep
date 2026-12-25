@@ -220,7 +220,10 @@ export function gateChecks(run: RunData): { checks: Check[]; gaps: Gap[]; warnin
   // 1. Pages that did not load: what was recorded for them is an error page.
   const probes = notFoundProbes(run.inventory);
   const notFound = (page: PageData): boolean => probes.includes(page.item.url) || /404/.test(page.item.reason);
-  const loadFailed = run.pages.filter((page) => !notFound(page) && (page.item.status === null || page.item.status >= 400));
+  // What the page answered when it was measured says what was recorded; an older run only knows what the inventory got.
+  const statusOf = (page: PageData): number | null => page.facts.status ?? page.item.status;
+  const isError = (status: number | null): boolean => status === null || status >= 400;
+  const loadFailed = run.pages.filter((page) => !notFound(page) && isError(statusOf(page)));
   // An embedded window that the model names as a component nobody can operate (no recipe, with the reason) does not load for
   // the tools either: that is the same limitation as frame-not-operated below, not a gap the explorer can close.
   const unoperable = (page: PageData): Component | null => {
@@ -235,7 +238,7 @@ export function gateChecks(run: RunData): { checks: Check[]; gaps: Gap[]; warnin
   };
   const failed = loadFailed.filter((page) => !unoperable(page));
   for (const page of loadFailed.filter((entry) => unoperable(entry))) {
-    limitations.push({ check: "frame-not-loaded", ...on(page), state: "default", missingNl: `Dit ingesloten venster gaf bij het laden ${page.item.status === null ? "geen antwoord" : `status ${page.item.status}`}. Het sitemodel noemt het als onderdeel "${unoperable(page)!.id}" dat niet te bedienen is; wat in het venster staat, is niet gemeten.`, measured: { status: page.item.status } });
+    limitations.push({ check: "frame-not-loaded", ...on(page), state: "default", missingNl: `Dit ingesloten venster gaf bij het laden ${statusOf(page) === null ? "geen antwoord" : `status ${statusOf(page)}`}. Het sitemodel noemt het als onderdeel "${unoperable(page)!.id}" dat niet te bedienen is; wat in het venster staat, is niet gemeten.`, measured: { status: statusOf(page) } });
   }
   // Neither of these can be closed by a new sweep or by the explorer: they are said in the report as what was not measured.
   for (const entry of run.collectFailed ?? []) {
@@ -249,10 +252,23 @@ export function gateChecks(run: RunData): { checks: Check[]; gaps: Gap[]; warnin
   add(
     "pages-loaded",
     [
-      ...failed.map((page) => ({ check: "pages-loaded", ...on(page), state: "default", missingNl: `De pagina gaf bij het laden ${page.item.status === null ? "geen antwoord" : `status ${page.item.status}`}. Wat is vastgelegd, is een foutpagina.`, measured: { status: page.item.status } })),
+      ...failed.filter((page) => !wentAway.includes(page)).map((page) => ({ check: "pages-loaded", ...on(page), state: "default", missingNl: `De pagina gaf bij het laden ${statusOf(page) === null ? "geen antwoord" : `status ${statusOf(page)}`}. Wat is vastgelegd, is een foutpagina.`, measured: { status: statusOf(page) } })),
+      ...wentAway.map((page) => ({
+        check: "pages-loaded",
+        ...on(page),
+        state: "default",
+        missingNl: `De pagina gaf bij het meten status ${statusOf(page)}, terwijl ze tijdens de inventaris nog laadde (status ${page.item.status}). Wat is vastgelegd, is een foutpagina.`,
+        measured: { status: statusOf(page), inventoryStatus: page.item.status },
+        fixedBy: "sweep" as const,
+        ...(mostGone ? {} : { limitationNl: `De pagina laadde tijdens de inventaris nog (status ${page.item.status}), maar gaf bij het meten steeds status ${statusOf(page)}. Wat is vastgelegd, is een foutpagina; de pagina zelf is niet onderzocht. Een oordeel over deze pagina zegt niets over de pagina die er stond.` }),
+      })),
       ...sweepRun.pagesLoaded,
     ],
     `${run.pages.length} pagina's geladen`,
+  // A page that loaded during the inventory and not any more: it can be away for a moment, so a new sweep looks first. After that
+  // it is a limitation, unless most of the sample is gone: then there is nothing to judge.
+  const wentAway = failed.filter((page) => !isError(page.item.status));
+  const mostGone = wentAway.length * 2 > run.pages.length;
   );
   // An origin that refused the evaluation for the rest of the run, or a firewall that still refuses it: what had to be measured after that is missing.
   add(

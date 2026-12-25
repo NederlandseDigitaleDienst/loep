@@ -1038,23 +1038,24 @@ const sameDocument = (first: string, second: string): boolean => {
  * that embeds it is loaded, and what comes back is the frame as a page, so every instrument
  * measures in it what it measures on a page. When the frame is not there (it did not load, or
  * the page no longer embeds it) the window is opened on its own, and the reason comes back.
+ * `status` is what the server answered for the page itself; null for a window measured in place.
  */
-export async function loadSampled(tab: Page, item: { url: string; embeddedOn?: string[] }, settle: (tab: Page) => Promise<void> = async () => undefined): Promise<{ page: Page; placement: Placement | null }> {
+export async function loadSampled(tab: Page, item: { url: string; embeddedOn?: string[] }, settle: (tab: Page) => Promise<void> = async () => undefined): Promise<{ page: Page; placement: Placement | null; status: number | null }> {
   const on = item.embeddedOn?.[0];
   if (!on) {
-    await loadPage(tab, item.url);
+    const { status } = await loadPage(tab, item.url);
     await settle(tab);
-    return { page: tab, placement: null };
+    return { page: tab, placement: null, status };
   }
   await loadPage(tab, on);
   await settle(tab);
   const frame = tab.frames().find((entry) => entry !== tab.mainFrame() && entry.url() === item.url) ?? tab.frames().find((entry) => entry !== tab.mainFrame() && sameDocument(entry.url(), item.url));
   // empty: the window is then opened on its own, and the placement says why
   const readable = frame ? await frame.evaluate(readableFrame).catch(() => false) : false;
-  if (frame && readable) return { page: await frameAsPage(tab, frame), placement: { inPlaceOn: on, apartNl: null } };
-  await loadPage(tab, item.url, on);
+  if (frame && readable) return { page: await frameAsPage(tab, frame), placement: { inPlaceOn: on, apartNl: null }, status: null };
+  const { status } = await loadPage(tab, item.url, on);
   await settle(tab);
-  return { page: tab, placement: { inPlaceOn: null, apartNl: frame ? `het venster op ${on} was niet te lezen` : `op ${on} stond bij het meten geen venster met dit adres, of het laadde daar niet` } };
+  return { page: tab, status, placement: { inPlaceOn: null, apartNl: frame ? `het venster op ${on} was niet te lezen` : `op ${on} stond bij het meten geen venster met dit adres, of het laadde daar niet` } };
 }
 
 /** What a call into a page says when the document it ran in went away: the page navigated, or reloaded itself. */

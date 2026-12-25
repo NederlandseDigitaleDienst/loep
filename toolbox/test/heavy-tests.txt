@@ -57,6 +57,7 @@ test/no-false-failures.test.ts
 test/operables.test.ts
 test/opinions.test.ts
 test/outside-reads.test.ts
+test/page-gone.test.ts
 test/page-language.test.ts
 test/page-not-loaded.test.ts
 test/page-replaces-helpers.test.ts

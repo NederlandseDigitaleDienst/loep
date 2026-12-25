@@ -173,7 +173,7 @@ async function collectPage(browser: Browser, entry: SampleItem, runDir: string, 
         }
         return loaded;
       };
-      await measureLoaded(entry.url, load, async ({ page, placement }) => {
+      await measureLoaded(entry.url, load, async ({ page, placement, status }) => {
         if (scheme === "light") noted.content = await contentOf(page);
         // Where an embedded window was measured: on the page it stands on, or on its own and why.
         if (scheme === "light" && placement) {
@@ -189,6 +189,8 @@ async function collectPage(browser: Browser, entry: SampleItem, runDir: string, 
         summary[`engines-${scheme}`] = engines.summary;
         if (scheme === "light") {
           const facts = await collectFacts(page);
+          // A page can go away after the inventory: the gate goes by what was answered when it was measured.
+          if (status !== null) facts.status = status;
           if (clippedAt) {
             facts.screenshotClippedAt = clippedAt;
             summary.screenshotClippedAt = clippedAt;
