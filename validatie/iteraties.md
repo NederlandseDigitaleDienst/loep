@@ -420,3 +420,16 @@ De eerste meting op Vennewaard (49 goede plekken die fout lijken) en Hollerwoude
 
 - **Acht van de tien bevindingen op de goede site klopten.** Het waren gebreken van de testsite zelf. Ze zijn hersteld en een test bewaakt ze.
 - **De onterechte van 1.3.1 is weg, die van 2.5.8 staat nog open.** Dat criterium was apart gehouden, dus daar is niet op bijgesteld.
+
+## Meting met agents: een goedkeuring omdraaien, 25 december 2026
+
+Aanleiding: drie van de vier onterechte afkeuringen op Berkenveen in de tweede meting draaiden een eerder "voldoet" om. De uitwerking staat in [testsite/2026-12-25-omgedraaide-goedkeuringen/](testsite/2026-12-25-omgedraaide-goedkeuringen/uitkomst.md).
+
+| | Oude regels | Nieuwe regels |
+|---|---|---|
+| Lindewaard: verkeerde goedkeuring omgedraaid | 10 van 10, 31 bevindingen | 10 van 10, 31 bevindingen |
+| Berkenveen: een van de vier onterechte afkeuringen terug | 0 van 16 | 0 van 16 |
+
+- **Een terechte correctie blijft werken.** Dat was de voorwaarde.
+- **De winst is niet aangetoond.** De vier fouten kwamen ook met de oude regels niet terug, zelfs niet met de onterechte melding erbij.
+- **Twee echte gebreken op Berkenveen** zijn gevonden en hersteld.
