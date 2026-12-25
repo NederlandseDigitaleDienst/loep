@@ -348,10 +348,18 @@ export function together(repairs: readonly Repair[], texts: Texts): Together {
     const edits = editsOf(list);
     return new Set([...texts].flatMap(([url, text]) => applyChange(changeOf({ titleNl: "samen", edits }), url, text).attempts.filter((attempt) => attempt.matches === 1).map((attempt) => JSON.stringify([url, edits[attempt.edit]]))));
   };
+  /** Where a repair changes a script, in the text the site sent. */
+  const scriptSpans = new Map(repairs.map((repair) => [repair, repair.edits.flatMap((edit) => {
+    const text = /\.m?js$/.test(new URL(edit.url).pathname) ? (texts.get(edit.url) ?? "") : "";
+    const from = text.indexOf(edit.find);
+    return from < 0 ? [] : [{ from, to: from + edit.find.length, key: JSON.stringify([edit.url, edit.find, edit.replace]), url: edit.url }];
+  })]));
+  // Two additions at one place in a script can both be made and still break each other, as with a variable of the same name.
+  const sameScript = (one: Repair, other: Repair): boolean => scriptSpans.get(one)!.some((a) => scriptSpans.get(other)!.some((b) => a.url === b.url && a.key !== b.key && a.from < b.to && b.from < a.to));
   // A repair fits when all of them are made on every address where each is made alone: a pattern can miss one page and still meet another.
   const fits = (list: readonly Repair[]): boolean => {
     const made = madeBy(list);
-    return list.every((repair) => [...madeBy([repair])].every((edit) => made.has(edit)));
+    return !list.some((repair, position) => list.slice(0, position).some((earlier) => sameScript(earlier, repair))) && list.every((repair) => [...madeBy([repair])].every((edit) => made.has(edit)));
   };
   for (const repair of order) {
     if (fits([...kept, repair])) {
@@ -482,11 +490,11 @@ export function overviewMarkdown(overview: Overview): string {
     ...section("Op alle pagina's gemeten", all === null ? [] : [
       `${plural(all.names.length, "goede oplossing is", "goede oplossingen zijn samen")} gemeten op ${plural(all.pages, "pagina", "pagina's")}: **${all.comparison.outcome}**.`,
       "",
-      ...sub("Deze meting zag het volgende, en de losse metingen niet. Het kan van één oplossing komen, op een pagina waar zij niet apart is gemeten, of van een combinatie. Kijk ernaar voordat je iets doorvoert:", at(onlyInAll)),
+      ...sub("Deze meting zag het volgende, en de losse metingen niet. Het kan van één oplossing komen, op een pagina waar zij niet apart is gemeten, of van een combinatie. Kijk ernaar voordat je iets doorvoert:", grouped(onlyInAll)),
       ...sub("Anders dan eerst, en volgens loep geen schade. loep kan zich daarin vergissen, dus loop het na:", grouped(all.comparison.changed.filter(({ textNl }) => !textNl.includes(NO_REQUIREMENT_NL)))),
       ...sub("Hier kon loep niet kijken. Open het zelf, met de oplossingen erin:", at(all.comparison.unseen)),
       ...sub("Niet toegepast of niet gemeten:", [...all.comparison.notMade.map((entry) => `- ${line(entry)}`), ...at(all.comparison.notMeasured)]),
-      ...sub("Deze werkten apart wel, en samen met de andere volgens de agent niet meer:", setBack.map((entry) => `- Oplossing ${number.get(entry.repair.naam)}: ${entry.inAll!.outcome}. ${[entry.inAll!.withNl, ...entry.inAll!.worseNl].join(" ")}`)),
+      ...sub("Deze werkten apart wel, en samen met de andere volgens de agent niet meer. Staat bij meer oplossingen dezelfde schade, dan heeft die meestal één oorzaak:", setBack.map((entry) => `- Oplossing ${number.get(entry.repair.naam)}: ${entry.inAll!.outcome}. ${[entry.inAll!.withNl, ...entry.inAll!.worseNl].join(" ")}`)),
       ...sub("Deze zijn niet samen met de rest geprobeerd. Voer ze apart door en meet dan opnieuw:", all.leftOut.map((entry) => `- Oplossing ${number.get(entry.naam)}: ${line(entry.whyNl)}.`)),
     ]),
     ...section("Wat een mens moet nagaan", good.length === 0 ? [] : [

@@ -86,6 +86,11 @@ test("the same edits from two agents are one repair, and a repair that no longer
   assert.equal(all.change.edits.length, 2);
   // On /a the second finds nothing any more, though its pattern still meets /b.
   assert.deepEqual(together([repair("vast", ["G-1", "G-2"], ["/a", "<button>", "<button id=a>"]), repair("patroon", ["G-3"], ["/*", "<button>", "<button id=b>"])], texts).leftOut.map((entry) => entry.naam), ["patroon"]);
+  // Both additions to a script can be made, and yet the second reads the variable of the first before it has a value.
+  const script = new Map([[`${SITE}/site.js`, "one();\nshow(item);\nlast();"]]);
+  const added = (naam: string, id: string, find: string, more: string): Repair => repair(naam, [id], ["/site.js", find, `${find}\n${more}`]);
+  const clash = together([added("naast", "G-1", "show(item);", "var names = {};"), added("in", "G-2", "show(item);\n", "names.x;"), added("los", "G-3", "last();", "more();")], script);
+  assert.deepEqual([clash.names.length, clash.leftOut.length, clash.names.includes("los")], [2, 1, true]);
   // An edit two repairs share is made once.
   assert.equal(together([repair("a", ["G-1"], ["/a", "een", "1"], ["/b", "twee", "2"]), repair("b", ["G-2"], ["/a", "een", "1"])], texts).change.edits.length, 2);
 });
@@ -124,8 +129,8 @@ test("the overview counts every defect once and calls nothing solved that was no
   assert.deepEqual(["Opgelost in de proef", "Oplossing geprobeerd", "Niet op te lossen", "Niet uitgeprobeerd", "Niet teruggezien", "Niet na te gaan"].map(count), ["2", "2", "1", "1", "1", "0"]);
   assert.match(text, /\*\*G-3\*\* Gebrek G-3\. 2 pogingen\. Nieuw in de meting: \/a: contrast/);
   assert.match(text, /\*\*G-7\*\*.*Geen agent gaf er een geldig oordeel over/);
-  assert.match(text, /de losse metingen niet[^\n]*\n\n- \/b: pas samen\n\n/);
-  assert.match(text, /samen met de andere volgens de agent niet meer:\n\n- Oplossing 1: niet opgelost/);
+  assert.match(text, /de losse metingen niet[^\n]*\n\n- pas samen \(\/b\)\n\n/);
+  assert.match(text, /samen met de andere volgens de agent niet meer\.[^\n]*:\n\n- Oplossing 1: niet opgelost/);
   assert.match(text, /Mag dit weg\? een plaatje/);
   assert.equal(text.match(/^### /gm)!.length, 1);
 });
