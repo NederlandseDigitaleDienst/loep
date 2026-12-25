@@ -1,1 +1,0 @@
-Tab die op dezelfde plek blijft rondlopen, is alleen nog een toetsenbordval (2.1.2) als Shift+Tab, de pijltjestoetsen en Escape er ook niet uit komen. Komt een van die toetsen er wel uit, dan staat dat in het dossier (`tabLoopsWithWayOut`). (#977)
