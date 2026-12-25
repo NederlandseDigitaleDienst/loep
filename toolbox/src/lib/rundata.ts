@@ -105,7 +105,7 @@ import { readBlockades, type BlockadeEntry } from "../session/blockade.ts";
 import type { StateTabWalk } from "./element-identity.ts";
 import type { EngineRun } from "./engines.ts";
 import type { NotMeasured } from "./not-measured.ts";
-import { readSiteModel, type SiteModel } from "./sitemodel.ts";
+import { readSiteModel, siteModelRefusal, type SiteModel } from "./sitemodel.ts";
 
 export interface AxInfo {
   role: string | null;
@@ -838,6 +838,8 @@ export interface RunData {
   sessionWatch?: WatchState | null;
   /** The saved states of the run by name, as far as the gate needs them: where each starts and which elements its steps operate. */
   recipes?: Record<string, RecipeSteps>;
+  /** Why the site model does not hold as it is: check-site rejected it, or did not see it as it is now. Null when it holds or there is none. Absent in data built by hand. */
+  siteModelRefusal?: string | null;
   /** Pages of the sample that collect failed on, twice, with the first line of the error. They are not in `pages`; the gate names them. Absent in data built by hand. */
   collectFailed?: { label: string; item: SampleItem; error: string }[];
   /** Origins that refused the evaluation (`blockades.json`): the sweep and the sessions asked them nothing after that. Absent in data built by hand. */
@@ -921,5 +923,5 @@ export async function loadRun(dir: string): Promise<RunData> {
   const evidence = namesBlocked ? { sendRefusals: await sendRefusalsForRun(dir, writes), writesSent: writesSentForRun(dir) } : {};
   const listenedPath = evidencePath(dir, RUN_FILES, "mediaListened");
   const listened = existsSync(listenedPath) ? await readJson<Listened>(listenedPath) : null;
-  return { states, contrast, dir, inventory, sample, pages, sessionWatch, writes, ...evidence, reads: readsForRun(dir), login: loginForRun(dir), siteModel, siteStates, stateEvidence, documents: loadDocuments(dir, sample.documents), recipes, collectFailed, blockades: readBlockades(dir), listened };
+  return { states, contrast, dir, inventory, sample, pages, sessionWatch, writes, ...evidence, reads: readsForRun(dir), login: loginForRun(dir), siteModel, siteModelRefusal: (await siteModelRefusal(dir))?.whyNl ?? null, siteStates, stateEvidence, documents: loadDocuments(dir, sample.documents), recipes, collectFailed, blockades: readBlockades(dir), listened };
 }

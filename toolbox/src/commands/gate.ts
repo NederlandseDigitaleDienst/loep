@@ -204,6 +204,9 @@ export function openedBetweenWidths(run: RunData, component: Pick<Component, "id
   return (named.length > 0 ? named : found).map(({ regionNamed: _regionNamed, ...entry }) => entry);
 }
 
+/** The check that the site model is the one check-site passed. The model cannot accept a gap of it: that would be the model approving itself. */
+const SITE_MODEL_CHECKED = "site-model-checked";
+
 /** The fixed checks. Pure: the same run data always gives the same gaps. */
 export function gateChecks(run: RunData): { checks: Check[]; gaps: Gap[]; warnings: Gap[]; limitations: Gap[] } {
   const checks: Check[] = [];
@@ -216,6 +219,10 @@ export function gateChecks(run: RunData): { checks: Check[]; gaps: Gap[]; warnin
     gaps.push(...found);
     checks.push({ name, ok: found.length === 0, noteNl: found.length === 0 ? okNote : `${found.length} ${found.length === 1 ? "gat" : "gaten"}` });
   };
+
+  // 0. The model itself. The sweep refuses one that check-site rejected or did not see as it is now, so the measurements are of an
+  // earlier model, and every check below that reads the model goes by something nobody replayed.
+  if (model) add(SITE_MODEL_CHECKED, run.siteModelRefusal ? [{ check: SITE_MODEL_CHECKED, page: null, url: null, state: "default", missingNl: `Het sitemodel geldt niet: ${run.siteModelRefusal}. De metingen horen bij een eerdere versie van het model. Herstel het tot check-site slaagt en draai daarna de veegronde opnieuw.`, fixedBy: "explorer" }] : [], "check-site keurde het sitemodel goed zoals het er nu ligt");
 
   // 1. Pages that did not load: what was recorded for them is an error page.
   const probes = notFoundProbes(run.inventory);
@@ -249,6 +256,10 @@ export function gateChecks(run: RunData): { checks: Check[]; gaps: Gap[]; warnin
   for (const entry of run.inventory.skipped.filter((skipped) => skipped.reason.startsWith("failed to load") && !startedDownload(skipped.reason))) {
     limitations.push({ check: "page-not-loaded", page: null, url: entry.url, state: "default", missingNl: `Deze pagina laadde niet tijdens de inventaris en is niet onderzocht (${entry.reason}).` });
   }
+  // A page that loaded during the inventory and not any more: it can be away for a moment, so a new sweep looks first. After that
+  // it is a limitation, unless most of the sample is gone: then there is nothing to judge.
+  const wentAway = failed.filter((page) => !isError(page.item.status));
+  const mostGone = wentAway.length * 2 > run.pages.length;
   add(
     "pages-loaded",
     [
@@ -265,10 +276,6 @@ export function gateChecks(run: RunData): { checks: Check[]; gaps: Gap[]; warnin
       ...sweepRun.pagesLoaded,
     ],
     `${run.pages.length} pagina's geladen`,
-  // A page that loaded during the inventory and not any more: it can be away for a moment, so a new sweep looks first. After that
-  // it is a limitation, unless most of the sample is gone: then there is nothing to judge.
-  const wentAway = failed.filter((page) => !isError(page.item.status));
-  const mostGone = wentAway.length * 2 > run.pages.length;
   );
   // An origin that refused the evaluation for the rest of the run, or a firewall that still refuses it: what had to be measured after that is missing.
   add(
@@ -1372,7 +1379,7 @@ export async function gate(runDir: string, outDir: string = runDir): Promise<Gat
   const remarks = (answers?.sheets ?? []).flatMap((entry) => (typeof entry.remarkNl === "string" && entry.remarkNl.trim() ? [{ pageType: entry.pageType, remarkNl: entry.remarkNl.trim() }] : []));
 
   // A gap the explorer confirmed as a property of the site does not hold the run back.
-  const acceptedBy = (gap: Gap) => acceptedGapFor(run.siteModel, { check: gap.check, page: gap.url, component: gap.component, state: gap.state, kind: gap.measured?.kind });
+  const acceptedBy = (gap: Gap) => gap.check === SITE_MODEL_CHECKED ? undefined : acceptedGapFor(run.siteModel, { check: gap.check, page: gap.url, component: gap.component, state: gap.state, kind: gap.measured?.kind });
   const manifestPath = join(runDir, "manifest.json");
   const routed = route(fixed.gaps, reviewed.gaps, answers !== null, existsSync(manifestPath) ? (await readJson<Manifest>(manifestPath)).steps : [], (gap) => acceptedBy(gap) !== undefined, startedAt, siteOutages(runDir));
   const accepted = routed.all.filter((gap) => acceptedBy(gap)).map((gap) => ({ ...gap, reasonNl: acceptedBy(gap)!.reasonNl, observation: acceptedBy(gap)!.observation, decidedBy: acceptedBy(gap)!.decidedBy }));
