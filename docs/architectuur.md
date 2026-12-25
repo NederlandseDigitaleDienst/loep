@@ -310,6 +310,7 @@ Alles van één onderzoek staat in één map. Elk JSON-bestand wordt geschreven 
 <run>/
   manifest.json            commit van de toolbox, lockfile-hash, versies, elke stap met begin, einde en duur, toestemming om te versturen met het budget daarvoor, rol en pagina's van een inlog
   gepakt.loep              alleen na audit pack: elk verzegeld bestand van een klaar onderzoek, één keer per unieke inhoud en gzip, met een index en een offset per bestand; buiten het zegel
+  gepakt.delen/            alleen na audit pack --compact: bestanden die ook in een ander onderzoek zitten, elk onder zijn sha256 en als harde link gedeeld; buiten het zegel
   gepakt.json              alleen na audit pack: welk archief bij welk zegel hoort, hoeveel bestanden erin staan en hoe groot het werd
   samenvatting.json        na audit seal: de site, de datum, de versie van loep en het oordeel per criterium, zonder uitpakken te lezen; buiten het zegel
   session-daemon.json      waar het sessieproces luistert (het pad van de socket)
@@ -326,7 +327,7 @@ Alles van één onderzoek staat in één map. Elk JSON-bestand wordt geschreven 
   site-check.json          uitkomst van check-site
   recipes/<naam>.json      een toestand als reeks stappen vanaf een verse pagina
   explore/                 opdracht en context van de verkenner, de eigen telling
-  pages/<slug>/            kopie van de pagina, feiten, engines, schermafbeeldingen, probes/, stempel
+  pages/<slug>/            kopie van de pagina, feiten, engines, schermafbeeldingen, probes/, stempel; bestanden met dezelfde inhoud hier, in site-states/ en in states/ delen hun ruimte (harde links)
   site-states/<toestand>/  dezelfde metingen in een toestand uit het sitemodel, met screenshot-region.png als wat het recept veranderde hoger is dan het venster
   site-states.json         welke toestanden zijn bereikt
   collect.json             samenvatting per pagina

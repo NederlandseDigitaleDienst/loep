@@ -1,8 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statfsSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statfsSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { sha256, writeJson } from "./canonical.ts";
+import { mayShare } from "./evidence-room.ts";
+import { decodePicture } from "./picture-codec.ts";
 
 /*
  * A finished run in one file. A run of hours leaves hundreds of megabytes behind: screenshots,
@@ -17,6 +19,12 @@ import { sha256, writeJson } from "./canonical.ts";
  * The archive is read without unpacking the whole thing: a header names where the index stands,
  * and every file has an offset of its own. `unpackRun` puts the run back byte for byte.
  *
+ * `audit pack --compact` makes archives that exist smaller (`commands/pack-compact.ts`): a screenshot in a
+ * form that takes about half the room, and a file that more runs hold as a part beside the archive, in
+ * `gepakt.delen/`. That part is one file on the disk with a name in every run that needs it (a hard link), so
+ * a run is whole by itself: whoever copies one takes its parts along, and whoever deletes one leaves those of
+ * the others where they are.
+ *
  * The archive, gepakt.json and the summary are not part of the seal: they are made after it and
  * would otherwise turn a sealed run into a changed one. `verify` reads the archive and checks every
  * file in it against the seal, so an answer stays the same with and without packing.
@@ -24,21 +32,39 @@ import { sha256, writeJson } from "./canonical.ts";
 
 export const PACK_RECORD = "gepakt.json";
 export const PACK_ARCHIVE = "gepakt.loep";
+/** The record of an archive that is about to take the place of the old one: there only while the two change places. */
+export const PACK_RECORD_NEXT = "gepakt.nieuw.json";
+/** The files that more packed runs hold, each under its own sha256: one file on the disk with a name in every run. */
+export const PACK_PARTS = "gepakt.delen";
+/** Everything a pack puts beside the evidence: made after the seal, so never hashed for it. */
+export const madeByPack = (name: string): boolean => name === PACK_RECORD || name === PACK_RECORD_NEXT || name === PACK_ARCHIVE || name.startsWith(`${PACK_PARTS}/`);
 /** The small summary of a run that stays readable: site, date, version and the outcome per criterion, also after packing. */
 export const SUMMARY_FILE = "samenvatting.json";
 /** The steps that work on what stayed readable in a packed run, or that manage the pack itself. */
-export const PACK_FRONT_COMMANDS = ["handout", "sign", "decide", "statement", "verify", "seal", "pack", "unpack"] as const;
+export const PACK_FRONT_COMMANDS = ["handout", "sign", "decide", "statement", "verify", "seal", "compare", "contribute", "pack", "unpack"] as const;
 
 const MAGIC = "LOEPPAK1";
 const HEADER_BYTES = 24;
-const INDEX_VERSION = 1;
+/** Version 2 can hold pictures and parts. An older loep refuses it by its number, instead of misreading it. */
+const INDEX_VERSION = 2;
 
-/** One file in the archive: its hash, where its bytes stand, how many, how many before packing, and whether they are compressed. */
-export type PackEntry = [sha: string, offset: number, stored: number, raw: number, compressed: 0 | 1];
+/** How the bytes of a file are kept. The numbers stand in archives: one that is given out never gets another meaning. */
+export const STORED = 0;
+export const GZIP = 1;
+/** A PNG as `picture-codec.ts` writes it; it comes back byte for byte. */
+export const PICTURE = 2;
+/** Not in the archive but in `gepakt.delen/<sha256>`, which starts with one byte for how its own bytes are kept. */
+export const PART = 3;
+export type PackMethod = typeof STORED | typeof GZIP | typeof PICTURE | typeof PART;
+
+/** One file in the archive: its hash, where its bytes stand, how many, how many before packing, and how they are kept. */
+export type PackEntry = [sha: string, offset: number, stored: number, raw: number, method: PackMethod];
 
 export interface PackIndex {
   version: number;
   files: Record<string, PackEntry>;
+  /** Every PNG was tried in its smaller form: one that is still a PNG does not get smaller. */
+  picturesTried?: true;
 }
 
 export interface PackRecord {
@@ -52,6 +78,10 @@ export interface PackRecord {
   blobs: number;
   rawBytes: number;
   packedAt: string;
+  /** When the archive was made smaller, after it was packed. */
+  compactedAt?: string;
+  /** What the parts of this run take; other runs may use the same room. */
+  partBytes?: number;
 }
 
 /** A number of bytes as a person reads it: "640 MB", "1,1 GB". */
@@ -123,9 +153,23 @@ export function isPacked(run: string): boolean {
   return existsSync(join(run, PACK_RECORD)) && existsSync(join(run, PACK_ARCHIVE));
 }
 
+/** What a packed run takes: its archive, and the parts beside it that other runs may use too. */
+export const packedBytes = (record: PackRecord): number => record.archiveBytes + (record.partBytes ?? 0);
+
 /** The record of a packed run, or null when the run is not packed. */
 export function readPackRecord(run: string): PackRecord | null {
-  const path = join(run, PACK_RECORD);
+  return recordAt(join(run, PACK_RECORD));
+}
+
+/**
+ * The record that belongs to the archive as it stands now. An interruption between the two renames of a
+ * compaction leaves the new archive with the record of the old one, and the new record beside it.
+ */
+export function recordOfArchive(run: string, archiveSha256: string): PackRecord | null {
+  return [PACK_RECORD, PACK_RECORD_NEXT].map((name) => recordAt(join(run, name))).find((record) => record?.archiveSha256 === archiveSha256) ?? null;
+}
+
+function recordAt(path: string): PackRecord | null {
   if (!existsSync(path)) return null;
   try {
     const record = JSON.parse(readFileSync(path, "utf8")) as Partial<PackRecord>;
@@ -136,7 +180,7 @@ export function readPackRecord(run: string): PackRecord | null {
   }
 }
 
-function sha256OfFile(path: string): string {
+export function sha256OfFile(path: string): string {
   const hash = createHash("sha256");
   const fd = openSync(path, "r");
   const buffer = Buffer.alloc(1 << 20);
@@ -153,7 +197,7 @@ function sha256OfFile(path: string): string {
 }
 
 /** Write the whole buffer: a single write may be short on a full disk or a signal, and the entries after it would point at the wrong bytes. */
-function writeAll(fd: number, buffer: Buffer, position: number | null = null): void {
+export function writeAll(fd: number, buffer: Buffer, position: number | null = null): void {
   let done = 0;
   while (done < buffer.length) {
     done += writeSync(fd, buffer, done, buffer.length - done, position === null ? null : position + done);
@@ -171,16 +215,41 @@ function readAll(fd: number, buffer: Buffer, position: number): number {
   return done;
 }
 
+/** Leave room for the header, which can only be written when the index has its place. */
+export function beginArchive(fd: number): number {
+  writeAll(fd, Buffer.alloc(HEADER_BYTES));
+  return HEADER_BYTES;
+}
+
+/** Write the index at `offset`, and the header that says where it stands. */
+export function closeArchive(fd: number, offset: number, content: PackIndex): void {
+  const index = gzipSync(Buffer.from(JSON.stringify(content)), { level: 6 });
+  writeAll(fd, index);
+  const header = Buffer.alloc(HEADER_BYTES);
+  header.write(MAGIC, 0, "binary");
+  header.writeBigUInt64LE(BigInt(offset), 8);
+  header.writeBigUInt64LE(BigInt(index.length), 16);
+  writeAll(fd, header, 0);
+}
+
+/** The bytes of a file as they were, from how they are kept. The caller checks the hash. */
+export function unstore(method: PackMethod, bytes: Buffer): Buffer {
+  if (method === GZIP) return gunzipSync(bytes);
+  if (method === PICTURE) return decodePicture(bytes);
+  if (method === STORED) return bytes;
+  throw new Error(`${PACK_ARCHIVE} bewaart een bestand op een manier die deze loep niet kent (${String(method)})`);
+}
+
 /**
  * The temporary name of an archive: unique per process, so two packs of the same run cannot rename
  * each other's half archive into place. It still ends in `.tmp`, which the seal leaves out.
  */
-function temporaryArchive(archivePath: string): string {
+export function temporaryArchive(archivePath: string): string {
   return `${archivePath}.${String(process.pid)}-${randomUUID().slice(0, 8)}.tmp`;
 }
 
 /** Remove temporary archives that a process which no longer runs left behind, and only those. */
-function removeStaleTemporaries(runDir: string): void {
+export function removeStaleTemporaries(runDir: string): void {
   const prefix = `${PACK_ARCHIVE}.`;
   for (const name of readdirSync(runDir)) {
     if (!name.startsWith(prefix) || !name.endsWith(".tmp")) continue;
@@ -213,21 +282,26 @@ export async function packRun(run: string, now: Date = new Date()): Promise<Pack
   if (names.length === 0) throw new Error("deze run heeft geen bestanden om in te pakken");
   const archivePath = join(runDir, PACK_ARCHIVE);
   removeStaleTemporaries(runDir);
+  // Parts without a record are left from an unpacking that stopped at its last step.
+  rmSync(join(runDir, PACK_PARTS), { recursive: true, force: true });
   const temporary = temporaryArchive(archivePath);
   const entries: Record<string, PackEntry> = {};
   const blobs = new Map<string, PackEntry>();
   let offset = HEADER_BYTES;
   let rawBytes = 0;
+  const counted = new Set<string>();
   try {
     const fd = openSync(temporary, "wx", 0o600);
     try {
-      writeAll(fd, Buffer.alloc(HEADER_BYTES));
+      beginArchive(fd);
       for (const name of names) {
         const hash = files[name]!;
-        // What the file takes now, also when another file already took its bytes: the report of the pack says what it saved.
-        rawBytes += statSync(join(runDir, name)).size;
+        // What the file takes now: the report of the pack says what it saved. A file with two names takes its room once.
+        const now = statSync(join(runDir, name));
+        if (!counted.has(`${now.dev}:${now.ino}`)) rawBytes += now.size;
+        counted.add(`${now.dev}:${now.ino}`);
         const known = blobs.get(hash);
-        // The same bytes under two names are one blob: half of the screenshots of a run are copies.
+        // The same bytes under two names are one blob, whether the sweep made them one file or not.
         if (known) {
           entries[name] = known;
           continue;
@@ -242,14 +316,7 @@ export async function packRun(run: string, now: Date = new Date()): Promise<Pack
         blobs.set(hash, entry);
         entries[name] = entry;
       }
-      const index = gzipSync(Buffer.from(JSON.stringify({ version: INDEX_VERSION, files: entries } satisfies PackIndex)), { level: 6 });
-      const indexOffset = offset;
-      writeAll(fd, index);
-      const header = Buffer.alloc(HEADER_BYTES);
-      header.write(MAGIC, 0, "binary");
-      header.writeBigUInt64LE(BigInt(indexOffset), 8);
-      header.writeBigUInt64LE(BigInt(index.length), 16);
-      writeAll(fd, header, 0);
+      closeArchive(fd, offset, { version: 1, files: entries });
       // The archive becomes the only copy of what is in it: put it on the disk before anything else happens.
       fsyncSync(fd);
     } finally {
@@ -304,7 +371,7 @@ export async function packRun(run: string, now: Date = new Date()): Promise<Pack
 }
 
 /** Free bytes on the volume of a path, or null when the system does not say. */
-function freeBytes(path: string): number | null {
+export function freeBytes(path: string): number | null {
   try {
     const stats = statfsSync(path);
     return Number(stats.bavail) * Number(stats.bsize);
@@ -313,8 +380,23 @@ function freeBytes(path: string): number | null {
   }
 }
 
+/** Make `path` a second name of `first`; false when this file system does not do that, and the caller writes the bytes. */
+export function linked(first: string, temporary: string, path: string): boolean {
+  try {
+    rmSync(temporary, { force: true });
+    linkSync(first, temporary);
+    renameSync(temporary, path);
+    // A second try finds `path` as a name of the same file already; the rename then leaves the temporary name.
+    rmSync(temporary, { force: true });
+    return true;
+  } catch {
+    rmSync(temporary, { force: true });
+    return false;
+  }
+}
+
 /** Put the names in a folder on the disk, so a power loss cannot keep an unlink while losing what was written beside it. */
-function fsyncDir(path: string): void {
+export function fsyncDir(path: string): void {
   try {
     const fd = openSync(path, "r");
     try {
@@ -340,7 +422,10 @@ function pruneEmptyDirs(dir: string): boolean {
 export interface PackReader {
   index: PackIndex;
   names(): string[];
+  /** A file as it was, checked against its hash. */
   read(name: string): Buffer;
+  /** The bytes as they are kept, and how. */
+  kept(name: string): { method: PackMethod; bytes: Buffer };
   close(): void;
 }
 
@@ -357,17 +442,31 @@ export function openPack(run: string): PackReader | null {
     const packed = Buffer.alloc(indexLength);
     if (readAll(fd, packed, indexOffset) !== indexLength) throw new Error(`${PACK_ARCHIVE}: de index staat er niet helemaal`);
     const index = JSON.parse(gunzipSync(packed).toString("utf8")) as PackIndex;
-    if (index.version !== INDEX_VERSION) throw new Error(`${PACK_ARCHIVE}: versie ${String(index.version)} wordt niet gelezen`);
+    if (index.version !== 1 && index.version !== INDEX_VERSION) throw new Error(`${PACK_ARCHIVE}: versie ${String(index.version)} wordt niet gelezen`);
+    const keptBytes = (name: string): { method: PackMethod; bytes: Buffer } => {
+      const entry = index.files[name];
+      if (entry === undefined) throw new Error(`${name} staat niet in ${PACK_ARCHIVE}`);
+      const [sha, offset, stored, , method] = entry;
+      if (method === PART) {
+        const path = join(run, PACK_PARTS, sha);
+        if (!existsSync(path)) throw new Error(`${name} hoort in ${PACK_PARTS}/${sha}, en dat bestand is er niet; kopieer een ingepakt onderzoek altijd met die map erbij`);
+        const part = readFileSync(path);
+        return { method: part[0] as PackMethod, bytes: part.subarray(1) };
+      }
+      const bytes = Buffer.alloc(stored);
+      if (readAll(fd, bytes, offset) !== stored) throw new Error(`${name} staat niet helemaal in ${PACK_ARCHIVE}`);
+      return { method, bytes };
+    };
     return {
       index,
+      kept: keptBytes,
       names: () => Object.keys(index.files).sort(),
       read: (name: string) => {
         const entry = index.files[name];
         if (entry === undefined) throw new Error(`${name} staat niet in ${PACK_ARCHIVE}`);
-        const [, offset, stored, raw, compressed] = entry;
-        const buffer = Buffer.alloc(stored);
-        if (readAll(fd, buffer, offset) !== stored) throw new Error(`${name} staat niet helemaal in ${PACK_ARCHIVE}`);
-        const data = compressed === 1 ? gunzipSync(buffer) : buffer;
+        const [, , , raw] = entry;
+        const kept = keptBytes(name);
+        const data = unstore(kept.method, kept.bytes);
         if (data.length !== raw || sha256(data) !== entry[0]) throw new Error(`${name} in ${PACK_ARCHIVE} klopt niet meer met zijn hash`);
         return data;
       },
@@ -397,7 +496,15 @@ export function unpackRun(run: string, freeRoom: (path: string) => number | null
   // that fills up halfway through is worse than a refusal: the unpacked files would be there while
   // the archive, the only complete copy, is gone. A second try rewrites the files that are there
   // already, so its peak can be a largest-file higher; that ends in a write error, never in loss.
-  const needed = reader.names().reduce((sum, name) => sum + (reader.index.files[name]?.[3] ?? 0), 0);
+  // What may share its bytes on the disk does so again (see evidence-room.ts): those bytes count once.
+  const shared = new Map<string, string>();
+  let needed = 0;
+  for (const name of reader.names()) {
+    const [sha, , , raw] = reader.index.files[name]!;
+    if (mayShare(name) && shared.has(sha)) continue;
+    if (mayShare(name)) shared.set(sha, name);
+    needed += raw;
+  }
   const free = freeRoom(runDir);
   if (free !== null && free < needed) {
     reader.close();
@@ -407,10 +514,18 @@ export function unpackRun(run: string, freeRoom: (path: string) => number | null
   let bytes = 0;
   try {
     for (const name of reader.names()) {
-      const data = reader.read(name);
       const path = join(runDir, name);
       mkdirSync(dirname(path), { recursive: true });
       const temporary = `${path}.tmp`;
+      const [sha, , , raw] = reader.index.files[name]!;
+      const first = mayShare(name) ? shared.get(sha)! : name;
+      // The first name was written, checked and put on the disk earlier in this loop.
+      if (first !== name && linked(join(runDir, first), temporary, path)) {
+        files += 1;
+        bytes += raw;
+        continue;
+      }
+      const data = reader.read(name);
       try {
         // Each file goes to the disk before the archive, the only other copy, is allowed to go.
         const out = openSync(temporary, "w");
@@ -437,6 +552,9 @@ export function unpackRun(run: string, freeRoom: (path: string) => number | null
   // and an archive that no reader looks at, instead of a record that claims what is already back.
   rmSync(join(runDir, PACK_RECORD), { force: true });
   rmSync(join(runDir, PACK_ARCHIVE), { force: true });
+  rmSync(join(runDir, PACK_RECORD_NEXT), { force: true });
+  // Other runs keep their own names for these parts.
+  rmSync(join(runDir, PACK_PARTS), { recursive: true, force: true });
   fsyncDir(runDir);
   return { files, bytes };
 }

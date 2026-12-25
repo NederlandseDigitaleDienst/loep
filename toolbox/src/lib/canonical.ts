@@ -48,9 +48,13 @@ export async function writeFileAtomic(path: string, data: string | Uint8Array): 
   await writeWhole(path, typeof data === "string" ? maskText(path, data) : maskBytes(path, data));
 }
 
+let writes = 0;
+
 async function writeWhole(path: string, data: string | Uint8Array): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
-  const temporary = `${path}.tmp`;
+  // A name of its own for every write: two that write the same file beside each other would take the half file from one another.
+  writes += 1;
+  const temporary = `${path}.${String(process.pid)}-${String(writes)}.tmp`;
   await writeFile(temporary, data);
   await rename(temporary, path);
 }

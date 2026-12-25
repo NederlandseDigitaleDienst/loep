@@ -547,9 +547,32 @@ Het afgetekende rapport en de verklaring zeggen bij elk antwoord, elk besluit, d
 
 Inloggen valt hier niet onder. Dat blijft een stap van de persoon zelf, in een eigen browservenster, en een wachtwoord komt nooit in het gesprek of in een bestand.
 
+### Ruimte op de schijf tijdens een onderzoek
+
+Een onderzoek bestaat vooral uit beelden, en veel daarvan staan er meer dan eens in: het donkere schema van een pagina die er geen heeft, en het menu met focus op elke pagina. `audit collect` en `audit states` maken wat ze schreven daarom kleiner zodra het klaar is (`toolbox/src/lib/evidence-room.ts`). Een PNG wordt zonder verlies opnieuw ingepakt, dus elke pixel blijft gelijk. Een bestand met dezelfde inhoud als een ander wordt een tweede naam van dat bestand (een harde link). Beide paden openen gewoon, het zegel rekent ze allebei na, en de inhoud neemt één keer ruimte in. Dit gebeurt alleen in `pages/`, `site-states/` en `states/`, waar geen agent mag schrijven. Lukt het bij een bestand niet, dan blijft dat zoals het was en gaat de meting door. Aan het eind zegt de stap hoeveel het scheelde. Hoeveel dat is, hangt van de site af: op de testsite werd de hele map 34% kleiner, op een nagebouwde site vol foto's 26%.
+
+Kopieer je zo'n map, dan krijgt elke naam weer een eigen kopie en wordt de map groter. `tar` en `rsync -H` houden de gedeelde bestanden heel.
+
 ### Een klaar onderzoek in één bestand
 
 Een onderzoek van uren laat honderden megabytes achter: schermafbeeldingen, pagina's, waarnemingen en de oordelen per criterium. `audit pack --run <run>` zet een klaar en verzegeld onderzoek in één archief, `gepakt.loep`, met een record ernaast in `gepakt.json`. Het archief bewaart elk bestand onder zijn eigen sha256, zodat een schermafbeelding die onder twee namen is geschreven één keer wordt opgeslagen, en elk bestand blijft apart leesbaar zonder het hele archief uit te pakken. Wat een later lezer nodig heeft om te weten wat het onderzoek vond blijft waar het stond: `evaluation.json`, de oordelen per criterium in `verdicts/`, de dossiers en metingen in `tasks/`, de JSON onder `pages/` en `site-states/`, en `report/`. In het archief gaan de schermafbeeldingen en de andere binaire bestanden, waar ze ook staan, de kopieën van pagina's die geen meting zijn (wat onder `pages/`, `site-states/` en `documents/` geen JSON is) en de ruwe waarnemingen in `observations/`; `report/` en `mailbox/` blijven heel, ook de afbeeldingen daarin, want het rapport wordt uitgegeven en de post van een onderzoek hoort bij wie het leidt. Een rapport wordt uit niets van het archief gemaakt, en niets ervan wordt weggegooid. Naast het archief staat een kleine `samenvatting.json`, die `audit seal` al schrijft: de site, de datum, de versie van loep en het oordeel per criterium. Zo zijn twee onderzoeken van dezelfde site maanden later naast elkaar te leggen zonder een van beide uit te pakken. Het zegel verandert niet, want `audit verify` rekent een ingepakt onderzoek per bestand na tegen dezelfde index, en `audit pack` weigert een onderzoek waarvan het zegel niet klopt. Een stap die het bewijs nodig heeft pakt het onderzoek eerst uit en zegt dat; `audit unpack --run <run>` doet dat met de hand en haalt het archief weg. Een onderzoek dat nog loopt, op een mens wacht of niet is verzegeld wordt nooit ingepakt, en een ingepakt onderzoek wordt niet hervat en niet opnieuw verzegeld zonder eerst uit te pakken.
+
+`audit pack --older` doet dit voor alle oudere onderzoeken tegelijk en laat het nieuwste van elke site zoals het is; `audit pack --all` pakt ook dat in. Het zoekt onder de map met onderzoeken van loep, of onder een andere map met `--under <map>`, en `--dry-run` noemt alleen welke onderzoeken het zou inpakken. Er gaat niets weg, dus rondes van dezelfde site blijven te vergelijken. Het kleinste onderzoek gaat eerst. Tijdens het inpakken staat het archief even naast de bestanden zelf; past dat niet op de schijf, dan slaat het commando dat onderzoek over en zegt het hoeveel ruimte er nodig is. Ook een onderzoek zonder zegel, met een zegel dat niet klopt, met een open vraag of waar loep nog aan werkt, blijft onaangeroerd, met de reden erbij.
+
+Bijna alles in een archief is beeld. `audit pack --compact` maakt archieven die er al zijn kleiner, onder de map met onderzoeken van loep of onder `--under <map>`, zonder dat er iets verdwijnt:
+
+- Een schermafbeelding wordt bewaard als WebP zonder verlies, met een klein recept ernaast waarmee dezelfde PNG weer byte voor byte te schrijven is (`toolbox/src/lib/picture-codec.ts`). Het zegel verandert daardoor niet, en `audit verify` rekent elk bestand na zoals voorheen. Een beeld dat niet precies zo terugkomt, blijft een PNG.
+- Een bestand dat in meer dan één onderzoek voorkomt, staat nog één keer op de schijf. Het staat in `gepakt.delen/` van elk onderzoek dat het gebruikt, als harde link naar hetzelfde bestand. Verwijder je een onderzoek, dan houden de andere hun deel. Kopieer je er een, dan gaat die map mee en is de kopie compleet.
+
+`--dry-run` verandert niets en schat vooraf hoeveel ruimte vrijkomt en hoe lang het duurt: het telt wat dubbel is en maakt een steekproef van de beelden echt kleiner. Het oude archief gaat pas weg als het nieuwe op de schijf staat, elk beeld erin is teruggezet tot een bestand met de hash uit het zegel en de geschreven bytes zijn teruggelezen. Na een onderbreking is elk onderzoek nog heel en gaat het commando een volgende keer verder. Tijdens het werk staat het nieuwe archief even naast het oude. Het rekent met hooguit acht beelden tegelijk en laat een kern vrij; met `--at-once <aantal>` kies je dat zelf. 
+Een oudere versie van loep weigert zo'n archief met de melding dat versie 2 niet wordt gelezen; er gaat dan niets stuk, en het rapport en de oordelen blijven gewoon leesbaar. Moet een oudere versie toch bij het bewijs, zet dat ene onderzoek dan met deze versie terug:
+
+```
+loep audit unpack --run <run>
+loep audit pack --run <run>
+```
+
+Na de eerste regel staan alle bestanden er weer zoals ze waren, voor elke versie leesbaar. De tweede pakt ze weer in, in de oude vorm. Het zegel blijft gelijk en andere onderzoeken merken er niets van. Uitpakken vraagt wel tijdelijk de volle ruimte.
 
 ## Maatregelen en beslissingen
 

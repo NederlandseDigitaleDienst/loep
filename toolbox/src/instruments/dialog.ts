@@ -2,6 +2,7 @@ import { join } from "node:path";
 import type { Page, Request } from "playwright";
 import { axInfo, call } from "../browser/call.ts";
 import { clipboardLine, clipboardMark, clipboardSince, COPIES_BY_NAME, NOTHING_WRITTEN_NL, refusedByBrowser } from "../browser/clipboard.ts";
+import { pictureFile } from "../browser/screenshot.ts";
 import { slugForUrl } from "../lib/canonical.ts";
 import { holdWritesUntilClosed, withWritesHeld } from "../browser/session.ts";
 import { allNodesOf, enginesWithoutResult, runEngines, type EngineRun } from "../lib/engines.ts";
@@ -482,7 +483,7 @@ export async function probeTrigger(browserPage: Page, trigger: Described, option
   dialog.dialogName = (await axInfo(cdp, opened.ref))?.name ?? null;
   await cdp.detach();
   dialog.screenshot = join("states", `${slug}.png`);
-  await browserPage.screenshot({ path: join(outDir, dialog.screenshot), animations: "disabled" });
+  await pictureFile(browserPage, join(outDir, dialog.screenshot));
   dialog.controlsInside = await namesWithin(browserPage, opened.ref);
 
   const focus = await call<Described | null>(browserPage, "focusState");

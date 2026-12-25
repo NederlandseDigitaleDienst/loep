@@ -1,7 +1,7 @@
 import type { BrowserContext, Page } from "playwright";
 import { call } from "../browser/call.ts";
 import { refuseResizeInFullscreen } from "../browser/fullscreen.ts";
-import { wholePageScreenshot } from "../browser/screenshot.ts";
+import { pictureFile, wholePageScreenshot } from "../browser/screenshot.ts";
 import { waitForStableLayout } from "../browser/settle.ts";
 import { collectClickables, type Described } from "./facts.ts";
 
@@ -272,7 +272,7 @@ export async function controlsOnlyWithSpacing(page: Page, before: string[], scre
       const report = await call<{ clipped: Control[] }>(page, "overflowReport");
       const shownPaths = shown.map((entry) => entry.path.join(" >>> "));
       const shot = screenshot(opened);
-      await page.screenshot({ path: shot.path, animations: "disabled" });
+      await pictureFile(page, shot.path);
       row.opened = { controls: shown.map(controlNl), text: text.slice(0, 20).map((chunk) => chunk.slice(0, 80)), clipped: report.clipped.filter((entry) => shownPaths.some((path) => entry.path.join(" >>> ").startsWith(path) || path.startsWith(entry.path.join(" >>> ")))).map((entry) => ({ text: entry.text.slice(0, 80), where: entry.path.join(" >>> ") })), screenshot: shot.relative };
       for (const entry of shown) if (!behind.has(controlKey(entry))) behind.set(controlKey(entry), row.control);
       await page.keyboard.press("Escape");
