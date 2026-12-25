@@ -619,7 +619,7 @@ Vier verschillen telt loep niet als schade. Ze staan in het voorstel onder "Ande
 - een afbeelding die een bedieningselement met dezelfde naam werd;
 - onderdelen achter een venster dat met de wijziging een dialoog is geworden, als de pagina ze zonder dat venster nog heeft;
 - tekst die een timer van de site zelf al liet komen en gaan;
-- een gebrek in een toestand dat zonder de wijziging al op de pagina zelf stond.
+- een gebrek in een toestand dat zonder de wijziging al op de pagina zelf stond. Bij contrast geldt dat alleen voor tekst die in die toestand eerst achter het venster lag.
 
 Een toestand die loep niet kon openen of niet kon vergelijken, zoals de tweede stap van een formulier, staat onder "Niet bekeken, dus onbekend".
 
