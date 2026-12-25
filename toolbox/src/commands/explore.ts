@@ -29,6 +29,8 @@ import { pageLooksOperable, pageOperables } from "../instruments/operables.ts";
 import { controlsBetweenWidths, MEASURED_WIDTHS, widthToTry, type WidthsForExplorer } from "../instruments/widths.ts";
 import { framesNotRead, mergeWidths, uncoveredOperables, type CountedPage } from "../lib/operables.ts";
 import type { Recipe } from "../session/daemon.ts";
+import { followsWindow } from "../session/commands.ts";
+import { urlInScope, type Scope } from "../session/safety.ts";
 import type { BrowserContext } from "playwright";
 import type { Gate } from "./gate.ts";
 import type { Inventory, InventoryPage } from "./inventory.ts";
@@ -567,6 +569,13 @@ export async function checkStands(runDir: string, now = Date.now(), toolbox: { c
   return (await checkInputs(runDir, toolbox)) === check.inputsSha256 ? check : null;
 }
 
+/** The windows a recipe opened and left alone that show a page of the site the inventory does not have. */
+export function newWindowsBeside(opened: string[], scope: Scope, inventory: Pick<Inventory, "pages">): string[] {
+  const plain = (url: string): string => url.split("#")[0]!;
+  const known = new Set(inventory.pages.map((page) => plain(page.url)));
+  return [...new Set(opened.filter((url) => /^https?:/.test(url)).map(plain))].filter((url) => urlInScope(scope, url) && !known.has(url));
+}
+
 async function checkSiteRecorded(runDir: string, options: { navigationDelayMs?: number; progress?: (line: string) => void }): Promise<SiteCheck> {
   const startedAt = stepStart();
   const began = Date.now();
@@ -625,6 +634,7 @@ async function checkSiteRecorded(runDir: string, options: { navigationDelayMs?: 
         let sendsTo: SiteCheck["replays"][number]["sendsTo"];
         if (recipe.steps.length > MAX_RECIPE_STEPS) reasonNl = `het recept heeft ${recipe.steps.length} stappen, meer dan ${MAX_RECIPE_STEPS}; begin met een verse open en doe alleen wat nodig is`;
         else if (entry.kind === "blocker" && recipe.steps.some((step) => step.command === "goto")) reasonNl = "het recept van een blokkade gaat door naar een andere pagina; bewaar het direct na het sluiten, op de pagina waar je begon";
+        else if (entry.kind === "blocker" && recipe.steps.some(followsWindow)) reasonNl = "het recept van een blokkade gaat verder in een nieuw venster (--follow); een blokkade sluit je op de pagina waar ze ligt";
         else {
           // A part with sendsTo is replayed twice, and the addresses it opened or sent to have to fall under the pattern both times.
           const seen: string[][] = [];
@@ -645,6 +655,8 @@ async function checkSiteRecorded(runDir: string, options: { navigationDelayMs?: 
             }
             const replay = played.value;
             reasonNl = replay.reasonNl;
+            // A window the recipe opened and did not go on in: what is in it, nobody looked at (#574).
+            if (round === 0 && replay.surface) for (const url of newWindowsBeside(replay.surface.popups, env.scope, inventory)) hintsNl.push(`${entry.kind} "${entry.id}" (recept ${entry.recipe}): opent ${url} in een nieuw venster, en die pagina staat niet in de inventaris. Hoort ze bij het proces, neem het recept dan opnieuw op met --follow bij de stap die het venster opent.`);
             before = replay.before?.detail ?? "";
             after = replay.after?.detail ?? "";
             // A component's recipe has to end in what the component shows, on its own page: what it changed says whether it does.

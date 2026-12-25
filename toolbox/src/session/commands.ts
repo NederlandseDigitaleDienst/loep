@@ -33,7 +33,7 @@ import { actWith, axWith, contrastWith, focusWith, lang, layoutWith, motion, nam
 import { fittingTestValue, kindHintNl, readConstraints } from "../lib/fitting-value.ts";
 import { KEY_PATTERN, TEST_VALUES, testValuesForRun } from "./safety.ts";
 import { speakActs, speakWith } from "./speak.ts";
-import { changeState, enter, find as findOnPage, handleForRef, homeOf, locate, pageFacts, remember, resolveRef, sayFrame, settleAfter, syncRefs, tgs, type Env, type Surface, type TargetInfo } from "./surface.ts";
+import { changeState, enter, find as findOnPage, followWindow, handleForRef, homeOf, locate, pageFacts, remember, resolveRef, sayFrame, settleAfter, syncRefs, tgs, type Env, type Surface, type TargetInfo } from "./surface.ts";
 import { isNotMeasured, measuredOr, orNotMeasured } from "../lib/not-measured.ts";
 
 export type Options = Record<string, string | boolean>;
@@ -50,6 +50,8 @@ export interface Context {
    * it did before there were second opinions, so a recipe leaves the page exactly as it always did.
    */
   services?: Services;
+  /** The action opens a new window, and the session goes on in it (`--follow`). */
+  follow?: boolean;
 }
 
 /** A command that was given wrongly: a ref that does not exist, an option out of range. It costs nothing of the budget. */
@@ -90,9 +92,10 @@ const MAX_APPEARED = 8;
 
 /** Perform one action and report what it changed, so an agent does not have to look again after every step. */
 export async function act(context: Context, pauseMs: number, action: () => Promise<void>): Promise<{ result: Record<string, unknown>; print: Record<string, unknown> }> {
-  const { surface, env } = context;
+  const { env } = context;
+  let { surface } = context;
   // What an action changes is read on the whole tab, whichever document the action was in.
-  const { page } = surface.top;
+  let { page } = surface.top;
   const wait = Math.max(env.politeness.remaining(page.url()), env.politeness.remaining(surface.page.url()));
   if (wait > 0) {
     noteTimelineWait("pace", wait);
@@ -102,7 +105,12 @@ export async function act(context: Context, pauseMs: number, action: () => Promi
   const fullscreenBefore = await fullscreenReading(page);
   const navigations = surface.navigations;
   const clipboardBefore = await clipboardMark(page);
-  await action();
+  await (context.follow ? followWindow(surface, action) : action());
+  if (context.follow) {
+    // An action in an embedded frame opened it, and that frame stays behind in the old window.
+    surface = surface.top;
+    page = surface.page;
+  }
   await settleAfter(surface, navigations, pauseMs);
   // A click, a back or a reload can land on a page a firewall refused as well: that is no page of the site, and not measured.
   const refusedPage = env.blockade?.refuses(page.url());
@@ -1163,6 +1171,12 @@ export const COMMANDS: Record<string, Spec> = {
   // What a simulated screen reader says; with --click or --type it acts first, like the act commands above, and is then a step of the recipe.
   speak: { target: "optional-first-argument", changes: speakActs, run: speakWith({ click: actWith(click), type: actWith(type), key: actWith(key) }) },
 };
+
+/** The commands that can open a new window and go on in it with `--follow`. */
+export const FOLLOWING_COMMANDS: readonly string[] = ["click", "key"];
+
+/** Whether a step of a recipe goes on in the window it opened: what comes after it happens on another page. */
+export const followsWindow = (step: { command: string; options?: Options }): boolean => step.options?.follow === true && FOLLOWING_COMMANDS.includes(step.command);
 
 /** Commands an agent may give; `goto` exists only as a step inside a recipe. */
 export const PUBLIC_COMMANDS = Object.keys(COMMANDS).filter((name) => name !== "goto");

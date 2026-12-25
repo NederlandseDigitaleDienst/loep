@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="nl">
+<head><meta charset="utf-8"><title>Zoeken in een nieuw venster - Testsite sessie</title><link rel="stylesheet" href="/site.css"></head>
+<body>
+<main><h1>Zoeken in een nieuw venster</h1>
+<form action="/changing.html" method="get" target="_blank">
+<p><label for="term">Zoekterm</label> <input type="search" id="term" name="q"></p>
+<p><button type="submit">Zoeken</button></p>
+</form>
+<p><a id="noopener" href="/english.html" target="_blank" rel="noopener">Lees verder (opent in een nieuw venster)</a></p>
+<p><a id="outside" href="__OTHER_ORIGIN__/elsewhere.html" target="_blank">Naar een andere site (opent in een nieuw venster)</a></p>
+<p><button type="button" id="later">Open de folder</button> <button type="button" id="same">Doe niets</button></p>
+</main>
+<script>
+// An empty window first, sent on after an answer: how a payment or a download often opens.
+document.getElementById("later").addEventListener("click", () => {
+  const opened = window.open("about:blank", "_blank");
+  setTimeout(() => { opened.location.href = "/embedded.html"; }, 600);
+});
+</script>
+</body>
+</html>

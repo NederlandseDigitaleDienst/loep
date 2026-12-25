@@ -36,6 +36,8 @@ export const SESSION_USAGE = `  session start --run <run> [--session <name>] [--
                drag <ref> <dx> <dy> | drag <ref> --to <ref> (press, move in steps, let go, with the mouse),
                swipe <ref> <left|right|up|down> (one finger on a touch screen: touch and pointer events of the kind touch);
                both keep a picture of the window before and after
+               click and key take --follow when they open a new window: the session goes on in that window, and so does a state
+               saved after it; without it a new window is noted and closed
       a <ref> is a number from look or find, or css:<selector> when that matches exactly one element;
       put a selector in single quotes ('css:main > div'), or the shell takes > for a redirection to a file
       look:    look [--full] [--max n] [--plain] [--vision deuteranopia|protanopia|tritanopia|achromatopsia|blurredVision|reducedContrast],
@@ -363,6 +365,8 @@ export async function sessionCli(argv: string[]): Promise<number> {
       click: { type: "boolean" },
       type: { type: "string" },
       submit: { type: "boolean" },
+      // click, key: go on in the window that opens
+      follow: { type: "boolean" },
     },
   });
   const [group, command, ...rest] = positionals.map((token) => (token.startsWith(SIGNED) ? token.slice(1) : token));
