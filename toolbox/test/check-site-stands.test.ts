@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { checkInputs, checkStands, CHECK_STANDS_HOURS } from "../src/commands/explore.ts";
+import { checkInputs, CheckParts, checkStands, CHECK_STANDS_HOURS } from "../src/commands/explore.ts";
 import { writeJson } from "../src/lib/canonical.ts";
 import { tempDir } from "./temp-dir.ts";
 
@@ -22,6 +22,9 @@ test("a check that passed on the same model, recipes, inventory, scope, login an
     assert.equal(await checkStands(run, at + 60_000, { commit: "def", dirty: false }), null, "another toolbox");
     assert.equal(await checkStands(run, at + 60_000, { commit: "abc", dirty: true }), null, "a toolbox with changes that were not committed");
     assert.equal(await checkInputs(run, { commit: "abc", dirty: true }), null);
+    await writeJson(join(run, "site-check.json"), { ...check, replays: [{ kind: "component", id: "menu", recipe: "component-menu", ok: true, reasonNl: null, before: "", after: "", replayedAt: new Date(at - CHECK_STANDS_HOURS * 3_600_000).toISOString() }] });
+    assert.equal(await checkStands(run, at + 60_000, clean), null, "a replay it took over is too old by now");
+    await writeJson(join(run, "site-check.json"), check);
     writeFileSync(join(run, "recipes", "component-menu.json"), JSON.stringify({ steps: [{ command: "press" }] }));
     assert.equal(await checkStands(run, at + 60_000, clean), null, "a recipe changed");
     writeFileSync(join(run, "recipes", "component-menu.json"), JSON.stringify({ steps: [{ command: "click" }] }));
@@ -49,6 +52,28 @@ test("a check that passed on the same model, recipes, inventory, scope, login an
     const { inputsSha256: _left, ...older } = check;
     await writeJson(join(run, "site-check.json"), older);
     assert.equal(await checkStands(run, at + 60_000, clean), null, "a check from before the inputs were kept");
+  } finally {
+    rmSync(run, { recursive: true, force: true });
+  }
+});
+
+test("a part of a check is taken over on the same inputs, scope and toolbox only, and no longer than a whole check stands", async () => {
+  const run = tempDir("loep-check-parts-");
+  try {
+    const clean = { commit: "abc", dirty: false };
+    writeFileSync(join(run, "inventory.json"), JSON.stringify({ baseUrl: "https://example.org/" }));
+    const at = Date.parse("2026-12-09T20:00:00Z");
+    const open = (options: Parameters<typeof CheckParts.open>[1] = {}) => CheckParts.open(run, { toolbox: clean, now: () => at + 60_000, ...options });
+    await (await open({ now: () => at })).keep("component menu", { steps: ["click"] }, { ok: true });
+    assert.deepEqual((await open()).standing("component menu", { steps: ["click"] }), { value: { ok: true }, at: new Date(at).toISOString() });
+    assert.equal((await open()).standing("component menu", { steps: ["press"] }), null, "the recipe changed");
+    assert.equal((await open()).standing("component zoek", { steps: ["click"] }), null, "another part");
+    assert.equal((await open({ now: () => at + CHECK_STANDS_HOURS * 3_600_000 })).standing("component menu", { steps: ["click"] }), null, "too old");
+    assert.equal((await open({ toolbox: { commit: "def", dirty: false } })).standing("component menu", { steps: ["click"] }), null, "another toolbox");
+    assert.equal((await open({ toolbox: { commit: "abc", dirty: true } })).standing("component menu", { steps: ["click"] }), null, "changes that were not committed");
+    assert.equal((await open({ fresh: true })).standing("component menu", { steps: ["click"] }), null, "--fresh");
+    writeFileSync(join(run, "inventory.json"), JSON.stringify({ baseUrl: "https://example.org/", origins: ["https://chat.example.org"] }));
+    assert.equal((await open()).standing("component menu", { steps: ["click"] }), null, "another scope");
   } finally {
     rmSync(run, { recursive: true, force: true });
   }

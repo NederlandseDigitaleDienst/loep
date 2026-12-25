@@ -107,7 +107,7 @@ Een agent starten betekent steeds: een aparte agent die alleen dit krijgt: "Lees
    ```
    LOEP audit check-site --run RUN
    ```
-   De controle speelt elk recept af en probeert elk onderdeel ook op de voorbeeldpagina van elk paginatype waarop het volgens het model staat, in hetzelfde venster als de veegronde. Meldt de controle fouten, laat dezelfde agent ze herstellen. Is alles waar de controle van afhangt gelijk aan een controle die in de laatste zes uur slaagde (sitemodel, recepten, inventaris, scope, inlog, zoekterm en de versie van loep), dan speelt ze de recepten niet opnieuw af en zegt dat; met `--fresh` doet ze het toch. Trek daarna de steekproef opnieuw, want het sitemodel zegt welke ingesloten vensters meetellen en welke geen pagina horen te zijn:
+   De controle speelt elk recept af en probeert elk onderdeel ook op de voorbeeldpagina van elk paginatype waarop het volgens het model staat, in hetzelfde venster als de veegronde. Meldt de controle fouten, laat dezelfde agent ze herstellen. Is alles waar de controle van afhangt gelijk aan een controle die in de laatste zes uur slaagde (sitemodel, recepten, inventaris, scope, inlog, zoekterm en de versie van loep), dan speelt ze de recepten niet opnieuw af en zegt dat; met `--fresh` doet ze het toch. Is er wel iets veranderd, dan speelt ze alleen de recepten af die veranderden of eerder niet goed gingen. Wordt ze afgekapt, draai haar dan opnieuw: ze gaat verder waar ze was. Trek daarna de steekproef opnieuw, want het sitemodel zegt welke ingesloten vensters meetellen en welke geen pagina horen te zijn:
    ```
    LOEP audit sample --run RUN
    ```
