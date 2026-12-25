@@ -3,7 +3,7 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { RawChoice } from "../../src/harness/backend.ts";
-import { addSite, readBacklog, slugFor, siteChoice } from "../../src/harness/backlog.ts";
+import { addSite, filesProblemNl, readBacklog, slugFor, siteChoice } from "../../src/harness/backlog.ts";
 import { regiePrompt } from "../../src/harness/regie.ts";
 import { tempDir } from "../temp-dir.ts";
 
@@ -160,4 +160,35 @@ test("pass-env is een lijst met namen, en iets anders is geen lege lijst (#787)"
     assert.ok(problems.every((problem) => !problem.textNl.includes("geheim")), wrong);
     assert.throws(() => siteChoice(sites[0]!), /start niet/);
   }
+});
+
+test("de afbakening, een eerder onderzoek en de adressen voor versturen blijven staan, met volledige paden", () => {
+  const path = backlogFile();
+  const dir = tempDir("backlog-lijsten-");
+  writeFileSync(join(dir, "adressen.txt"), "https://www.voorbeeld.nl/een\n");
+  writeFileSync(join(dir, "evaluation.json"), "{}");
+  const site = addSite(path, {
+    choice: CHOICE,
+    url: "https://www.voorbeeld.nl/",
+    organisation: "Voorbeeld",
+    excludePaths: ["/archief"],
+    urls: join(dir, "adressen.txt"),
+    maxPages: 40,
+    // De map van een run is genoeg: loep weet welk bestand het daarin nodig heeft.
+    previous: dir,
+    sending: { allow: true, max: null, to: ["https://chat.example"] },
+  });
+  assert.equal(site.previous, join(dir, "evaluation.json"));
+  assert.equal(site.chosen, null);
+  assert.deepEqual(readBacklog(path), { sites: [site], problems: [] });
+});
+
+test("een lijst die er niet is, een grens die geen getal is en een adres zonder schema worden geweigerd", () => {
+  const path = backlogFile();
+  const add = (rest: object) => () => addSite(path, { choice: CHOICE, url: "https://www.voorbeeld.nl/", ...rest });
+  assert.throws(add({ urls: "/bestaat/niet.txt" }), /urls: het bestand \/bestaat\/niet\.txt is er niet/);
+  assert.throws(add({ maxPages: 0 }), /--max-pages moet een heel getal/);
+  assert.throws(add({ sending: { allow: true, max: null, to: ["chat.example"] } }), /--sending-to: "chat\.example" is geen adres/);
+  assert.throws(add({ sending: { allow: false, max: null, to: ["https://chat.example"] } }), /--sending-to hoort bij --allow-sending/);
+  assert.equal(filesProblemNl({ urls: "adressen.txt", chosen: null, previous: null }), 'urls is "adressen.txt"; zet daar het volledige pad neer');
 });

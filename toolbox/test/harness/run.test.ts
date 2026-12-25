@@ -25,8 +25,9 @@ const site = (overrides: Partial<Site> = {}): Site => ({
   name: "Voorbeeld",
   organisation: "Ministerie van Voorbeeld",
   purpose: "verbeteren",
-  sending: { allow: false, max: null },
+  sending: { allow: false, max: null, to: [] },
   alsoOrigins: [],
+  excludePaths: [], urls: null, chosen: null, maxPages: null, previous: null,
   neverOpen: [],
   login: null,
   atOnce: 3,
@@ -100,8 +101,7 @@ echo '{"type":"result","result":"klaar"}'`);
   const dir = join(home, ".loep", "voorbeeld.nl");
   assert.equal((readFileSync(join(dir, "config.txt"), "utf8")).trim(), join(home, ".loep", "claude-home"));
   const args = readFileSync(join(dir, "args.txt"), "utf8");
-  assert.match(args, /--plugin-dir/);
-  assert.match(args, /Workflow,Task/);
+  assert.match(args, /--append-system-prompt-file \S+regie\.md/);
   assert.match(args, /--add-dir/);
   assert.equal(readState(join(home, ".loep", "state.json")).sites["voorbeeld.nl"]?.phase, "vraagt");
 });

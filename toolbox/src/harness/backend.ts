@@ -4,7 +4,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { writeAtomic } from "./atomic.ts";
-import { repoRoot, stateDir } from "./paths.ts";
+import { procedureFile, stateDir } from "./paths.ts";
 import { ensureGate, gateBaseUrl, gatePort, gateToken } from "./model-gate.ts";
 import { FENCE_ENV, fenceIsOff, fenceProblemNl } from "./fence/fence.ts";
 import { isolationEnv, readUserProvider } from "./opencode-config.ts";
@@ -170,7 +170,7 @@ export const programOf = (choice: Choice): string => choice.command ?? choice.ag
 const DENIED_HOSTS_NL = "een verzoek aan de site gaat altijd via loep";
 
 /**
- * The configuration of opencode in a run: the skills of this checkout, the tools a run must not reach, and the
+ * The configuration of opencode in a run: the procedure for the regie, the tools a run must not reach, and the
  * provider of the model as the person set it up. It is the only configuration opencode reads there, apart from
  * what `opencode-config.ts` cannot keep out (#802). The key stays where the person keeps it: in a variable that
  * the provider refers to, or in the login of opencode. The model is not in it: that goes along on the command
@@ -216,7 +216,7 @@ export function behindGate(choice: Pick<Choice, "model" | "requestsAtOnce" | "re
   return { ...provider, options: { ...options, baseURL: gateBaseUrl({ upstream, limit: choice.requestsAtOnce, proxy: choice.requestsProxy ?? null }, gatePort(source), gateToken(source)) } };
 }
 
-export function opencodeConfig(choice: Pick<Choice, "model" | "images" | "opencodeProvider" | "requestsAtOnce" | "requestsProxy">, onlyRead = false, source: NodeJS.ProcessEnv = process.env): string {
+export function opencodeConfig(choice: Pick<Choice, "model" | "images" | "opencodeProvider" | "requestsAtOnce" | "requestsProxy">, onlyRead = false, source: NodeJS.ProcessEnv = process.env, leads = false): string {
   const { model, images } = choice;
   const slash = model.indexOf("/");
   const takesImages = { attachment: true, modalities: { input: ["text", "image"], output: ["text"] } };
@@ -228,7 +228,8 @@ export function opencodeConfig(choice: Pick<Choice, "model" | "images" | "openco
   const config = {
     $schema: "https://opencode.ai/config.json",
     ...(provider !== null ? { provider: { [model.slice(0, slash)]: provider } } : {}),
-    skills: [join(repoRoot, "skills")],
+    // The procedure goes into the system prompt, so it is still there after OpenCode summarizes a long session.
+    ...(leads ? { instructions: [procedureFile] } : {}),
     // A snapshot is a copy of the working folder after every step, for undo; an agent of loep never undoes,
     // and in the folder of a run with its screenshots every copy costs space (opencode-data.ts).
     snapshot: false,
@@ -242,8 +243,10 @@ export function opencodeConfig(choice: Pick<Choice, "model" | "images" | "openco
       glob: "allow",
       grep: "allow",
       list: "allow",
-      task: "allow",
-      skill: "allow",
+      // The regie starts an agent with `audit agent` or `audit waves`, which keep a log and the model of each one.
+      task: leads ? "deny" : "allow",
+      // The skills of loep are for the assistant of a person: one of them starts an audit with `loep run`.
+      skill: "deny",
       todowrite: "allow",
       webfetch: "deny",
       websearch: "deny",
@@ -317,8 +320,7 @@ export function regieEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.Proces
 
 /**
  * The environment of the regie. For claude an empty config folder keeps the settings, the plugins and
- * the CLAUDE.md of the person out of a run; `--safe-mode` cannot do that, because it also switches off
- * the skill. opencode gets a configuration folder of loep and the file above, with the provider of the person,
+ * the CLAUDE.md of the person out of a run. opencode gets a configuration folder of loep and the file above, with the provider of the person,
  * and the data folder `dataHome` of its own process, from `openDataHome`; without one it does not start.
  * The variables that the person named go along in both cases. `vlam-claude` picks its key by the model and
  * puts every subagent on it, whatever the command line says, so that script has to know the model as well.
@@ -340,6 +342,12 @@ export function regieEnvOf(choice: Choice, source: NodeJS.ProcessEnv = process.e
   if (dataHome === null) throw new Error("loep start OpenCode alleen met een eigen gegevensmap");
   return { ...env, ...isolationEnv(source, dataHome), ...gateNoProxy(choice, env), OPENCODE_CONFIG: opencodeConfig(choice, false, source), BASH_MAX_OUTPUT_LENGTH: BASH_OUTPUT_CHARS };
 }
+
+/** The environment of the regie: that of an agent of the run, with the procedure in the configuration of opencode. */
+export const leaderEnvOf = (choice: Choice, source: NodeJS.ProcessEnv = process.env, dataHome: string | null = null): NodeJS.ProcessEnv => ({
+  ...regieEnvOf(choice, source, dataHome),
+  ...(isClaude(choice.agent) ? {} : { OPENCODE_CONFIG: opencodeConfig(choice, false, source, true) }),
+});
 
 /** The gate is on this machine: a proxy of the person must not get the requests to it. */
 function gateNoProxy(choice: Choice, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
@@ -380,25 +388,26 @@ export const probeEnvOf = (choice: Choice, source: NodeJS.ProcessEnv = process.e
  */
 export const BG_WAIT_CEILING_MS = "21600000";
 
-/** The tools an agent of loep may use: the same set for the regie and for an agent of the waves. */
-const ALLOWED_TOOLS = ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "Workflow", "Task"];
+/** The tools an agent of the waves may use. The regie has no Task: she starts an agent with `audit agent`. */
+const AGENT_TOOLS = ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "Task"];
+const REGIE_TOOLS = AGENT_TOOLS.filter((tool) => tool !== "Task");
 const DISALLOWED_TOOLS = ["WebFetch", "WebSearch", "Bash(curl:*)", "Bash(wget:*)", "Bash(nc:*)", "Bash(ssh:*)"];
 
 /** The flags that hold for every claude session loep starts, the regie and each agent of the waves. */
-function claudeFlags(run: string): string[] {
+function claudeFlags(run: string, tools: string[]): string[] {
   return [
     "--permission-prompts",
     "none",
     "--permission-mode",
     "acceptEdits",
     "--tools",
-    ALLOWED_TOOLS.join(","),
-    // Bash is open: the skill writes commands like `cd … && just doctor | tail -60`, and a permission
+    tools.join(","),
+    // Bash is open: the procedure writes commands like `cd … && just doctor | tail -60`, and a permission
     // per command refuses those compound forms. The list below stops the common forms and is inherited
     // by every agent, but it is no boundary: `node -e`, `python3` or `/usr/bin/curl` get past it. The
     // boundary is the fence around the process (fence/fence.ts).
     "--allowedTools",
-    ...ALLOWED_TOOLS,
+    ...tools,
     "--disallowedTools",
     ...DISALLOWED_TOOLS,
     // An agent can write the file in which Claude Code keeps its servers, so none of them starts for the next site.
@@ -411,7 +420,8 @@ function claudeFlags(run: string): string[] {
 /** The command line of the regie, as a stream of JSON that `startRegie` reads. */
 export function regieArgs({ agent, model }: Choice, prompt: string, run: string): string[] {
   if (isClaude(agent)) {
-    return ["-p", prompt, "--plugin-dir", repoRoot, "--no-session-persistence", ...claudeFlags(run), "--model", model, "--output-format", "stream-json", "--verbose"];
+    // In the system prompt, so the procedure is still there after Claude Code summarizes a long session.
+    return ["-p", prompt, "--append-system-prompt-file", procedureFile, "--no-session-persistence", ...claudeFlags(run, REGIE_TOOLS), "--model", model, "--output-format", "stream-json", "--verbose"];
   }
   return ["run", "--format", "json", "--title", `loep ${run}`, "--model", model, prompt];
 }
@@ -419,7 +429,7 @@ export function regieArgs({ agent, model }: Choice, prompt: string, run: string)
 /** The command line of one agent of the waves: one question, one answer, nothing kept. */
 export function agentArgs({ agent, model }: Choice, prompt: string, run: string): string[] {
   if (isClaude(agent)) {
-    return ["-p", prompt, "--plugin-dir", repoRoot, "--no-session-persistence", ...claudeFlags(run), "--model", model, "--output-format", "json"];
+    return ["-p", prompt, "--no-session-persistence", ...claudeFlags(run, AGENT_TOOLS), "--model", model, "--output-format", "json"];
   }
   return ["run", "--format", "json", "--model", model, prompt];
 }

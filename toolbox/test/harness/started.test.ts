@@ -89,7 +89,7 @@ function regieThatDetaches({ dir, call }: Home, shell: string, stdio = "ignore")
   writeFileSync(
     join(dir, "bin", "claude"),
     `#!/bin/sh
-case "$*" in *--plugin-dir*) ;; *) echo "{\\"type\\":\\"result\\",\\"result\\":\\"${SEE}\\"}"; exit 0 ;; esac
+case "$*" in *--append-system-prompt-file*) ;; *) echo "{\\"type\\":\\"result\\",\\"result\\":\\"${SEE}\\"}"; exit 0 ;; esac
 echo "regie $$" >> ${dir}/pids
 node ${dir}/detach.mjs '${shell}'
 exec sleep 120

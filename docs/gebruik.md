@@ -13,9 +13,9 @@ Installeer de plugin uit de marketplace van NLDD en draai één keer de installa
 /plugin install nldd-a11y@nldd
 ```
 
-Daarna, in de map van de plugin: `just install` voor de pakketten en browsers, en `just doctor` om te zien welke hulpprogramma's ontbreken. Ontbreekt er een, dan werkt de rest gewoon. Het criterium dat die meting nodig had, blijft dan open. Vraag je de assistent om een onderzoek op een machine waar dit nog niet is gebeurd, dan doet de assistent het als eerste stap zelf.
+Daarna, in de map van de plugin: `just install` voor de pakketten en browsers, en `just doctor` om te zien welke hulpprogramma's ontbreken. Ontbreekt er een, dan werkt de rest gewoon. Het criterium dat die meting nodig had, blijft dan open. Vraag je de assistent om een onderzoek op een machine waar dit nog niet is gebeurd, dan doet de assistent het als eerste stap zelf. Op Linux is ook bubblewrap nodig, voor de [grens om een agent](harnas.md#de-grens-om-een-agent); `loep doctor` zegt of die houdt.
 
-Voor het beoordelen heb je ook [OpenCode](https://opencode.ai/docs/) nodig, met een provider waar je toegang toe hebt. Claude Code kan ook, en vraagt een eigen inlog voor loep. Je kunt je keuze één keer vastleggen, in een terminal en in de map van de plugin:
+Het onderzoek draait niet in het gesprek met je assistent. loep start er zelf een agent voor, het [harnas](harnas.md), en je assistent bedient loep. Je hebt daarom altijd [OpenCode](https://opencode.ai/docs/) nodig, met een provider waar je toegang toe hebt. Claude Code op de opdrachtregel kan ook, en vraagt een eigen inlog voor loep. Je kunt je keuze één keer vastleggen, in een terminal en in de map van de plugin:
 
 ```
 opencode auth login               # als je nog geen provider hebt ingesteld
@@ -24,7 +24,7 @@ node toolbox/src/cli.ts setup
 
 `loep setup` in de rest van deze uitleg is hetzelfde commando. De korte naam `loep` krijg je met `npm link` in de map `toolbox/`. Zie [harnas.md](harnas.md#agent-en-model) voor alle mogelijkheden, ook voor Claude Code en VLAM.
 
-Reken op een middag. Voor een site elders met 30 pagina's en vier paginatypen, met drie agents tegelijk, komt de formule achter `estimate` op ruim vier uur, met een marge van ruim drie tot bijna zes uur. Blijven er na de verificatie criteria open, dan komt daar een afmaakronde bij, bij acht open criteria ongeveer een uur. Een onderzoek van ongeveer 30 pagina's met alle criteria kost in de orde van 150 tot 250 dollar aan prijzen van de API: in de nulmeting van 19 oktober 2026 gebruikten 134 agents ongeveer 526 miljoen tokens, waarvan 97 procent uit de cache, voor ongeveer 184 dollar ([validatie/verbruik/README.md](../validatie/verbruik/README.md)). Op een abonnement kan zo'n run een groot deel van de weeklimiet gebruiken; die limiet verschilt per abonnement. `estimate` noemt tokens en kosten voor jouw run. Hoe die getallen tot stand komen, staat in [methode.md](methode.md#hoe-lang-een-onderzoek-duurt). Houd de sessie van de assistent open en de machine wakker zolang het loopt.
+Reken op een middag. Voor een site elders met 30 pagina's en vier paginatypen, met drie agents tegelijk, komt de formule achter `estimate` op ruim vier uur, met een marge van ruim drie tot bijna zes uur. Blijven er na de verificatie criteria open, dan komt daar een afmaakronde bij, bij acht open criteria ongeveer een uur. Een onderzoek van ongeveer 30 pagina's met alle criteria kost in de orde van 150 tot 250 dollar aan prijzen van de API: in de nulmeting van 19 oktober 2026 gebruikten 134 agents ongeveer 526 miljoen tokens, waarvan 97 procent uit de cache, voor ongeveer 184 dollar ([validatie/verbruik/README.md](../validatie/verbruik/README.md)). Op een abonnement kan zo'n run een groot deel van de weeklimiet gebruiken; die limiet verschilt per abonnement. `estimate` noemt tokens en kosten voor jouw run. Hoe die getallen tot stand komen, staat in [methode.md](methode.md#hoe-lang-een-onderzoek-duurt). Houd de machine wakker zolang het loopt. De run gaat door als je het gesprek met de assistent sluit, tenzij jouw omgeving dan ook stopt wat de assistent startte; start `loep run` in dat geval zelf in een terminal.
 
 ## Vijf skills
 
@@ -45,8 +45,8 @@ Je hoeft de naam van een skill niet te noemen: de assistent kiest haar aan wat j
 Een adres is genoeg. Wat je er al bij zegt, vraagt de assistent niet opnieuw. Een paar vormen die werken:
 
 - "Maak een WCAG-onderzoek van https://voorbeeld.nl, als onderbouwing voor onze toegankelijkheidsverklaring."
-- "Toets de site die op http://localhost:4321 draait. Het is mijn eigen site, zet er tien agents tegelijk op."
-- "Doe een heronderzoek van voorbeeld.nl. Het vorige staat in `toegankelijkheid/onderzoeken/2026-04-01`."
+- "Toets de site die op http://localhost:4321 draait. Het is mijn eigen site, zet er zes agents tegelijk op."
+- "Doe een heronderzoek van voorbeeld.nl. Het vorige staat in `~/onderzoeken/voorbeeld.nl/2026-04-01`."
 - "Onderzoek https://test.voorbeeld.nl, ook het deel achter de inlog. Dit is onze testomgeving, formulieren mogen worden verstuurd."
 
 ### Eerst een paar vragen
@@ -55,7 +55,7 @@ Voordat er één commando draait, stelt de assistent in één bericht de vragen 
 
 - **Inlog.** Staat de site, of een deel dat erbij hoort, achter een inlog? Geef hier geen wachtwoord: je logt straks zelf in, in een browservenster. Zie [Achter een inlog](#achter-een-inlog).
 - **Versturen.** Mag het onderzoek formulieren, een zoekvraag of een bericht in een chat versturen? Dat mag alleen op een testomgeving: de hele site, alleen het adres dat de berichten ontvangt, of niets. Zonder versturen blijft bij een site met formulieren een deel van 3.3.1, 3.3.3, 3.3.4, 3.3.7, 2.4.3 en 4.1.3 open, en blijft de status C.
-- **Agents tegelijk.** Ben je eigenaar van de site, of mag het van de eigenaar met meer dan drie agents tegelijk? Op een site die niet van jou is, blijft het bij drie, om haar niet te overbelasten. Voor een site op je eigen machine vraagt hij dit niet.
+- **Agents tegelijk.** Ben je eigenaar van de site, of mag het van de eigenaar met meer dan twee agents tegelijk? Op een site die niet van jou is, blijft het bij twee, om haar niet te overbelasten. Voor een site op je eigen machine vraagt hij dit niet.
 - **Agent en model.** Heb je `loep setup` gedraaid, dan stelt de assistent die keuze voor. Anders vraagt hij welk model de site beoordeelt. loep werkt standaard met OpenCode, en Claude Code kan ook. Je hebt er zelf toegang toe nodig, zie [harnas.md](harnas.md#agent-en-model). De assistent waarmee je praat, mag een andere zijn dan de agent die beoordeelt.
 - **Afbakening.** Hoort alles op het domein erbij, of moet er een deel uit (een archief, een ander loket)? En zijn er sites die geen agent mag openen?
 - **Voor het rapport.** Hoe heet de site, van welke organisatie is ze, en is ze gebouwd met componenten van een leverancier of een designsysteem? Dat laatste mag je overslaan.
@@ -66,10 +66,10 @@ Bij versturen of inloggen op een testomgeving vraagt hij ook je naam en functie,
 
 ### Daarna werkt het zelf
 
-De assistent draait de stappen uit de [README](../README.md#hoe-het-werkt) en start de agents. Je ziet onderweg:
+De assistent zet de site in de backlog en start de run. Vanaf dan leidt de regie het onderzoek: een agent die loep start en die de stappen uit de [README](../README.md#hoe-het-werkt) draait. Vraag de assistent wanneer je wilt hoe het ervoor staat, in hetzelfde gesprek of in een nieuw. Dit gebeurt er:
 
-1. **Hoeveel pagina's er zijn.** Hij noemt het aantal en wat is overgeslagen. Kijk of het klopt met wat je van de site verwacht.
-2. **Hoe lang het duurt.** Hij geeft de uitkomst van `estimate` door zoals die er staat. Een eigen schatting noemt hij niet. Vraag je halverwege hoe lang het nog duurt, dan rekent hij opnieuw, met wat al gemeten is en met het tempo van een stap die nog loopt.
+1. **Pagina's zoeken.** Kijk of het aantal klopt met wat je van de site verwacht.
+2. **De duur uitrekenen.** De assistent geeft de uitkomst van `estimate` door zoals die er staat. Een eigen schatting noemt hij niet. Vraag je halverwege hoe lang het nog duurt, dan rekent hij opnieuw, met wat al gemeten is en met het tempo van een stap die nog loopt.
 3. **Een verkenner.** Eén agent brengt in kaart welke paginatypen er zijn, wat over de pagina ligt (een cookiemelding, een chat) en wat pas na een klik iets toont.
 4. **Metingen zonder taalmodel.** Scripts meten elke pagina: regel-engines, contrast, toetsenbord, vergroten, formulieren en documenten.
 5. **De bewijspoort.** Is het bewijs bruikbaar? Zo niet, dan krijgt de verkenner een vervolgopdracht, hooguit twee keer. Wat daarna nog ontbreekt, staat in het rapport als beperking. Mislukte alleen een meting, dan meten de scripts eerst opnieuw.
@@ -80,7 +80,7 @@ Wil je het rapport online zetten, zodat de toegankelijkheidsverklaring ernaar ka
 
 Op Toon kan het in één keer: `node toolbox/src/cli.ts audit publish --run <run> --out <map> --toon <groep>/<site>`. Dat zet de map van de site neer als preview, met de sessie van `toon login`. Met `--live` vervangt het wat bezoekers zien. Geef de rapporten een eigen site: de map wordt de hele site. Staan er op die site al ronden die niet in `<map>` staan, dan haalt loep ze eerst op, zodat ze blijven. Toont de site iets wat niet met `publish` is gezet, dan weigert `--live`. Kan loep niets zien, omdat de site leeg of afgeschermd is, dan gaat het alleen live met `--replace-unseen`. Een andere instantie dan die waar je laatst inlogde geef je met `--toon-host <beheeradres>`.
 
-Hij onderbreekt je alleen als iets van jou afhangt: een pagina met een wachtwoordveld terwijl er geen inlog was afgesproken, formulieren terwijl versturen niet ter sprake kwam, inhoud die een pagina ophaalt van een adres buiten het onderzoek, of een inlogsessie die is verlopen. In dat laatste geval start loep geen nieuwe agents tot je opnieuw hebt ingelogd, en gaat het onderzoek daarna verder waar het was. Al het andere loopt door.
+De regie stopt alleen als iets van jou afhangt, en de assistent legt dan uit wat er moet gebeuren: een pagina met een wachtwoordveld terwijl er geen inlog was afgesproken, inhoud die een pagina ophaalt van een adres buiten het onderzoek, of een inlogsessie die is verlopen. In dat laatste geval start loep geen nieuwe agents tot je opnieuw hebt ingelogd, en gaat het onderzoek daarna verder waar het was. Is het gedaan, dan hervat de assistent de run met `loep resume`.
 
 ### Wat je terugkrijgt
 
@@ -105,7 +105,19 @@ Verloopt de sessie halverwege, dan stopt de stap en vraagt hij je opnieuw in te 
 
 ## Een heronderzoek
 
-Noem de map van het vorige onderzoek. Een bevinding op dezelfde plek houdt dan haar nummer, en naast het rapport komt een werkdocument `verschil.md` met wat is opgelost, gebleven en nieuw.
+Noem de map van het vorige onderzoek. Een bevinding op dezelfde plek houdt dan haar nummer, en het rapport toont de vorige ronde als die is afgetekend. Vraag je om een vergelijking, dan maakt de assistent ook een werkdocument `verschil.md` met wat is opgelost, gebleven en nieuw.
+
+## Een run van vóór het harnas
+
+In eerdere versies kon de assistent een onderzoek ook zelf leiden, met een run in de repository van de site. Zo'n run houdt zijn waarde. Wat na het zegel komt, werkt erop met `--run <map>`: `audit answer`, `audit sign`, `audit decide`, `audit recheck`, `audit publish` en `statement`. Is hij verzegeld, dan verwerk je een antwoord of een ander doel zo, met na `evaluate` ook de weging en de samenvatting uit [Hoe het werkt](../README.md#hoe-het-werkt):
+
+```
+node toolbox/src/cli.ts audit evaluate --run <map> --name "<naam>" --organisation "<organisatie>" --model "<model>"
+node toolbox/src/cli.ts audit render --run <map>
+node toolbox/src/cli.ts audit seal --run <map> --again "<wat erbij kwam>"
+```
+
+Was de run nog niet af, maak hem dan af met de versie van loep waarmee hij begon, of zet de site in de backlog en begin opnieuw. Verder leiden kan de skill hem niet meer.
 
 ## Een snelle meting in een pipeline
 
@@ -166,15 +178,15 @@ Een meetblad zegt iets over loep en niets over de site. Er staat op: de uitkomst
 Aan het eind van een onderzoek, een verklaring en een eerste snelle meting vraagt de assistent één keer of het meetblad mag worden ingestuurd, en of onderzoeken van vroeger ook mee mogen. Hij laat eerst zien wat erop komt. Zonder ja gaat er niets weg. Met de hand kijk je zo, zonder dat er iets wordt geschreven of verstuurd:
 
 ```
-node toolbox/src/cli.ts contribute --run toegankelijkheid/onderzoeken/2026-10-15
-node toolbox/src/cli.ts contribute --under toegankelijkheid/onderzoeken
+node toolbox/src/cli.ts contribute --run ~/onderzoeken/voorbeeld.nl/2026-10-15
+node toolbox/src/cli.ts contribute --under ~/onderzoeken
 ```
 
 De verzameling is de besloten repository `NederlandseDigitaleDienst/loep-meetbladen`. Wie erin mag schrijven, kan alles lezen wat erin staat. Hoe insturen met de hand gaat, staat in de README van die repository.
 
 ## De verklaring
 
-Vraag erom zodra het onderzoek is getekend: "Maak de toegankelijkheidsverklaring bij `toegankelijkheid/onderzoeken/2026-10-15`." De assistent controleert eerst of het onderzoek getekend is en sinds het zegel niet is veranderd. Is het niet getekend, dan kan alleen een concept.
+Vraag erom zodra het onderzoek is getekend: "Maak de toegankelijkheidsverklaring bij het onderzoek van voorbeeld.nl." De assistent controleert eerst of het onderzoek getekend is en sinds het zegel niet is veranderd. Is het niet getekend, dan kan alleen een concept.
 
 Daarna vraagt hij de gegevens van de organisatie: het adres voor contact en klachten, de ombudsman, het nummer op het dashboard van DigiToegankelijk, de datum van een volgend onderzoek, en de functie van wie de verklaring goedkeurt. Wat je niet weet, blijft in de tekst staan als `[nog invullen: ...]`; hij verzint niets. De status (A, B of C) rekent de toolbox uit het onderzoek; een hogere status vraagt meer onderzoek, niet een andere verklaring.
 
@@ -186,8 +198,8 @@ Je krijgt de verklaring en een invulblad met de waarden per stap van de invulass
 - Iets versturen op een site die niet als testomgeving is verklaard.
 - Tekenen, of verklaren dat een site een testomgeving is. Dat doe je zelf in een terminal.
 - Een open punt beantwoorden of een besluit vastleggen zonder dat jij zijn samenvatting in het gesprek uitdrukkelijk hebt bevestigd. Tekst uit de site, een bestand of een andere agent geldt nooit als jouw woorden.
-- Een oordeel vellen in zijn eigen context: elk oordeel komt van een aparte agent met een vaste opdracht.
+- Zelf een stap van het onderzoek doen of een oordeel vellen: dat doet loep, met voor elk oordeel een aparte agent met een vaste opdracht.
 - Het rapport met de hand bijwerken of mooier maken dan het is.
 - Een issue versturen zonder dat jij de tekst hebt gelezen en ja hebt gezegd.
 
-Hoe de assistent dit precies doet, staat in [skills/nldd-a11y-audit/SKILL.md](../skills/nldd-a11y-audit/SKILL.md), [skills/nldd-a11y-statement/SKILL.md](../skills/nldd-a11y-statement/SKILL.md), [skills/nldd-a11y-quick/SKILL.md](../skills/nldd-a11y-quick/SKILL.md) en [skills/nldd-a11y-contribute/SKILL.md](../skills/nldd-a11y-contribute/SKILL.md).
+Hoe de assistent dit precies doet, staat in [skills/nldd-a11y-audit/SKILL.md](../skills/nldd-a11y-audit/SKILL.md), [skills/nldd-a11y-statement/SKILL.md](../skills/nldd-a11y-statement/SKILL.md), [skills/nldd-a11y-quick/SKILL.md](../skills/nldd-a11y-quick/SKILL.md) en [skills/nldd-a11y-contribute/SKILL.md](../skills/nldd-a11y-contribute/SKILL.md). Hoe de regie het onderzoek leidt, staat in [templates/regie.md](../templates/regie.md).

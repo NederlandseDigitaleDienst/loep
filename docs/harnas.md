@@ -2,7 +2,9 @@
 
 Soort: beschrijving
 
-Het harnas laat loep een backlog van sites afwerken zonder dat je bij elke stap achter een venster hoeft te zitten. Voor elke site start het één regie: een agent die de skill `nldd-a11y-audit` volgt en loep aanroept. Waar alleen een mens kan beslissen, stopt de regie en laat een vraag achter. Je draait dan het commando dat erbij staat, en `resume` gaat verder.
+Elk volledig onderzoek draait in het harnas; een andere manier is er niet. Je bedient het zelf vanaf de opdrachtregel, of je vraagt het aan een AI-assistent met de skill `nldd-a11y-audit`, die dezelfde commando's draait (zie [gebruik.md](gebruik.md)).
+
+Het harnas laat loep een backlog van sites afwerken zonder dat je bij elke stap achter een venster hoeft te zitten. Voor elke site start het één regie: een agent die de procedure in `templates/regie.md` volgt en loep aanroept. Waar alleen een mens kan beslissen, stopt de regie en laat een vraag achter. Je draait dan het commando dat erbij staat, en `resume` gaat verder.
 
 loep schrijft nooit in de map van een run. Het zegel van loep dekt het bewijs daarin, dus alles wat het harnas bijhoudt staat ernaast, in `~/onderzoeken/.loep/`.
 
@@ -185,7 +187,7 @@ loep kiest nooit zelf een model en wisselt nooit van agent:
 
 Staat je backlog er al langer, zet dan bij elke site `agent` en `model`, en als je ze gebruikt ook `command`, `pass-env` en `images`. Doe dat ook in de backlog van de meting, `~/onderzoeken/meting/backlog.yaml`. De variabele `LOEP_REGIE` werkt niet meer.
 
-De regie en elke agent van de golven draaien op dezelfde agent en hetzelfde model. loep geeft het model zelf mee. Op Claude Code komt de skill uit deze checkout (`--plugin-dir`) en staan de instellingen en de pluginlijst van de gebruiker buiten de run, met een eigen configuratiemap. Op OpenCode komt de skill uit `skills/` van deze checkout, en draait OpenCode op een configuratie van loep, in `~/onderzoeken/.loep/opencode/`. Daarin staan de provider van het gekozen model en, met `images: true`, dat dat model afbeeldingen aankan. Elke combinatie van instellingen heeft een eigen bestand, zodat sites met een andere keuze tegelijk kunnen draaien. De configuratie zet de tools die een run niet mag gebruiken op deny (`webfetch`, `websearch`, `curl`, `wget`).
+De regie en elke agent van de golven draaien op dezelfde agent en hetzelfde model. loep geeft het model zelf mee. De regie krijgt haar procedure uit deze checkout in de systeemopdracht: op Claude Code met `--append-system-prompt-file`, op OpenCode met `instructions` in een configuratie die alleen zij krijgt. Zo staat de procedure er nog als de agent het gesprek onderweg samenvat. Geen agent in een onderzoek ziet een skill, ook niet die van loep, en de regie heeft geen gereedschap om zelf subagents te starten: elke agent komt van `audit waves` of `audit agent`, in een eigen grens. Op Claude Code staan de instellingen en de pluginlijst van de gebruiker buiten de run, met een eigen configuratiemap. OpenCode draait op een configuratie van loep, in `~/onderzoeken/.loep/opencode/`. Daarin staan de provider van het gekozen model en, met `images: true`, dat dat model afbeeldingen aankan. Elke combinatie van instellingen heeft een eigen bestand, zodat sites met een andere keuze tegelijk kunnen draaien. De configuratie zet de tools die een run niet mag gebruiken op deny (`webfetch`, `websearch`, `curl`, `wget`).
 
 Twee verschillen die je merkt:
 
@@ -262,7 +264,7 @@ Wat de grens niet tegenhoudt, staat in [SECURITY.md](../SECURITY.md#de-grens-om-
 loep add https://www.voorbeeld.nl/ --organisation "Ministerie van Voorbeeld" --name Voorbeeld
 ```
 
-Wat je weglaat vraagt loep als je aan een terminal zit, ook of de site achter een inlog staat, en in welke rol je daar test; zonder terminal vult het de standaard in. Een wachtwoord vraagt het nooit. De backlog staat in `~/onderzoeken/backlog.yaml` en is met de hand te lezen en bij te werken. Wat de skill vooraf vraagt, staat in datzelfde blok, zodat de regie het niet hoeft te vragen:
+Wat je weglaat vraagt loep als je aan een terminal zit, ook of de site achter een inlog staat, en in welke rol je daar test; zonder terminal vult het de standaard in. Een wachtwoord vraagt het nooit. De backlog staat in `~/onderzoeken/backlog.yaml` en is met de hand te lezen en bij te werken. Wat vooraf vastligt, staat in datzelfde blok, zodat de regie het niet hoeft te vragen:
 
 ```yaml
 - url: https://www.voorbeeld.nl/
@@ -275,7 +277,13 @@ Wat je weglaat vraagt loep als je aan een terminal zit, ook of de site achter ee
   sending:
     allow: false                 # mag een agent naar de site versturen?
     max: null                    # null: het budget van loep zelf, 5 op een testomgeving en 50 op deze machine
+    to: []                       # adressen waar berichten heen mogen, als dat niet alleen de site is, zoals een chat
   also-origins: []               # subdomein of documentatie die erbij hoort
+  exclude-paths: []              # delen die er niet bij horen, zoals /archief; een * staat voor één deel van het pad
+  urls: null                     # een bestand met één adres per regel: de lijst waaruit de steekproef komt
+  chosen: null                   # een bestand met pagina's die zeker in de steekproef moeten
+  max-pages: null                # hoeveel pagina's loep hooguit zoekt; null is 200
+  previous: null                 # evaluation.json van een eerder onderzoek van deze site
   never-open: []                 # hosts die geen agent mag openen
   login:                         # null, of waar en in welke rol een testaccount inlogt
     page: https://www.voorbeeld.nl/inloggen
@@ -286,6 +294,8 @@ Wat je weglaat vraagt loep als je aan een terminal zit, ook of de site achter ee
   vendor-tags: []
   note: ""
 ```
+
+`loep add` heeft voor elk veld een optie, en maakt van een pad het volledige pad. Verander je de afbakening tijdens een run, bijvoorbeeld omdat de regie daarnaar vroeg, dan zoekt ze na `loep resume` de pagina's opnieuw. Na de verkenning is dat duur, want dan moet alles opnieuw.
 
 Een wachtwoord hoort hier niet in. Wat je met `--login-page` en `--login-role` vastlegt is waar de inlog staat en in welke rol je test, niet hoe je binnenkomt.
 
@@ -334,7 +344,7 @@ Een tempo zet je ook bij het toevoegen: `loep add <url> --navigation-delay 2`.
 
 loep pakt het slot van de site, start de regie op de agent en het model van de site en leest de stream voor de voortgang: `inventory`, `gate`, `waves`. Een site die op een mens wacht houdt de rest niet tegen. Elke site krijgt één map voor zijn run: `~/onderzoeken/<slug>/<datum>/`. Een tweede start op dezelfde dag gaat verder in dezelfde map, want de run zelf zegt waar hij staat.
 
-Een regie die een subagent start en haar beurt teruggeeft, wacht daarop; zonder ingrijpen stopt `claude -p` zo'n subagent na tien minuten en blijft er een half onderzoek achter. loep zet die grens op zes uur en start, als een beurt toch zonder vraag en zonder zegel eindigt, zelf de volgende beurt, tot twintig keer, alleen zolang de run groeit en alleen zolang er 15 GB vrij is. Groeien is dat de inhoud van de run verandert: een bestand dat erbij kwam, zoals een antwoord, een waarneming of een schermafbeelding van de golven, of een ander doel in `manifest.json`. Een bestand dat opnieuw geschreven wordt met dezelfde lengte telt niet, en de stapelog van het manifest telt niet mee: een commando dat in een kringetje opnieuw draait zet daar een stap bij zonder dat er iets uit kwam. De logboeken die alleen maar regels erbij schrijven, zoals `reads-refused.jsonl`, tellen wel, dus een regie die dezelfde pagina's blijft bekijken houdt haar beurten; die grens is er voor een regie die niets meer oplevert, niet voor elke vorm van vastlopen. Hervat je zelf, dan begint die telling opnieuw. Een run telt pas als klaar wanneer `audit verify` zegt dat het zegel klopt met wat er staat: een zegel van voor een antwoord telt niet.
+Laat een regie een commando op de achtergrond lopen en geeft ze haar beurt terug, dan wacht Claude Code daarop, maar zonder ingrijpen hooguit tien minuten, en dan blijft er een half onderzoek achter. loep zet die grens op zes uur en start, als een beurt toch zonder vraag en zonder zegel eindigt, zelf de volgende beurt, tot twintig keer, alleen zolang de run groeit en alleen zolang er 15 GB vrij is. Groeien is dat de inhoud van de run verandert: een bestand dat erbij kwam, zoals een antwoord, een waarneming of een schermafbeelding van de golven, of een ander doel in `manifest.json`. Een bestand dat opnieuw geschreven wordt met dezelfde lengte telt niet, en de stapelog van het manifest telt niet mee: een commando dat in een kringetje opnieuw draait zet daar een stap bij zonder dat er iets uit kwam. De logboeken die alleen maar regels erbij schrijven, zoals `reads-refused.jsonl`, tellen wel, dus een regie die dezelfde pagina's blijft bekijken houdt haar beurten; die grens is er voor een regie die niets meer oplevert, niet voor elke vorm van vastlopen. Hervat je zelf, dan begint die telling opnieuw. Een run telt pas als klaar wanneer `audit verify` zegt dat het zegel klopt met wat er staat: een zegel van voor een antwoord telt niet.
 
 Stop je loep met Ctrl-C, dan stopt de regie, staat de site op gepauzeerd en begint loep niet aan een volgende beurt of een volgende site. `loep resume <site>` gaat verder in dezelfde run. Vanuit een ander venster doet `loep stop <site>` hetzelfde: het zoekt loep op in de stand en stuurt het een stopsignaal, en loep stopt zijn regie zoals bij Ctrl-C. Is loep zelf weg, dan krijgt de regie het signaal.
 
@@ -370,7 +380,7 @@ loep audit decide <site>
 loep statement <site>
 ```
 
-Die vijf geven de terminal aan loep zelf, met de opties die je erachter zet. loep typt niets voor je in, want loep wil dat een mens het bevestigt. loep onthoudt wel wat je deed en zegt het de regie bij de volgende `resume`: na een antwoord draait die stap 7 opnieuw (`audit evaluate`, `audit render`, `audit seal`), na een handtekening `audit render` en `audit verify`. Daarna:
+Die vijf geven de terminal aan loep zelf, met de opties die je erachter zet. loep typt niets voor je in, want loep wil dat een mens het bevestigt. loep onthoudt wel wat je deed en zegt het de regie bij de volgende `resume`: na een antwoord maakt die de evaluatie, de weging, de samenvatting en het rapport opnieuw en verzegelt ze weer, na een handtekening `audit render` en `audit verify`. Daarna:
 
 ```
 loep resume <site> --what "de gebruiker bevestigde dat docs.voorbeeld.nl erbij hoort"
@@ -378,9 +388,18 @@ loep resume <site> --what "de gebruiker bevestigde dat docs.voorbeeld.nl erbij h
 
 Hervatten begint met `audit pending`, dus de run gaat verder waar hij staat. Vindt loep geen vraag en ook geen verzegelde run, dan zegt `status` dat de regie onduidelijk stopte, met de laatste regels van het transcript erbij.
 
+## Opnieuw meten na een herstel
+
+```
+loep audit recheck <site> --finding B-03
+loep audit recheck <site> --criterion 1.4.3
+```
+
+loep schrijft de opdracht, start er één agent voor op het model van de run en zet de uitkomst in `rechecks/nametingen.md` in de run. Is het rapport getekend, dan komt de nameting er ook in. Een regie is hier niet voor nodig. De evaluatie, het zegel en de handtekening blijven zoals ze zijn, zie [methode.md](methode.md).
+
 ## Een meting voor een release
 
-Voor een release wil je weten wat loep doet op zijn eigen testwebsites: Lindewaard, waar de gebreken met opzet in zitten, en Berkenveen, de schone tweeling. Dat zijn gewone runs van loep, dus loep draait ze als gewone runs: de regie volgt de skill, de verkenner en de werkstroom doen hun werk, en er komt een verzegeld rapport per site uit. Het enige verschil is de backlog: die van de meting staat apart, zodat de testwebsites nooit tussen de sites van echte eigenaren komen.
+Voor een release wil je weten wat loep doet op zijn eigen testwebsites: Lindewaard, waar de gebreken met opzet in zitten, en Berkenveen, de schone tweeling. Dat zijn gewone runs van loep, dus loep draait ze als gewone runs: de regie volgt haar procedure, de verkenner en de werkstroom doen hun werk, en er komt een verzegeld rapport per site uit. Het enige verschil is de backlog: die van de meting staat apart, zodat de testwebsites nooit tussen de sites van echte eigenaren komen.
 
 ```
 just testsite                 # in een ander venster: de twee testwebsites op 4710 en 4711
@@ -432,6 +451,6 @@ Een klaar onderzoek kan met `loep audit pack <site>` of `loep audit pack --run <
 
 Het harnas meet niets zelf: elke meting en elk oordeel komt van een stap van het onderzoek, zodat het bewijs in de run staat en `loep audit verify --run <run>` het kan nalopen. Het start geen agent buiten de werkstroom om, en schrijft geen antwoord, besluit of handtekening voor een mens op.
 
-De regie mag Bash gebruiken, want de skill schrijft samengestelde commando's. Wat ze daarmee kan, begrenst het besturingssysteem, zie [De grens om een agent](#de-grens-om-een-agent). Een geweigerd commando als `curl` of WebFetch scheelt alleen een mislukte poging.
+De regie mag Bash gebruiken, want haar procedure vraagt samengestelde commando's. Wat ze daarmee kan, begrenst het besturingssysteem, zie [De grens om een agent](#de-grens-om-een-agent). Een geweigerd commando als `curl` of WebFetch scheelt alleen een mislukte poging.
 
 De regie en elke agent van de golven krijgen een uitgekozen deel van de omgeving van wie loep start. Ze houden wat een programma nodig heeft om te draaien, de certificaten en de proxy van de machine, de map waarin de runs staan, de plek van de browsers en van de meetinstrumenten als de persoon die verzet heeft, en de sleutel en het adres van de agent zelf, want zonder die komt een agent nergens. Een token voor GitHub, npm of een andere dienst gaat niet mee, dus `env` in een run laat die ook niet zien; de sleutel van de agent staat er wel in, en een agent die `env` in de run schrijft zet die dus in het transcript. De inlog van de mailbox en de ssh-agent krijgen alleen de commando's van loep, niet de agent. Spelregel 5 van de regie verbiedt dat, maar dat is een regel in haar opdracht en geen grens. De lijst staat in `KEPT_ENV` in `toolbox/src/harness/backend.ts`; komt er een variabele bij die een run echt nodig heeft, dan hoort ze daar. Het transcript in `~/onderzoeken/.loep/` is alleen voor jou leesbaar.

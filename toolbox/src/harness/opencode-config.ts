@@ -91,7 +91,7 @@ export function isolationEnv(source: NodeJS.ProcessEnv, dataHome: string): Recor
     OPENCODE_DISABLE_PROJECT_CONFIG: "1",
     // ~/.claude/CLAUDE.md as an instruction for every agent, and the skills in ~/.claude/skills.
     OPENCODE_DISABLE_CLAUDE_CODE: "1",
-    // The skills in ~/.agents/skills. The skills of loep come from the file of loep and stay.
+    // The skills in ~/.agents/skills. No agent of an audit has a skill.
     OPENCODE_DISABLE_EXTERNAL_SKILLS: "1",
   };
 }

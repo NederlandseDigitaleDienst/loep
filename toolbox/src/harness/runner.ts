@@ -1,15 +1,15 @@
 import { spawnSync } from "node:child_process";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, renameSync, statSync } from "node:fs";
+import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { siteChoice, type Site } from "./backlog.ts";
-import { choiceNl, dataHomeFor, gateFor, isClaude, notReadyNl, providerOf, regieArgs, regieEnvOf, sameChoice, type Choice } from "./backend.ts";
+import { filesProblemNl, siteChoice, type Site } from "./backlog.ts";
+import { choiceNl, dataHomeFor, gateFor, isClaude, leaderEnvOf, notReadyNl, providerOf, regieArgs, sameChoice, type Choice } from "./backend.ts";
 import { removeDataHome, runDataDir, siteDataDir, sweepDataHomes } from "./opencode-data.ts";
 import { probeProblemNl } from "./probe.ts";
 import { freeFloorGb, freeGb } from "./doctor.ts";
 import { isPacked } from "../lib/pack.ts";
 import { cliArgs, homeDir, reportsDir, runDirFor, siteDir, stateDir, statePath, toolboxCli } from "./paths.ts";
 import { fence, fenceNl, type Fence } from "./fence/fence.ts";
-import { continueNl, regiePrompt } from "./regie.ts";
+import { continueNl, listFile, regiePrompt } from "./regie.ts";
 import { isSealed, lastErrorLine, readQuestion, runSnapshot, startRegie } from "./run.ts";
 import { changeSite, readStateOrThrow, regieRuns, siteState, updateSite, type SiteState } from "./state.ts";
 import { groupRuns, letSignalsIn } from "./process.ts";
@@ -93,6 +93,14 @@ export const lockPaths = (): string[] => {
 
 /** How often a run in flight looks at the free space: often enough to warn within the hour, rare enough to cost nothing (#783). */
 export const SPACE_CHECK_MS = 5 * 60 * 1000;
+
+/** Put the lists with addresses that the backlog names in the work folder of the regie, where she can read them. */
+function placeLists(site: Site): void {
+  for (const which of ["urls", "chosen"] as const) {
+    const from = site[which];
+    if (from !== null && existsSync(from)) copyFileSync(from, listFile(site.slug, which));
+  }
+}
 
 /** What is wrong with the free space, or null when a run may begin. */
 export function spaceProblemNl(free: number | null): string | null {
@@ -253,7 +261,7 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
   // A run that is gone from disk is no run to go on with: what is left is a new one, in this version.
   const fresh = options.newRun === true || recorded.run === null || !existsSync(recorded.run);
   const known = fresh ? siteState({ sites: {} }, site.slug) : recorded;
-  // A run belongs to one checkout: the skill, the toolbox and the workflow are one version together, and
+  // A run belongs to one checkout: the procedure, the toolbox and the workflow are one version together, and
   // a second version on top would mix evidence that belongs to different code.
   const version = checkoutVersion();
   if (known.version !== null && !sameVersion(known.version, version)) {
@@ -265,6 +273,9 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
   if (!fresh && isPacked(run)) {
     throw new NotStartedError(`de run van ${site.slug} is ingepakt: ${run}. Pak hem eerst uit met: loep audit unpack --run ${run}. Een nieuwe run ernaast begint met: loep run --only ${site.slug} --new`);
   }
+  // On a run that is there, her work folder has the lists already, so only the earlier audit still has to be where it was.
+  const fileProblem = filesProblemNl(fresh ? site : { urls: null, chosen: null, previous: site.previous });
+  if (fileProblem !== null) throw new NotStartedError(`${site.slug} start niet: ${fileProblem}`);
   const listed = orNotStarted(() => siteChoice(site));
   const begun = known.choice ?? null;
   if (!fresh && begun === null) {
@@ -307,7 +318,7 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
     refuseBeside();
     // A run that is already there goes on from where it stands, also when nobody says what happened: a
     // loep that was killed, or a regie that stopped with an error. Without this the regie would begin the
-    // skill at the first step, in a run that has one behind it. What a person did goes along in every case.
+    // procedure at the first step, in a run that has one behind it. What a person did goes along in every case.
     before = now;
     const said = typeof options.resumeNl === "function" ? options.resumeNl(now) : (options.resumeNl ?? null);
     // What the last regie was told and may not have done, unless it belongs to the run that is left behind.
@@ -344,6 +355,8 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
     mkdirSync(run, { recursive: true });
     started = openStarted(site.slug);
     archiveQuestion(dir);
+    // The regie reads no file outside the run and her work folder, so the lists of the person go along.
+    placeLists(site);
   } catch (error) {
     // Back to what it was, with the question and what a person said. Otherwise the site would say "loopt" for
     // as long as this loep works on the others, and the next regie would hear neither.
@@ -473,8 +486,8 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
         await gateFor(choice);
         dataHome = dataHomeFor(choice, run);
         // `audit waves` reads the choice of this run from the state, so the regie and the waves cannot differ.
-        const env = { ...regieEnvOf(choice, process.env, dataHome), [STARTED_ENV]: started };
-        fenced = fence(env, { agent: choice.agent, model: choice.model, role: "regie", run, cwd: dir, origins: [site.url, ...site.alsoOrigins] });
+        const env = { ...leaderEnvOf(choice, process.env, dataHome), [STARTED_ENV]: started };
+        fenced = fence(env, { agent: choice.agent, model: choice.model, role: "regie", run, cwd: dir, origins: [site.url, ...site.alsoOrigins], previous: site.previous });
         result = await startRegie({
           choice,
           args: regieArgs(choice, regiePrompt({ site, run, atOnce: site.atOnce, resumeNl }), run),

@@ -32,7 +32,7 @@ Wat je bijdraagt valt onder de EUPL-1.2, zoals de rest van de repository.
 
 ## Wat nooit mag
 
-- **De sites van de toetsset openen.** Een aantal sites is apart gehouden voor één eindmeting met een bevroren methode. Wie er eerder naar kijkt, maakt die meting waardeloos. Welke het zijn staat niet in deze repository; wie de toolbox onderhoudt, heeft de lijst. Geef de lijst mee aan elke agent die je start; de werkstroom in `skills/nldd-a11y-audit/onderzoek.workflow.js` neemt haar aan als `neverOpen`.
+- **De sites van de toetsset openen.** Een aantal sites is apart gehouden voor één eindmeting met een bevroren methode. Wie er eerder naar kijkt, maakt die meting waardeloos. Welke het zijn staat niet in deze repository; wie de toolbox onderhoudt, heeft de lijst. Geef de lijst mee aan elke agent die je start; de werkstroom in `toolbox/src/harness/onderzoek.workflow.js` neemt haar aan als `neverOpen`.
 - **Iets versturen op een echte site** zonder een verklaring van wie daarover gaat (`inventory --test-environment ... --declared-by ...`). Een agent legt die verklaring nooit vast: de persoon draait het commando zelf in een interactieve terminal en typt de origin ter bevestiging. Zeg vooraf waar de naam terechtkomt.
 - **Inloggen op een echte site, of een wachtwoord aannemen.** Dat doet een mens, met `login`, met een testaccount. Een agent krijgt geen wachtwoord en vult er geen in. Het sessiebestand van een run (`login-session.json`) is een geheim: het komt niet in een commit, een opdracht of een bericht.
 - **De sleutel van een testsite lezen** als agent die oordeelt: `toolbox/fixtures/key.json`, de bestanden `reference-*.json` ernaast, en alles onder `toolbox/fixtures/lastig/`.

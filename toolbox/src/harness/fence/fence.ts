@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { delimiter, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { IDLE_SESSION_FILE, LOGIN_SESSION_FILE, RUN_SECRETS_FILE } from "../../lib/login.ts";
 import { MAIL_PRIVATE } from "../../lib/mailbox.ts";
 import { WORK_DIR } from "../../lib/workdir.ts";
@@ -85,6 +85,8 @@ export interface FenceOptions {
   compares?: string | undefined;
   /** The site of the run, for the regie: the only origins an inventory may be of. */
   origins?: string[] | undefined;
+  /** The evaluation of an earlier audit that the person named, for the regie. */
+  previous?: string | null | undefined;
 }
 
 export interface Fence {
@@ -188,6 +190,7 @@ export function fence(env: NodeJS.ProcessEnv, options: FenceOptions): Fence {
     // Also what is not there yet: on macOS a rule for a path holds for what comes to be there.
     hide: hide.map(realPathOf),
     origins: (options.origins ?? []).map((address) => new URL(address).origin),
+    previous: options.previous ? realPathOf(dirname(options.previous)) : null,
   };
   return {
     env: { ...env, PATH: `${SHIMS}${delimiter}${env["PATH"] ?? ""}`, [POLICY_ENV]: JSON.stringify(policy) },

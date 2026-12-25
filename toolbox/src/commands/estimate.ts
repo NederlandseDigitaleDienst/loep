@@ -201,7 +201,7 @@ export function estimateRun(runDir: string, options: EstimateOptions = {}): RunE
     // One session is that of whoever leads the audit.
     atOnce: options.atOnce ?? (limit ? Math.max(1, limit - 1) : DEFAULT_AT_ONCE),
     atOnceSource: options.atOnce ? "option" : limit ? "session" : "default",
-    // The sweep measures as many at once as it is told; the skill tells it the number of agents the owner allows. Never more than the session process allows.
+    // The sweep measures as many at once as it is told; the procedure of the regie tells it the number of agents the owner allows. Never more than the session process allows.
     ...(sweepTogether > 1 ? { sweepAtOnce: sweepTogether } : {}),
     sweep: sweepWork(runDir, inventory.pages, sample?.items ?? null, site?.pageTypes ? site.pageTypes.length : pageTypes, { model: modelStates, captured: capturedStates }),
     local: isLocalHost(new URL(inventory.baseUrl).hostname),

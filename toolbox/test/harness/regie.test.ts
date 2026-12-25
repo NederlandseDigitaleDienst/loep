@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { Site } from "../../src/harness/backlog.ts";
 import { regieArgs, regieEnvOf } from "../../src/harness/backend.ts";
+import { procedureFile, toolboxCli } from "../../src/harness/paths.ts";
 import { maxAnswer, SHELL_OUTPUT_DEFAULT } from "../../src/lib/dossier-view.ts";
-import { isLocalHost, regiePrompt } from "../../src/harness/regie.ts";
+import { isLocalHost, listFile, regiePrompt } from "../../src/harness/regie.ts";
 import { tempDir } from "../temp-dir.ts";
 
 const site = (overrides: Partial<Site> = {}): Site => ({
@@ -13,8 +15,9 @@ const site = (overrides: Partial<Site> = {}): Site => ({
   name: "Voorbeeld",
   organisation: "Ministerie van Voorbeeld",
   purpose: "verbeteren",
-  sending: { allow: false, max: null },
+  sending: { allow: false, max: null, to: [] },
   alsoOrigins: [],
+  excludePaths: [], urls: null, chosen: null, maxPages: null, previous: null,
   neverOpen: [],
   login: null,
   atOnce: 3,
@@ -28,14 +31,16 @@ const site = (overrides: Partial<Site> = {}): Site => ({
 
 const prompt = (overrides: Partial<Site> = {}, resumeNl: string | null = null): string => regiePrompt({ site: site(overrides), run: "/runs/voorbeeld", atOnce: overrides.atOnce ?? 3, resumeNl });
 
-test("de prompt noemt de site, de run en de naam van de skill", () => {
+test("de prompt noemt de site, de run en de procedure, en geen skill", () => {
   const text = prompt();
-  assert.match(text, /nldd-a11y-audit/);
+  assert.match(text, /de procedure van de regie in je systeemopdracht/);
+  assert.doesNotMatch(text, /skill/i);
   assert.match(text, /Site: https:\/\/www\.voorbeeld\.nl\//);
-  assert.match(text, /Run: \/runs\/voorbeeld/);
+  assert.match(text, /`RUN` deze map: \/runs\/voorbeeld\./);
+  assert.ok(text.includes(`\`LOEP\` is \`node ${toolboxCli}\``));
 });
 
-test("wat de skill vooraf vraagt staat in de prompt, in plaats van een vraag aan niemand", () => {
+test("wat de gebruiker vooraf koos staat in de prompt, in plaats van een vraag aan niemand", () => {
   const text = prompt({
     purpose: "verantwoorden",
     alsoOrigins: ["https://docs.voorbeeld.nl/"],
@@ -55,20 +60,39 @@ test("wat de skill vooraf vraagt staat in de prompt, in plaats van een vraag aan
   assert.match(text, /--vendor-tags nldd-/);
   assert.match(text, /de eigenaar wil eerst de homepage/);
   assert.match(text, /Agents tegelijk: 3/);
+  assert.match(text, /--max-sessions 4/);
+});
+
+test("de afbakening en een eerder onderzoek uit de backlog staan in de prompt, met een lijst die de regie kan lezen", () => {
+  const text = prompt({ excludePaths: ["/archief", "/*/*"], urls: "/elders/adressen.txt", chosen: "/elders/gekozen.txt", maxPages: 40, previous: "/oud/evaluation.json" });
+  assert.match(text, /zonder "\/archief", "\/\*\/\*", elk met een eigen --exclude-path/);
+  // Haar grens laat geen bestand van de gebruiker toe, dus de prompt noemt de kopie in haar werkmap.
+  assert.ok(text.includes(`--urls ${listFile("voorbeeld.nl", "urls")}`));
+  assert.ok(text.includes(`--chosen ${listFile("voorbeeld.nl", "chosen")}`));
+  assert.doesNotMatch(text, /\/elders\//);
+  assert.match(text, /--max-pages 40/);
+  assert.match(text, /--previous \/oud\/evaluation\.json/);
+  assert.doesNotMatch(prompt(), /--exclude-path|--urls|--chosen|--max-pages|--previous/);
 });
 
 test("versturen op een site op deze machine gaat met --allow-writes, elders vraagt het een verklaring", () => {
-  const local = prompt({ url: "http://127.0.0.1:4710/", sending: { allow: true, max: 50 } });
+  const local = prompt({ url: "http://127.0.0.1:4710/", sending: { allow: true, max: 50, to: [] } });
   assert.match(local, /--allow-writes/);
   assert.match(local, /hooguit 50/);
-  const real = prompt({ sending: { allow: true, max: 5 } });
+  const real = prompt({ sending: { allow: true, max: 5, to: [] } });
   assert.match(real, /--test-environment/);
   assert.match(real, /--declared-by/);
   assert.match(real, /stop daarvoor/);
+  // Alleen de chat, en niet de site: dan verklaart de gebruiker ook alleen de chat.
+  const chat = prompt({ sending: { allow: true, max: null, to: ["https://chat.example/"] } });
+  assert.match(chat, /--test-environment https:\/\/chat\.example --declared-by/);
+  assert.doesNotMatch(chat, /--test-environment https:\/\/www\.voorbeeld\.nl/);
+  const both = prompt({ url: "http://127.0.0.1:4710/", sending: { allow: true, max: null, to: ["http://127.0.0.1:4710", "https://chat.example"] } });
+  assert.match(both, /--allow-writes --test-environment https:\/\/chat\.example --declared-by/);
   const none = prompt();
   assert.match(none, /niet toegestaan/);
   // Zonder opgegeven aantal krijgt inventory geen --max-writes: dan geldt het budget van loep, niet een getal van de backlog.
-  const standard = prompt({ sending: { allow: true, max: null } });
+  const standard = prompt({ sending: { allow: true, max: null, to: [] } });
   assert.doesNotMatch(standard, /--max-writes/);
   assert.match(standard, /standaardbudget van loep/);
 });
@@ -83,7 +107,7 @@ test("de spelregels noemen de werkstroom, de tool en de stop bij een mens", () =
   const text = prompt();
   assert.match(text, /audit waves --run \/runs\/voorbeeld --at-once 3/);
   assert.match(text, /onderzoek\.workflow\.js/);
-  assert.match(text, /subagent-tool/);
+  assert.doesNotMatch(text, /subagent-tool|\(Task/);
   assert.match(text, /audit agent --run \/runs\/voorbeeld --task <taakbestand>/);
   assert.match(text, /vraag\.md/);
   assert.match(text, /uitvoer\.log/);
@@ -93,7 +117,7 @@ test("de spelregels noemen de werkstroom, de tool en de stop bij een mens", () =
   assert.match(text, /Schrijf je omgeving niet in de run/);
 });
 
-test("de commandoregel heeft de plugin, de tools en de weigeringen die een run nodig heeft", () => {
+test("de commandoregel heeft de procedure, de tools en de weigeringen die een run nodig heeft", () => {
   const args = regieArgs({ agent: "claude", model: "een-model", command: null, passEnv: [] }, "prompt", "/runs/voorbeeld");
   const value = (flag: string): string | undefined => {
     const index = args.indexOf(flag);
@@ -101,9 +125,11 @@ test("de commandoregel heeft de plugin, de tools en de weigeringen die een run n
   };
   assert.equal(args[0], "-p");
   assert.equal(args[1], "prompt");
-  assert.equal(value("--plugin-dir"), join(import.meta.dirname, "..", "..", ".."));
-  assert.match(value("--tools") ?? "", /Workflow/);
-  assert.match(value("--tools") ?? "", /Task/);
+  assert.equal(value("--append-system-prompt-file"), procedureFile);
+  assert.ok(existsSync(procedureFile));
+  // Geen skill en geen tweede manier om een agent te starten: elke agent komt van loep, in zijn eigen grens.
+  assert.ok(!args.includes("--plugin-dir"));
+  assert.doesNotMatch(value("--tools") ?? "", /Workflow|Task|Agent|Skill/);
   assert.ok(args.includes("--no-session-persistence"));
   assert.equal(value("--output-format"), "stream-json");
   assert.equal(value("--add-dir"), "/runs/voorbeeld");

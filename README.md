@@ -41,19 +41,20 @@ Een adres is genoeg. Bijvoorbeeld:
 
 - "Toets https://voorbeeld.nl op toegankelijkheid."
 - "Maak een WCAG-onderzoek van onze site, als onderbouwing voor de toegankelijkheidsverklaring."
-- "Toets de site die op http://localhost:4321 draait. Het is mijn eigen site, zet er tien agents tegelijk op."
-- "Doe een heronderzoek van voorbeeld.nl; het vorige staat in `toegankelijkheid/onderzoeken/2026-04-01`."
+- "Toets de site die op http://localhost:4321 draait. Het is mijn eigen site, zet er zes agents tegelijk op."
+- "Doe een heronderzoek van voorbeeld.nl; het vorige staat in `~/onderzoeken/voorbeeld.nl/2026-04-01`."
+- "Hoe staat het onderzoek van voorbeeld.nl ervoor?"
 
-De skill `nldd-a11y-audit` neemt het dan over. Voordat er iets draait, stelt de assistent in één bericht de vragen die alleen jij kunt beantwoorden, want daarna loopt het uren zonder jou:
+De skill `nldd-a11y-audit` bedient dan loep voor je. Het onderzoek zelf draait in het [harnas](docs/harnas.md) van loep, met een eigen agent die het leidt, en niet in het gesprek met je assistent. Voordat er iets draait, stelt de assistent in één bericht de vragen die alleen jij kunt beantwoorden, want daarna loopt het uren zonder jou:
 
 - Staat de site, of een deel ervan, achter een inlog? Inloggen doe je straks zelf in een browservenster, met een testaccount. Geef de assistent nooit een wachtwoord.
 - Mag het onderzoek formulieren of chatberichten versturen? Alleen op een testomgeving, en die verklaring geef je zelf, met naam en functie.
-- Ben je eigenaar van de site, of mag het van de eigenaar met meer dan drie agents tegelijk?
+- Ben je eigenaar van de site, of mag het van de eigenaar met meer dan twee agents tegelijk?
 - Welk model beoordeelt de site? loep werkt standaard met OpenCode, op een model waar je zelf toegang toe hebt. Claude Code kan ook.
 - Hoort alles op het domein erbij, en zijn er sites die geen agent mag openen?
 - Hoe heet de site in het rapport, van welke organisatie is ze, en is ze gebouwd met een designsysteem?
 
-Wat je in je vraag al zei, vraagt hij niet opnieuw. Daarna zegt hij hoeveel pagina's er zijn, hoe lang het duurt en wat het kost volgens `audit estimate`. Een onderzoek van ongeveer 30 pagina's duurt 3 tot 7 uur, afhankelijk van hoeveel agents tegelijk mogen en hoe zwaar de pagina's zijn. Dan werkt hij zelf door, in de volgorde van [Hoe het werkt](#hoe-het-werkt). Hij onderbreekt je alleen als iets van jou afhangt, zoals een inlogsessie die verloopt.
+Wat je in je vraag al zei, vraagt hij niet opnieuw. Daarna zet hij de site in de backlog en start hij de run. Zijn de pagina's gevonden, dan kan hij zeggen hoe lang het duurt en wat het kost volgens `audit estimate`. Een onderzoek van ongeveer 30 pagina's duurt 3 tot 7 uur, afhankelijk van hoeveel agents tegelijk mogen en hoe zwaar de pagina's zijn. loep werkt zelf door, in de volgorde van [Hoe het werkt](#hoe-het-werkt), en stopt alleen als iets van jou afhangt, zoals een inlogsessie die verloopt. De assistent legt dan uit wat er moet gebeuren en hervat de run daarna. De map van de run staat in `~/onderzoeken/<site>/<datum>/`, het rapport ook in `~/onderzoeken/rapporten/`.
 
 Je krijgt per criterium de uitkomst, wie of wat haar vaststelde, en wat nog open is en waarom. Apart staan aanbevelingen: wat de site beter maakt maar de norm niet vraagt; ze tellen niet mee voor de uitkomst. Het rapport staat als concept in de map van de run. Wat daarna van jou is:
 
@@ -64,7 +65,7 @@ Je krijgt per criterium de uitkomst, wie of wat haar vaststelde, en wat nog open
 
 ### De verklaring laten maken
 
-Na het tekenen en de besluiten per gebrek: "Maak de toegankelijkheidsverklaring bij het onderzoek in `toegankelijkheid/onderzoeken/2026-10-15`." De skill `nldd-a11y-statement` controleert of het onderzoek getekend en ongewijzigd is, neemt de maatregelen uit de besluiten, vraagt de gegevens van de organisatie (contact, klachten, ombudsman en data), en schrijft de verklaring volgens het wettelijke model met een invulblad voor het register. Wat je niet weet, blijft staan als `[nog invullen: ...]`. De status rekent de toolbox uit; publiceren doe je zelf.
+Na het tekenen en de besluiten per gebrek: "Maak de toegankelijkheidsverklaring bij het onderzoek van voorbeeld.nl." De skill `nldd-a11y-statement` controleert of het onderzoek getekend en ongewijzigd is, neemt de maatregelen uit de besluiten, vraagt de gegevens van de organisatie (contact, klachten, ombudsman en data), en schrijft de verklaring volgens het wettelijke model met een invulblad voor het register. Wat je niet weet, blijft staan als `[nog invullen: ...]`. De status rekent de toolbox uit; publiceren doe je zelf.
 
 ### Bewaken dat het niet slechter wordt
 
@@ -104,8 +105,9 @@ De overige commando's:
 | Commando | Waarvoor |
 |---|---|
 | `audit pending` | Zegt in welke fase de run is en welke opdrachten nog open staan, met de grootste opdracht eerst, en of de site een storing heeft (`siteOutage`), de run weigert (`siteRefusal`), na de pauzes is opgegeven (`siteGivenUp`) of om minder verkeer vroeg (`sitePause`), en of de inlogsessie is verlopen (`loginExpired`) |
-| `audit waves` | Start de werkstroom van de agents: zet de opdrachten klaar, start per opdracht een agent en gaat door tot de run klaar is, met `--at-once`, `--never-open` en `--models`. Een run van het harnas houdt haar eigen agent en model; voor een andere run geef je `--agent` en `--model` mee, en zo nodig `--command`, `--pass-env` en `--images`. Zie [docs/harnas.md](docs/harnas.md#agent-en-model). Elke agent krijgt een logboek in `agent-logs/` in de run. Wat een storing van het model of van de site doet staat in [skills/nldd-a11y-audit/SKILL.md](skills/nldd-a11y-audit/SKILL.md) |
-| `audit agent` | Start één agent voor één opdrachtbestand, zoals `audit waves` dat doet: met de agent en het model van de run, of met dezelfde opties als `audit waves`, en met dezelfde tekst om de opdracht heen. Voor de beeldcontrole van de poort, de verkenner, de weging, de schrijver en de lezer van de samenvatting, en een nameting. Het logboek komt in `agent-logs/` in de run, de eindtekst op stdout. Geeft de agent geen antwoord, dan eindigt het commando met een fout. In Claude Code doet een subagent hetzelfde |
+| `audit waves` | Start de werkstroom van de agents: zet de opdrachten klaar, start per opdracht een agent en gaat door tot de run klaar is, met `--at-once`, `--never-open` en `--models`. Een run van het harnas houdt haar eigen agent en model; voor een andere run geef je `--agent` en `--model` mee, en zo nodig `--command`, `--pass-env` en `--images`. Zie [docs/harnas.md](docs/harnas.md#agent-en-model). Elke agent krijgt een logboek in `agent-logs/` in de run. Wat een storing van het model of van de site doet staat in [templates/regie.md](templates/regie.md) |
+| `audit agent` | Start één agent voor één opdrachtbestand, zoals `audit waves` dat doet: met de agent en het model van de run, of met dezelfde opties als `audit waves`, en met dezelfde tekst om de opdracht heen. Voor de beeldcontrole van de poort, de verkenner, de weging, de schrijver en de lezer van de samenvatting, en een nameting. Het logboek komt in `agent-logs/` in de run, de eindtekst op stdout. Geeft de agent geen antwoord, dan eindigt het commando met een fout |
+| `audit recheck` | Meet een bevinding, of alle bevindingen van een criterium, opnieuw op de site zoals ze nu is. Met een site uit de backlog start loep er zelf de agent voor; met `--run` schrijft het alleen de opdracht |
 | `audit estimate` | Rekent uit hoe lang de run naar verwachting duurt, per onderdeel en in totaal, met een marge, en de tokens per rol en de kosten met de prijzen van de API; toont wat al gemeten is ernaast. Zie [docs/methode.md](docs/methode.md#hoe-lang-een-onderzoek-duurt) |
 | `audit timeline` | Tekent de tijdlijn van een run in `tijdlijn.html` in de run: de stappen, per pagina en toestand wanneer die begon en eindigde en wat er tegelijk liep, en per recept elke stap met zijn duur, het wachten op het tempo en een tijdgrens in het rood. Leest alleen de run; de pagina gaat niet in een rapport of meetblad. Zie [docs/architectuur.md](docs/architectuur.md#6-de-gegevens-van-een-onderzoek) |
 | `audit gaps` | Verzamelt de open punten van een of meer runs, per soort en per criterium, voegt gelijke punten samen en telt ze: de werklijst voor wie de veegronde verbetert. `just gaps <run> [<run> ...]`; met `--json` voor wie verder rekent |
@@ -119,7 +121,7 @@ De overige commando's:
 | `audit weigh`, `audit check-weigh` | De stap die per bevinding vastlegt welke groepen bezoekers ze hindert, waarna de ernst daaruit volgt |
 | `audit summarize`, `audit check-summary`, `audit check-reading` | De samenvatting voor de leiding waarmee het rapport opent: één agent schrijft haar uit de tekst van het rapport, een controle houdt haar aan het rapport, en een tweede agent legt elke zin naast het rapport |
 | `setup` | Stelt één keer in op welke agent en welk model nieuwe sites draaien, en bewaart dat pas als het model een getal in een afbeelding kan lezen. `--agent`, `--model`, `--command`, `--pass-env`, `--images`, en voor OpenCode `--requests-at-once` en `--requests-proxy`, die de vragen aan het model door de verzoekpoort laten gaan; zie [docs/harnas.md](docs/harnas.md#agent-en-model) en [Meer agents op VLAM](docs/harnas.md#meer-agents-op-vlam) |
-| `add` | Zet een site in de backlog: url, organisatie, naam, en wat de skill anders zou moeten vragen. Een wachtwoord vraagt het nooit |
+| `add` | Zet een site in de backlog: url, organisatie, naam, en de keuzes die vastliggen zodra het onderzoek begint. Een wachtwoord vraagt het nooit |
 | `run` | Werkt de backlog af, met één regie per site. Met `--sites <n>` lopen er tot n tegelijk en gaat een vrije plaats naar de volgende site; zonder die optie loopt er één site. `--sites <n>`, `--only <site>`, `--new` |
 | `status`, `log`, `watch`, `pause`, `resume`, `stop` | `status` zegt van elke site in welke stand ze staat, of van één site met de vraag die er ligt; `log` toont wat de regie deed; `watch` schrijft één regel per verandering van de stand, en stopt als geen site meer bezig is, met een code die zegt of er een mens nodig is; `pause` zet een site stil en `stop` stopt een regie die nog loopt, zoals Ctrl-C dat doet; `resume` gaat verder waar een mens iets deed |
 | `doctor` | Controleert wat een run nodig heeft: node, de toolbox, de werkstroom, de pluginversie, je standaard voor nieuwe sites, de agents uit de backlog, de vrije schijfruimte, de backlog en of de stand nog leest. Met een site erbij, gewoon of als `--run <site>`, zegt het de vrije schijfruimte, of de checkout, de agent en het model nog dezelfde zijn als die van de run, en of de regie nog leeft |
@@ -133,7 +135,15 @@ De overige commando's:
 
 ## Zonder assistent
 
-Dezelfde stappen draai je ook met de hand. Een onderzoek, in volgorde:
+Een onderzoek draai je ook zelf, met dezelfde commando's als de assistent:
+
+```
+loep add https://voorbeeld.nl --name "Voorbeeld" --organisation "Gemeente Voorbeeld"
+loep run --only voorbeeld.nl
+loep status voorbeeld.nl
+```
+
+Zie [docs/harnas.md](docs/harnas.md). Wie aan loep werkt, kan de stappen van een onderzoek ook los draaien, om er één te bekijken of te meten:
 
 ```
 just explore https://voorbeeld.nl runs/voorbeeld   # pagina's vinden, opdracht voor de verkenner
@@ -146,7 +156,7 @@ just render runs/voorbeeld                        # na de weegagent: de weging t
 
 `just report` maakt de evaluatie en de opdracht voor de agent die de bevindingen weegt. Daarna schrijft `just render` in `<run>/report/` het rapport als `rapport.md`, `rapport.html` en `rapport.pdf`, en `rapport-kort.pdf` zonder de bijlagen, en verzegelt de run. Dat rapport is een concept; na `audit sign` schrijft `audit render` het afgetekende rapport in `<run>/signed/`. Het rapport is van de organisatie die het uitbrengt en heeft geen logo of huisstijl van de toolbox. Het zegt alleen waar het vandaan komt: op het voorblad staat "Gemaakt met loep" met de versie, en de commit als de toolbox uit een git-repository draaide; onderaan elke pagina staat de versie. De verklaring en het werkdocument `verschil.md` zeggen hetzelfde.
 
-Tussen die stappen werken agents. Na `audit explore` is dat een verkenner, na `audit tasks` zijn het rondgangen, beoordelaars, verifieerders en zo nodig een afmaakronde, en na `report` weegt één agent de bevindingen. Wil je dat het rapport opent met een samenvatting voor de leiding, draai dan na de weegagent eerst `audit weigh` en de stappen van `audit summarize` uit [Hoe het werkt](#hoe-het-werkt), en daarna `just render`; zonder samenvatting opent het rapport zoals loep het schrijft. In Claude Code doet de skill `nldd-a11y-audit` dat stap voor stap, met deze commando's; zie [skills/nldd-a11y-audit/SKILL.md](skills/nldd-a11y-audit/SKILL.md). De werkstroom voor de agents staat ernaast in `skills/nldd-a11y-audit/onderzoek.workflow.js`, en loep start die zelf met `audit waves`; standaard met OpenCode, op het model dat je kiest; Claude Code kan ook. `just status <run>` zegt in welke fase een run is, `just verify <run>` rekent de hashes na en `just diff <vorige>/evaluation.json <nieuwe>/evaluation.json <map>` schrijft het verschil met een eerder onderzoek. `just` zonder iets toont alle taken.
+Tussen die stappen werken agents. Na `audit explore` is dat een verkenner, na `audit tasks` zijn het rondgangen, beoordelaars, verifieerders en zo nodig een afmaakronde, en na `report` weegt één agent de bevindingen. Wil je dat het rapport opent met een samenvatting voor de leiding, draai dan na de weegagent eerst `audit weigh` en de stappen van `audit summarize` uit [Hoe het werkt](#hoe-het-werkt), en daarna `just render`; zonder samenvatting opent het rapport zoals loep het schrijft. In een run van `loep run` doet de regie dit alles, volgens [templates/regie.md](templates/regie.md). De werkstroom voor de agents staat in `toolbox/src/harness/onderzoek.workflow.js`, en loep start die zelf met `audit waves`, op OpenCode of op Claude Code. `just status <run>` zegt in welke fase een run is, `just verify <run>` rekent de hashes na en `just diff <vorige>/evaluation.json <nieuwe>/evaluation.json <map>` schrijft het verschil met een eerder onderzoek. `just` zonder iets toont alle taken.
 
 Wie bij elke release wil weten of de site slechter is geworden, gebruikt `quick`, met de hand of in een pipeline. Het meet zonder taalmodel en zonder agents, in een paar minuten, en vergelijkt met de vorige meting:
 

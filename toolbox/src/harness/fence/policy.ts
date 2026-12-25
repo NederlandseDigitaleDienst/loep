@@ -39,6 +39,8 @@ export interface Policy {
   hide: string[];
   /** The origins an inventory may be of; empty when loep does not know the site, and then an inventory is refused. */
   origins: string[];
+  /** The folder of the earlier audit the person named, which `--previous` may read from; null when there is none. */
+  previous: string | null;
 }
 
 /** `path` with every link followed, also when its last parts are not there yet. */
@@ -217,7 +219,7 @@ export function decide(policy: Policy, request: Request, { outside, home }: Plac
         // A recheck has a folder of its own in the run, with a session process of its own.
         if (path !== run && !within(path, join(run, "rechecks"))) return refused(`--${name} is een andere map dan die van deze run`);
         runGiven = true;
-      } else if (!roots.some((root) => within(path, root)) && !(EARLIER.has(name) && within(path, realPathOf(home)))) return refused(`--${name} ligt buiten de run en de werkmap`);
+      } else if (!roots.some((root) => within(path, root)) && !(EARLIER.has(name) && (within(path, realPathOf(home)) || (policy.previous !== null && within(path, policy.previous))))) return refused(`--${name} ligt buiten de run en de werkmap`);
       place(path);
     } else if (step === "inventory" && name === "also-origin" && !policy.origins.includes(originOf(value))) return refused(`${value} hoort niet bij de site van deze run`);
     else if (step === "check-login" && name === "url" && !policy.origins.includes(originOf(value))) return refused(`${value} hoort niet bij de site van deze run`);
