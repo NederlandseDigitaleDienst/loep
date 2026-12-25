@@ -46,9 +46,11 @@ export interface Reach {
 }
 
 /**
- * The host keeps this process from the guest: lume says the guest runs, and a connection to it
- * ends at once with "No route to host". macOS does that to a process without access to the
- * local network; the same guest answers a process that has it (#657).
+ * No route from this process to a guest that lume says runs: a connection ends at once with "No
+ * route to host". It has two known causes that look the same from here. macOS does it to a process
+ * without access to the local network; the same guest answers a process that has it (#657). And it
+ * happened to every process at once, with that access in order, until the guest was stopped and
+ * booted again. So `start` does that once, and only names the setting when it did not help.
  */
 export const hostRefuses = (reach: Reach | undefined): reach is Reach => reach?.state === "running" && reach.port22 === "EHOSTUNREACH";
 
@@ -171,8 +173,8 @@ export interface GuestAnswer {
   marks?: { start: string | null; end: string | null };
 }
 
-/** `queueSeconds`: how long a reading waits for the virtual Mac before it gives up; `staleLockSeconds`: when a lock of another process counts as left behind. */
-export const LIMITS = { boots: 3, desktopSeconds: 240, calmSeconds: 600, calmLoad: 3, warmupSeconds: 900, readSeconds: 300, shutdownSeconds: 180, pollSeconds: 4, queueSeconds: 600, staleLockSeconds: 420 };
+/** `queueSeconds`: how long a reading waits for the virtual Mac before it gives up; `staleLockSeconds`: when a lock of another process counts as left behind; `refusedSeconds`: how long a guest that ran already has to stay without a route before it is stopped for it. */
+export const LIMITS = { boots: 3, desktopSeconds: 240, calmSeconds: 600, calmLoad: 3, warmupSeconds: 900, readSeconds: 300, shutdownSeconds: 180, pollSeconds: 4, refusedSeconds: 60, haltSeconds: 30, queueSeconds: 600, staleLockSeconds: 420 };
 
 const quoted = (text: string): string => `'${text.replace(/'/g, `'\\''`)}'`;
 
@@ -216,16 +218,36 @@ export async function job(guest: Guest, clock: Clock, args: string[], seconds: n
   return { ok: false, error: `geen antwoord van de virtuele Mac binnen ${seconds} seconden` };
 }
 
-/** Shut the guest down from the inside; pull the plug only when that does not work. Returns how it ended. */
-export async function shutdown(guest: Guest, clock: Clock = realClock): Promise<"clean" | "forced" | "was-stopped"> {
+/**
+ * Shut the guest down from the inside; pull the plug only when that does not work, and at once when
+ * there is no route to the guest, because then the command to shut down cannot arrive. Returns how it ended.
+ */
+export async function shutdown(guest: Guest, clock: Clock = realClock): Promise<"clean" | "forced" | "was-stopped" | "still-running"> {
   if ((await guest.state()) !== "running") return "was-stopped";
+  const gone = async (): Promise<true | null> => ((await guest.state()) === "running" ? null : true);
+  const pullPlug = async (): Promise<"forced" | "still-running"> => {
+    await guest.halt();
+    return (await until(clock, LIMITS.haltSeconds, 3, gone)) ? "forced" : "still-running";
+  };
+  // Asked before the command: a guest that is shutting down loses its network too, and must not get its plug pulled for that.
+  if (hostRefuses(await guest.reach?.())) return pullPlug();
   // VoiceOver off first, and not to be started by macOS at the next login.
   await guest.exec("pkill -f reader.js; killall VoiceOver; defaults write com.apple.universalaccess voiceOverOnOffKey -bool false; sudo shutdown -h now", 20);
-  const stopped = await until(clock, LIMITS.shutdownSeconds, 3, async () => ((await guest.state()) === "running" ? null : true));
-  if (stopped) return "clean";
-  await guest.halt();
-  return "forced";
+  const stopped = await until(clock, LIMITS.shutdownSeconds, 3, gone);
+  return stopped ? "clean" : pullPlug();
 }
+
+/**
+ * Whether `start` may stop a guest it cannot see into, which another run may be reading with.
+ * `take` leaves word that the guest is being stopped, then looks who else uses it: null when nobody
+ * does, and otherwise why not, in Dutch, with the word taken away again. `release` takes the word
+ * away once the guest boots again.
+ */
+export interface StopClaim {
+  take(): Promise<string | null>;
+  release(): void;
+}
+const NOBODY_ELSE: StopClaim = { take: async () => null, release: () => undefined };
 
 export interface Started {
   ok: boolean;
@@ -340,9 +362,10 @@ export const isSetUp = (status: VoiceoverStatus): boolean => status.state === "r
 export const isReady = (status: VoiceoverStatus): boolean => status.state === "running" && status.warm === true;
 
 const hhmm = (iso: string): string => new Date(iso).toLocaleTimeString("nl-NL", { hour: "2-digit", minute: "2-digit" });
-/** Why the guest is out of reach and where to look, after "niet bereikbaar: ". */
-const refusedNl = (reach: Reach): string =>
-  `een verbinding naar poort 22 van ${reach.address} geeft "No route to host", terwijl lume meldt dat de virtuele Mac draait. De host weigert dus het verkeer naar de virtuele Mac. Kijk onder Systeeminstellingen > Privacy en beveiliging > Lokaal netwerk of het programma waarin loep draait daar aan staat`;
+/** What shows that the guest is out of reach, after "niet bereikbaar: ". */
+const refusedNl = (reach: Reach): string => `een verbinding naar poort 22 van ${reach.address} geeft "No route to host", terwijl lume meldt dat de virtuele Mac draait`;
+/** Where to look when another boot did not help, after "kijk ". */
+const LOCAL_NETWORK_NL = "onder Systeeminstellingen > Privacy en beveiliging > Lokaal netwerk of het programma waarin loep draait daar aan staat";
 /** What the port of ssh said for a guest that gave no answer, after "geen antwoord over ssh binnen ... seconden". */
 const reachNl = (reach: Reach | undefined): string =>
   !reach ? "" : reach.address === null ? "; lume geeft geen adres voor de virtuele Mac" : reach.port22 === "open" ? `; poort 22 van ${reach.address} neemt wel een verbinding aan` : reach.port22 === "timeout" ? `; poort 22 van ${reach.address} neemt binnen 5 seconden geen verbinding aan` : `; een verbinding naar poort 22 van ${reach.address} geeft ${reach.port22}`;
@@ -356,7 +379,7 @@ export function statusNl(status: VoiceoverStatus): string {
   if (status.starting) return `wordt gestart sinds ${hhmm(status.starting.since)} (loep audit voiceover start, proces ${status.starting.pid}): dat duurt 9 minuten, of 20 tot 30 met een herstart`;
   const failed = status.lastStart && !status.lastStart.ok ? `; de laatste start, om ${hhmm(status.lastStart.at)}, mislukte: ${status.lastStart.error ?? "onbekende reden"}` : "";
   if (status.state === "stopped") return `is ingericht maar draait niet${failed}. Start hem met ${START_HINT}`;
-  if (status.refused) return `draait maar is vanuit dit proces niet bereikbaar: ${refusedNl(status.refused)}`;
+  if (status.refused) return `draait maar is vanuit dit proces niet bereikbaar: ${refusedNl(status.refused)}${failed}. Draai ${START_HINT}; die stopt hem en start hem één keer opnieuw als geen ander onderzoek hem gebruikt. Helpt dat niet, kijk dan ${LOCAL_NETWORK_NL}`;
   if (!status.bootedAt) return `draait maar geeft geen antwoord: hij start nog op of hangt${failed}. Draai ${START_HINT}; die start hem zo nodig opnieuw`;
   const why = status.notWarm === "otherBoot" ? " (het merkteken van de opwarming is van een eerdere start)" : status.notWarm === "noMark" ? " (er is geen merkteken van een opwarming)" : "";
   return `draait sinds ${hhmm(status.bootedAt)} maar is niet opgewarmd${why}, dus VoiceOver leest niet voor${failed}. Draai ${START_HINT}; die warmt hem op of start hem opnieuw`;
@@ -392,23 +415,28 @@ export function voiceoverWarningNl(status: VoiceoverStatus, warming = false): st
 /**
  * Wait for the desktop of the guest, and tell three ends apart: the Dock runs, the guest answers
  * but the Dock does not run, and the guest gives no answer over ssh at all. For the last one the
- * port of ssh is tried. A guest that ran already has its network, so the host keeping this process
- * from it is seen at once, and the wait ends there. A guest booted here has no network at first,
+ * port of ssh is tried. A guest that ran already has its network, so when there is no route to it
+ * for `refusedSeconds` on end, the wait ends there; one failed connection is not enough, because the
+ * guest may be stopped for it. A guest booted here has no network at first,
  * and a connection to the address of its last boot then fails the same way: it gets the whole wait
  * a boot may take before that is concluded.
  */
 async function awaitDesktop(guest: Guest, clock: Clock, bootedHere: boolean): Promise<{ found: "desktop" | "no-dock" | "no-answer" | "refused"; reach?: Reach }> {
   const deadline = clock.now() + LIMITS.desktopSeconds * 1000;
   let answered = false;
-  for (let first = true; ; first = false) {
+  let refusedSince: number | null = null;
+  for (;;) {
     const answer = await guest.exec("pgrep -x Dock >/dev/null && echo desktop", 10);
     if (answer?.trim() === "desktop") return { found: "desktop" };
     if (answer !== null) answered = true;
     const late = clock.now() >= deadline;
     if (answered && late) return { found: "no-dock" };
-    if (!answered && (late || (first && !bootedHere))) {
+    if (!answered && (late || !bootedHere)) {
       const reach = await guest.reach?.();
-      if (hostRefuses(reach)) return { found: "refused", reach };
+      if (hostRefuses(reach)) {
+        refusedSince ??= clock.now();
+        if (late || clock.now() - refusedSince >= LIMITS.refusedSeconds * 1000) return { found: "refused", reach };
+      } else refusedSince = null;
       if (late) return { found: "no-answer", ...(reach ? { reach } : {}) };
     }
     await clock.sleep(3000);
@@ -418,9 +446,11 @@ async function awaitDesktop(guest: Guest, clock: Clock, bootedHere: boolean): Pr
 /**
  * Boot the virtual Mac and warm it up, at most three boots. Each boot: wait for the desktop,
  * wait until the guest is calm, copy the files, speak three sentences, start and stop
- * VoiceOver once. A boot whose warm-up fails is shut down and done again.
+ * VoiceOver once. A boot whose warm-up fails is shut down and done again. A guest without a route
+ * to it is stopped and booted again once. A guest that this start did not boot and cannot see into
+ * may be in use by another run: `claim` says so, and then it is left as it is.
  */
-export async function start(guest: Guest, progress: (line: string) => void, clock: Clock = realClock, files: (name: string) => Buffer = guestFile): Promise<Started> {
+export async function start(guest: Guest, progress: (line: string) => void, clock: Clock = realClock, files: (name: string) => Buffer = guestFile, claim: StopClaim = NOBODY_ELSE): Promise<Started> {
   const began = clock.now();
   const elapsed = (): number => Math.round((clock.now() - began) / 1000);
   const say = (line: string): void => progress(`[${String(elapsed()).padStart(4)} s] ${line}`);
@@ -434,30 +464,53 @@ export async function start(guest: Guest, progress: (line: string) => void, cloc
     return { ok: true, boots: 0, seconds: elapsed(), attempts: ["draaide al en was opgewarmd"], ...(versions ? { versions } : {}) };
   }
   let running = state === "running";
+  /** Whether the guest was already stopped and booted again for having no route to it. */
+  let rebooted = false;
   for (let boot = 1; boot <= LIMITS.boots; boot++) {
     const fail = async (reason: string): Promise<void> => {
       attempts.push(`start ${boot}: ${reason}`);
       say(`${reason}; de virtuele Mac wordt afgesloten${boot < LIMITS.boots ? " en opnieuw gestart" : ""}`);
       const how = await shutdown(guest, clock);
       if (how === "forced") say("afsluiten in de gast lukte niet: de virtuele Mac is hard gestopt");
-      running = false;
+      if (how === "still-running") say("de virtuele Mac draait nog, ook na lume stop");
+      running = how === "still-running";
+    };
+    const giveUp = (error: string): Started => {
+      say(error);
+      return { ok: false, boots: boot, seconds: elapsed(), attempts, error };
     };
     const bootedHere = !running;
     if (!running) {
       say(`start ${boot} van hooguit ${LIMITS.boots}: de virtuele Mac start`);
       await guest.boot();
       running = true;
+      // Only when lume says the guest runs: another start that waited for this stop would boot it a second time.
+      await until(clock, LIMITS.haltSeconds, 1, async () => ((await guest.state()) === "running" ? true : null));
+      claim.release();
     } else say("de virtuele Mac draait al maar is niet opgewarmd");
     const desktop = await awaitDesktop(guest, clock, bootedHere);
     if (desktop.found === "refused") {
-      // Not a matter of this boot: the guest is left as it is, and no other boot is tried.
-      const error = `de virtuele Mac is vanuit dit proces niet bereikbaar: ${refusedNl(desktop.reach!)}. De virtuele Mac draait nog, want opnieuw starten lost dit niet op. Staat het programma daar al aan, sluit hem dan af met loep audit voiceover stop en start opnieuw`;
-      attempts.push(`start ${boot}: de host weigert het verkeer naar de virtuele Mac`);
-      say(error);
-      return { ok: false, boots: boot, seconds: elapsed(), attempts, error };
+      const fact = `de virtuele Mac is vanuit dit proces niet bereikbaar: ${refusedNl(desktop.reach!)}`;
+      attempts.push(`start ${boot}: geen route naar de virtuele Mac`);
+      if (rebooted || boot === LIMITS.boots) return giveUp(`${fact}. ${rebooted ? "Stoppen en opnieuw starten hielp niet. De" : "De"} virtuele Mac draait nog. Kijk ${LOCAL_NETWORK_NL}`);
+      const busy = await claim.take();
+      if (busy) return giveUp(`${fact}. Stoppen en opnieuw starten kan dit oplossen, maar loep doet dat nu niet, want ${busy}. Draai deze start opnieuw als de virtuele Mac vrij is. Helpt dat niet, kijk dan ${LOCAL_NETWORK_NL}`);
+      say(`${fact}; loep stopt hem en start hem één keer opnieuw`);
+      const how = await shutdown(guest, clock);
+      if (how === "still-running") return giveUp(`${fact}. Stoppen lukte niet: de virtuele Mac draait nog, ook na lume stop ${VM_NAME()}`);
+      rebooted = true;
+      running = false;
+      continue;
     }
     if (desktop.found === "no-answer") {
-      await fail(`geen antwoord over ssh binnen ${LIMITS.desktopSeconds} seconden${reachNl(desktop.reach)}`);
+      const silent = `geen antwoord over ssh binnen ${LIMITS.desktopSeconds} seconden${reachNl(desktop.reach)}`;
+      // Not booted here and not seen into: it may be warm and reading for another run, or stand still during its warm-up.
+      const busy = bootedHere ? null : await claim.take();
+      if (busy) {
+        attempts.push(`start ${boot}: ${silent}`);
+        return giveUp(`${silent}. De virtuele Mac blijft aan, want ${busy}. Draai deze start opnieuw als hij vrij is`);
+      }
+      await fail(silent);
       continue;
     }
     if (desktop.found === "no-dock") {
@@ -585,6 +638,22 @@ export interface Waited {
   ahead: number;
 }
 
+/** The process of a reading that holds the virtual Mac now, or null: a lock of a process that is gone, or older than any reading takes, was left behind. */
+export function runningReading(file = lockFile(), now = Date.now()): number | null {
+  const [pid, since] = readLock(file);
+  return Number.isFinite(pid) && alive(pid) && now - since <= LIMITS.staleLockSeconds * 1000 ? pid : null;
+}
+
+/** The process and the time in a lock file; not a number when there is no lock or it cannot be read. */
+function readLock(file: string): [number, number] {
+  try {
+    const [pid, since] = readFileSync(file, "utf8").trim().split(" ").map(Number);
+    return [pid ?? Number.NaN, since ?? 0];
+  } catch {
+    return [Number.NaN, Number.NaN];
+  }
+}
+
 /** The lock that holds the one virtual Mac for one reading, also against another process of loep. */
 export const lockFile = (name = VM_NAME()): string => join(stateDir(), `${name}.lock`);
 
@@ -657,15 +726,7 @@ export class GuestQueue {
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
       }
-      const [pid, since] = (() => {
-        try {
-          return readFileSync(this.file, "utf8").trim().split(" ").map(Number);
-        } catch {
-          return [Number.NaN, Number.NaN];
-        }
-      })();
-      // A lock of a process that is gone, or older than any reading takes, was left behind.
-      if (!Number.isFinite(pid) || !alive(pid!) || this.clock.now() - (since ?? 0) > LIMITS.staleLockSeconds * 1000) {
+      if (runningReading(this.file, this.clock.now()) === null) {
         rmSync(this.file, { force: true });
         continue;
       }

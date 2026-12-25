@@ -1,6 +1,8 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { sha256 } from "./canonical.ts";
+import { PACK_RECORD } from "./pack.ts";
+import { SEAL_INDEX } from "./seal.ts";
 import { alive, LIMITS, readRecord, realClock, runningStart, stateDir, VM_NAME, type Clock } from "./voiceover.ts";
 
 /**
@@ -11,8 +13,8 @@ import { alive, LIMITS, readRecord, realClock, runningStart, stateDir, VM_NAME, 
  *
  * A run that broke off without taking itself out would hold the virtual Mac for good. So an entry
  * does not count while its run has written nothing for `USER_IDLE_MS`, and is removed when the run
- * is gone. A run that comes back after a longer pause, as on a weekly limit, renews its entry with
- * `pending` (`renewUser`).
+ * is gone, or was sealed or packed after it was entered: such a run is done. A run that comes back
+ * after a longer pause, as on a weekly limit, renews its entry with `pending` (`renewUser`).
  */
 
 /** Longer than a pause for a usage limit (five hours), shorter than a day. */
@@ -88,10 +90,18 @@ export function lastWrite(runDir: string): number | null {
   return newest;
 }
 
+/** Whether the run was sealed or packed since `since`. A seal from before is of an earlier round: the run was entered again for a new one. */
+function finishedSince(runDir: string, since: number): boolean {
+  return [SEAL_INDEX, PACK_RECORD].some((name) => {
+    const stats = statSync(join(runDir, name), { throwIfNoEntry: false });
+    return stats !== undefined && stats.mtimeMs >= since;
+  });
+}
+
 /**
  * The runs entered as users of the virtual Mac, except `ownRun`. An entry of a run that wrote
- * nothing for `idleMs` since it was entered or renewed does not count; one of a run that is gone is
- * removed.
+ * nothing for `idleMs` since it was entered or renewed does not count; one of a run that is gone
+ * or done is removed.
  */
 export function otherUsers(ownRun?: string, name = VM_NAME(), dir = stateDir(), now: Date = new Date(), idleMs = USER_IDLE_MS): VoiceoverUser[] {
   const own = ownRun === undefined ? null : fullPath(ownRun);
@@ -117,7 +127,7 @@ export function otherUsers(ownRun?: string, name = VM_NAME(), dir = stateDir(), 
     }
     if (record.run === own) continue;
     const written = existsSync(record.run) ? lastWrite(record.run) : null;
-    if (written === null) {
+    if (written === null || finishedSince(record.run, Date.parse(record.since) || 0)) {
       rmSync(path, { force: true });
       continue;
     }

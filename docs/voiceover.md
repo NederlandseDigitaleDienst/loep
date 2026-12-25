@@ -48,7 +48,8 @@ node toolbox/src/cli.ts audit voiceover stop --run <run>
 ```
 
 - `start` start de virtuele Mac, wacht tot hij rustig is en warmt hem op. Voortgang met tijden komt op stderr. Laat hem daarna draaien zolang het onderzoek duurt.
-- Met `--run <run>` meldt `start` de run aan als gebruiker van de virtuele Mac, en `stop --run <run>` meldt haar weer af. Zolang een andere run is aangemeld, of een `start` nog loopt, weigert `stop` met afsluitcode 1 en blijft de virtuele Mac aan. Met `--force` sluit hij toch af. De aanmeldingen staan per run in `~/.cache/loep/voiceover/<naam>.users/`. Een aanmelding telt niet mee zolang de run 6 uur niets schreef, zodat een afgebroken run de virtuele Mac niet voor altijd bezet houdt, en vervalt als de run niet meer bestaat. Komt een run terug na een langere pauze, zoals op een weeklimiet, dan telt `pending --run <run>` haar weer mee. Een `start` die begint terwijl een `stop` de virtuele Mac afsluit, wacht tot die klaar is en start hem dan opnieuw.
+- Met `--run <run>` meldt `start` de run aan als gebruiker van de virtuele Mac, en `stop --run <run>` meldt haar weer af. Zolang een andere run is aangemeld, of een `start` nog loopt, weigert `stop` met afsluitcode 1 en blijft de virtuele Mac aan. Met `--force` sluit hij toch af. De aanmeldingen staan per run in `~/.cache/loep/voiceover/<naam>.users/`. Een aanmelding telt niet mee zolang de run 6 uur niets schreef, zodat een afgebroken run de virtuele Mac niet voor altijd bezet houdt, en vervalt als de run niet meer bestaat, of na de aanmelding is verzegeld of ingepakt: dan is het onderzoek klaar. Komt een run terug na een langere pauze, zoals op een weeklimiet, dan telt `pending --run <run>` haar weer mee. Een `start` die begint terwijl een `stop` de virtuele Mac afsluit, wacht tot die klaar is en start hem dan opnieuw.
+- Draait de virtuele Mac maar geeft elke verbinding een minuut lang "No route to host", dan stopt `start` hem hard en start hem één keer opnieuw; zie "Geen route naar de virtuele Mac" hieronder.
 - `status` zegt of VoiceOver nu kan voorlezen: de virtuele Mac draait en is opgewarmd sinds hij opstartte. Opgewarmd is hij als het merkteken van de opwarming het nummer draagt dat macOS aan deze start gaf (`kern.bootsessionuuid`); is hij het niet, dan zegt `status` onder `notWarm` of het merkteken ontbreekt of van een eerdere start is. `pending` warmt een virtuele Mac die draait maar niet is opgewarmd zelf op de achtergrond op. Het noemt ook een `start` die nog loopt en hoe de laatste `start` afliep; die laat daarvoor een bestand achter in `~/.cache/loep/voiceover/`. Afsluitcode 0 als VoiceOver voorleest, anders 1. `estimate` en `pending` melden hetzelfde zolang de virtuele Mac is ingericht maar niet voorleest.
 - `read` opent de pagina in Safari, gaat de webinhoud in en geeft per stap de zin die VoiceOver uitsprak. Een bestand op de eigen machine wordt naar de virtuele Mac gekopieerd. Een adres op localhost van de eigen machine weigert het commando: in de virtuele Mac is dat een andere machine.
 - Met `--press` drukt VoiceOver het eerste onderdeel in waarvan de uitgesproken zin die tekst bevat, met de toetsen VO-spatie. Geef daarom de naam met de rol erbij (`--press "Verstuur button"`). Het antwoord bewaart wat VoiceOver in de 6 seconden daarna uit zichzelf zei.
@@ -127,6 +128,19 @@ Wat is uitgesloten als oorzaak:
 - Geluid op zich: een systeemgeluid afspelen geeft geen stilstand, spraak naar een bestand ook niet. Alleen spraak naar de geluidsuitvoer.
 
 Wat niet is uitgezocht: of het aan het virtuele geluidsapparaat ligt of aan de spraaksynthese, en of het wegblijft met een venster aan de virtuele Mac. lume heeft geen optie om het geluidsapparaat weg te laten.
+
+## Geen route naar de virtuele Mac
+
+Soms meldt lume dat de virtuele Mac draait, terwijl elke verbinding vanaf de machine "No route to host" geeft. Daar zijn twee oorzaken van bekend, die er vanuit loep hetzelfde uitzien:
+
+- **Het netwerk tussen de machine en de virtuele Mac is weg.** Geen enkel programma komt er dan nog bij. De virtuele Mac stoppen en opnieuw starten loste dat op, zonder een instelling te wijzigen. Waardoor het ontstaat, is niet gevonden.
+- **macOS weigert het programma waarin loep draait toegang tot het lokale netwerk.** Een ander programma komt er dan wel bij. Opnieuw starten helpt niet; de instelling staat onder Systeeminstellingen > Privacy en beveiliging > Lokaal netwerk.
+
+`start` probeert daarom eerst het eerste. Blijft de fout een minuut staan, dan stopt het de virtuele Mac en start hem één keer opnieuw. Afsluiten van binnenuit kan niet, want het commando daarvoor komt niet aan, dus dat gaat met `lume stop`. `voiceover stop` doet in deze toestand hetzelfde. Geeft de virtuele Mac na de nieuwe start weer 4 minuten lang dezelfde fout, dan stopt `start` met proberen en verwijst het naar Lokaal netwerk.
+
+`start` stopt een virtuele Mac die het niet kan bereiken nooit als een ander hem gebruikt. Dat is zo als een andere run is aangemeld, als een andere `start` of een voorlezing loopt, of als een andere run op deze machine nog sessies heeft. Dan eindigt `start` met afsluitcode 1, zegt het wie dat is, en blijft de virtuele Mac aan. Hetzelfde geldt voor een virtuele Mac die al draaide en om een andere reden 4 minuten geen antwoord over ssh geeft.
+
+`pending` en `status` melden de fout, maar starten de virtuele Mac niet zelf opnieuw: dat duurt 9 tot 30 minuten en is aan wie het onderzoek leidt.
 
 ## Wat er in de virtuele Mac is ingesteld
 
