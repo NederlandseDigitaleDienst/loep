@@ -112,7 +112,7 @@ export function fittingTestValue(kind: string, values: Record<string, string>, f
   return other ? other[1] : value;
 }
 
-/** The constraints of a field on the page. Null when the element is gone or is no field. */
+/** The constraints of a field on the page. Null when the element is no field. */
 export function readConstraints(handle: ElementHandle<Element>): Promise<FieldConstraints | null> {
   return handle
     .evaluate((element) => {
@@ -132,8 +132,7 @@ export function readConstraints(handle: ElementHandle<Element>): Promise<FieldCo
         // A textarea has no pattern in HTML.
         pattern: element.localName === "input" ? element.getAttribute("pattern") : null,
       };
-    })
-    .catch(() => null);
+    });
 }
 
 /** What a field says about itself: its type and autocomplete, and the words of its name, id, label and placeholder. */

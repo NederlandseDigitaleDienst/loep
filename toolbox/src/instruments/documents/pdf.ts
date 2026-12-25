@@ -5,6 +5,7 @@ import { pdfinfoField as field, pdfUa, tool } from "../../lib/typst.ts";
 import { notSpoken } from "../methods/listen.ts";
 import { ocr } from "../methods/ocr.ts";
 import { readableTagCopy } from "./marked-content.ts";
+import { isNotMeasured, measuredOr } from "../../lib/not-measured.ts";
 
 /**
  * What can be read from a PDF without opening it in a viewer. The structure comes from
@@ -329,7 +330,9 @@ export async function measurePdf(pdf: string, scratch: string): Promise<PdfMeasu
   const pageCount = pagesJson.length || Number(field(info.output, "Pages")) || null;
 
   // The text of the tags is read from a copy in which poppler does not lose it at nested marked content (#325).
-  const readable = info.found && catalog["/StructTreeRoot"] !== undefined ? await readableTagCopy(pdf, scratch, TOOL_MS) : null;
+  const copied = info.found && catalog["/StructTreeRoot"] !== undefined ? await readableTagCopy(pdf, scratch, TOOL_MS) : null;
+  if (isNotMeasured(copied)) notMeasured.push(`${copied.reasonNl[0]!.toUpperCase()}${copied.reasonNl.slice(1)}.`);
+  const readable = measuredOr(copied, null);
   const structText = info.found ? await tool("pdfinfo", ["-struct-text", readable?.path ?? pdf], TOOL_MS) : null;
   if (readable) await rm(readable.path, { force: true });
   const structure = buildStructure(objects, catalog, pageOf, structText?.ok ? structText.stdout : null);

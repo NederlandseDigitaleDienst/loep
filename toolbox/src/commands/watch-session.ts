@@ -249,7 +249,7 @@ export async function watchSession(runDir: string, options: WatchOptions = {}): 
       while (Date.now() < due && !told()) {
         await new Promise((resolve) => setTimeout(resolve, Math.min(lookMs, Math.max(0, due - Date.now()))));
         const warning = watch.warning ? null : await warningIn(page);
-        const fellBack = loggedOutReasonNl(mark, { asked: mark.landingUrl, final: page.url(), passwordField: await passwordFieldShows(page) });
+        const fellBack = loggedOutReasonNl(mark, { asked: mark.landingUrl, final: page.url(), passwordField: await passwordFieldShows(page).catch(() => false) }); // empty: a look in between; the check itself opens the page again
         const look = await screenshot(`look-${String(shot++ % 1000).padStart(3, "0")}.png`);
         if (warning && !fellBack) watch = { ...watch, warning: { at: new Date().toISOString(), minutesAfterStart: minutes(Date.now() - startedAt), textNl: warning, screenshot: look } };
         if (!fellBack) lastLook = look ?? lastLook;

@@ -122,7 +122,7 @@ export function thumbOf(before: Parts, after: Parts): ThumbPart | string {
  * back. Focus goes back to where it was, and the window to where it was scrolled.
  */
 export async function findThumb(page: Page, control: string[]): Promise<ThumbSearch> {
-  const read = (): Promise<Parts | null> => call<Parts | null>(page, "sliderParts", control).catch(() => null);
+  const read = (): Promise<Parts | null> => call<Parts | null>(page, "sliderParts", control);
   const settled = async (): Promise<Parts | null> => {
     let last = await read();
     for (let index = 0; index < SETTLE_TRIES; index++) {
@@ -527,7 +527,7 @@ export async function thumbContrast(page: Page, control: { path: string[]; drawn
  * slider; a reason when the thumb is not found.
  */
 export async function thumbPartOf(page: Page, path: string[]): Promise<ThumbPart | string | null> {
-  const parts = await call<Parts | null>(page, "sliderParts", path).catch(() => null);
+  const parts = await call<Parts | null>(page, "sliderParts", path);
   if (!parts?.slider) return null;
   if (parts.native) return { path, pseudo: "::-webkit-slider-thumb", where: `${path.join(" >>> ")}::-webkit-slider-thumb` };
   const found = await findThumb(page, path);

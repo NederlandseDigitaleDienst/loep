@@ -4,6 +4,7 @@ import type { Frame, Page } from "playwright";
 import type { MethodResult } from "../methods.ts";
 import { ensureHelpers, packageSource } from "./capsule.ts";
 import { packageVersion } from "./registry.ts";
+import { orDocumentGone, type NotMeasured } from "../../lib/not-measured.ts";
 
 /** The id of the simulated screen reader in the register of methods. */
 export const SIMULATED_READER = "virtual-screen-reader";
@@ -88,8 +89,8 @@ export async function startListening(page: Page | Frame): Promise<void> {
 }
 
 /** What was said since `startListening`; null when the document that was listened to is gone. */
-export async function stopListening(page: Page | Frame): Promise<Heard | null> {
-  return page.evaluate(() => (window as unknown as { __loepSpeech?: { stop: () => Promise<Heard> } }).__loepSpeech?.stop() ?? null).catch(() => null);
+export function stopListening(page: Page | Frame): Promise<Heard | null | NotMeasured> {
+  return orDocumentGone("wat er uit zichzelf werd uitgesproken", page.evaluate(() => (window as unknown as { __loepSpeech?: { stop: () => Promise<Heard> } }).__loepSpeech?.stop() ?? null));
 }
 
 /**

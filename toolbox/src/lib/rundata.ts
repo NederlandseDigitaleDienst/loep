@@ -24,7 +24,7 @@ import { writesForRun, writesSentForRun, type WritePermission } from "./writes.t
 import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { mergeWidths, type OperableGroup, type RecipeSteps } from "./operables.ts";
+import { framesNotRead, mergeWidths, type OperableGroup, type RecipeSteps } from "./operables.ts";
 import type { Inventory } from "../commands/inventory.ts";
 import type { Sample, SampleItem } from "../commands/sample.ts";
 import { pageLabels, readJson } from "./canonical.ts";
@@ -325,6 +325,8 @@ export interface PageData {
   narrow?: { links: Facts["links"]; controls: Facts["controls"] };
   /** The forms and loose controls of the page, in the default window and what the narrow one adds. Absent in older runs. */
   operables?: OperableGroup[];
+  /** The embedded windows in which could not be counted what there is to operate, each with why. */
+  operablesNotRead?: NotMeasured[];
   /** Every host the page asked something of on a plain load in the default window, its own included. Absent in older runs. */
   requestedHosts?: string[];
   /** The order of the code against the order on screen, in the default window and at 320 pixels wide. Absent in older runs. */
@@ -642,7 +644,7 @@ export interface FormErrorState {
       boxChecked?: boolean;
     };
     /** What a simulated screen reader said by itself after the submission. Absent in older runs and when the submission replaced the page. */
-    spokenByItself?: SpokenByItself;
+    spokenByItself?: SpokenByItself | NotMeasured;
     focusAfterSubmit: string | null;
     screenshot: string | null;
     /**
@@ -769,9 +771,9 @@ export interface States {
     effectOnDown?: string[];
     listenerOn: string;
     /** What the control did while the pointer was held down, before release. Null: nothing but its own look and focus. */
-    changeOnDown: string | null;
+    changeOnDown: string | null | NotMeasured;
     /** What happened after the pointer was moved away and released there. */
-    changeAfterReleaseElsewhere: string | null;
+    changeAfterReleaseElsewhere: string | null | NotMeasured;
     /** Only when the press did something: whether that was gone again after releasing elsewhere. False means the user cannot back out. Absent in older runs. */
     undoneByReleasingElsewhere?: boolean;
     /** Set for a press in a state of the site model, and for one in the narrow window. */
@@ -779,6 +781,12 @@ export interface States {
     viewport?: "smal";
     details?: { onDown: Change; afterRelease: Change | null };
   }[];
+}
+
+/** What there is to operate on a page at its two widths, apart from the embedded windows that could not be read. */
+function operablesOf(wide: OperableGroup[], narrow: OperableGroup[]): Pick<PageData, "operables" | "operablesNotRead"> {
+  const notRead = framesNotRead(wide, narrow);
+  return { operables: mergeWidths(wide, narrow), ...(notRead.length > 0 ? { operablesNotRead: notRead } : {}) };
 }
 
 export interface RunData {
@@ -868,7 +876,7 @@ export async function loadRun(dir: string): Promise<RunData> {
       },
       ...(probes as Pick<PageData, "tabwalk" | "tabwalkDark" | "reflow" | "zoom200" | "portrait" | "textspacing" | "targets" | "skiplink" | "motion" | "scrollRegions">),
       ...(has("hosts") ? { requestedHosts: (await probe<{ hosts: string[] }>("hosts")).hosts } : {}),
-      ...(has("operables") ? { operables: mergeWidths(await probe<OperableGroup[]>("operables"), has("operables-narrow") ? await probe<OperableGroup[]>("operables-narrow") : []) } : {}),
+      ...(has("operables") ? operablesOf(await probe<OperableGroup[]>("operables"), has("operables-narrow") ? await probe<OperableGroup[]>("operables-narrow") : []) : {}),
     });
   }
   const statesPath = join(dir, "states.json");
@@ -897,7 +905,7 @@ export async function loadRun(dir: string): Promise<RunData> {
   const recipes: Record<string, RecipeSteps> = {};
   if (existsSync(join(dir, "recipes"))) for (const file of (await readdir(join(dir, "recipes"))).filter((name) => name.endsWith(".json")).sort()) recipes[file.slice(0, -5)] = await readJson<RecipeSteps>(join(dir, "recipes", file));
   const watchPath = join(dir, "session-watch.json");
-  const sessionWatch = existsSync(watchPath) ? await readJson<WatchState>(watchPath).catch(() => null) : null;
+  const sessionWatch = existsSync(watchPath) ? await readJson<WatchState>(watchPath) : null;
   const writes = writesForRun(dir);
   const siteModel = await readSiteModel(dir);
   // Only a run that may send, with a model that names a blocked request, needs to know which of those
@@ -905,6 +913,6 @@ export async function loadRun(dir: string): Promise<RunData> {
   const namesBlocked = Array.isArray(siteModel?.components) && siteModel.components.some((component) => Array.isArray(component.blockedRequests) && component.blockedRequests.length > 0);
   const evidence = namesBlocked ? { sendRefusals: await sendRefusalsForRun(dir, writes), writesSent: writesSentForRun(dir) } : {};
   const listenedPath = evidencePath(dir, RUN_FILES, "mediaListened");
-  const listened = existsSync(listenedPath) ? await readJson<Listened>(listenedPath).catch(() => null) : null;
+  const listened = existsSync(listenedPath) ? await readJson<Listened>(listenedPath) : null;
   return { states, contrast, dir, inventory, sample, pages, sessionWatch, writes, ...evidence, reads: readsForRun(dir), login: loginForRun(dir), siteModel, siteStates, stateEvidence, documents: loadDocuments(dir, sample.documents), recipes, collectFailed, blockades: readBlockades(dir), listened };
 }

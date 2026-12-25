@@ -25,6 +25,7 @@ import { acceptedGapFor, frameStanding, literalSearchTermNl, loadSiteModel, NOT_
 import type { WritePermission } from "../src/lib/writes.ts";
 import { Daemon } from "../src/session/daemon.ts";
 import { tempDir } from "./temp-dir.ts";
+import { type SpokenByItself } from "../src/instruments/methods/speech.ts";
 
 // A site with the traps a sweep walks into: a banner over the page, a menu behind a
 // button, a player frame with three controls in the Tab order, and the same captcha frame twice.
@@ -1223,8 +1224,8 @@ test("explore, check-site, the sweep and the gate work together on a site with a
   assert.equal(menu.stillReachedAfterMeasuring, true);
   assert.ok(readFileSync(join(run, menu.files.accessibilityTree!), "utf8").includes("Alles over ons"), "the opened panel is in the captured state");
   // A simulated screen reader listened during the step that opened the menu, and the state names it as simulated; a blocker in place is opened by no step.
-  assert.match(menu.spokenByItself!.reader, /^virtual-screen-reader \d+\.\d+\.\d+ \(nagebootst\)$/);
-  assert.deepEqual([menu.spokenByItself!.spoken, menu.spokenByItself!.notSpoken], [[], []], "opening a menu is no status message");
+  assert.match((menu.spokenByItself as SpokenByItself).reader, /^virtual-screen-reader \d+\.\d+\.\d+ \(nagebootst\)$/);
+  assert.deepEqual([(menu.spokenByItself as SpokenByItself).spoken, (menu.spokenByItself as SpokenByItself).notSpoken], [[], []], "opening a menu is no status message");
   assert.equal(blocker.spokenByItself, undefined);
 
   // The dossier: a legend of states per page, and what was found in each state.

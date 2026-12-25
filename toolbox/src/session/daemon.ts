@@ -32,6 +32,7 @@ import { DEFAULT_DAEMON_LIMITS, DEFAULT_SESSION_LIMITS, Politeness, printedScope
 import { find, homeOf, leftScope, openSurface, pageFacts, resolvePath, resolveRef, resolveStep, sayFrame, stateOf, syncRefs, tgs, toRecord, type Env, type Refused, type Surface, type TargetInfo } from "./surface.ts";
 import { runPace } from "../lib/pace.ts";
 import { openTimelineFrame } from "../lib/timeline.ts";
+import { isNotMeasured, type NotMeasured } from "../lib/not-measured.ts";
 
 /** The code a session measured with: evaluate names a session that ran on other code than the rest of the run. */
 const SESSION_TOOLBOX = (({ commit, dirty }) => ({ commit, dirty }))(toolchain(null).toolbox);
@@ -933,6 +934,8 @@ export async function execute(context: Context, command: string, args: string[],
 export interface LastStepSpeech {
   /** Per document that was listened in; stays empty when the step replaced the page or is not an action on the page. */
   heard: Heard[];
+  /** Set when a document that was listened to did not say what was heard. */
+  notHeard?: NotMeasured;
 }
 
 /** Execute recorded steps on a fresh page. Returns the first step that could not be done, or null. */
@@ -1012,7 +1015,8 @@ export async function runSteps(env: Env, surface: Surface, steps: Step[], images
     } finally {
       for (const page of listening) {
         const heard = await stopListening(page);
-        if (heard) speech!.heard.push(heard);
+        if (isNotMeasured(heard)) speech!.notHeard = heard;
+        else if (heard) speech!.heard.push(heard);
       }
     }
   }

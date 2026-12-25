@@ -26,7 +26,7 @@ import { effectRefusalNl, type Effect } from "../session/effect.ts";
 import { openSurface, type Env } from "../session/surface.ts";
 import { pageLooksOperable, pageOperables } from "../instruments/operables.ts";
 import { controlsBetweenWidths, MEASURED_WIDTHS, widthToTry, type WidthsForExplorer } from "../instruments/widths.ts";
-import { mergeWidths, uncoveredOperables, type CountedPage } from "../lib/operables.ts";
+import { framesNotRead, mergeWidths, uncoveredOperables, type CountedPage } from "../lib/operables.ts";
 import type { Recipe } from "../session/daemon.ts";
 import type { BrowserContext } from "playwright";
 import type { Gate } from "./gate.ts";
@@ -365,6 +365,7 @@ export async function countOperables(env: Env, model: SiteModel, recipes: Record
       await surface.page.setViewportSize(NARROW);
       await surface.page.waitForTimeout(300);
       const narrow = await pageOperables(surface.page, { focusProbe: true });
+      leftScope.push(...framesNotRead(wide, narrow).map((mark) => `paginatype "${type.id}", ${type.representative}: ${mark.reasonNl}. De veegronde probeert dat venster opnieuw; lukt dat niet, dan blijft het een beperking van de meting.`));
       counted.push({ pageType: type.id, url: type.representative, groups: mergeWidths(wide, narrow), ...(looksOperable.length > 0 ? { looksOperable } : {}) });
     } catch (error) {
       const message = (error as Error).message.split("\n")[0]!;
