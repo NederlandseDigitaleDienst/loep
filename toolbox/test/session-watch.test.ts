@@ -22,7 +22,7 @@ const SESSION_SECONDS = 8;
 
 before(async () => {
   scratch = tempDir("loep-watch-");
-  fixture = await startFixture({ ports: { defect: 0, clean: 0, thirdParty: 0 }, logFile: join(scratch, "server.log"), sessionSeconds: SESSION_SECONDS });
+  fixture = await startFixture({ ports: { defect: 0, clean: 0, thirdParty: 0 }, logFile: join(scratch, "server.log"), sessionSeconds: { clean: SESSION_SECONDS } });
   origin = fixture.origins.clean;
 });
 

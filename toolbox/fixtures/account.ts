@@ -4,9 +4,13 @@
  */
 export const ACCOUNT = { username: "inwoner", password: "eik-brug-2031" } as const;
 
-/** The cookie that carries a session, and how long a session lasts unless the server is told otherwise. */
+/** The cookie that carries a session. */
 export const SESSION_COOKIE = "sessie";
-export const DEFAULT_SESSION_SECONDS = 1800;
+/**
+ * How long a session lasts unless the server is told otherwise. On Lindewaard half an hour, without a
+ * warning or a way to stay. On Berkenveen more than twenty hours: then WCAG 2.2.1 asks for neither.
+ */
+export const DEFAULT_SESSION_SECONDS = { defect: 1800, clean: 24 * 3600 } as const;
 
 /** Where a visitor without a session is sent, and the two addresses that end a session: one says so, one does not. */
 export const LOGIN_PAGE = "/inloggen.html";
