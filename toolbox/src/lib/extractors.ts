@@ -603,6 +603,7 @@ export function siteStatesOf(run: RunData, criterion: string, options: { pageEng
       id: blocker.id,
       kind: blocker.kind,
       descriptionNl: blocker.descriptionNl,
+      ...(blocker.triggerSteps !== undefined ? { comesUp: "pas nadat de bezoeker iets deed, zoals een eerste klik of toets; `open` met --with-blockers roept haar op" } : {}),
       closedBeforeMeasuring: captured.seeded.blockers.includes(blocker.id) ? "ja: elke meting begon met de keuze al gemaakt, zodat de blokkade niet verscheen" : "nee: het recept sloot de blokkade niet meer bij het begin van de meting",
       cameUpAnywayAndClosedOnThePage: captured.dismissals.filter((entry) => entry.blocker === blocker.id && entry.dismissed).length,
       notClosed: captured.dismissals.filter((entry) => entry.blocker === blocker.id && !entry.dismissed).map((entry) => ({ page: labelOf(entry.url) ?? entry.url, during: entry.where, reasonNl: entry.reasonNl })),

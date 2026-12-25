@@ -1,0 +1,1 @@
+Een melding die pas over de pagina komt nadat de bezoeker iets deed, zoals een eerste klik of toets, kan nu als blokkade in het sitemodel (`triggerSteps`). `check-site` wees zo'n recept altijd af. De veegronde meet de pagina's dan met de keuze al gemaakt en legt de melding zelf vast, en een sessie sluit haar vóór de eerste klik van een beoordelaar.

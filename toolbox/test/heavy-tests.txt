@@ -5,6 +5,7 @@
 test/activate-text.test.ts
 test/atonce-sweep.test.ts
 test/blockade.test.ts
+test/blocker-after-click.test.ts
 test/blocker-steps.test.ts
 test/boundary-loop.test.ts
 test/budget.test.ts

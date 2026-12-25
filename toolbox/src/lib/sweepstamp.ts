@@ -85,9 +85,12 @@ interface RecipeSteps {
 /** A recipe as far as it decides what happens: where it starts and its steps, not who saved it or when. */
 const recipePart = (recipe: RecipeSteps | undefined): unknown => (recipe ? { start: recipe.start ?? null, steps: recipe.steps } : null);
 
+/** Only there for a notice that is called up first, so that the stamps of every other model stay valid. */
+const triggerPart = (triggerSteps: number | undefined): { triggerSteps?: number } => (triggerSteps === undefined ? {} : { triggerSteps });
+
 /** The part of the site model every page in its default state depends on: the blockers and how each is closed. */
 export function blockersKey(blockers: Blocker[], recipes: Record<string, RecipeSteps>): string {
-  return sha256(canonicalJson({ version: SWEEP_STAMP_VERSION, blockers: blockers.map((blocker) => ({ id: blocker.id, postcondition: blocker.postcondition, recipe: recipePart(recipes[blocker.recipe]) })) }));
+  return sha256(canonicalJson({ version: SWEEP_STAMP_VERSION, blockers: blockers.map((blocker) => ({ id: blocker.id, postcondition: blocker.postcondition, recipe: recipePart(recipes[blocker.recipe]), ...triggerPart(blocker.triggerSteps) })) }));
 }
 
 /** What a page of the sample is measured against, apart from its content: the blockers, and whether it is a page or an embedded window. */
@@ -97,8 +100,8 @@ export function pageKey(blockers: string, item: { url: string; slug: string; kin
 }
 
 /** What a captured state is measured against: its name, how it is opened and what has to hold then. */
-export function stateKey(state: { id: string; kind: string; startUrl: string | null }, postcondition: Postcondition | null, recipe: RecipeSteps | undefined): string {
-  return sha256(canonicalJson({ version: SWEEP_STAMP_VERSION, id: state.id, kind: state.kind, startUrl: state.startUrl, postcondition, recipe: recipePart(recipe) }));
+export function stateKey(state: { id: string; kind: string; startUrl: string | null }, postcondition: Postcondition | null, recipe: RecipeSteps | undefined, triggerSteps?: number): string {
+  return sha256(canonicalJson({ version: SWEEP_STAMP_VERSION, id: state.id, kind: state.kind, startUrl: state.startUrl, postcondition, recipe: recipePart(recipe), ...triggerPart(triggerSteps) }));
 }
 
 /** Where `states` keeps its units (`Units` in units.ts), for a later sweep to keep what did not change. */

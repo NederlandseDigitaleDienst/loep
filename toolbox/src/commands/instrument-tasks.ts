@@ -509,7 +509,7 @@ function stateLinesFor(run: RunData, typeId: string, recipes: Record<string, Wal
   const model = run.siteModel!;
   const type = model.pageTypes.find((entry) => entry.id === typeId)!;
   const lines: string[] = [];
-  for (const blocker of model.blockers) lines.push(`- Over de pagina ligt: ${blocker.descriptionNl.replace(/\.$/, "")}. Een gewone \`open\` sluit dit vanzelf; met \`--with-blockers\` blijft het staan (stap 1).`);
+  for (const blocker of model.blockers) lines.push(`- Over de pagina ligt: ${blocker.descriptionNl.replace(/\.$/, "")}.${blocker.triggerSteps !== undefined ? " Dit komt pas nadat de bezoeker iets deed, zoals een eerste klik of toets." : ""} Een gewone \`open\` sluit dit vanzelf; met \`--with-blockers\` ${blocker.triggerSteps !== undefined ? "wordt het opgeroepen en blijft het" : "blijft het"} staan (stap 1).`);
   for (const component of model.components.filter((entry) => entry.pageTypes.includes(typeId))) {
     const start = component.recipe ? recipes[component.recipe]?.start : undefined;
     const width = component.viewport?.maxWidth ? walkWidthFor(component.viewport, start?.width) : null;
