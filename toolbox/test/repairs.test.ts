@@ -99,8 +99,11 @@ test("the same edits from two agents are one repair, and a repair that no longer
 test("a repair is tried on a page of each of its defects and on every page it names", () => {
   const cases = [caseOn("G-1", "/a", "/b", "/c"), caseOn("G-2", "/d")];
   const known = ["/a", "/b", "/c", "/d", "/e", "/f"].map((path) => `${SITE}${path}`);
-  assert.deepEqual(pagesFor(repair("x", ["G-1", "G-2"], ["/stijl.css", "a", "b"]), cases, known), ["/a", "/d", "/b"].map((path) => `${SITE}${path}`));
-  assert.deepEqual(pagesFor(repair("x", ["G-1"], ["/e", "a", "b"], ["/f", "a", "b"], ["/d", "a", "b"]), cases, known), ["/a", "/e", "/f", "/d"].map((path) => `${SITE}${path}`));
+  assert.deepEqual(pagesFor(repair("x", ["G-1", "G-2"], ["/stijl.css", "a", "b"]), cases, known, new Map()), ["/a", "/d", "/b"].map((path) => `${SITE}${path}`));
+  assert.deepEqual(pagesFor(repair("x", ["G-1"], ["/e", "a", "b"], ["/f", "a", "b"], ["/d", "a", "b"]), cases, known, new Map()), ["/a", "/e", "/f", "/d"].map((path) => `${SITE}${path}`));
+  // An edit on a pattern is tried on a page that has its text, also when the defect was not seen there.
+  const sent = new Map([[`${SITE}/a`, "<a>"], [`${SITE}/e`, "<e>"], [`${SITE}/f`, "<e><f>"]]);
+  assert.deepEqual(pagesFor(repair("x", ["G-1"], ["/*", "<a>", "b"], ["/*", "<f>", "b"], ["/*", "<e>", "b"]), cases, known, sent).slice(0, 2), ["/a", "/f"].map((path) => `${SITE}${path}`));
 });
 
 const compared = (outcome: TrialComparison["outcome"], more: Partial<TrialComparison> = {}): TrialComparison => ({ outcome, notMade: [], notMeasured: [], worse: [], lost: [], better: [], changed: [], unseen: [], ...more });

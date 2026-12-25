@@ -21,6 +21,11 @@ const readJsonOrNull = (path: string): any => {
   }
 };
 
+/** How a line begins that says loep could tell less about contrast than before. */
+export const UNTOLD_CONTRAST_NL = "contrast dat te bepalen was";
+/** In a line about a rule that no level A or AA criterion rests on. */
+export const NO_REQUIREMENT_NL = "geen eis van niveau A of AA";
+
 export interface TrialLine {
   /** The page or state it is about. */
   where: string;
@@ -318,7 +323,7 @@ function compareFailures(befores: View[], after: View, where: string, expected: 
       const failure = is.get(key) ?? was.find((failures) => failures!.has(key))!.get(key)!;
       const count = is.get(key)?.count ?? 0;
       if (!failure.asked) {
-        if (count > Math.max(...counts) || count < Math.min(...counts)) comparison.changed.push({ where, textNl: `${failure.textNl}, geen eis van niveau A of AA: van ${counts[0]} naar ${count}` });
+        if (count > Math.max(...counts) || count < Math.min(...counts)) comparison.changed.push({ where, textNl: `${failure.textNl}, ${NO_REQUIREMENT_NL}: van ${counts[0]} naar ${count}` });
       } else if (count > Math.max(...counts) && standsOnPage(is.get(key)!, was.flatMap((failures) => failures!.get(key)?.reasons ?? []), key, known)) {
         comparison.changed.push({ where, textNl: `${failure.textNl}: van ${Math.max(...counts)} naar ${count}, en die stonden zonder de wijziging al op de pagina` });
       } else if (count > Math.max(...counts)) comparison.worse.push({ where, textNl: `${failure.textNl}: van ${Math.max(...counts)} naar ${count}` });
@@ -332,7 +337,7 @@ function compareFailures(befores: View[], after: View, where: string, expected: 
   // Text whose contrast can no longer be measured leaves the failures without a better contrast.
   for (const { nameNl, cantTell } of after.contrast) {
     const counts = befores.map((before) => before.contrast.find((entry) => entry.nameNl === nameNl)?.cantTell).filter((count) => count !== undefined);
-    if (counts.length > 0 && cantTell > Math.max(...counts)) comparison.lost.push({ where, textNl: `contrast dat te bepalen was${nameNl ? ` (${nameNl})` : ""}: niet te bepalen van ${Math.max(...counts)} naar ${cantTell}` });
+    if (counts.length > 0 && cantTell > Math.max(...counts)) comparison.lost.push({ where, textNl: `${UNTOLD_CONTRAST_NL}${nameNl ? ` (${nameNl})` : ""}: niet te bepalen van ${Math.max(...counts)} naar ${cantTell}` });
   }
 }
 

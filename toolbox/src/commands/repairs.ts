@@ -311,7 +311,7 @@ async function goOn(options: RepairsOptions, known: readonly string[]): Promise<
     none.push(...written.flatMap((answer) => answer.geenOplossing.map((entry) => ({ ...entry, noAgent: answer.noAgent === true }))));
     const repairs: NamedRepair[] = mergeSame(written.flatMap((answer) => answer.oplossingen)).map((repair, at) => {
       const naam = `${round}-${String(at + 1).padStart(2, "0")}-${repair.naam}`;
-      return { ...repair, naam, dir: join(out, REPAIRS_DIR, naam), urls: pagesFor(repair, cases, known) };
+      return { ...repair, naam, dir: join(out, REPAIRS_DIR, naam), urls: pagesFor(repair, cases, known, texts) };
     });
     await lanes(atOnce, repairs, (repair) => {
       const dir = join(repair.dir, WITH);

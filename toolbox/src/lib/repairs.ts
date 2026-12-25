@@ -6,7 +6,7 @@
 import { pageIndex, pagesOf } from "./defects.ts";
 import type { Evaluation, ReportFinding } from "./evaluation.ts";
 import { applyChange, CHANGE_SCHEMA, changeProblems, type Change, type Edit } from "./change.ts";
-import { code, type TrialComparison, type TrialLine } from "./trial.ts";
+import { code, NO_REQUIREMENT_NL, UNTOLD_CONTRAST_NL, type TrialComparison, type TrialLine } from "./trial.ts";
 import { markdownLine, type Judgement, type Made } from "./judgement.ts";
 import { WORK_DIR } from "./workdir.ts";
 
@@ -303,14 +303,29 @@ export function mergeSame(repairs: readonly Repair[]): Repair[] {
   return [...byEdits.values()];
 }
 
-/** The pages to try a repair on: those of its defects, and each page it changes by its own address. */
-export function pagesFor(repair: Repair, cases: readonly RepairCase[], known: readonly string[]): string[] {
+/** The pages to try a repair on: those of its defects, each page it changes by its own address, and for each edit on a pattern one that has its text. */
+export function pagesFor(repair: Repair, cases: readonly RepairCase[], known: readonly string[], texts: Texts): string[] {
   const own = cases.filter((entry) => repair.voor.includes(entry.id));
   const covers = own.map((entry) => entry.urls[0]!);
   const named = repair.edits.flatMap((edit) => known.filter((url) => url.split("#")[0] === edit.url.split("#")[0]));
+  // An edit on a pattern is for the pages that have its text, and those need not be the ones the defect was seen on.
+  const change = changeOf(repair);
+  const madeOn = (url: string): number[] => {
+    const text = texts.get(url.split("#")[0]!);
+    return text === undefined ? [] : applyChange(change, url, text).attempts.filter((attempt) => attempt.matches === 1).map((attempt) => attempt.edit);
+  };
+  const needs = [...new Set([...covers, ...named])];
+  const met = new Set(needs.flatMap(madeOn));
+  repair.edits.forEach((edit, position) => {
+    if (!edit.url.endsWith("*") || met.has(position)) return;
+    const page = known.find((url) => madeOn(url).includes(position));
+    if (page === undefined) return;
+    needs.push(page);
+    for (const other of madeOn(page)) met.add(other);
+  });
   const rest = own.flatMap((entry) => entry.urls);
-  const pages = [...new Set([...covers, ...named, ...rest])];
-  const needed = new Set([...covers, ...named]).size;
+  const pages = [...new Set([...needs, ...rest])];
+  const needed = needs.length;
   return pages.slice(0, Math.max(PAGES_PER_CASE, needed));
 }
 
@@ -421,6 +436,11 @@ export function overviewMarkdown(overview: Overview): string {
   // Seen with all of them on every page, and with none of them on its own pages.
   const alone = new Set(good.flatMap((entry) => [...entry.comparison.worse, ...entry.comparison.lost].map(({ where, textNl }) => `${where} ${textNl}`)));
   const onlyInAll = all === null ? [] : [...all.comparison.worse, ...all.comparison.lost].filter(({ where, textNl }) => !alone.has(`${where} ${textNl}`));
+  // What differs with more than one repair the site does by itself, such as a block that changes in turn.
+  const keyOf = ({ where, textNl }: TrialLine): string => `${where} ${textNl}`;
+  const changedBy = new Map<string, number>();
+  for (const entry of tried) for (const key of new Set(entry.comparison.changed.map(keyOf))) changedBy.set(key, (changedBy.get(key) ?? 0) + 1);
+  const asked = (questionNl: string, lines: TrialLine[]): string[] => (lines.length === 0 ? [] : [`${questionNl} ${[...new Set(lines.map(({ where, textNl }) => `${textNl} (${where})`))].join("; ")}`]);
   const triedOn = (entry: TriedRepair): string => {
     const pages = new Set(entry.lastFor.flatMap((id) => caseOf(id).pages));
     const known = entry.urls.filter((url) => pages.has(url)).length;
@@ -471,10 +491,11 @@ export function overviewMarkdown(overview: Overview): string {
       ...sub("Bij deze oplossingen ook:", good.flatMap((entry) => {
         const own = [
           ...entry.repair.nagaanNl,
-          ...(entry.comparison.lost.length > 0 ? [`Mag dit weg? ${[...new Set(entry.comparison.lost.map(({ textNl }) => textNl))].join("; ")}.`] : []),
-          ...(entry.comparison.changed.length > 0 ? [`Anders dan eerst, en volgens loep geen schade: ${[...new Set(entry.comparison.changed.map(({ textNl }) => textNl))].join("; ")}. Klopt dat?`] : []),
+          ...asked("Mag dit weg?", entry.comparison.lost.filter(({ textNl }) => !textNl.startsWith(UNTOLD_CONTRAST_NL))),
+          ...asked("Kijk zelf of de tekst leesbaar is, want loep kon het hier minder vaak zeggen dan eerst:", entry.comparison.lost.filter(({ textNl }) => textNl.startsWith(UNTOLD_CONTRAST_NL))),
+          ...asked("Anders dan eerst, en volgens loep geen schade. Klopt dat?", entry.comparison.changed.filter((change) => changedBy.get(keyOf(change)) === 1 && !change.textNl.includes(NO_REQUIREMENT_NL))),
           // What the measurement of all of them could not see is told there; this one was not in it.
-          ...(leftOut.has(entry.repair.naam) && entry.comparison.unseen.length > 0 ? [`Niet bekeken: ${[...new Set(entry.comparison.unseen.map(({ where, textNl }) => `${where} (${textNl})`))].join("; ")}.`] : []),
+          ...asked("Niet bekeken:", leftOut.has(entry.repair.naam) ? entry.comparison.unseen : []),
           ...entry.lastFor.flatMap((id) => (caseOf(id).documents.length > 0 ? [`${id} zit ook in een document (${caseOf(id).documents.join("; ")}). Dat is hiermee niet opgelost.`] : [])),
           ...(entry.judgement!.earlierNl.length > 0 ? [`Dit is het oordeel van agent ${entry.judgement!.earlierNl.length + 1}; de eerdere gaven geen geldig oordeel.`] : []),
           ...(entry.judgement?.uncheckedNl ?? []).map((text) => `Kon de agent niet nagaan: ${text}`),
