@@ -16,7 +16,7 @@ import { readJson, writeJson } from "../lib/canonical.ts";
 import { answerProblems, judgementOf, judgeTask, VERSIONS, type JudgeAnswer, type Judgement, type Made, type Version } from "../lib/judgement.ts";
 import { CHANGE_FILE, CHANGE_LOG, editsSeen, NO_CHANGE, parseChange, type Change } from "../lib/change.ts";
 import type { TrialComparison } from "../lib/trial.ts";
-import { answerOf, askAgent, closeDesk, isAnswered, isBusy, keepDesk, openDesk, removeDesk, TASK_FILE, type AskOptions, type Desk } from "./desk.ts";
+import { answerOf, askAgent, closeDesk, isAnswered, isBusy, keepDesk, leaveDesk, NoAnswer, openDesk, removeDesk, TASK_FILE, type AskOptions, type Desk } from "./desk.ts";
 import { COMPARISON_FILE, FINDING_FILE, JUDGEMENT_FILE, sourceOfTrial, trialRun, WITH, writeProposal } from "./try.ts";
 
 /** Where the two versions wait for an agent, and which of them has the change. */
@@ -85,8 +85,8 @@ export async function readJudgement(prepared: PreparedJudge, by: Judgement["by"]
 const TELLING = VERSIONS.flatMap((version) => [CHANGE_FILE, CHANGE_LOG].map((name) => join(version, name)));
 
 /** Start an agent of its own on the task, and wait for its answer. */
-async function runJudge(prepared: PreparedJudge, choice: Choice, options: AskOptions & { hide: string[] }): Promise<Judgement> {
-  await askAgent(prepared, choice, { ...options, hide: [...TELLING.map((path) => join(prepared.dir, path)), ...options.hide] });
+async function runJudge(prepared: PreparedJudge, choice: Choice, options: AskOptions): Promise<Judgement> {
+  await askAgent(prepared, choice, { ...options, hide: [...TELLING.map((path) => join(prepared.dir, path)), ...(options.hide ?? [])] });
   return readJudgement(prepared, { agent: choice.agent, model: choice.model });
 }
 
@@ -143,6 +143,7 @@ async function judgeLocked(options: JudgeTrialOptions): Promise<JudgeTrialResult
     const { items } = await readJson<{ items: { url: string }[] }>(join(trial, "sample.json"));
     prepared = await prepareJudge({ source, change: parseChange(readFileSync(join(trial, CHANGE_FILE), "utf8"), CHANGE_FILE), urls: items.map((item) => item.url), findingNl: readFileSync(join(out, FINDING_FILE), "utf8"), neverOpen: options.neverOpen });
     await writeJson(preparedPath, prepared);
+    if (choice === null) leaveDesk(prepared);
   }
   const { dir } = prepared;
   // An agent somebody else started works in these folders as long as one of its sessions runs; its answer may not be whole yet.
@@ -162,9 +163,9 @@ async function judgeLocked(options: JudgeTrialOptions): Promise<JudgeTrialResult
   let judgement: Judgement | null = null;
   let failure: Error | null = null;
   try {
-    judgement = isAnswered(prepared) ? await readJudgement(prepared, null) : await runJudge(prepared, choice!, { ...options, hide: [resolve(out), await sourceOfTrial(out)] });
+    judgement = isAnswered(prepared) ? await readJudgement(prepared, null) : await runJudge(prepared, choice!, { ...options, hide: [...(options.hide ?? []), resolve(out), await sourceOfTrial(out)] });
   } catch (error) {
-    failure = new Error((error as Error).message.replaceAll(dir, kept));
+    failure = new (error instanceof NoAnswer ? NoAnswer : Error)((error as Error).message.replaceAll(dir, kept));
     await writeJson(join(dir, NO_JUDGEMENT_FILE), { reasonNl: (error as Error).message.replaceAll(dir, "").slice(0, 500) });
   } finally {
     process.off("exit", onExit);

@@ -66,9 +66,36 @@ async function copyModel(source: string, dir: string, urls: readonly string[]): 
   if (check.ok && check.siteSha256 === (await sha256File(path))) await writeJson(join(dir, SITE_CHECK_FILE), { ...check, siteSha256: await sha256File(join(dir, SITE_MODEL_FILE)) });
 }
 
+/** The folders this process put a link in to the session of a person, until it takes it out or leaves the folder to an agent. */
+const linked = new Set<string>();
+const removeLinks = (dir: string): void => LINKED_FILES.forEach((name) => rmSync(join(dir, name), { force: true }));
+const onEnd = (): void => linked.forEach(removeLinks);
+const STOPS = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 } as const;
+const onStop = (signal: NodeJS.Signals): void => {
+  onEnd();
+  // Whoever else listens, such as the harness that lets its agent stop first, ends this process itself.
+  if (process.listenerCount(signal) === 1) process.exit(STOPS[signal as keyof typeof STOPS]);
+};
+
+function watchLinks(dir: string): void {
+  if (linked.size === 0) {
+    process.on("exit", onEnd);
+    for (const signal of Object.keys(STOPS)) process.on(signal, onStop);
+  }
+  linked.add(dir);
+}
+
+/** From here on the links in this folder are not this process's to take out: an agent somebody else starts needs them after it ends. */
+export function leaveLinks(dir: string): void {
+  if (!linked.delete(dir) || linked.size > 0) return;
+  process.off("exit", onEnd);
+  for (const signal of Object.keys(STOPS)) process.off(signal, onStop);
+}
+
 /** The folder is made to hand something over or to keep, and copying it would follow these links to the session of a person. */
 export function dropLinks(dir: string): void {
-  for (const name of LINKED_FILES) rmSync(join(dir, name), { force: true });
+  removeLinks(dir);
+  leaveLinks(dir);
 }
 
 /**
@@ -84,6 +111,7 @@ export async function trialRun(source: string, dir: string, urls: readonly strin
   if (existsSync(join(source, "recipes"))) cpSync(join(source, "recipes"), join(dir, "recipes"), { recursive: true });
   // The session of a person and the register of secrets are used where they lie, never copied.
   ignoreSecrets(dir, LINKED_FILES);
+  watchLinks(dir);
   for (const name of LINKED_FILES) if (existsSync(join(source, name))) symlinkSync(resolve(source, name), join(dir, name));
   const sample = await readJson<Sample>(join(source, "sample.json"));
   await writeJson(join(dir, "sample.json"), { ...sample, items: sample.items.filter((item) => urls.includes(item.url)) });

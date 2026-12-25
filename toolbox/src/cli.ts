@@ -1399,7 +1399,7 @@ async function main(): Promise<void> {
         process.stdout.write(`nu aan de beurt: ${result.whatNl}\n`);
         if (result.tasks.length > 0) process.stdout.write(`geef elke opdracht aan een eigen agent, en zeg er niets bij:\n${result.tasks.join("\n")}\n`);
         if (result.problems.length > 0) process.stdout.write(`deze antwoorden kloppen niet; laat de agent die het schreef het herstellen:\n${result.problems.join("\n")}\n`);
-        process.stdout.write(`daarna hetzelfde commando nog een keer: loep dev repairs --run ${values.run} --out ${values.out}\n`);
+        process.stdout.write(`daarna hetzelfde commando nog een keer: loep dev repairs --run ${values.run} --out ${values.out}${(values["never-open"] ?? []).map((host) => ` --never-open ${host}`).join("")}\n`);
       }
       return;
     }

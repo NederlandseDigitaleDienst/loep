@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { applyChange, CHANGE_FILE, CHANGE_SCHEMA, changeProblems, editsNotMade, recordAttempts, TRIAL_FILE, trialRefusalNl, type Change } from "../src/lib/change.ts";
+import { applyChange, CHANGE_FILE, CHANGE_SCHEMA, changeProblems, editsNotMade, editsSeen, recordAttempts, TRIAL_FILE, trialRefusalNl, type Change } from "../src/lib/change.ts";
 import { modelForPages, trialRun, tryChange } from "../src/commands/try.ts";
 import { editBetween } from "../scripts/repair-trial.ts";
 import { compareTrial, lostText, trialMarkdown } from "../src/lib/trial.ts";
@@ -303,4 +305,27 @@ test("a trial on some pages keeps the parts of the site model on those pages, wi
     readRequests: ["zoek"],
   };
   assert.deepEqual(modelForPages(model, ["/n2"]), { pageTypes: [{ id: "nieuws", representative: "/n2", pages: ["/n2"] }], components: [{ id: "menu", pageTypes: ["nieuws"] }], readRequests: ["zoek"] });
+});
+
+test("a trial that is stopped leaves no link to the session of a person", { skip: process.platform === "win32" }, async () => {
+  const dir = tempDir("loep-stop-");
+  const write = (name: string, value: unknown): void => writeFileSync(join(dir, name), JSON.stringify(value));
+  write("sample.json", { items: [{ url: PAGE }] });
+  write("site.json", { pageTypes: [], components: [] });
+  write("secrets.json", { schema: "loep/secrets/1", secrets: [], guarded: [], private: {} });
+  const script = `import { trialRun } from ${JSON.stringify(new URL("../src/commands/try.ts", import.meta.url).href)}; await trialRun(${JSON.stringify(dir)}, ${JSON.stringify(join(dir, "met"))}, [${JSON.stringify(PAGE)}], null); process.stdout.write("klaar"); setInterval(() => undefined, 1000);`;
+  const child = spawn(process.execPath, ["--input-type=module", "--eval", script], { stdio: ["ignore", "pipe", "inherit"] });
+  const ended = once(child, "exit");
+  await once(child.stdout, "data");
+  assert.ok(lstatSync(join(dir, "met", "secrets.json")).isSymbolicLink());
+  child.kill("SIGINT");
+  assert.deepEqual(await ended, [130, null]);
+  assert.throws(() => lstatSync(join(dir, "met", "secrets.json")), /ENOENT/);
+});
+
+test("an edit on a pattern that a visited page does not have is not asked for, and no miss", () => {
+  const dir = tempDir("loep-gezien-");
+  const own = change({ url: "https://voorbeeld.nl/*", find: "a", replace: "b" }, { url: "https://voorbeeld.nl/*", find: "c", replace: "d" }, { url: PAGE, find: "e", replace: "f" });
+  recordAttempts(dir, [{ url: PAGE, edit: 0, matches: 0 }, { url: PAGE, edit: 1, matches: 2 }, { url: PAGE, edit: 2, matches: 0 }]);
+  assert.deepEqual(editsSeen(dir, own), { made: 0, missed: 2, notAsked: 1 });
 });

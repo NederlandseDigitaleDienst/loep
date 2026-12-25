@@ -48,6 +48,7 @@ export function changeProblems(input: unknown): string[] {
   const problems: string[] = [];
   if (change.schema !== CHANGE_SCHEMA) problems.push(`schema moet "${CHANGE_SCHEMA}" zijn`);
   if (typeof change.titleNl !== "string" || change.titleNl.trim() === "") problems.push("titleNl zegt niet wat de wijziging doet");
+  else if (/[\r\n]/.test(change.titleNl)) problems.push("titleNl moet op één regel staan");
   if (!Array.isArray(change.edits) || change.edits.length === 0) return [...problems, "edits moet minstens één wijziging hebben"];
   change.edits.forEach((edit: Partial<Edit> | null, position) => {
     const at = `edits[${position}]`;

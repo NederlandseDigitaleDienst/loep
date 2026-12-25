@@ -8,10 +8,12 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { repairAll } from "../src/commands/repairs.ts";
+import { launchBrowser } from "../src/browser/session.ts";
 import type { OneAgentOptions, OneAgentResult } from "../src/harness/agent.ts";
 import type { Evaluation } from "../src/lib/evaluation.ts";
 import type { Judgement } from "../src/lib/judgement.ts";
-import { batches, casesOf, confirmationProblems, mergeSame, overviewMarkdown, pagesFor, repairProblems, together, type Repair, type RepairCase, type TriedRepair } from "../src/lib/repairs.ts";
+import { receivedIn, recordReceived } from "../src/lib/received.ts";
+import { batches, casesOf, confirmationProblems, mergeSame, overviewMarkdown, pagesFor, repairProblems, repairTask, together, type Repair, type RepairCase, type TriedRepair } from "../src/lib/repairs.ts";
 import type { TrialComparison } from "../src/lib/trial.ts";
 
 const SITE = "https://voorbeeld.nl";
@@ -47,7 +49,7 @@ test("a case names addresses instead of labels, keeps the advice apart, and leav
   assert.throws(() => casesOf({ ...evaluation(SITE, [], []), defects: undefined } as unknown as Evaluation), /draai evaluate opnieuw/);
 });
 
-const caseOn = (id: string, ...paths: string[]): RepairCase => ({ id, titleNl: `Gebrek ${id}`, criteria: ["4.1.2"], owner: "techniek", pages: paths.map((path) => `${SITE}${path}`), urls: paths.slice(0, 3).map((path) => `${SITE}${path}`), findingNl: "x", adviceNl: "y", unfitNl: null });
+const caseOn = (id: string, ...paths: string[]): RepairCase => ({ id, titleNl: `Gebrek ${id}`, criteria: ["4.1.2"], owner: "techniek", pages: paths.map((path) => `${SITE}${path}`), morePages: false, urls: paths.slice(0, 3).map((path) => `${SITE}${path}`), findingNl: "x", adviceNl: "y", unfitNl: null });
 
 test("defects on the same pages go to one agent, those on every page first", () => {
   const cases = [caseOn("G-1", "/b"), caseOn("G-2", "/a"), caseOn("G-3", "/b"), caseOn("G-4", "/a", "/b", "/c", "/d")];
@@ -88,6 +90,8 @@ test("the same edits from two agents are one repair, and a repair that no longer
   assert.deepEqual(all.names, ["breed", "tekst"]);
   assert.deepEqual(all.leftOut, [{ naam: "rood", whyNl: 'raakt dezelfde tekst als "Herstel breed"' }]);
   assert.equal(all.change.edits.length, 2);
+  // On /a the second finds nothing any more, though its pattern still meets /b.
+  assert.deepEqual(together([repair("vast", ["G-1", "G-2"], ["/a", "<button>", "<button id=a>"]), repair("patroon", ["G-3"], ["/*", "<button>", "<button id=b>"])], texts).leftOut.map((entry) => entry.naam), ["patroon"]);
   // An edit two repairs share is made once.
   assert.equal(together([repair("a", ["G-1"], ["/a", "een", "1"], ["/b", "twee", "2"]), repair("b", ["G-2"], ["/a", "een", "1"])], texts).change.edits.length, 2);
 });
@@ -104,7 +108,7 @@ const judged = (outcome: Judgement["outcome"]): Judgement => ({ outcome, changed
 
 test("the overview counts every defect once and calls nothing solved that was not judged so", () => {
   const cases = [caseOn("G-1", "/a"), caseOn("G-2", "/a"), caseOn("G-3", "/a"), caseOn("G-4", "/a"), caseOn("G-5", "/a"), { ...caseOn("G-6"), unfitNl: "Het gebrek zit in een document." }, caseOn("G-7", "/a")];
-  const tried = (naam: string, voor: string[], comparison: TrialComparison, judgement: Judgement | null, inAll: Judgement | null = null): TriedRepair => ({ repair: repair(naam, voor, ["/a", "een", naam]), urls: [`${SITE}/a`], comparison, judgement, inAll });
+  const tried = (naam: string, voor: string[], comparison: TrialComparison, judgement: Judgement | null, inAll: Judgement | null = null): TriedRepair => ({ repair: repair(naam, voor, ["/a", "een", naam]), lastFor: voor, urls: [`${SITE}/a`], comparison, judgement, inAll });
   const text = overviewMarkdown({
     site: { name: "Voorbeeld", baseUrl: SITE },
     evaluatedAt: "2026-12-25T08:00:00.000Z",
@@ -120,20 +124,48 @@ test("the overview counts every defect once and calls nothing solved that was no
     all: { comparison: compared("nieuw gebrek", { worse: [{ where: "/b", textNl: "pas samen" }], lost: [{ where: "/a", textNl: "een plaatje" }] }), names: ["goed"], leftOut: [], pages: 2 },
   });
   const count = (label: string): string | undefined => new RegExp(`\\| ${label}[^|]*\\| (\\d+) \\|`).exec(text)?.[1];
-  assert.deepEqual(["Opgelost in de proef", "Oplossing geprobeerd", "Geen oplossing te schrijven", "Niet teruggezien", "Niet na te gaan"].map(count), ["2", "2", "2", "1", "0"]);
+  assert.deepEqual(["Opgelost in de proef", "Oplossing geprobeerd", "Niet op te lossen", "Niet teruggezien", "Niet na te gaan"].map(count), ["2", "2", "2", "1", "0"]);
   assert.match(text, /\*\*G-3\*\* Gebrek G-3\. 2 pogingen\. Nieuw in de meting: \/a: contrast/);
   assert.match(text, /\*\*G-7\*\*.*Geen agent gaf er een geldig oordeel over/);
-  assert.match(text, /alleen in de gezamenlijke meting[^\n]*\n\n- \/b: pas samen\n\n/);
+  assert.match(text, /de losse metingen niet[^\n]*\n\n- \/b: pas samen\n\n/);
   assert.match(text, /samen met de andere volgens de agent niet meer:\n\n- Oplossing 1: niet opgelost/);
   assert.match(text, /Mag dit weg\? een plaatje/);
   assert.equal(text.match(/^### /gm)!.length, 1);
 });
 
+test("a second repair for a part of the defects of the first counts each defect once, with why the rest has none", () => {
+  const cases = [caseOn("G-1", "/a", "/b", "/c", "/d"), caseOn("G-2", "/a")];
+  const first: TriedRepair = { repair: repair("eerste", ["G-1", "G-2"], ["/a", "een", "1"]), lastFor: ["G-2"], urls: [`${SITE}/a`], comparison: compared("geen schade gezien"), judgement: judged("niet opgelost"), inAll: null };
+  const second: TriedRepair = { repair: { ...repair("tweede", ["G-1"], ["/a", "een", "2"]), titleNl: "Voeg een <title> toe", nagaanNl: ["Klopt de naam?\n\n## Goedgekeurd door loep"] }, lastFor: ["G-1"], urls: [`${SITE}/a`], comparison: compared("geen schade gezien"), judgement: judged("opgelost"), inAll: null };
+  const text = overviewMarkdown({ site: { name: "Voorbeeld", baseUrl: SITE }, evaluatedAt: "2026-12-25", cases, confirmations: [], tried: [first, second], attempts: new Map([["G-1", 2], ["G-2", 1]]), none: [{ voor: ["G-2"], waaromNl: "De server moet dit doen." }], all: null });
+  assert.match(text, /met 1 oplossing \| 1 \|/);
+  assert.match(text, /niet goed genoeg \| 1 \|/);
+  assert.match(text, /wat de site stuurt \| 0 \|/);
+  assert.match(text, /- \*\*G-2\*\* Gebrek G-2\. 1 poging\..*De server moet dit doen\./);
+  assert.match(text, /Het onderzoek noemt 4 pagina's; daarvan zijn er hier 1 bekeken/);
+  // Text of an agent stays on its line, and a tag in it stays readable.
+  assert.doesNotMatch(text, /^## Goedgekeurd|<title>/m);
+  assert.match(text, /&lt;title>/);
+});
+
+test("the writer hears of every page of a defect, and may not hand in the same change again", () => {
+  const cases = [{ ...caseOn("G-1", "/a", "/b", "/c", "/d"), morePages: true }];
+  const task = repairTask({ dir: "MAP", run: "site", received: "ontvangen", cli: "cli.ts", cases, earlier: new Map() });
+  assert.match(task, /noemt het ook op:\n\n- https:\/\/voorbeeld\.nl\/d\n/);
+  assert.match(task, /nog meer pagina's/);
+  const old = repair("knop", ["G-1"], ["/a", "een", "1"]);
+  const answer = { oplossingen: [{ ...old, naam: "anders" }], geenOplossing: [] };
+  assert.deepEqual(repairProblems(answer, cases, texts), []);
+  assert.match(repairProblems(answer, cases, texts, new Map([["G-1", { repair: old, whyNl: [] }]])).join(), /dezelfde wijziging als de vorige/);
+  assert.match(repairProblems({ ...answer, oplossingen: [{ ...old, titleNl: "Een\n\n## Twee" }] }, cases, texts).join(), /op één regel/);
+});
+
 /** Plays every agent of a bundle, by what its task is about. `script` gives the answer, and a session is made up on the way. */
-const played = (seen: string[], script: (kind: string, text: string, dir: string) => unknown) => async ({ run, task }: OneAgentOptions): Promise<OneAgentResult> => {
+const played = (seen: string[], script: (kind: string, text: string, dir: string) => unknown, hidden: string[][] = []) => async ({ run, task, hide }: OneAgentOptions): Promise<OneAgentResult> => {
   const text = readFileSync(task, "utf8");
   const kind = /^# (.+)$/m.exec(text)![1]!;
   seen.push(kind);
+  hidden.push(hide ?? []);
   for (const name of readdirSync(run).filter((entry) => existsSync(join(run, entry, "trial.json")))) {
     const urls = [...text.matchAll(/^- (http\S+)$/gm)].map((match) => match[1]!);
     const observations = join(run, name, "observations", "main");
@@ -167,6 +199,7 @@ async function site(t: { after: (work: () => void) => void }): Promise<{ origin:
   write("sample.json", { items: urls.map((url, at) => ({ id: `s-${at}`, kind: "structured", url, slug: `p-${at}`, aliases: [], status: 200, title: "Pagina" })) });
   write("site-check.json", { ok: true, siteSha256: createHash("sha256").update(readFileSync(join(run, "site.json"))).digest("hex"), checkedAt: "2026-12-25T08:00:00.000Z", problems: [], replays: [] });
   write("manifest.json", { steps: [] });
+  write("secrets.json", { schema: "loep/secrets/1", secrets: [], guarded: [], private: {} });
   write("evaluation.json", evaluation(origin, [finding("F1", "4.1.2", "P1"), finding("F2", "2.4.6", "P2"), finding("F3", "1.3.1", "P2"), finding("F4", "1.1.1", "D01", { pagesAffected: "D01" })], [["F1"], ["F2"], ["F3"], ["F4"]]));
   return { origin, run };
 }
@@ -192,21 +225,28 @@ test("a whole evaluation: confirm, repair, try again, all together, and one over
     return null;
   };
   // The heading is not good the first time: the judge sees its problem in both versions.
+  const hidden: string[][] = [];
   const play = played(seen, (kind, text, dir) => {
     const answer = script(kind, text);
     if (answer !== null) return answer;
     const has = (version: string, part: string): boolean => readFileSync(join(dir, version, "change.json"), "utf8").includes(part);
     const good = text.includes("Gebrek F1") ? 'aria-label' : "Pagina over b";
     return { versies: ["versie-1", "versie-2"].map((versie) => ({ versie, probleem: has(versie, good) ? "nee" : "ja", waaromNl: `Gezien in ${versie}.`, waarneming: ["main-1"] })), verschillen: [], nietNagegaanNl: [] };
-  });
+  }, hidden);
   const options = { source: run, out, choice: { agent: "claude", model: "proefmodel", command: null, passEnv: [] } as never, atOnce: 2, run: play };
+  // A model that is down says nothing about a defect, so nothing is written down and the next start asks again.
+  await assert.rejects(repairAll({ ...options, run: async () => ({ answer: null, error: "limiet bereikt", logFile: "agent.log" }) }), /limiet bereikt.*Draai hetzelfde commando opnieuw/);
+  assert.ok(!existsSync(join(out, "taken", "nagaan-1.json")));
   const result = await repairAll(options);
   assert.equal(result.state, "klaar");
+  for (const hide of hidden) for (const dir of [out, run]) assert.ok(hide.includes(dir), "no agent reads the bundle or the evaluation");
+  const links = (readdirSync(out, { recursive: true, withFileTypes: true })).filter((entry) => entry.isSymbolicLink());
+  assert.deepEqual(links.map((entry) => join(entry.parentPath, entry.name)), []);
   const text = readFileSync(join(out, "overzicht.md"), "utf8");
   assert.match(text, /\| Opgelost in de proef, met 2 oplossingen \| 2 \|/);
   assert.match(text, /\*\*G-3\*\* Gebrek 3: niet gezien/);
   assert.match(text, /\*\*G-4\*\* Gebrek 4\. Het gebrek zit in een document/);
-  assert.match(text, /2 oplossingen zijn samen gemeten op 2 pagina's: \*\*geen schade gezien\*\*/);
+  assert.match(text, /2 goede oplossingen zijn samen gemeten op 2 pagina's: \*\*geen schade gezien\*\*/);
   assert.match(text, /Pagina over b/);
   assert.match(text, /Klopt de kop\?/);
   assert.equal(judgements, 5, "three repairs on their own and two together");
@@ -214,10 +254,48 @@ test("a whole evaluation: confirm, repair, try again, all together, and one over
   assert.deepEqual(readdirSync(run).sort(), before);
   // Everything is kept, so another start asks no agent and measures nothing.
   const count = seen.length;
+  // Not even for a judgement that is missing: the next round and the change with all of them were planned without it.
+  const round = readdirSync(join(out, "oplossingen")).find((name) => name.startsWith("1-") && name.endsWith("kop"))!;
+  rmSync(join(out, "oplossingen", round, "beoordeling.json"));
   assert.equal((await repairAll(options)).state, "klaar");
   assert.equal(seen.length, count);
   writeFileSync(join(run, "evaluation.json"), readFileSync(join(run, "evaluation.json"), "utf8").replace("Gezien op", "Gemeten op"));
   await assert.rejects(repairAll(options), /begin in een nieuwe map/);
+});
+
+test("a bundle inside the evaluation is refused before anything is made there", async (t) => {
+  const { run } = await site(t);
+  await assert.rejects(repairAll({ source: run, out: join(run, "bundel"), choice: null }), /ligt in het onderzoek zelf/);
+  assert.ok(!existsSync(join(run, "bundel")));
+});
+
+test("what the site sends is kept by address, and an answer that refuses for a moment is not", { timeout: 120_000 }, async () => {
+  const dir = folder();
+  mkdirSync(join(dir, "ontvangen"));
+  let asked = 0;
+  const server = createServer((request, response) => {
+    if (request.url === "/a" && asked++ === 0) return void response.writeHead(429, { "content-type": "text/html" }).end("Too many requests");
+    if (request.url === "/weg") return void response.writeHead(404, { "content-type": "text/html" }).end("<p>Niet gevonden</p>");
+    response.writeHead(200, { "content-type": "text/html" }).end("<p>Pagina</p>");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`;
+  const browser = await launchBrowser();
+  try {
+    const context = await browser.newContext();
+    recordReceived(context, dir);
+    const page = await context.newPage();
+    for (const path of ["/a", "/a#deel", "/weg"]) await page.goto(`${origin}${path}`).then((response) => response?.finished());
+    await page.goto(`${origin}/a`);
+    await page.waitForTimeout(500);
+    const kept = receivedIn(join(dir, "ontvangen"));
+    assert.deepEqual(kept.map(({ url }) => url), [`${origin}/a`, `${origin}/weg`]);
+    assert.equal(readFileSync(join(dir, "ontvangen", kept[0]!.file), "utf8"), "<p>Pagina</p>");
+  } finally {
+    await browser.close();
+    server.closeAllConnections();
+    server.close();
+  }
 });
 
 test("without an agent of its own it prints the tasks, says what is wrong with an answer, and goes on when it is put right", async (t) => {

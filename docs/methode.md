@@ -649,13 +649,15 @@ Niet zo uit te proberen: een document, een video of ondertitels, wat de server z
 
 1. **Nagaan.** Een agent kijkt per gebrek op de pagina, zonder wijziging, of het er is. Wat hij niet terugziet, krijgt geen oplossing en staat apart in het overzicht. Zo wordt een onterechte bevinding geen voorstel.
 2. **Oplossen.** Een andere agent krijgt de bevestigde gebreken en de tekst die de site stuurde, en schrijft per oorzaak één wijziging. Bevindingen die het onderzoek al als één gebrek telt, blijven bij elkaar; twee gebreken met dezelfde oorzaak voegt deze agent samen. loep weigert een wijziging waarvan de tekst niet past op wat de site stuurde.
-3. **Toetsen.** Elke oplossing is een eigen proef, zoals bij `dev try`, op hooguit drie pagina's van haar gebreken en op elke pagina die ze bij adres noemt. De metingen zonder wijziging zijn voor alle proeven dezelfde twee: een ervoor en een erna, van de hele steekproef.
-4. **Nog één poging.** Was een oplossing niet goed, dan schrijft een agent een tweede, met wat er mis was erbij. Een derde komt er niet: wie doorgaat tot een agent tevreden is, heeft niets getoetst.
-5. **Samen.** Alle goede oplossingen gaan in één wijziging, die loep op de hele steekproef meet. Per oplossing kijkt weer een agent of het gebrek ook dan weg is. Een oplossing die dezelfde tekst raakt als een andere doet niet mee, en het overzicht zegt dat.
+3. **Toetsen.** Elke oplossing is een eigen proef, zoals bij `dev try`, op minstens één pagina van elk van haar gebreken, op elke pagina die ze bij adres noemt, en samen op drie als er zoveel zijn. De metingen zonder wijziging doet loep één keer ervoor en één keer erna, voor alle proeven van een ronde samen.
+4. **Nog één poging.** Was een oplossing niet goed, dan schrijft een agent een tweede, met wat er mis was erbij. Een derde komt er niet: wie doorgaat tot een agent tevreden is, heeft niets getoetst. Dezelfde wijziging nog eens indienen kan ook niet.
+5. **Samen.** Alle goede oplossingen gaan in één wijziging, die loep op de hele steekproef meet. Zo komt ook schade boven op een pagina waar een oplossing niet apart is gemeten. Per oplossing kijkt weer een agent of het gebrek ook dan weg is. Een oplossing die dezelfde tekst raakt als een andere doet niet mee, en het overzicht zegt dat.
 
 Goed is een oplossing als de agent `opgelost` zegt en de meting `geen schade gezien` of `iets verdwenen`. In dat laatste geval vraagt het overzicht aan een mens of het weg mag.
 
 Zonder agent drukt elke stap de opdrachten af. Geef ze elk aan een eigen agent en draai daarna hetzelfde commando: het gaat verder waar het was. Bij de laatste stap is de beoordelaar minder blind dan bij een losse oplossing, want de versie met alle wijzigingen verschilt op veel plekken van de andere.
+
+Geeft een agent helemaal geen antwoord, bijvoorbeeld omdat het model weigert, dan stopt het commando en legt het niets vast. Hetzelfde commando gaat daarna verder.
 
 Een gebrek in een document, een ondertiteling of een nieuw bestand valt buiten wat zo uit te proberen is. Het staat in het overzicht met wat er wel moet gebeuren.
 

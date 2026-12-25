@@ -10,7 +10,7 @@ import type { Choice } from "../harness/backend.ts";
 import { writeFileAtomic } from "../lib/canonical.ts";
 import { draftOf, WORK_DIR } from "../lib/workdir.ts";
 import { sessionProcessRunning, stopAllSessions } from "../session/client.ts";
-import { dropLinks } from "./try.ts";
+import { dropLinks, leaveLinks } from "./try.ts";
 
 export const TASK_FILE = "opdracht.md";
 export const ANSWER_FILE = "antwoord.json";
@@ -25,6 +25,8 @@ export interface AskOptions {
   neverOpen?: string[] | undefined;
   say?: ((line: string) => void) | undefined;
   run?: typeof runOneAgent | undefined;
+  /** What an agent may not read, besides what goes with its task. */
+  hide?: string[] | undefined;
 }
 
 export async function openDesk(prefix: string, runs: readonly string[], fill: (dir: string) => Promise<string>): Promise<Desk> {
@@ -36,11 +38,18 @@ export async function openDesk(prefix: string, runs: readonly string[], fill: (d
     await writeFileAtomic(join(dir, TASK_FILE), await fill(dir));
   } catch (error) {
     // Nothing names this folder yet, and it links to the session of a person.
+    runs.forEach((name) => dropLinks(join(dir, name)));
     rmSync(around, { recursive: true, force: true });
     throw error;
   }
   return { dir, runs: [...runs] };
 }
+
+/** Written down where it is, so it can wait for an agent that somebody else starts. */
+export const leaveDesk = (desk: Desk): void => desk.runs.forEach((name) => leaveLinks(join(desk.dir, name)));
+
+/** An agent that gave no answer at all: it could not start, or it broke off. That says nothing about what it was asked. */
+export class NoAnswer extends Error {}
 
 export const isAnswered = (desk: Desk): boolean => existsSync(draftOf(desk.dir, ANSWER_FILE));
 
@@ -58,10 +67,10 @@ export function answerOf(desk: Desk): unknown {
 }
 
 /** Start an agent of its own on the task and wait until it wrote its answer. */
-export async function askAgent(desk: Desk, choice: Choice, options: AskOptions & { hide: string[] }): Promise<void> {
-  const { answer, error, logFile } = await (options.run ?? runOneAgent)({ run: desk.dir, task: join(desk.dir, TASK_FILE), choice, neverOpen: options.neverOpen ?? [], log: options.say, versions: desk.runs.map((name) => join(desk.dir, name)), hide: options.hide });
+export async function askAgent(desk: Desk, choice: Choice, options: AskOptions): Promise<void> {
+  const { answer, error, logFile } = await (options.run ?? runOneAgent)({ run: desk.dir, task: join(desk.dir, TASK_FILE), choice, neverOpen: options.neverOpen ?? [], log: options.say, versions: desk.runs.map((name) => join(desk.dir, name)), hide: options.hide ?? [] });
   // An agent that wrote its answer and then stopped with an error did answer: its word is not thrown away for another try.
-  if (!isAnswered(desk)) throw new Error(`${error !== null ? `de agent gaf geen antwoord: ${error}` : `de agent schreef geen antwoord en zei: ${(answer ?? "").slice(0, 300)}`}. Het logboek staat in ${logFile}`);
+  if (!isAnswered(desk)) throw new NoAnswer(`${error !== null ? `de agent gaf geen antwoord: ${error}` : `de agent schreef geen antwoord en zei: ${(answer ?? "").slice(0, 300)}`}. Het logboek staat in ${logFile}`);
 }
 
 /** Take the session of a person out of it. */

@@ -84,10 +84,19 @@ export function answerProblems(input: unknown, made: Record<Version, Made>): str
   return problems;
 }
 
+/** Text of an agent or a site as one line of Markdown: it cannot pass for a part of the text around it, and a tag it names outside code stays readable. */
+export const markdownLine = (text: string): string =>
+  text
+    .replace(/\s+/g, " ")
+    .trim()
+    .split(/(`[^`]+`)/)
+    .map((part, at) => (at % 2 === 1 ? part : part.replace(/</g, "&lt;")))
+    .join("");
+
 /** What an answer means for the change, now that it may be known which version had it. */
 export function judgementOf(answer: JudgeAnswer, changed: Version, by: Judgement["by"]): Judgement {
-  // Whoever reads this does not know the versions by their number. A line of the agent stays one line, so it cannot pass for a part of the proposal.
-  const line = (text: string): string => text.replace(/\bversie-([12])\b/gi, (_match, number: string) => (`versie-${number}` === changed ? "de pagina met de wijziging" : "de pagina zonder de wijziging")).replace(/\s+/g, " ").replace(/</g, "&lt;").trim();
+  // Whoever reads this does not know the versions by their number.
+  const line = (text: string): string => markdownLine(text.replace(/\bversie-([12])\b/gi, (_match, number: string) => (`versie-${number}` === changed ? "de pagina met de wijziging" : "de pagina zonder de wijziging")));
   const of = (version: Version): VersionAnswer => answer.versies.find((entry) => entry.versie === version)!;
   const after = of(changed);
   const before = of(VERSIONS.find((version) => version !== changed)!);

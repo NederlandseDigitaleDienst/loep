@@ -7,7 +7,7 @@ import { pageIndex, pagesOf } from "./defects.ts";
 import type { Evaluation, ReportFinding } from "./evaluation.ts";
 import { applyChange, CHANGE_SCHEMA, changeProblems, type Change, type Edit } from "./change.ts";
 import { code, type TrialComparison, type TrialLine } from "./trial.ts";
-import type { Judgement, Made } from "./judgement.ts";
+import { markdownLine, type Judgement, type Made } from "./judgement.ts";
 import { WORK_DIR } from "./workdir.ts";
 
 /** One defect of the evaluation, as the agents get it. */
@@ -18,6 +18,8 @@ export interface RepairCase {
   owner: string;
   /** Every page the evaluation names for it. */
   pages: string[];
+  /** The evaluation says it is on more pages than it names. */
+  morePages: boolean;
   /** The pages it is looked at and tried on. */
   urls: string[];
   /** What is wrong, where and for whom, without how to repair it. */
@@ -34,7 +36,6 @@ export const PAGES_PER_CASE = 3;
 export const CASES_PER_AGENT = 6;
 
 const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
-const listNl = (items: string[]): string => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} en ${items.at(-1)}`);
 
 /** The defects of an evaluation as it merged them: findings with the same cause are one defect there. */
 export function casesOf(evaluation: Evaluation): RepairCase[] {
@@ -66,6 +67,7 @@ export function casesOf(evaluation: Evaluation): RepairCase[] {
       criteria: [defect.mainCriterion, ...defect.alsoCriteria],
       owner: defect.owner,
       pages,
+      morePages: defect.morePages,
       urls: pages.slice(0, PAGES_PER_CASE),
       findingNl: own.flatMap(describe).join("\n").trim(),
       adviceNl: own.map((finding) => `- ${finding.criterion}: ${addressed(finding.fixNl)}`).join("\n"),
@@ -193,7 +195,9 @@ export function editsThatMiss(change: Change, texts: Texts): { edit: number; why
   });
 }
 
-export function repairProblems(input: unknown, cases: readonly RepairCase[], texts: Texts): string[] {
+const sameEdits = (edits: readonly Edit[]): string => JSON.stringify(edits.map(({ url, find, replace }) => [url, find, replace]).sort());
+
+export function repairProblems(input: unknown, cases: readonly RepairCase[], texts: Texts, earlier: ReadonlyMap<string, Earlier> = new Map()): string[] {
   const [repairs, none] = [entriesOf(input, "oplossingen"), entriesOf(input, "geenOplossing")];
   if (repairs === null || none === null) return ["het antwoord is geen object met de lijsten oplossingen en geenOplossing"];
   const problems: string[] = [];
@@ -216,7 +220,10 @@ export function repairProblems(input: unknown, cases: readonly RepairCase[], tex
     const change = { schema: CHANGE_SCHEMA, titleNl: repair.titleNl, edits: repair.edits };
     const wrong = changeProblems(change);
     problems.push(...wrong.map((problem) => `${at}: ${problem}`));
-    if (wrong.length === 0) problems.push(...editsThatMiss(change as Change, texts).map(({ edit, whyNl }) => `${at}.edits[${edit}]: ${whyNl}`));
+    if (wrong.length > 0) return;
+    problems.push(...editsThatMiss(change as Change, texts).map(({ edit, whyNl }) => `${at}.edits[${edit}]: ${whyNl}`));
+    // The same change again would only get another judge.
+    if (Array.isArray(repair.voor) && repair.voor.some((id) => earlier.has(id) && sameEdits(earlier.get(id)!.repair.edits) === sameEdits(repair.edits!))) problems.push(`${at} is dezelfde wijziging als de vorige, en die was niet goed`);
   });
   none.forEach((entry, position) => {
     if (!isText(entry.waaromNl)) problems.push(`geenOplossing[${position}].waaromNl zegt niet waarom`);
@@ -265,6 +272,8 @@ export function repairTask(options: { dir: string; run: string; received: string
       const before = earlier.get(entry.id);
       return [
         ...caseNl(entry),
+        ...(entry.pages.length > entry.urls.length ? ["Het onderzoek noemt het ook op:", "", ...entry.pages.slice(entry.urls.length).map((url) => `- ${url}`), ""] : []),
+        ...(entry.morePages ? ["Volgens het onderzoek staat het op nog meer pagina's. Zoek in wat de site stuurt waar.", ""] : []),
         "Advies uit het onderzoek:",
         "",
         entry.adviceNl,
@@ -281,7 +290,7 @@ export function repairTask(options: { dir: string; run: string; received: string
 export function mergeSame(repairs: readonly Repair[]): Repair[] {
   const byEdits = new Map<string, Repair>();
   for (const repair of repairs) {
-    const key = JSON.stringify(repair.edits.map(({ url, find, replace }) => [url, find, replace]).sort());
+    const key = sameEdits(repair.edits);
     const known = byEdits.get(key);
     if (known) byEdits.set(key, { ...known, voor: [...known.voor, ...repair.voor], nagaanNl: [...new Set([...known.nagaanNl, ...repair.nagaanNl])] });
     else byEdits.set(key, repair);
@@ -314,7 +323,16 @@ export function together(repairs: readonly Repair[], texts: Texts): Together {
   const kept: Repair[] = [];
   const leftOut: Together["leftOut"] = [];
   const editsOf = (list: readonly Repair[]): Edit[] => [...new Map(list.flatMap((repair) => repair.edits).map((edit) => [JSON.stringify([edit.url, edit.find, edit.replace]), edit])).values()];
-  const fits = (list: readonly Repair[]): boolean => editsThatMiss(changeOf({ titleNl: "samen", edits: editsOf(list) }), texts).length === 0;
+  /** On which addresses each edit is made, when these repairs are made in turn. */
+  const madeBy = (list: readonly Repair[]): Set<string> => {
+    const edits = editsOf(list);
+    return new Set([...texts].flatMap(([url, text]) => applyChange(changeOf({ titleNl: "samen", edits }), url, text).attempts.filter((attempt) => attempt.matches === 1).map((attempt) => JSON.stringify([url, edits[attempt.edit]]))));
+  };
+  // A repair fits when all of them are made on every address where each is made alone: a pattern can miss one page and still meet another.
+  const fits = (list: readonly Repair[]): boolean => {
+    const made = madeBy(list);
+    return list.every((repair) => [...madeBy([repair])].every((edit) => made.has(edit)));
+  };
   for (const repair of order) {
     if (fits([...kept, repair])) {
       kept.push(repair);
@@ -330,6 +348,8 @@ export function together(repairs: readonly Repair[], texts: Texts): Together {
 
 export interface TriedRepair {
   repair: Repair;
+  /** The defects for which no later repair was tried. */
+  lastFor: string[];
   urls: string[];
   comparison: TrialComparison;
   /** Null when there was nothing to judge, or no agent gave a judgement that holds. */
@@ -362,36 +382,48 @@ export interface Overview {
   tried: TriedRepair[];
   /** How many repairs were tried before it, by the id of the defect. */
   attempts: ReadonlyMap<string, number>;
-  none: RepairAnswer["geenOplossing"];
+  none: (RepairAnswer["geenOplossing"][number] & { noAgent?: boolean })[];
   all: { comparison: TrialComparison; names: string[]; leftOut: Together["leftOut"]; pages: number } | null;
 }
 
 const OWNER_NL: Record<string, string> = { content: "redactie", design: "vormgeving", techniek: "techniek", leverancier: "leverancier" };
-const cell = (text: string): string => oneLine(text).replaceAll("|", "\\|");
+const cell = (text: string): string => markdownLine(text).replaceAll("|", "\\|");
 const plural = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
 
 /** The one text for the owner of the site or its supplier. */
 export function overviewMarkdown(overview: Overview): string {
-  const { cases, confirmations, tried, all } = overview;
+  const { cases, confirmations, tried, all, none } = overview;
+  const line = markdownLine;
   const caseOf = (id: string): RepairCase => cases.find((entry) => entry.id === id)!;
+  const named = (ids: readonly string[]): string => ids.map((id) => `**${id}** ${line(caseOf(id).titleNl)}`).join("; ");
   const holds = (value: Confirmation["klopt"]): Confirmation[] => confirmations.filter((entry) => entry.klopt === value);
-  const good = tried.filter(isGood);
-  const bad = tried.filter((entry) => !isGood(entry));
-  const solved = new Set(good.flatMap((entry) => entry.repair.voor));
+  const current = tried.filter((entry) => entry.lastFor.length > 0);
+  const good = current.filter(isGood);
+  const bad = current.filter((entry) => !isGood(entry));
+  const isTried = new Set(current.flatMap((entry) => entry.lastFor));
+  // After a repair that was not good there can be no second; that defect was tried, and the reason is told with it.
+  const untried = none.map((entry) => ({ ...entry, voor: entry.voor.filter((id) => !isTried.has(id)) })).filter((entry) => entry.voor.length > 0);
+  const count = (entries: { voor: string[] }[]): number => entries.flatMap((entry) => entry.voor).length;
   const unfit = cases.filter((entry) => entry.unfitNl !== null);
   const [notSeen, unsure] = [holds("nee"), holds("kan niet bepalen")];
   const number = new Map(good.map((entry, at) => [entry.repair.naam, at + 1]));
   const leftOut = new Map(all?.leftOut.map((entry) => [entry.naam, entry.whyNl]) ?? []);
   const setBack = good.filter((entry) => entry.inAll !== null && entry.inAll.outcome !== "opgelost");
-  const togetherNl = (entry: TriedRepair): string => (leftOut.has(entry.repair.naam) ? "past er niet bij" : (entry.inAll?.outcome ?? "niet beoordeeld"));
+  const togetherNl = (entry: TriedRepair): string => (leftOut.has(entry.repair.naam) ? "past er niet bij" : (entry.inAll?.outcome ?? (good.length === 1 ? "geen andere" : "niet beoordeeld")));
   const section = (titleNl: string, lines: string[]): string[] => (lines.length === 0 ? [] : [`## ${titleNl}`, "", ...lines, ""]);
-  const at = (lines: TrialLine[]): string[] => lines.map((line) => `- ${line.where}: ${line.textNl}`);
+  const at = (lines: TrialLine[]): string[] => lines.map((entry) => `- ${entry.where}: ${line(entry.textNl)}`);
   const sub = (titleNl: string, lines: string[]): string[] => (lines.length === 0 ? [] : [titleNl, "", ...lines, ""]);
-  // A repair that broke something only together has that in the measurement of all of them, and in none of its own.
-  const alone = new Set(good.flatMap((entry) => [...entry.comparison.worse, ...entry.comparison.lost].map((line) => `${line.where} ${line.textNl}`)));
-  const onlyTogether = all === null ? [] : [...all.comparison.worse, ...all.comparison.lost].filter((line) => !alone.has(`${line.where} ${line.textNl}`));
+  // Seen with all of them on every page, and with none of them on its own pages.
+  const alone = new Set(good.flatMap((entry) => [...entry.comparison.worse, ...entry.comparison.lost].map(({ where, textNl }) => `${where} ${textNl}`)));
+  const onlyInAll = all === null ? [] : [...all.comparison.worse, ...all.comparison.lost].filter(({ where, textNl }) => !alone.has(`${where} ${textNl}`));
+  const triedOn = (entry: TriedRepair): string => {
+    const pages = new Set(entry.lastFor.flatMap((id) => caseOf(id).pages));
+    const known = entry.urls.filter((url) => pages.has(url)).length;
+    const more = entry.lastFor.some((id) => caseOf(id).morePages) ? ", en zegt dat het er meer zijn" : "";
+    return `${entry.urls.join(", ")}. Het onderzoek noemt ${plural(pages.size, "pagina", "pagina's")}${more}${known < pages.size ? `; daarvan zijn er hier ${known} bekeken` : ""}`;
+  };
   return `${[
-    `# Geteste oplossingen voor ${overview.site.name}`,
+    `# Geteste oplossingen voor ${line(overview.site.name)}`,
     "",
     `Bij het onderzoek van ${overview.evaluatedAt.slice(0, 10)} op ${overview.site.baseUrl}. loep heeft de oplossingen uitgeprobeerd in zijn eigen browser. De site zelf is niet veranderd.`,
     "",
@@ -399,28 +431,30 @@ export function overviewMarkdown(overview: Overview): string {
     "",
     "| | Gebreken |",
     "|---|---|",
-    `| Opgelost in de proef, met ${plural(good.length, "oplossing", "oplossingen")} | ${solved.size} |`,
-    `| Oplossing geprobeerd, niet goed genoeg | ${new Set(bad.flatMap((entry) => entry.repair.voor)).size} |`,
-    `| Geen oplossing te schrijven in wat de site stuurt | ${overview.none.flatMap((entry) => entry.voor).length + unfit.length} |`,
+    `| Opgelost in de proef, met ${plural(good.length, "oplossing", "oplossingen")} | ${good.flatMap((entry) => entry.lastFor).length} |`,
+    `| Oplossing geprobeerd, niet goed genoeg | ${bad.flatMap((entry) => entry.lastFor).length} |`,
+    `| Niet op te lossen met een wijziging in wat de site stuurt | ${count(untried.filter((entry) => !entry.noAgent)) + unfit.length} |`,
+    ...(untried.some((entry) => entry.noAgent) ? [`| Geen agent schreef een oplossing die past | ${count(untried.filter((entry) => entry.noAgent))} |`] : []),
     `| Niet teruggezien op de pagina, dus geen voorstel | ${notSeen.length} |`,
     `| Niet na te gaan of het gebrek er is, dus geen voorstel | ${unsure.length} |`,
     "",
-    "Opgelost betekent: een agent die de oplossing niet schreef zag het gebrek zonder de wijziging wel en met de wijziging niet meer, en de metingen vonden geen nieuw gebrek. Dat oordeel komt van een taalmodel en kan fout zijn. Laat een mens elke oplossing nalopen voordat je haar doorvoert.",
+    "Opgelost betekent: een agent die de oplossing niet schreef zag het gebrek zonder de wijziging wel en met de wijziging niet meer, en de metingen vonden geen nieuw gebrek op de pagina's waarop de oplossing apart is geprobeerd. Dat oordeel komt van een taalmodel en kan fout zijn. Laat een mens elke oplossing nalopen voordat je haar doorvoert.",
     "",
     ...section("Oplossingen die in de proef werkten", good.length === 0 ? [] : [
       "| Nr. | Oplossing | Voor | Wie | Meting | Met alle andere samen |",
       "|---|---|---|---|---|---|",
-      ...good.map((entry) => `| ${number.get(entry.repair.naam)} | ${cell(entry.repair.titleNl)} | ${entry.repair.voor.map((id) => `${id} (${caseOf(id).criteria.join(", ")})`).join("; ")} | ${[...new Set(entry.repair.voor.map((id) => OWNER_NL[caseOf(id).owner] ?? caseOf(id).owner))].join(", ")} | ${entry.comparison.outcome} | ${togetherNl(entry)} |`),
+      ...good.map((entry) => `| ${number.get(entry.repair.naam)} | ${cell(entry.repair.titleNl)} | ${entry.lastFor.map((id) => `${id} (${caseOf(id).criteria.join(", ")})`).join("; ")} | ${[...new Set(entry.lastFor.map((id) => OWNER_NL[caseOf(id).owner] ?? caseOf(id).owner))].join(", ")} | ${entry.comparison.outcome} | ${togetherNl(entry)} |`),
     ]),
-    ...section("Alle goede oplossingen samen", all === null ? [] : [
-      `${plural(all.names.length, "oplossing is", "oplossingen zijn")} samen gemeten op ${plural(all.pages, "pagina", "pagina's")}: **${all.comparison.outcome}**.`,
+    ...section("Op alle pagina's gemeten", all === null ? [] : [
+      `${plural(all.names.length, "goede oplossing is", "goede oplossingen zijn samen")} gemeten op ${plural(all.pages, "pagina", "pagina's")}: **${all.comparison.outcome}**.`,
       "",
-      ...sub("Dit kwam er alleen in de gezamenlijke meting bij. Kijk ernaar voordat je alles tegelijk doorvoert:", at(onlyTogether)),
-      ...sub("Niet toegepast of niet gemeten:", [...all.comparison.notMade.map((line) => `- ${line}`), ...at(all.comparison.notMeasured)]),
+      ...sub("Deze meting zag het volgende, en de losse metingen niet. Het kan van één oplossing komen, op een pagina waar zij niet apart is gemeten, of van een combinatie. Kijk ernaar voordat je iets doorvoert:", at(onlyInAll)),
+      ...sub("Hier kon loep niet kijken. Open het zelf, met de oplossingen erin:", at(all.comparison.unseen)),
+      ...sub("Niet toegepast of niet gemeten:", [...all.comparison.notMade.map((entry) => `- ${line(entry)}`), ...at(all.comparison.notMeasured)]),
       ...sub("Deze werkten apart wel, en samen met de andere volgens de agent niet meer:", setBack.map((entry) => `- Oplossing ${number.get(entry.repair.naam)}: ${entry.inAll!.outcome}. ${[entry.inAll!.withNl, ...entry.inAll!.worseNl].join(" ")}`)),
-      ...sub("Deze zijn niet samen met de rest geprobeerd. Voer ze apart door en meet dan opnieuw:", all.leftOut.map((entry) => `- Oplossing ${number.get(entry.naam)}: ${entry.whyNl}.`)),
+      ...sub("Deze zijn niet samen met de rest geprobeerd. Voer ze apart door en meet dan opnieuw:", all.leftOut.map((entry) => `- Oplossing ${number.get(entry.naam)}: ${line(entry.whyNl)}.`)),
     ]),
-    ...section("Wat een mens moet nagaan", [
+    ...section("Wat een mens moet nagaan", good.length === 0 ? [] : [
       "Bij elke oplossing:",
       "",
       "- Laat iemand die dagelijks hulpsoftware gebruikt het proberen.",
@@ -430,31 +464,34 @@ export function overviewMarkdown(overview: Overview): string {
       ...sub("Bij deze oplossingen ook:", good.flatMap((entry) => {
         const own = [
           ...entry.repair.nagaanNl,
-          ...(entry.comparison.lost.length > 0 ? [`Mag dit weg? ${entry.comparison.lost.map((line) => line.textNl).filter((line, position, lines) => lines.indexOf(line) === position).join("; ")}.`] : []),
-          ...(entry.judgement?.uncheckedNl ?? []).map((line) => `Kon de agent niet nagaan: ${line}`),
+          ...(entry.comparison.lost.length > 0 ? [`Mag dit weg? ${[...new Set(entry.comparison.lost.map(({ textNl }) => textNl))].join("; ")}.`] : []),
+          ...(entry.judgement?.uncheckedNl ?? []).map((text) => `Kon de agent niet nagaan: ${text}`),
         ];
-        return own.length === 0 ? [] : [`- Oplossing ${number.get(entry.repair.naam)}, ${entry.repair.titleNl}`, ...own.map((line) => `  - ${oneLine(line)}`)];
+        return own.length === 0 ? [] : [`- Oplossing ${number.get(entry.repair.naam)}, ${line(entry.repair.titleNl)}`, ...own.map((text) => `  - ${line(text)}`)];
       })),
     ]),
     ...section("Waar geen oplossing lukte", [
-      ...bad.map((entry) => `- ${entry.repair.voor.map((id) => `**${id}** ${caseOf(id).titleNl}`).join("; ")}. ${plural(Math.max(...entry.repair.voor.map((id) => overview.attempts.get(id) ?? 1)), "poging", "pogingen")}. ${whyNotNl(entry).map(oneLine).join(" ")}`),
-      ...overview.none.map((entry) => `- ${entry.voor.map((id) => `**${id}** ${caseOf(id).titleNl}`).join("; ")}. ${oneLine(entry.waaromNl)}`),
-      ...unfit.map((entry) => `- **${entry.id}** ${entry.titleNl}. ${entry.unfitNl}`),
+      ...bad.map((entry) => {
+        const later = none.filter((other) => other.voor.some((id) => entry.lastFor.includes(id))).map((other) => line(other.waaromNl));
+        return `- ${named(entry.lastFor)}. ${plural(Math.max(...entry.lastFor.map((id) => overview.attempts.get(id) ?? 1)), "poging", "pogingen")}. ${[...whyNotNl(entry).map(line), ...(later.length > 0 ? ["Daarna schreef een agent er geen andere oplossing voor:", ...later] : [])].join(" ")}`;
+      }),
+      ...untried.map((entry) => `- ${named(entry.voor)}. ${line(entry.waaromNl)}`),
+      ...unfit.map((entry) => `- ${named([entry.id])}. ${entry.unfitNl}`),
     ]),
     ...section("Bevindingen die een tweede agent niet bevestigde", [...notSeen, ...unsure].length === 0 ? [] : [
       "Hier is geen oplossing voor gezocht. Zoek eerst uit of de bevinding klopt. Het onderzoek zelf is niet aangepast.",
       "",
-      ...[...notSeen, ...unsure].map((entry) => `- **${entry.id}** ${caseOf(entry.id).titleNl}: ${entry.klopt === "nee" ? "niet gezien" : "niet na te gaan"}. ${oneLine(entry.waaromNl)}`),
+      ...[...notSeen, ...unsure].map((entry) => `- ${named([entry.id])}: ${entry.klopt === "nee" ? "niet gezien" : "niet na te gaan"}. ${line(entry.waaromNl)}`),
     ]),
     ...section("De wijzigingen", good.flatMap((entry) => [
-      `### ${number.get(entry.repair.naam)}. ${entry.repair.titleNl}`,
+      `### ${number.get(entry.repair.naam)}. ${line(entry.repair.titleNl)}`,
       "",
-      `Voor: ${listNl(entry.repair.voor.map((id) => `${id}, ${caseOf(id).titleNl}`))}`,
+      `Voor: ${named(entry.lastFor)}`,
       "",
-      `- Geprobeerd op: ${entry.urls.join(", ")}`,
+      `- Geprobeerd op: ${triedOn(entry)}.`,
       `- Zonder de wijziging zag de agent: ${entry.judgement!.withoutNl}`,
       `- Met de wijziging: ${entry.judgement!.withNl}`,
-      ...entry.comparison.better.map((line) => `- Beter in de meting: ${line.where}: ${line.textNl}`),
+      ...entry.comparison.better.map(({ where, textNl }) => `- Beter in de meting: ${where}: ${line(textNl)}`),
       "",
       ...entry.repair.edits.flatMap((edit) => [`In ${edit.url}`, "", "Nu:", "", code(edit.find), "", "Wordt:", "", code(edit.replace === "" ? "(niets)" : edit.replace), ""]),
     ])),

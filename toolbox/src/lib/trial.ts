@@ -4,7 +4,7 @@
  * what a visitor or assistive technology no longer gets. A defect also leaves the measurements when someone hides the
  * element that has it, so a loss always asks for a look, also when the finding itself is gone.
  */
-import type { JudgedOutcome, Judgement } from "./judgement.ts";
+import { markdownLine, type JudgedOutcome, type Judgement } from "./judgement.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { editsNotMade, type Change } from "./change.ts";
@@ -476,7 +476,7 @@ export function trialMarkdown(change: Change, comparison: TrialComparison, findi
   const at = (lines: TrialLine[]): string[] => lines.map((line) => `${line.where}: ${line.textNl}`);
   const person = forPersonNl(comparison, judgement);
   return `${[
-    `# Voorstel: ${change.titleNl}`,
+    `# Voorstel: ${markdownLine(change.titleNl)}`,
     "",
     "loep heeft deze wijziging uitgeprobeerd in zijn eigen browser. De site zelf is niet veranderd.",
     "",
