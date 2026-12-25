@@ -58,7 +58,7 @@ async function runStep(step: SweepStep, options: SweepOptions): Promise<string[]
   const result = await documents(run, { fresh });
   const media = result.media;
   return [
-    result.documents === 0 ? "geen documenten in de steekproef" : `${result.documents} documenten: ${result.read} ingelezen, ${result.notRead} van een soort die niet wordt ingelezen, ${result.failed - (result.limited ?? 0)} niet op te halen of te openen${result.limited ? `, ${result.limited} niet ingelezen door een grens van loep` : ""}${result.kept ? `; ${result.kept} niet veranderd sinds de vorige veegronde en overgenomen` : ""}`,
+    result.documents === 0 ? "geen documenten in de steekproef" : `${result.documents} documenten: ${result.read} ingelezen${result.partial ? ` (${result.partial} voor een deel)` : ""}, ${result.notRead} van een soort die niet wordt ingelezen, ${result.failed - (result.limited ?? 0)} niet op te halen of te openen${result.limited ? `, ${result.limited} niet ingelezen door een grens van loep of een programma dat ontbreekt` : ""}${result.kept ? `; ${result.kept} niet veranderd sinds de vorige veegronde en overgenomen` : ""}`,
     ...(media ? [`${media.files} audio- en videobestanden: ${media.listened} beluisterd, ${media.notRead} niet op te halen of te lezen, ${media.notExamined} niet onderzocht (een grens van de veegronde)`] : []),
   ];
 }

@@ -8,7 +8,8 @@ import type { RunData } from "./rundata.ts";
  */
 
 const LIMIT = 40;
-const capped = <T>(items: T[]): { total: number; shown: T[]; notShown?: number } => ({ total: items.length, shown: items.slice(0, LIMIT), ...(items.length > LIMIT ? { notShown: items.length - LIMIT } : {}) });
+/** `counted` is how many there are in the whole document, when the facts hold only the first of them. */
+const capped = <T>(items: T[], counted: number = items.length): { total: number; shown: T[]; notShown?: number } => ({ total: counted, shown: items.slice(0, LIMIT), ...(counted > Math.min(items.length, LIMIT) ? { notShown: counted - Math.min(items.length, LIMIT) } : {}) });
 
 /**
  * The rules of the veraPDF PDF/UA-1 profile on how the structure tree is built: its root and
@@ -79,18 +80,21 @@ function captionsOf(run: RunData, url: string): { figureCaptions?: string[] } {
   return found.size > 0 ? { figureCaptions: [...found].slice(0, 4) } : {};
 }
 
+/** How many of a list have something, in the whole document: the lists themselves stop at a limit. */
+const inAll = (counted: number | undefined, listed: number): number => counted ?? listed;
+
 const images: Part = (facts) => ({
   ...pictureFile(facts),
-  images: { total: facts.pdf?.counts.images ?? facts.images.length, withAlternative: facts.images.filter((image) => image.alt).length, decorative: facts.images.filter((image) => image.decorative).length, withoutAlternative: capped(facts.images.filter((image) => !image.alt && !image.decorative).map((image) => ({ page: image.page, context: image.context }))), alternatives: capped(facts.images.filter((image) => image.alt).map((image) => ({ page: image.page, alt: image.alt }))) },
+  images: { total: facts.pdf?.counts.images ?? facts.images.length, withAlternative: facts.pdf?.counts.imagesWithoutAlternative !== undefined ? facts.pdf.counts.images - facts.pdf.counts.imagesWithoutAlternative : facts.images.filter((image) => image.alt).length, decorative: facts.images.filter((image) => image.decorative).length, withoutAlternative: capped(facts.images.filter((image) => !image.alt && !image.decorative).map((image) => ({ page: image.page, context: image.context })), facts.pdf?.counts.imagesWithoutAlternative), alternatives: capped(facts.images.filter((image) => image.alt).map((image) => ({ page: image.page, alt: image.alt }))) },
   ...(facts.pdf ? { tagged: facts.pdf.tagged, imageObjectsInContent: facts.pdf.imageObjects, scanPages: facts.pdf.scanPages, ...(facts.pdf.scanNotCheckedNl ? { scanNotCheckedNl: facts.pdf.scanNotCheckedNl } : {}) } : {}),
 });
 
 const structure: Part = (facts) => ({
   ...(facts.pdf ? { tagged: facts.pdf.tagged, tags: facts.pdf.tags, tagTextRead: facts.pdf.tagTextRead, lists: facts.pdf.lists } : {}),
-  headings: capped(facts.headings),
-  tables: { total: facts.tables.length, withoutHeader: facts.tables.filter((table) => !table.hasHeader).length, rows: capped(facts.tables) },
+  headings: capped(facts.headings, facts.pdf?.counts.headings),
+  tables: { total: inAll(facts.pdf?.counts.tables, facts.tables.length), withoutHeader: inAll(facts.pdf?.counts.tablesWithoutHeader, facts.tables.filter((table) => !table.hasHeader).length), rows: capped(facts.tables, facts.pdf?.counts.tables) },
   ...(facts.office ? { paragraphsThatLookLikeAHeading: capped(facts.office.fakeHeadings), lists: facts.office.lists, ...(facts.office.slides ? { slidesWithoutTitle: facts.office.slides.filter((slide) => !slide.title).map((slide) => slide.slide), slides: facts.office.slides.length } : {}), ...(facts.office.sheets ? { sheets: facts.office.sheets } : {}) } : {}),
-  fields: { total: facts.fields.length, withoutName: facts.fields.filter((field) => !field.name).length },
+  fields: { total: inAll(facts.pdf?.counts.fields, facts.fields.length), withoutName: inAll(facts.pdf?.counts.fieldsWithoutName, facts.fields.filter((field) => !field.name).length) },
 });
 
 const order: Part = (facts) => ({
@@ -109,10 +113,10 @@ const imagesOfText: Part = (facts) => ({
 
 const title: Part = (facts) => ({ title: facts.title, fileName: decodeURIComponent(new URL(facts.url).pathname.split("/").pop() ?? ""), ...(facts.pdf ? { titleShownInTitleBar: facts.pdf.displayDocTitle } : {}), firstHeading: facts.headings[0]?.text ?? facts.office?.slides?.[0]?.title ?? null, ...(facts.plain ? { titleProperty: false, notApplicableNl: PLAIN_TITLE_NOT_APPLICABLE_NL } : facts.image ? { titleProperty: false, notApplicableNl: IMAGE_TITLE_NOT_APPLICABLE_NL } : {}) });
 
-const links: Part = (facts) => ({ links: capped(facts.links), ...(facts.pdf ? { linkAnnotationsOnPages: facts.pdf.linkAnnotations, linksInTags: facts.pdf.counts.links + facts.pdf.nestedLinks, nestedLinks: facts.pdf.nestedLinks, tagTextRead: facts.pdf.tagTextRead } : {}) });
+const links: Part = (facts) => ({ links: capped(facts.links, facts.pdf?.counts.links), ...(facts.pdf ? { linkAnnotationsOnPages: facts.pdf.linkAnnotations, linksInTags: facts.pdf.counts.links + facts.pdf.nestedLinks, nestedLinks: facts.pdf.nestedLinks, tagTextRead: facts.pdf.tagTextRead } : {}) });
 
 const headings: Part = (facts) => ({
-  headings: capped(facts.headings),
+  headings: capped(facts.headings, facts.pdf?.counts.headings),
   ...(facts.pdf ? { bookmarks: facts.pdf.bookmarks } : {}),
   ...(facts.office?.slides ? { slideTitles: capped(facts.office.slides.map((slide) => ({ slide: slide.slide, title: slide.title }))) } : {}),
   ...(facts.office?.sheets ? { sheetNames: facts.office.sheets.map((sheet) => sheet.name) } : {}),
@@ -122,11 +126,16 @@ const headings: Part = (facts) => ({
 const language: Part = (facts) => ({ language: facts.language, partsWithOwnLanguage: capped(facts.pdf?.languageParts ?? facts.office?.languageParts ?? []), ...(facts.plain ? { languageProperty: false, notApplicableNl: PLAIN_LANGUAGE_NOT_APPLICABLE_NL } : facts.image ? { languageProperty: false, notApplicableNl: IMAGE_LANGUAGE_NOT_APPLICABLE_NL } : {}) });
 
 const nameRoleValue: Part = (facts) => ({
-  fields: { total: facts.fields.length, withoutName: capped(facts.fields.filter((field) => !field.name)), withName: capped(facts.fields.filter((field) => field.name)) },
+  fields: { total: inAll(facts.pdf?.counts.fields, facts.fields.length), withoutName: capped(facts.fields.filter((field) => !field.name), facts.pdf?.counts.fieldsWithoutName), withName: capped(facts.fields.filter((field) => field.name)) },
   ...(facts.pdf ? { tagged: facts.pdf.tagged, encryption: facts.pdf.encryption, linkAnnotationsOnPages: facts.pdf.linkAnnotations, linksInTags: facts.pdf.counts.links + facts.pdf.nestedLinks, nestedLinks: facts.pdf.nestedLinks } : {}),
 });
 
 const PARTS: Record<string, Part> = { "1.1.1": images, "1.3.1": structure, "1.3.2": order, "1.4.5": imagesOfText, "2.4.2": title, "2.4.4": links, "2.4.6": headings, "3.1.1": language, "3.1.2": language, "4.1.2": nameRoleValue };
+
+/** Of a pdf whose objects were not read, an empty list or a missing language says nothing: only what other programs said of it goes along. */
+const withoutStructure: Part = (facts) => ({ tagged: facts.pdf!.tagged, structureRead: false, scanPages: facts.pdf!.scanPages, note: "De taal, tags, koppen, afbeeldingen, tabellen, links en formuliervelden van dit bestand zijn niet gelezen (zie partlyReadNl). Dat ze hier ontbreken, is geen bevinding en geen goedkeuring. Bekijk de pagina's met `document <label> --page n`." });
+/** The criteria whose facts about a pdf come from its objects. The title comes from another program. */
+const NEEDS_STRUCTURE = new Set(["1.1.1", "1.3.1", "1.3.2", "1.4.5", "2.4.4", "2.4.6", "3.1.1", "3.1.2", "4.1.2"]);
 
 export function documents(run: RunData, criterion: string): unknown {
   const all = run.documents ?? [];
@@ -151,7 +160,8 @@ export function documents(run: RunData, criterion: string): unknown {
           linkTexts: [...new Set(document.item.linkedFrom.map((link) => link.text))].slice(0, 4),
           // What a picture says can stand next to the link to it, so the judge needs the page of that link (#974).
           ...(facts.kind === "image" ? { linkedOn: [...new Set(document.item.linkedFrom.map((link) => run.pages?.find((page) => page.item.url === link.page)?.label ?? link.page))].slice(0, 4), ...captionsOf(run, document.item.url) } : {}),
-          ...(part ? part(facts) : {}),
+          ...(facts.partialNl ? { partlyReadNl: facts.partialNl } : {}),
+          ...(part ? (facts.pdf?.structureRead === false && NEEDS_STRUCTURE.has(criterion) ? withoutStructure(facts) : part(facts)) : {}),
           ...(facts.plain ? { plainText: { format: facts.plain.format, contentType: facts.plain.contentType, charset: facts.plain.charset, validUtf8: facts.plain.validUtf8, downloadNames: [...new Set(document.item.linkedFrom.flatMap((link) => (link.download ? [link.download] : [])))], ...(charsetNoteNl(facts.plain) ? { charsetNoteNl: charsetNoteNl(facts.plain) } : {}) } } : {}),
           ...pdfUa(facts, criterion),
           ...(criterion === "3.1.1" || criterion === "3.1.2" ? { textFile: facts.files.text } : {}),

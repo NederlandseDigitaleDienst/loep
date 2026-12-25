@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, createReadStream, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { maskBytes, maskText } from "./secrets.ts";
 
@@ -35,8 +35,11 @@ export function stableId(prefix: string, ...parts: string[]): string {
   return `${prefix}-${sha256(parts.join("\u0000")).slice(0, 12)}`;
 }
 
+/** The hash of a file, read in pieces: a document of a run can be a gigabyte. */
 export async function sha256File(path: string): Promise<string> {
-  return sha256(await readFile(path));
+  const hash = createHash("sha256");
+  for await (const piece of createReadStream(path)) hash.update(piece as Buffer);
+  return hash.digest("hex");
 }
 
 /**

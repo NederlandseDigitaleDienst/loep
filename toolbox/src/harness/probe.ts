@@ -154,6 +154,10 @@ function askOnce(choice: Choice, { timeoutMs = PROBE_MS, signal, run }: ProbeOpt
   }
   const folder = cwd;
   return new Promise((resolve) => {
+    // Before the agent starts: a stop that came between its start and this ended loep at once and left the picture.
+    // `stopAll` runs from the event loop at the earliest, so everything it uses is there by then.
+    const onSignal = (name: NodeJS.Signals): void => stopAll(name);
+    if (signal === undefined) for (const each of SIGNALS) process.on(each, onSignal);
     const child = spawn(programOf(choice), probeArgs(choice, questionNl(picture)), { cwd: folder, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
     let placed: ReturnType<typeof putAgent> | null = null;
     let stdout = "";
@@ -188,11 +192,10 @@ function askOnce(choice: Choice, { timeoutMs = PROBE_MS, signal, run }: ProbeOpt
     const stopAll = (name: NodeJS.Signals): void => {
       stop();
       cleanUp();
-      for (const each of SIGNALS) process.off(each, stopAll);
+      for (const each of SIGNALS) process.off(each, onSignal);
       process.kill(process.pid, name);
     };
-    if (signal === undefined) for (const each of SIGNALS) process.on(each, stopAll);
-    else signal.addEventListener("abort", stop, { once: true });
+    signal?.addEventListener("abort", stop, { once: true });
     if (run !== undefined && child.pid !== undefined) {
       try {
         placed = putAgent(child.pid, run);
@@ -216,7 +219,7 @@ function askOnce(choice: Choice, { timeoutMs = PROBE_MS, signal, run }: ProbeOpt
       killGroup();
       await letSignalsIn();
       clearTimeout(closing);
-      for (const each of SIGNALS) process.off(each, stopAll);
+      for (const each of SIGNALS) process.off(each, onSignal);
       signal?.removeEventListener("abort", stop);
       placed?.leave();
       cleanUp();

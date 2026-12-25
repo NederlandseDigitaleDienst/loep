@@ -1,8 +1,9 @@
 import { existsSync } from "node:fs";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { tool } from "../../lib/typst.ts";
 import { notMeasuredBecause, type NotMeasured } from "../../lib/not-measured.ts";
+import { type BoundedResult, type Bounds, startOf, stoppedNl } from "./bounds.ts";
+import { type Dict, isDict, QpdfJson } from "./qpdf-json.ts";
 
 /**
  * Poppler reads the text of a tag by its marked-content id (MCID), and ends that text at the
@@ -128,50 +129,69 @@ export function flattenNestedMarkedContent(content: string, stack: MarkedStack =
   return { content: out + content.slice(from), removed };
 }
 
-const NO_COPY = notMeasuredBecause("of poppler tekst van tags verliest bij geneste gemarkeerde inhoud, is niet gemeten: qpdf schreef geen kopie van het bestand. Koppen, links en tabellen kunnen er met minder tekst staan dan het document heeft");
+/** A content stream larger than this is not taken into memory: such a stream is a drawing, not text. */
+const MAX_STREAM_BYTES = 64 * 1024 * 1024;
+const LOST_NL = "Koppen, links en tabellen kunnen er met minder tekst staan dan het document heeft";
+const noCopy = (whyNl: string): NotMeasured => notMeasuredBecause(`of poppler tekst van tags verliest bij geneste gemarkeerde inhoud, is niet gemeten: ${whyNl}. ${LOST_NL}`);
 
 /**
- * A copy of the PDF in which the text of every tag can be read whole, or null when nothing in
- * it needs that or qpdf is not there. A qpdf that wrote no copy leaves the text of the tags in doubt, which is said. Made with qpdf in its form for editing (QDF), the content
- * streams of the pages rewritten, and written again by qpdf, which finds the new length of each
- * stream and the place of each object itself. (fix-qdf would do that too, but before qpdf 12 it
- * takes no file to write to.)
+ * A copy of the PDF in which the text of every tag can be read whole, or null when nothing in it needs that or
+ * qpdf is not there. A copy that could not be made leaves the text of the tags in doubt, which is said. qpdf
+ * writes only the content streams of the pages to files, one each, and puts the changed ones back: pictures are
+ * never unpacked, so a document of hundreds of megabytes takes no more memory than its largest content stream.
  */
-export async function readableTagCopy(pdf: string, scratch: string, timeoutMs: number): Promise<{ path: string; removed: number } | null | NotMeasured> {
-  const qdf = join(scratch, "marked.qdf");
-  const edited = join(scratch, "marked-edited.qdf");
-  const copy = join(scratch, "marked.pdf");
+export async function readableTagCopy(pdf: string, pages: readonly { contents: string[] }[], bounds: Bounds, timeoutMs: number): Promise<{ path: string; removed: number } | null | NotMeasured> {
+  const prefix = join(bounds.scratch, "content");
+  const listed = join(bounds.scratch, "content.json");
+  const change = join(bounds.scratch, "content-change.json");
+  const asked = join(bounds.scratch, "content-arguments");
+  const copy = join(bounds.scratch, "marked.pdf");
+  // A stream two pages share is one object, read with the nesting of the first page that has it.
+  const streams = [...new Set(pages.flatMap((page) => page.contents))];
+  const why = (ran: BoundedResult): string => (ran.stopped ? `qpdf is gestopt, omdat ${stoppedNl(ran.stopped)}` : "qpdf schreef geen kopie van het bestand");
+  if (streams.length === 0) return null;
   try {
-    const made = await tool("qpdf", ["--qdf", "--object-streams=disable", pdf, qdf], timeoutMs);
+    await writeFile(asked, ["--json=2", "--json-key=qpdf", "--json-stream-data=file", `--json-stream-prefix=${prefix}`, "--decode-level=generalized", ...streams.map((stream) => `--json-object=${stream.replace(/^(\d+) (\d+) R$/, "$1,$2")}`)].join("\n"));
+    const made = await bounds.run("qpdf", [`@${asked}`, pdf, listed], timeoutMs);
     if (!made.found) return null;
-    if (!existsSync(qdf)) return NO_COPY;
-    const text = await readFile(qdf, "latin1");
-    const stacks = new Map<string, MarkedStack>();
-    let out = "";
-    let from = 0;
+    const objects = made.stopped === null && existsSync(listed) ? await QpdfJson.open(listed, false) : null;
+    if (!objects) return noCopy(why(made));
+    const changed: Dict = {};
     let removed = 0;
-    const marker = "%% Contents for page ";
-    for (let at = text.indexOf(marker); at >= 0; at = text.indexOf(marker, at + marker.length)) {
-      const page = text.slice(at + marker.length, text.indexOf("\n", at));
-      const begin = text.indexOf("\nstream\n", at);
-      const end = begin < 0 ? -1 : text.indexOf("\nendstream", begin + 8);
-      if (begin < 0 || end < 0) break;
-      const stack = stacks.get(page) ?? [];
-      stacks.set(page, stack);
-      const flattened = flattenNestedMarkedContent(text.slice(begin + 8, end), stack);
-      removed += flattened.removed;
-      out += text.slice(from, begin + 8) + flattened.content;
-      from = end;
-      at = end;
+    let tooLarge = 0;
+    try {
+      const done = new Set<string>();
+      for (const page of pages) {
+        const stack: MarkedStack = [];
+        for (const reference of page.contents) {
+          if (done.has(reference)) continue;
+          done.add(reference);
+          const stream = objects.get(reference)?.stream;
+          const from = isDict(stream) && typeof stream.datafile === "string" ? stream.datafile : null;
+          if (!isDict(stream) || from === null) continue;
+          const { bytes, cut } = await startOf(from, MAX_STREAM_BYTES);
+          if (cut) {
+            tooLarge++;
+            continue;
+          }
+          const flattened = flattenNestedMarkedContent(bytes.toString("latin1"), stack);
+          if (flattened.removed === 0 && flattened.content.length === bytes.length) continue;
+          await writeFile(from, flattened.content, "latin1");
+          removed += flattened.removed;
+          changed[`obj:${reference}`] = { stream };
+        }
+      }
+      if (tooLarge > 0) return noCopy(`${tooLarge === 1 ? "de inhoud van een pagina is" : `de inhoud van ${tooLarge} pagina's is`} groter dan ${MAX_STREAM_BYTES / 1024 / 1024} MB`);
+      if (Object.keys(changed).length === 0) return null;
+      await writeFile(change, JSON.stringify({ version: 2, parameters: { decodelevel: "generalized" }, qpdf: [objects.header, changed] }));
+    } finally {
+      objects.close();
     }
-    if (removed === 0) return null;
-    await writeFile(edited, out + text.slice(from), "latin1");
-    // qpdf ends with 3 when it had to find lengths and places itself, and still writes the file.
-    const fixed = await tool("qpdf", [edited, copy], timeoutMs);
-    if (!fixed.found || !existsSync(copy)) return NO_COPY;
+    // qpdf ends with 3 on a warning, and still writes the file.
+    const put = await bounds.run("qpdf", [pdf, `--update-from-json=${change}`, copy], timeoutMs);
+    if (put.stopped !== null || !existsSync(copy)) return noCopy(why(put));
     return { path: copy, removed };
   } finally {
-    await rm(qdf, { force: true });
-    await rm(edited, { force: true });
+    for (const name of await readdir(bounds.scratch)) if (name.startsWith("content")) await rm(join(bounds.scratch, name), { force: true });
   }
 }
