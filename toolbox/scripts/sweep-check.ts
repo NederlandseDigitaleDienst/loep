@@ -119,12 +119,13 @@ export function sweepPlan(mode: SweepMode = "plain"): SweepPlan {
  * runs now. The two variants share the model; where they differ, an entry of the model names the
  * variants it holds for (`variants`), and a step names its element per variant (`target.defect`
  * and `target.clean`), because the clean twin is built differently around the same controls.
+ * scripts/lastig-check.ts has a model of its own, in `modelDir`.
  */
-export function installModel(run: string, variant: Variant, origins: { site: string; thirdParty: string }, disruptions = false, only?: string[]): void {
+export function installModel(run: string, variant: Variant, origins: { site: string; thirdParty: string }, disruptions = false, only?: string[], modelDir = MODEL_DIR): void {
   const fill = (text: string): string => text.replaceAll("{wsOrigin}", origins.site.replace(/^http/, "ws")).replaceAll("{origin}", origins.site).replaceAll("{thirdParty}", origins.thirdParty);
-  const model = JSON.parse(fill(readFileSync(join(MODEL_DIR, "site.json"), "utf8"))) as Record<string, unknown>;
+  const model = JSON.parse(fill(readFileSync(join(modelDir, "site.json"), "utf8"))) as Record<string, unknown>;
   // With disruptions the model has the page types of their pages as well.
-  if (disruptions) (model.pageTypes as unknown[]).push(...(JSON.parse(fill(readFileSync(join(MODEL_DIR, "disruptions.json"), "utf8"))) as { pageTypes: unknown[] }).pageTypes);
+  if (disruptions) (model.pageTypes as unknown[]).push(...(JSON.parse(fill(readFileSync(join(modelDir, "disruptions.json"), "utf8"))) as { pageTypes: unknown[] }).pageTypes);
   // With fewer pages the model keeps only those, and the parts on the page types that are left: check-site wants every page of the model in the inventory.
   if (only) Object.assign(model, modelForPages(model, only.map((path) => `${origins.site}${path}`)));
   for (const [key, entries] of Object.entries(model)) {
@@ -139,8 +140,8 @@ export function installModel(run: string, variant: Variant, origins: { site: str
   }
   mkdirSync(join(run, "recipes"), { recursive: true });
   writeFileSync(join(run, "site.json"), `${JSON.stringify(model, null, 2)}\n`);
-  for (const file of readdirSync(join(MODEL_DIR, "recipes")).filter((name) => name.endsWith(".json"))) {
-    const template = JSON.parse(fill(readFileSync(join(MODEL_DIR, "recipes", file), "utf8"))) as { name: string; start: unknown; steps: { target: string[] | Record<Variant, string[]> | null }[] };
+  for (const file of readdirSync(join(modelDir, "recipes")).filter((name) => name.endsWith(".json"))) {
+    const template = JSON.parse(fill(readFileSync(join(modelDir, "recipes", file), "utf8"))) as { name: string; start: unknown; steps: { target: string[] | Record<Variant, string[]> | null }[] };
     const { name, start } = template;
     const steps = template.steps.map((step) => ({ ...step, target: step.target === null || Array.isArray(step.target) ? step.target : step.target[variant] }));
     // The same id a session gives a saved state: a hash of where it starts and what it does.

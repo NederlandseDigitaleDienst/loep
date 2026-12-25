@@ -1,4 +1,5 @@
 import type { Candidate } from "./verdict.ts";
+import { isNotMeasured, measuredOr } from "./not-measured.ts";
 import type { AppearedText, DialogState, Facts, RunData } from "./rundata.ts";
 import { colourOnly, pageOfState, radioSets, type RadioSet } from "./extractors.ts";
 import { whyCandidateNl } from "./statusmessages.ts";
@@ -23,7 +24,7 @@ export function submitCandidates(run: RunData): SweepCandidate[] {
   for (const state of run.siteStates?.states ?? []) {
     if (!state.reached) continue;
     const after = run.stateEvidence?.[state.id]?.timeLimitsAfterSubmit;
-    if (!after?.submitted || after.navigated || !after.messages) continue;
+    if (!after?.submitted || after.navigated || !after.messages || isNotMeasured(after.messages)) continue;
     const page = pageOfState(run, state)?.label;
     if (!page) continue;
     for (const message of after.messages.messages) {
@@ -53,7 +54,8 @@ const within = (inner: string | null, outer: string): boolean => inner !== null 
  * neither a message nor a sign that the part stood already. Null when the button showed none.
  */
 function messagesOf(dialog: DialogState): AppearedText[] | null {
-  const appeared = dialog.appeared;
+  // What appeared and was not read stands in the row of the button; there is no text to make a candidate of.
+  const appeared = measuredOr(dialog.appeared, null);
   if (!appeared || dialog.requestBlocked) return null;
   const texts = appeared.texts.filter((text) => !within(text.where, dialog.triggerWhere));
   const silent = texts.filter((text) => text.announced === false && text.via === undefined && !within(appeared.focusAfter, text.where));

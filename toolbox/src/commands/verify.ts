@@ -10,6 +10,7 @@ import { DAEMON_POINTER, notHashed, outsideSeal, RECHECKS_DIR, SEAL_INDEX, seale
 import { registerSessionSecrets } from "../lib/login.ts";
 import { isPacked, openPack, readPackRecord, sizeNl, PACK_ARCHIVE, writeSummary } from "../lib/pack.ts";
 import { leakRefusalNl, scanRun } from "../lib/secrets.ts";
+import { originOfRun } from "../session/provenance.ts";
 
 export interface EvidenceIndex {
   files: Record<string, string>;
@@ -364,6 +365,9 @@ export async function verify(runDir: string): Promise<boolean> {
   process.stdout.write(check.signature ? `afgetekend op ${check.signature.signedAt.slice(0, 10)} voor zegel ${check.signature.sealSha256.slice(0, 12)}${via ? `, ${via}` : ""}\n` : "niet afgetekend\n");
   // A seal laid over a run that had changed keeps what a person said then: it stays visible that the evidence was touched after the first seal.
   for (const entry of check.resealed) process.stdout.write(`opnieuw verzegeld op ${entry.at.slice(0, 10)} na een wijziging, ${approvedByNl(entry.by)}: ${entry.note}; wat verschilde van zegel ${entry.from.slice(0, 12)}: ${entry.changes.slice(0, 3).join("; ")}${entry.changes.length > 3 ? `; en nog ${entry.changes.length - 3}` : ""}\n`);
+  // The seal says that nothing changed since; the log of the session process says who wrote the observations (#178). A packed run has them in its archive.
+  if (record !== null) process.stdout.write("herkomst van de waarnemingen: niet nagegaan, want ze zitten in het archief; pak de run daarvoor uit met unpack\n");
+  else for (const note of originOfRun(runDir).notesNl()) process.stdout.write(`herkomst van de waarnemingen: ${note}\n`);
   const answers = await answersRecorded(runDir);
   if (answers.answers > 0) process.stdout.write(`antwoorden van een persoon: ${answers.answers} (${waysNl(answers.answers, answers.viaTerminal, answers.viaConversation)})\n`);
   if (decisions) process.stdout.write(`besluiten over gebreken: ${decisions.decisions} (${waysNl(decisions.decisions, decisions.viaTerminal, decisions.viaConversation)}); buiten het zegel, als eigen laag ${decisions.sha256 ? decisions.sha256.slice(0, 12) : "zonder index"}\n`);

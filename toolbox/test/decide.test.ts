@@ -336,7 +336,7 @@ function writeRecheck(run: string, finding: string, measuredAt: string, outcome:
   writeFileSync(join(dir, "uitkomst.stamp.json"), canonicalJson({ outputSha256: sha256(text), observations: { [id]: sha256(observation) }, checkedAt: measuredAt }));
 }
 
-test("a defect decided as opgelost whose finding was measured again: the report, decide and the statement say so, the signed report has the rechecks in appendix C, and a finding still there is said too", async () => {
+test("a defect decided as opgelost whose finding was measured again: the report, decide and the statement say so, the signed report has the rechecks in appendix D, and a finding still there is said too", async () => {
   const run = await sealedRun();
   await sign({ run, ...SIGNER, terminal: typesSeal() });
   const [first] = (await decide({ run })).defects;
@@ -346,18 +346,18 @@ test("a defect decided as opgelost whose finding was measured again: the report,
 
   const report = (): string => readFileSync(join(run, "signed", "rapport.md"), "utf8");
   const chapter = (): string => report().split("## Maatregelen en beslissingen")[1]!.split("\n## ")[0]!;
-  const appendix = (): string => report().split("## Bijlage C: nametingen na het onderzoek")[1] ?? "";
+  const appendix = (): string => report().split("## Bijlage D: nametingen na het onderzoek")[1] ?? "";
   await render(run);
-  assert.equal(appendix(), "", "a signed report without a recheck that passed its check has no appendix C");
+  assert.equal(appendix(), "", "a signed report without a recheck that passed its check has no appendix D");
 
   writeRecheck(run, finding, "2026-11-03T10:00:00.000Z", "opgelost");
   assert.deepEqual(loadRechecks(run).checked.map((entry) => [entry.finding, entry.outcome]), [[finding, "opgelost"]], "the recheck passes as check-recheck left it");
   assert.ok(defectLineNl((await decide({ run, defect: first!.id })).defects[0]!).endsWith(": Opgelost volgens de organisatie (2026-11-02), nagemeten op 3 november 2026: opgelost"));
   const signedReport = await render(run);
-  if (signedReport.pdf !== null) assert.deepEqual(signedReport.pdfChecks.filter((problem) => !problem.includes("is niet geïnstalleerd")), [], "the PDF with appendix C and its links passes the checks");
+  if (signedReport.pdf !== null) assert.deepEqual(signedReport.pdfChecks.filter((problem) => !problem.includes("is niet geïnstalleerd")), [], "the PDF with appendix D and its links passes the checks");
   assert.ok(chapter().includes(`([${first!.id}](#${first!.id})), `) && chapter().includes(": **Opgelost volgens de organisatie (2 november 2026), nagemeten op 3 november 2026: opgelost**"), chapter());
-  // The line under the defect links to the recheck in appendix C, never to a file in the run.
-  assert.ok(chapter().includes(`  - Nagemeten, zie bijlage C: [${finding}](#nameting-${finding}). Een nameting van de bevinding zegt niet dat het criterium nu voldoet.`), chapter());
+  // The line under the defect links to the recheck in appendix D, never to a file in the run.
+  assert.ok(chapter().includes(`  - Nagemeten, zie bijlage D: [${finding}](#nameting-${finding}). Een nameting van de bevinding zegt niet dat het criterium nu voldoet.`), chapter());
   assert.ok(!report().includes("nametingen.md"));
   assert.ok(!chapter().includes("nog niet nagemeten"), "no defect of the chapter is opgelost without a recheck");
   assert.ok(appendix().includes("buiten het zegel en buiten de handtekening"));
@@ -373,8 +373,8 @@ test("a defect decided as opgelost whose finding was measured again: the report,
   assert.ok(defectLineNl((await decide({ run, defect: first!.id })).defects[0]!).endsWith(": Opgelost volgens de organisatie (2026-11-02), nagemeten op 5 november 2026: nog aanwezig"));
   await render(run);
   assert.ok(chapter().includes(": **Opgelost volgens de organisatie (2 november 2026), nagemeten op 5 november 2026: nog aanwezig**"), chapter());
-  // Both rechecks stand in appendix C; the line under the defect links to the latest.
-  assert.ok(chapter().includes(`zie bijlage C: [${finding}](#nameting-${finding}).`));
+  // Both rechecks stand in appendix D; the line under the defect links to the latest.
+  assert.ok(chapter().includes(`zie bijlage D: [${finding}](#nameting-${finding}).`));
   assert.ok(appendix().indexOf(`<a id="nameting-${finding}-1"></a>`) < appendix().indexOf(`<a id="nameting-${finding}"></a>**Een bevinding** ([${finding}](#${finding})), 1.1.1: **nog aanwezig**`), appendix());
   assert.equal(await verify(run), true, "the rechecks stand outside the seal");
   rmSync(run, { recursive: true, force: true });

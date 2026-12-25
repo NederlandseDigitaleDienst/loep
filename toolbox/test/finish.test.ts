@@ -177,6 +177,12 @@ test("a finishing verdict that still names missing coverage or a spent budget is
   assert.match((await checkInstrumentVerdict(dir, CRITERIA.sweep, "finish")).join("\n"), /a "passed" outcome settles every point that stood open/);
   flow.write(out, { ...passed, finish: { ...passed.finish!, points: [{ point: 1, settled: true, howNl: "Het menu is op beide pagina's geopend op 320 pixels en bekeken.", evidence: [flow.observe("v-134", "look")] }] } });
   assert.match((await checkInstrumentVerdict(dir, CRITERIA.sweep, "finish")).join("\n"), /a settled point needs at least one look or measure observation of session "a-134"/);
+  // What turned out to lie outside the scope is not settled, and holds nothing open (#965).
+  const outsideNl = ["buiten de afbakening: het menu op https://inloggen.example.net hoort niet bij dit onderzoek."];
+  flow.write(out, { ...passed, missingNl: outsideNl });
+  assert.match((await checkInstrumentVerdict(dir, CRITERIA.sweep, "finish")).join("\n"), /names in howNl the address/, "a gap within the scope does not go along with a point about another place");
+  flow.write(out, { ...passed, missingNl: outsideNl, finish: { ...passed.finish!, points: [{ point: 1, settled: false, howNl: "Dit menu staat op https://inloggen.example.net, een ander domein.", evidence }] } });
+  assert.deepEqual(await checkInstrumentVerdict(dir, CRITERIA.sweep, "finish"), []);
   flow.write(out, { ...passed, finish: { ...passed.finish!, points: [{ point: 1, settled: true, howNl: "Het menu is op beide pagina's geopend op 320 pixels en bekeken.", evidence }] } });
   assert.deepEqual(await checkInstrumentVerdict(dir, CRITERIA.sweep, "finish"), []);
   assert.equal((await instrumentPending(dir)).finishers.some((entry) => entry.criterion === CRITERIA.sweep), false);
@@ -237,16 +243,13 @@ test("a valid finishing verdict is the final outcome, the earlier verdict is kep
   evaluation.criteria.find((criterion) => criterion.id === CRITERIA.budget)!.findings[0]!.verification = { status: "repeated", evidence: [] };
   const markdown = renderMarkdown(evaluation);
   const derived = deriveReport(evaluation);
-  assert.equal(derived.briefs[CRITERIA.sweep]!.establishedNl, "aanvullende meting");
-  assert.equal(derived.briefs[CRITERIA.passed]!.establishedNl, "controle");
   assert.match(derived.briefs[CRITERIA.sweep]!.certaintyNl, /^Vastgesteld in een aanvullende meting: .* Daarvoor kwam de controle op kan niet bepalen\.$/);
   assert.equal(derived.briefs[CRITERIA.sweep]!.coverageNl, "Gemeten op 2 van de 2 pagina's, breed en op 320 pixels, met het menu open.");
-  assert.match(markdown, /^\| \[1\.3\.4 [^|]+\| AA \| ● Voldoet \| aanvullende meting \| 0 \|$/m);
+  assert.match(markdown, /^\| <a id="sc-1\.3\.4"><\/a>\[1\.3\.4 [^|]+\| AA \| ● Voldoet \|  \|$/m);
   assert.ok(markdown.includes("Eerste beoordeling: Kan niet bepalen. Controle: Kan niet bepalen. Aanvullende meting, tevens eindoordeel: Voldoet."));
   assert.ok(markdown.includes(`- Stond open: ${SWEEP.replace(/\.$/, "")}`), "what stood open before the round is kept in the appendix");
   assert.ok(markdown.includes("Controle: Uit de aanvullende meting, twee keer gezien door één beoordelaar"));
   assert.match(markdown, /\*\*Afmaken\.\*\* Bleef een criterium na de controle open door een beperking van het onderzoek/);
-  assert.ok(!derived.quiet.includes(CRITERIA.sweep), "an outcome from the finishing round keeps its block in the main part");
 });
 
 test("the report counts honestly: what asks a person apart from what the evaluation did not establish, and says when it is not finished", async () => {
@@ -260,7 +263,7 @@ test("the report counts honestly: what asks a person apart from what the evaluat
   assert.equal(line.unfinished, true);
   assert.match(line.openNl, new RegExp(`^Open criteria: ${open.owner.length + open.evaluation.length}\\. ${open.owner.length} vra(agt|gen) een mens of een keuze van de eigenaar \\([^)]*1\\.4\\.5[^)]*\\); ${open.evaluation.length} (is|zijn) door dit onderzoek niet vastgesteld \\([^)]*1\\.4\\.12[^)]*\\)\\. Zolang er een criterium open is, is status A of B niet mogelijk\\.`));
   const markdown = renderMarkdown(evaluation);
-  assert.ok(markdown.indexOf("**Het onderzoek is onvolledig.** Open criteria:") < markdown.indexOf("## Samenvatting"), "it stands at the top, with the status");
+  assert.ok(markdown.split("## Samenvatting")[1]!.split("\n## ")[0]!.includes("**Het onderzoek is onvolledig.** Open criteria:"), "it stands in the summary, with the status");
   // With nothing open through the evaluation itself the report says what is left for a person, and nothing about unfinished.
   const closed = evaluation.criteria.map((criterion) => (open.evaluation.includes(criterion.id) ? { ...criterion, outcome: "passed" as const, missingNl: [] } : criterion));
   const done = deriveReport({ ...evaluation, criteria: closed, summary: summarise(closed) }).statusLine;
@@ -337,11 +340,11 @@ test("the answer of a person closes a criterion, stands in the report and under 
   const evaluation = await evaluationOfRun();
   const markdown = renderMarkdown(evaluation);
   assert.ok(!markdown.includes(PERSON_NAME), "the report does not name the person");
-  assert.match(markdown, /^\| \[1\.4\.5 [^|]+\| AA \| ● Voldoet \| een persoon \| 0 \|$/m);
+  assert.match(markdown, /^\| <a id="sc-1\.4\.5"><\/a>\[1\.4\.5 [^|]+\| AA \| ● Voldoet \| Vastgesteld door een persoon \|$/m);
   assert.ok(markdown.includes("Zekerheid: Vastgesteld door een persoon, niet door een instrument (functie: Toetser, Eigenaar van de site)."));
   assert.ok(markdown.includes("Een persoon, niet een instrument, tevens eindoordeel: Voldoet."));
   assert.match(markdown, /Antwoord van een persoon \(functie: Toetser, bevestigd in een terminal op \d+ \w+ \d{4} om \d{2}:\d{2}\): Met VoiceOver in Safari het formulier op de contactpagina verstuurd; de melding wordt voorgelezen\. Uitkomst op dit punt: voldoet\./);
-  assert.match(markdown, /\*\*Door een persoon vastgesteld\*\*\n\n[^\n]+\n\n- \[2\.2\.1 [^\]]+\]\(#sc-2\.2\.1\): Met NVDA in Firefox het formulier verstuurd; de melding wordt niet voorgelezen \(functie: Toetser\)/);
+  assert.match(markdown, /### Door een persoon vastgesteld\n\n[^\n]+\n\n- \[2\.2\.1 [^\]]+\]\(#sc-2\.2\.1\): Met NVDA in Firefox het formulier verstuurd; de melding wordt niet voorgelezen \(functie: Toetser\)/);
   assert.ok(!openCriteria(evaluation.criteria).owner.includes(CRITERIA.person), "an answered criterion is no longer open");
 
   await writeEvaluation(join(dir, "evaluation.json"), evaluation);
@@ -621,4 +624,42 @@ test("a loop is the same candidate: the same property measured on the same eleme
   const result = resolveCriterion({ criterion: criterionById("2.4.6")!, verdicts: { a: null, final: verdict("2.4.6", []) }, procedure: null, provenance: { dossierSha256: null, verdictSha256: {} }, loops: undecided }, "SITE");
   const evaluation = { ...exampleEvaluation(), criteria: [result] } as Evaluation;
   assert.match(deriveReport(evaluation).briefs["2.4.6"]!.loopsNl[0]!, /De ronde van 4\.1\.2 kon niet beslissen of het er toch bij hoort; dat beslist een mens\.$/);
+});
+
+test("a criterion that failed only on an old document gets a finishing round for the rest, which leaves that document out (#964)", async () => {
+  const small = makeRun([CRITERIA.passed]);
+  small.options.buildDossier = () => ({ legend: { P1: {}, P2: {}, D01: {} }, evidence: { contrast: {} } });
+  small.write("sample.json", { items: [{ url: HOME }, { url: CONTACT }], documents: [{ label: "D01", url: "https://site.test/oud.pdf", kind: "pdf", slug: "oud", reason: "", linkedFrom: [], bytes: null, lastModified: "2004-05-13T10:00:00.000Z" }] });
+  await instrumentTasks(small.dir, small.options);
+  await skip(small.dir, { pageType: "start" }, "Voor deze test is geen rondgang nodig.");
+  await instrumentTasks(small.dir, small.options);
+  const id = CRITERIA.passed;
+  const onOld = (evidence: string[]): Verdict["findings"][number] => ({ ...finding(evidence), locations: [{ page: "D01", where: "pagina 1", wholePage: true }], pagesAffected: "gemeten op D01" });
+  const failing = (evidence: string[]): Verdict => ({ criterion: id, outcome: "failed", rule: "R1", summaryNl: "Een grafiek in het oude jaarverslag steekt te weinig af.", observations: [small.seen(evidence, "finding", "F1")], findings: [onOld(evidence)] });
+  readDossierInFull(small.dir, "b-1411", id);
+  small.write(join("verdicts", id, "oordeel.json"), failing([small.observe("b-1411", "look"), small.observe("b-1411", "contrast")]));
+  assert.deepEqual(await checkInstrumentVerdict(small.dir, id, "judge"), []);
+  await instrumentTasks(small.dir, small.options);
+  readDossierInFull(small.dir, "v-1411", id);
+  const seenAgain = [small.observe("v-1411", "look"), small.observe("v-1411", "contrast")];
+  small.write(join("verdicts", id, "final.json"), { ...failing(seenAgain), verification: { judgeOutcome: "failed", findings: [{ key: "F1", reproduced: true, evidence: seenAgain }] } } satisfies Verdict);
+  assert.deepEqual(await checkInstrumentVerdict(small.dir, id, "final"), []);
+
+  assert.equal((await instrumentPending(small.dir)).phase, "finishers");
+  assert.equal((await instrumentTasks(small.dir, small.options)).finishers, 1);
+  const task = (await loadInstrumentIndex(small.dir)).tasks[0]!;
+  assert.match(task.finish!.points[0]!, /het oordeel rust alleen op D01, .* Beoordeel het criterium zonder D01/);
+  // The same finding again is no answer to that question.
+  const session = task.finish!.session;
+  const first = small.observe(session, "contrast");
+  small.observe(session, "open");
+  const again = small.observe(session, "contrast");
+  const points = [{ point: 1, settled: true, howNl: "Beide pagina's zijn breed en smal bekeken en gemeten.", evidence: [first] }];
+  const coverageNl = "Gemeten op 2 van de 2 pagina's, breed en op 320 pixels.";
+  small.write(join("verdicts", id, "afmaak.json"), { ...failing([first, again]), finish: { points, coverageNl, findings: [{ key: "F1", first: [first], repeated: [again] }] } } satisfies Verdict);
+  assert.match((await checkInstrumentVerdict(small.dir, id, "finish")).join("\n"), /findings\[0\]: it lies only on a document under the exemption/);
+  const evidence = await small.passEvidence(id, session);
+  small.write(join("verdicts", id, "afmaak.json"), { criterion: id, outcome: "passed", rule: "R6", summaryNl: "Randen en pictogrammen steken genoeg af op de pagina's.", observations: [small.seen(evidence)], findings: [], finish: { points: [{ ...points[0]!, evidence }], coverageNl, findings: [] } } satisfies Verdict);
+  assert.deepEqual(await checkInstrumentVerdict(small.dir, id, "finish"), []);
+  assert.equal((await instrumentPending(small.dir)).phase, "done");
 });

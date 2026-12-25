@@ -134,7 +134,7 @@ Lees geen bestanden in \`${dir}\` behalve deze opdracht en de afbeeldingen van j
 
 ## Je antwoord
 
-Schrijf \`${dir}/antwoord.json\`:
+Schrijf \`${dir}/werk/antwoord.json\`:
 
 \`\`\`json
 {

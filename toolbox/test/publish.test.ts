@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { publish, siteSlug, type Publication } from "../src/commands/publish.ts";
+import { publish, siteSlug } from "../src/commands/publish.ts";
 import { readEvaluation } from "../src/commands/sign.ts";
 import { SIGNATURE_FILE } from "../src/commands/verify.ts";
 import { canonicalJson } from "../src/lib/canonical.ts";
 import { evaluationHash, type Evaluation } from "../src/lib/evaluation.ts";
+import type { Publication } from "../src/lib/rounds.ts";
 import { exampleEvaluation } from "./fixtures/example-evaluation.ts";
 import { tempDir } from "./temp-dir.ts";
 
@@ -66,6 +67,6 @@ test("a signed round names the function and not the name; another evaluation on 
   const second = await publish(run(other), out);
   assert.equal(second.round, `${first.round}-2`);
   const index = readFileSync(second.index, "utf8");
-  assert.equal(index.match(/<tr><th scope="row">/g)?.length, 2);
+  assert.equal(index.split("</table>")[0]!.match(/<tr><th scope="row">/g)?.length, 2);
   assert.ok(index.includes("Afgetekend door Directeur (Gemeente Voorbeeld)"));
 });

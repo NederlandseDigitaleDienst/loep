@@ -1,10 +1,14 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, relative, isAbsolute } from "node:path";
 import { AGENTS_LOG, recordJudgedOn } from "../lib/judged-on.ts";
+import { OWNER_ENV, ownerOfAgent, releaseSessionsOf } from "../session/client.ts";
 import { agentArgs, choiceNl, dataHomeFor, finalTextOf, gateFor, isClaude, notReadyNl, programOf, regieEnvOf, sameChoice, secretValues, streamErrorsOf, toChoice, toolsUsed, type Choice, type RawChoice } from "./backend.ts";
 import { ownFailureAnswerNl, ownFailureOf } from "./agent-errors.ts";
 import { AGENT_LOGS_DIR, agentLogIn, openAgentLog, type AgentLog } from "./agent-log.ts";
+import { fence, fenceNl, type Fence } from "./fence/fence.ts";
+import { isFenceNote } from "./fence/relay.ts";
 import { removeDataHome } from "./opencode-data.ts";
 import { askModel, type Answer, type ProbeOptions } from "./probe.ts";
 import { signalTree } from "./process.ts";
@@ -50,6 +54,14 @@ interface AgentOptions {
   effort?: string;
   /** Everything the agent wrote, once its output closed: for the log of the agent in the run (agent-log.ts). */
   transcript?: (stdout: string, stderr: string, code: number | null) => void;
+  /** The folder the sessions of the agent run in, when that is not the run: a recheck has one of its own. */
+  sessionsIn?: string;
+  /** The folder of a comparison of two rounds, for an agent that makes one. */
+  compares?: string;
+  /** Folders in the run that are runs of their own, on which this agent holds its sessions. */
+  versions?: string[] | undefined;
+  /** What this agent may not read, besides what the fence hides from every agent. */
+  hide?: string[] | undefined;
 }
 
 /** The folder an agent works in: the work folder of the site, next to the run, as the regie has it. */
@@ -207,7 +219,15 @@ export async function runAgent(choice: Choice, prompt: string, options: AgentOpt
     // The request gate may have stopped after an hour without work, or never started on this machine.
     await gateFor(choice);
     // startAgent puts the process in `live` before it returns.
-    const ended = await startAgent(choice, prompt, options, cwd, run);
+    const owner = ownerOfAgent(randomUUID());
+    let ended: Ended;
+    try {
+      ended = await startAgent(choice, prompt, options, cwd, run, owner);
+    } finally {
+      // An agent that is gone cannot stop its session, and the next agent needs the place (#972).
+      const left = await releaseSessionsOf(options.sessionsIn ?? run, owner);
+      if (left.length > 0) log(`${options.label ?? "agent"}: sessie ${left.join(", ")} stond nog open en is gestopt`);
+    }
     // A context that ran full or a limit of turns is the agent, not the model: an attempt without a result (#915).
     if (ended.own !== null) return ownFailureAnswerNl(ended.own);
     if (ended.answer !== null && ended.code === 0) return ended.answer;
@@ -222,7 +242,7 @@ export async function runAgent(choice: Choice, prompt: string, options: AgentOpt
 }
 
 /** One start of the program of an agent, until its output closes. */
-function startAgent(choice: Choice, prompt: string, options: AgentOptions, cwd: string, run: string): Promise<Ended> {
+function startAgent(choice: Choice, prompt: string, options: AgentOptions, cwd: string, run: string, owner: string): Promise<Ended> {
   const program = programOf(choice);
   return new Promise((resolve, reject) => {
     // The model of the run, unless a person gave this role another one with --models. Only the command line
@@ -230,21 +250,22 @@ function startAgent(choice: Choice, prompt: string, options: AgentOptions, cwd: 
     const own = typeof options.model === "string" ? { ...choice, model: options.model } : choice;
     // A data folder of its own for opencode, which goes once the agent is gone (opencode-data.ts).
     let dataHome: string | null;
-    let env: NodeJS.ProcessEnv;
+    let fenced: Fence;
     try {
       dataHome = dataHomeFor(choice, run);
     } catch (error) {
       return reject(new Error(`${program} start niet: ${error instanceof Error ? error.message : String(error)}`));
     }
     try {
-      env = regieEnvOf(choice, process.env, dataHome);
+      const env = { ...regieEnvOf(choice, process.env, dataHome), [OWNER_ENV]: owner };
+      fenced = fence(env, { agent: choice.agent, model: own.model, role: "agent", run, cwd, recheck: options.sessionsIn, compares: options.compares, versions: options.versions, hide: options.hide });
     } catch (error) {
       if (dataHome !== null) removeDataHome(dataHome);
       return reject(error instanceof Error ? error : new Error(String(error)));
     }
     const child = spawn(program, agentArgs(own, prompt, run), {
       cwd,
-      env,
+      env: fenced.env,
       stdio: ["ignore", "pipe", "pipe"],
     });
     let unplaced: Error | null = null;
@@ -281,6 +302,7 @@ function startAgent(choice: Choice, prompt: string, options: AgentOptions, cwd: 
       family.forEach((timer) => clearTimeout(timer));
       if (dataHome !== null) removeDataHome(dataHome);
       dataHome = null;
+      fenced.close();
       // Not after a stop: that also ends a filter in a start script, which closes the output while the agent
       // still stops. What is in there then holds up the next waves until it is gone.
       const put = live.get(child);
@@ -305,7 +327,7 @@ function startAgent(choice: Choice, prompt: string, options: AgentOptions, cwd: 
       options.transcript?.(out, err, code);
       if (unplaced !== null) return reject(unplaced);
       const answer = finalTextOf(choice.agent, out);
-      const last = redact(err.trim().split("\n").at(-1) ?? "", secretValues(choice));
+      const last = redact(err.trim().split("\n").findLast((line) => !isFenceNote(line)) ?? "", secretValues(choice));
       resolve({ answer, code, last, busy: (answer === null || code !== 0) && stoppedOnBusyDatabase(choice, out, err), own: ownFailureOf(choice.agent, out, code) });
     });
   });
@@ -483,7 +505,7 @@ async function workWaves(options: WavesOptions): Promise<Record<string, unknown>
     down = whyNl;
     break;
   }
-  log(`golven op ${choiceNl(choice)}`);
+  log(`golven op ${choiceNl(choice)}; ${fenceNl()}`);
   const cwd = workDirFor(options.run);
   // A run of the harness always has its work folder; one started by hand may not.
   mkdirSync(cwd, { recursive: true, mode: 0o700 });

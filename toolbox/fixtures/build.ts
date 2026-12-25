@@ -27,7 +27,7 @@ export const SITES = {
   thirdParty: { dir: "kijkpunt", name: "Kijkpunt", host: "localhost", port: 4712 },
 } as const;
 
-type Variant = "defect" | "clean";
+export type Variant = "defect" | "clean";
 
 interface PageSource {
   /** Path of the generated file below the site root. */
@@ -86,9 +86,10 @@ const usedSwitches = new Set<string>();
 /** The switches the defect site is built without, for `buildRepaired`; empty for the committed sites. */
 let repaired: ReadonlySet<string> = new Set();
 
-function resolveMarkers(text: string, variant: Variant, origin: string): string {
+/** The text of one variant: of every marked place the version of that variant. `used` collects the ids, for the check of the key. */
+export function resolveMarkers(text: string, variant: Variant, origin: string, used: Set<string> = usedSwitches): string {
   const resolved = text.replace(MARKER, (_match, id: string, bad: string, good: string) => {
-    usedSwitches.add(id);
+    used.add(id);
     return variant === "defect" && !repaired.has(id) ? bad : good;
   });
   if (/@(bad|good|end)\b/.test(resolved)) throw new Error(`unbalanced marker left in ${origin}`);
@@ -251,7 +252,7 @@ function accountBar(page: PageSource, name: string): string {
 `;
 }
 
-function walk(dir: string): string[] {
+export function walk(dir: string): string[] {
   return readdirSync(dir).flatMap((entry) => {
     const path = join(dir, entry);
     return statSync(path).isDirectory() ? walk(path) : [path];
@@ -302,7 +303,7 @@ export function buildRepaired(switches: readonly string[]): Map<string, string |
 
 function buildThirdParty(): Map<string, string | Buffer> {
   const files = new Map<string, string | Buffer>();
-  for (const path of walk(join(SRC, "kijkpunt"))) files.set(relative(join(SRC, "kijkpunt"), path), readFileSync(path, "utf8"));
+  for (const path of walk(join(SRC, "kijkpunt"))) files.set(relative(join(SRC, "kijkpunt"), path), readFileSync(path));
   for (const document of DOCUMENTS.filter((entry) => entry.on === "thirdParty")) files.set(document.path, readFileSync(join(SRC, "documenten", document.defect)));
   return files;
 }

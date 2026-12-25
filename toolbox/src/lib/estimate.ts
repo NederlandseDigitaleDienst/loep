@@ -383,7 +383,7 @@ export function estimate(basis: EstimateBasis, progress: Progress = { stages: {}
       else if (slowest) noteNl = `alle groepen samen houden de ${plans.states.atOnce} browsers bezet`;
     }
     if (id === "inventory" && measuredSeconds === null) continue;
-    if (id === "documents" && !done) noteNl = `${(work.mediaFiles ?? []).length} audio- en videobestanden; het ophalen van documenten is niet geschat`;
+    if (id === "documents" && !done) noteNl = `${(work.mediaFiles ?? []).length} audio- en videobestanden${work.mediaStreams ? ` en ${work.mediaStreams} streams` : ""}; het ophalen van documenten is niet geschat`;
     if (id === "finishers" && !phase) {
       const share = COEFFICIENTS.finishShare;
       if (finishBand) noteNl = `aantal vooraf onbekend: gerekend met ${agents.finishers} van ${basis.criteria} criteria, ${durationNl(finishBand[0])} (geen) tot ${durationNl(finishBand[1])} (${Math.ceil(basis.criteria * share.high)}); niet gemeten`;

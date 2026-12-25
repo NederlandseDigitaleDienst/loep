@@ -9,6 +9,7 @@
  */
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 export const CHANGE_FILE = "change.json";
 /** One line per answer an edit was tried on: what the comparison needs to know whether the change was there at all. */
@@ -99,11 +100,16 @@ export function applyChange(change: Change, url: string, text: string): { text: 
   return { text: result, attempts };
 }
 
-/** The change of a run, or null: then it is no trial. */
+/** What a version without a change holds in place of one, so its folder looks like that of the version with it. */
+export const NO_CHANGE = { schema: CHANGE_SCHEMA, titleNl: "versie", edits: [] };
+
+/** The change of a run, or null: then it is no trial, or a version of one without a change. */
 export function changeOfRun(runDir: string | null | undefined): Change | null {
   if (!runDir) return null;
   const path = join(runDir, CHANGE_FILE);
-  return existsSync(path) ? parseChange(readFileSync(path, "utf8"), path) : null;
+  if (!existsSync(path)) return null;
+  const text = readFileSync(path, "utf8");
+  return isDeepStrictEqual(JSON.parse(text), NO_CHANGE) ? null : parseChange(text, path);
 }
 
 export function recordAttempts(runDir: string, attempts: EditAttempt[]): void {

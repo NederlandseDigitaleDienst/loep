@@ -1,9 +1,11 @@
 import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { DocumentFacts, DocumentHeading, DocumentImage, DocumentLink, DocumentTable, PdfFacts } from "../../lib/documents.ts";
-import { pdfUa, tool } from "../../lib/typst.ts";
+import { pdfinfoField as field, pdfUa, tool } from "../../lib/typst.ts";
+import { notSpoken } from "../methods/listen.ts";
 import { ocr } from "../methods/ocr.ts";
 import { readableTagCopy } from "./marked-content.ts";
+import { isNotMeasured, measuredOr } from "../../lib/not-measured.ts";
 
 /**
  * What can be read from a PDF without opening it in a viewer. The structure comes from
@@ -26,8 +28,52 @@ export function toolMessage(output: string): string {
 }
 
 export const MAX_SCAN_PAGES = 8;
+/** How many words of a page that are in no text layer are named. */
+const MAX_WORDS_NAMED = 12;
 /** A page with fewer characters than this has no text layer to speak of. */
 const NO_TEXT_BELOW = 20;
+/** On a page with some text of its own, such as a page number, the picture has to fill at least this share of the page to be a scan of it: a logo above a title is not. */
+const SCAN_COVERS = 0.5;
+
+/** The share of the page that the pictures on it fill together, from `pdfimages -list`, which also sees a picture inside a form; 0 without pictures, null when it could not be read. */
+async function pictureShare(pdf: string, page: number): Promise<number | null> {
+  const [listed, info] = await Promise.all([
+    tool("pdfimages", ["-list", "-f", String(page), "-l", String(page), pdf], TOOL_MS),
+    tool("pdfinfo", ["-f", String(page), "-l", String(page), pdf], TOOL_MS),
+  ]);
+  const size = /size:\s+([\d.]+) x ([\d.]+) pts/.exec(info.output);
+  if (!listed.ok || !size) return null;
+  let filled = 0;
+  for (const line of listed.output.split("\n")) {
+    // page, num, type, width, height, color, comp, bpc, enc, interp, object, ID, x-ppi, y-ppi; an inline picture has "[inline]" for object and ID.
+    const cells = line.trim().replace("[inline]", "inline 0").split(/\s+/);
+    if (cells[2] !== "image" && cells[2] !== "stencil") continue;
+    const [width, height, acrossPpi, downPpi] = [cells[3], cells[4], cells[12], cells[13]].map(Number) as [number, number, number, number];
+    filled += ((width / acrossPpi) * (height / downPpi) * 72 * 72) / (Number(size[1]) * Number(size[2])) || 0;
+  }
+  return Math.min(1, filled);
+}
+
+/** Without a picture on the page, this many recognised words have to be missing from its text layer: recognition misreads a word of an ordinary title now and then. */
+const DRAWN_WORDS = 4;
+
+/**
+ * Whether a page is a picture of text only: most of what recognition reads on it is not in the
+ * text layer. A title page or a divider with few words in its text layer is no scan, neither with
+ * a logo on it, and neither is an empty page (#982). Text drawn as lines or as a pattern is one
+ * without any picture in the file. Null when a picture fills the page and recognition read at
+ * most one word, as in a scan that lies on its side: then nobody knows.
+ */
+export function isScan(page: { textLayer: string; recognised: { hasText: boolean; text: string }; pictureShare: number }): boolean | null {
+  if (page.recognised.hasText && page.textLayer.trim() === "") return true;
+  const covered = page.pictureShare >= SCAN_COVERS;
+  const read = notSpoken(page.recognised.text, []).length;
+  const missing = notSpoken(page.recognised.text, [{ from: 0, to: 0, text: page.textLayer }]).length;
+  // One word is no reading either: a stray stroke is read as a digit.
+  if (covered && page.recognised.text.trim() !== "" && (read === 0 || (read === 1 && missing === 1))) return null;
+  if (!page.recognised.hasText) return false;
+  return missing * 2 > read && (covered || (page.pictureShare === 0 && missing >= DRAWN_WORDS));
+}
 /** The first pages that are rendered as a picture for whoever judges the document. */
 export const PREVIEW_PAGES = 3;
 const PREVIEW_DPI = 80;
@@ -243,8 +289,6 @@ export interface PdfMeasurement {
   tagTree: string | null;
 }
 
-const field = (output: string, label: string): string => new RegExp(`^${label}:\\s*(.*)$`, "m").exec(output)?.[1]?.trim() ?? "";
-
 /** Render one page of a PDF as a PNG; null when poppler is missing or the page does not render. */
 export async function renderPage(pdf: string, page: number, to: string, dpi = PREVIEW_DPI): Promise<string | null> {
   const prefix = to.replace(/\.png$/, "");
@@ -286,7 +330,9 @@ export async function measurePdf(pdf: string, scratch: string): Promise<PdfMeasu
   const pageCount = pagesJson.length || Number(field(info.output, "Pages")) || null;
 
   // The text of the tags is read from a copy in which poppler does not lose it at nested marked content (#325).
-  const readable = info.found && catalog["/StructTreeRoot"] !== undefined ? await readableTagCopy(pdf, scratch, TOOL_MS) : null;
+  const copied = info.found && catalog["/StructTreeRoot"] !== undefined ? await readableTagCopy(pdf, scratch, TOOL_MS) : null;
+  if (isNotMeasured(copied)) notMeasured.push(`${copied.reasonNl[0]!.toUpperCase()}${copied.reasonNl.slice(1)}.`);
+  const readable = measuredOr(copied, null);
   const structText = info.found ? await tool("pdfinfo", ["-struct-text", readable?.path ?? pdf], TOOL_MS) : null;
   if (readable) await rm(readable.path, { force: true });
   const structure = buildStructure(objects, catalog, pageOf, structText?.ok ? structText.stdout : null);
@@ -298,7 +344,8 @@ export async function measurePdf(pdf: string, scratch: string): Promise<PdfMeasu
   const tags: Record<string, number> = {};
   for (const node of all) tags[node.type] = (tags[node.type] ?? 0) + 1;
   const infoDict = (deref(trailer["/Info"]) as Dict | undefined) ?? {};
-  const title = field(info.output, "Title") || text(infoDict["/Title"]) || null;
+  // A title of only spaces is no title, in pdfinfo and in the Info dictionary alike (#980).
+  const title = field(info.output, "Title") || text(infoDict["/Title"])?.trim() || null;
   const language = text(catalog["/Lang"]);
   const viewer = deref(catalog["/ViewerPreferences"]);
 
@@ -346,7 +393,7 @@ export async function measurePdf(pdf: string, scratch: string): Promise<PdfMeasu
     }
   };
   if (structure.textRead) structure.roots.forEach(collect);
-  const pageText: PdfFacts["pageText"] = contentPages.map((content, index) => ({ page: index + 1, characters: content.replace(/\s+/g, "").length, recognisedWords: null, scanOnly: null, order: structure.textRead ? compareOrder((tagPages.get(index + 1) ?? []).join(" "), content) : null }));
+  const pageText: PdfFacts["pageText"] = contentPages.map((content, index) => ({ page: index + 1, characters: content.replace(/\s+/g, "").length, recognisedWords: null, notInTextLayer: null, scanOnly: null, order: structure.textRead ? compareOrder((tagPages.get(index + 1) ?? []).join(" "), content) : null }));
   let scanNotChecked: string | null = null;
   const empty = pageText.filter((page) => page.characters < NO_TEXT_BELOW);
   for (const page of empty.slice(0, MAX_SCAN_PAGES)) {
@@ -357,15 +404,18 @@ export async function measurePdf(pdf: string, scratch: string): Promise<PdfMeasu
       break;
     }
     try {
-      const recognised = await ocr(picture);
+      const [recognised, share] = await Promise.all([ocr(picture), pictureShare(pdf, page.page)]);
+      const textLayer = contentPages[page.page - 1]!;
       page.recognisedWords = recognised.words;
-      page.scanOnly = recognised.hasText;
+      page.notInTextLayer = notSpoken(recognised.text, [{ from: 0, to: 0, text: textLayer }]).slice(0, MAX_WORDS_NAMED);
+      if (share === null) scanNotChecked = "pdfimages (poppler) gaf geen antwoord; of pagina's zonder tekst een scan zijn, is niet nagegaan";
+      else page.scanOnly = isScan({ textLayer, recognised, pictureShare: share });
     } catch (error) {
       scanNotChecked = `tekstherkenning is niet beschikbaar (${((error as Error).message ?? String(error)).split("\n")[0]!.slice(0, 140)}); of pagina's zonder tekst een scan zijn, is niet nagegaan`;
     }
     await rm(picture, { force: true });
   }
-  if (!scanNotChecked && empty.length > MAX_SCAN_PAGES) scanNotChecked = `${empty.length} pagina's hebben geen tekst; op de eerste ${MAX_SCAN_PAGES} is tekstherkenning gedaan, op de rest niet`;
+  if (!scanNotChecked && empty.length > MAX_SCAN_PAGES) scanNotChecked = `${empty.length} pagina's hebben geen of bijna geen tekst; op de eerste ${MAX_SCAN_PAGES} is tekstherkenning gedaan, op de rest niet`;
   if (scanNotChecked) notMeasured.push(scanNotChecked);
 
   const ua = await pdfUa(pdf, VERAPDF_MS);

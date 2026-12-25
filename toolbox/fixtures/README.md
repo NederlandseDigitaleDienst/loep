@@ -2,6 +2,8 @@
 
 Twee keer dezelfde kleine gemeentesite, lokaal en statisch. Lindewaard bevat de gebreken, Berkenveen is de tweeling waarin dezelfde plekken goed zijn gedaan. Een derde adres (Kijkpunt) speelt een externe videodienst en formulierdienst, en levert een blok met berichten en een vragenlijst. Hiermee tellen we wat een vergelijking met een bestaand rapport niet kan tellen: gemiste gebreken, valse meldingen en onterechte goedkeuringen.
 
+Pagina's die fout lijken en goed zijn, staan op een eigen paar sites met een eigen sleutel: zie [lastig/README.md](lastig/README.md).
+
 ## Gebruiken
 
 ```
@@ -153,6 +155,8 @@ In wat wordt geserveerd staat niets dat het antwoord verraadt: geen aanwijzing i
 ## Media
 
 `src/media/` bevat een korte video (dia met agenda en uitslag, met gesproken tekst) in twee versies, een gesproken fragment en een melodie. Ze zijn eenmalig gemaakt met de spraaksynthese van het besturingssysteem en ffmpeg en staan als bestand in git. In Berkenveen leest de spreker voor wat op de dia staat; in Lindewaard niet.
+
+`src/kijkpunt/film/` bevat de films van de speler van Kijkpunt. De speler voedt ze stuk voor stuk aan het video-element met Media Source Extensions, zoals een videodienst dat doet: het element heeft een `blob:`-adres, en pas nadat iemand op afspelen drukt. De film bij het nieuwsbericht heeft in Lindewaard geen ondertitels en dia's met feiten die niemand noemt; in Berkenveen heeft hij ondertitels, staat er niets in beeld wat niet wordt gezegd, en staat de tekst onder de speler. Het geluid is dat van `gesprek.ogg`. De film van de raadsvergadering is op beide sites dezelfde en is in orde.
 
 ## Documenten
 

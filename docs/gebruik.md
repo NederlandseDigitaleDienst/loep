@@ -74,9 +74,9 @@ De assistent draait de stappen uit de [README](../README.md#hoe-het-werkt) en st
 4. **Metingen zonder taalmodel.** Scripts meten elke pagina: regel-engines, contrast, toetsenbord, vergroten, formulieren en documenten.
 5. **De bewijspoort.** Is het bewijs bruikbaar? Zo niet, dan krijgt de verkenner een vervolgopdracht, hooguit twee keer. Wat daarna nog ontbreekt, staat in het rapport als beperking. Mislukte alleen een meting, dan meten de scripts eerst opnieuw.
 6. **Vier rondes agents.** Per paginatype een rondgang, per criterium een beoordelaar, dan per criterium een verifieerder die elke bevinding opnieuw maakt vanaf een verse pagina. Blijft een criterium open door het onderzoek zelf, dan meet een afmaakronde wat ontbrak. Dit is het grootste deel van de tijd. Daarna weegt één agent de bevindingen, en schrijven twee agents de samenvatting voor de leiding waarmee het rapport opent: de een schrijft haar, de ander legt elke zin naast het rapport.
-7. **Het rapport.** In de map van de run, onder `report/`: `rapport.md`, `rapport.html`, `rapport.pdf` en `rapport-kort.pdf` zonder bijlage A, als concept. Die namen zijn voor elke site gelijk. Geef je het rapport door, dan zet `node toolbox/src/cli.ts audit handout --run <run> --out <map>` kopieën buiten de run met de site en de dag in de naam, zoals `rapport-example.nl-2026-11-15-concept.pdf`. `rapport.html` is één bestand dat offline werkt, in het NLDD Designsysteem, met de pagina's van de site en de gebreken erop.
+7. **Het rapport.** In de map van de run, onder `report/`: `rapport.md`, `rapport.html`, `rapport.pdf` en `rapport-kort.pdf` zonder de bijlagen, als concept. Die namen zijn voor elke site gelijk. Geef je het rapport door, dan zet `node toolbox/src/cli.ts audit handout --run <run> --out <map>` kopieën buiten de run met de site en de dag in de naam, zoals `rapport-example.nl-2026-11-15-concept.pdf`. `rapport.html` is één bestand dat offline werkt, in het NLDD Designsysteem, met de pagina's van de site en de gebreken erop.
 
-Wil je het rapport online zetten, zodat de toegankelijkheidsverklaring ernaar kan linken? `node toolbox/src/cli.ts audit publish --run <run> --out <map>` zet het in `<map>/<site>/<datum>/`, met de pdf's ernaast en een `index.html` per site die elke ronde toont. Er komt alleen in wat het rapport al toont: geen namen, geen antwoorden, geen waarnemingen. Waar die map online komt, kies je zelf.
+Wil je het rapport online zetten, zodat de toegankelijkheidsverklaring ernaar kan linken? `node toolbox/src/cli.ts audit publish --run <run> --out <map>` zet het in `<map>/<site>/<datum>/`, met de pdf's ernaast en een `index.html` per site die elke ronde toont, met de voortgang en per criterium wat er sinds de vorige ronde veranderde. Boven elk rapport komt een balk naar de andere rondes. Er komt alleen in wat het rapport al toont: geen namen, geen antwoorden, geen waarnemingen. Waar die map online komt, kies je zelf.
 
 Op Toon kan het in één keer: `node toolbox/src/cli.ts audit publish --run <run> --out <map> --toon <groep>/<site>`. Dat zet de map van de site neer als preview, met de sessie van `toon login`. Met `--live` vervangt het wat bezoekers zien. Geef de rapporten een eigen site: de map wordt de hele site. Staan er op die site al ronden die niet in `<map>` staan, dan haalt loep ze eerst op, zodat ze blijven. Toont de site iets wat niet met `publish` is gezet, dan weigert `--live`. Kan loep niets zien, omdat de site leeg of afgeschermd is, dan gaat het alleen live met `--replace-unseen`. Een andere instantie dan die waar je laatst inlogde geef je met `--toon-host <beheeradres>`.
 
@@ -137,6 +137,23 @@ Wat je ervan mag verwachten:
 - Op 12 sites met een volledig onderzoek wees deze soort meting ongeveer een kwart van de afgekeurde criteria aan. Een lege lijst zegt dus weinig over de site. Wat ze wel aanwijst, keurde het onderzoek in ruim acht van de tien gevallen ook af.
 - Een melding van één regelset houdt een release niet tegen, ook niet als ze nieuw is. Zulke meldingen kloppen vaak niet.
 - Er wordt niets verstuurd. Een klik met `--dismiss` die een verzoek zou versturen, wordt tegengehouden zoals elk ander.
+
+### Bewaken wat een onderzoek vaststelde
+
+Is er een afgerond onderzoek van de site, dan kan de pipeline ook daarop letten:
+
+```
+node toolbox/src/cli.ts quick https://preview.voorbeeld.nl --from runs/onderzoek --out runs/poort
+```
+
+Loep speelt de metingen onder de goedgekeurde en afgekeurde criteria opnieuw af, ook die na een klik of met een ingevuld veld. Laat het adres weg om op de site van het onderzoek zelf te meten. In `runs/poort/quick/onderzoek.md` staat per meting of ze gelijk is, anders, of niet meer te meten. Exitcode 1 betekent dat een meting slechter uitviel, of dat een plek waar een goedkeuring op rust weg is. Exitcode 2 betekent dat het meten mislukte.
+
+- Beperk de meting met `--only 2.4.7,4.1.2` tot de criteria die je wilt bewaken. Een heel onderzoek telt al gauw honderden metingen. Tussen twee pagina's wacht loep even lang als in het onderzoek, standaard een seconde, dus reken op ruim een minuut per vijftig metingen en op meer als er veel is veranderd.
+- Heb je een verschil bekeken en is het goed, geef dan de volgende keer `--baseline runs/poort/quick/summary.json` mee. Het houdt dan niets meer tegen.
+- Is een bevinding weg, dan zegt de poort niet dat ze is opgelost. Laat haar natoetsen: "Toets bevinding B-03 opnieuw."
+- De map van het onderzoek blijft zoals ze is, met zegel en handtekening. Ze moet wel uitgepakt klaarstaan op de machine van de pipeline. Er staan schermafbeeldingen in, en bij een site met inlog ook de sessie van wie inlogde. Zet haar dus niet in een openbare repository.
+
+De poort ziet niet wat er sinds het onderzoek bij kwam. Gebruik haar naast de gewone meting met een basislijn, niet in plaats daarvan.
 
 Een run van `quick` is geen begin van een onderzoek. De inventaris is klein gehouden, en `explore` weigert de map. Een onderzoek begint in een eigen map.
 

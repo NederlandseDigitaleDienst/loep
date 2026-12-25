@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -11,20 +12,24 @@ import { PNG } from "pngjs";
 import { elementContrast, pageContrast } from "../src/instruments/contrast.ts";
 import { boundaryOf, fateOf, forcedColoursProbe, type ForcedProbe } from "../src/instruments/forced.ts";
 import { uiContrast } from "../src/lib/extractors.ts";
+import { contentKey, type IdentifiableElement } from "../src/lib/element-identity.ts";
 import type { RunData } from "../src/lib/rundata.ts";
 import { collectFacts, frameListeners } from "../src/instruments/facts.ts";
-import { arrowReach, MOVED, skipLinkProbe, tabWalk, triesArrows } from "../src/instruments/keyboard.ts";
+import { arrowReach, skipLinkProbe, tabWalk, triesArrows } from "../src/instruments/keyboard.ts";
+import { MOVED } from "../src/instruments/focuspicture.ts";
 import { probeHoverTarget } from "../src/instruments/hover.ts";
-import { firstKeyReaction, KEYS, leaveTextEntry } from "../src/instruments/keys.ts";
+import { firstKeyReaction, KEYS, leaveTextEntry, type FreshPage, type KeyReaction, type UnattributedChange } from "../src/instruments/keys.ts";
 import { spacingEffect, spacingFromLoad } from "../src/instruments/overflow.ts";
 import type { States } from "../src/lib/rundata.ts";
 import type { SkipLinkAim } from "../src/lib/rundata.ts";
 import { mediaReport } from "../src/instruments/media.ts";
 import { downEventTargets, downKind, probeDownEvent } from "../src/instruments/pointer.ts";
 import { coversContent, overlays } from "../src/session/recipe.ts";
+import { mediaOfRun } from "../src/commands/listen-media.ts";
 import { textBehindSomething } from "../src/commands/modelsweep.ts";
 import { startServer, type FixtureServer } from "./fixtures/session-site/server.ts";
 import { tempDir } from "./temp-dir.ts";
+import { measured } from "./measured.ts";
 
 let site: FixtureServer;
 let browser: Browser;
@@ -71,31 +76,72 @@ test("a walk in a modal dialog or over an inert page does not read the page behi
   }
 });
 
+/** Every key on a page, as the sweep goes on: after a reaction the page opens again and the rest of the keys follow. */
+async function allKeys(path: string, keys: string[] = KEYS): Promise<{ reactions: KeyReaction[]; unattributed: UnattributedChange[] }> {
+  const reactions: KeyReaction[] = [];
+  const unattributed: UnattributedChange[] = [];
+  const fresh = async (): Promise<FreshPage> => {
+    const page = await open(path);
+    return { page, close: () => page.context().close() };
+  };
+  for (let rest = keys; rest.length > 0; ) {
+    const { page, close } = await fresh();
+    const round = await firstKeyReaction(page, rest, fresh);
+    await close();
+    if (round.reaction) reactions.push(round.reaction);
+    unattributed.push(...round.unattributed);
+    rest = round.next === null ? [] : rest.slice(round.next);
+  }
+  return { reactions, unattributed };
+}
+
 test("the key probe sees a key that shows a panel or flips a state without moving focus, and not a clock", async () => {
-  const page = await open("/keys.html");
-  // Up to the c: nothing, although the clock on the page keeps changing its text.
-  const first = await firstKeyReaction(page, KEYS);
-  assert.equal(first?.key, "c");
-  assert.equal(first!.change, 'tekst verschenen: "Chat met ons: waarmee kunnen wij helpen?"');
-  assert.deepEqual(first!.details.appeared, ["Chat met ons: waarmee kunnen wij helpen?"]);
-  assert.equal(first!.details.focus, null);
-  await page.context().close();
-  // On a fresh page, with the keys after it, as the sweep goes on.
-  const fresh = await open("/keys.html");
-  const second = await firstKeyReaction(fresh, KEYS.slice(first!.index + 1));
-  assert.equal(second?.key, "m");
-  assert.equal(second!.change, "toestand gewijzigd: #mute: aria-pressed=false -> aria-pressed=true");
-  await fresh.context().close();
-  const rest = await open("/keys.html");
-  assert.equal(await firstKeyReaction(rest, KEYS.slice(KEYS.indexOf("m") + 1)), null);
-  await rest.context().close();
+  const { reactions, unattributed } = await allKeys("/keys.html");
+  assert.deepEqual(reactions.map(({ key, change }) => [key, change]), [
+    ["c", 'tekst verschenen: "Chat met ons: waarmee kunnen wij helpen?"'],
+    ["m", "toestand gewijzigd: #mute: aria-pressed=false -> aria-pressed=true"],
+  ]);
+  assert.deepEqual(reactions[0]!.details.appeared, ["Chat met ons: waarmee kunnen wij helpen?"]);
+  assert.equal(reactions[0]!.details.focus, null);
+  assert.deepEqual(unattributed, []);
 });
 
 test("the key probe sees a key that asks for full screen, which a headless browser does not show", async () => {
-  const page = await open("/keys-fullscreen.html");
-  const reaction = await firstKeyReaction(page, KEYS);
-  assert.equal(reaction?.key, "f");
-  assert.match(reaction!.change, /^volledig scherm aangevraagd/);
+  const { reactions } = await allKeys("/keys-fullscreen.html");
+  assert.equal(reactions[0]?.key, "f");
+  assert.match(reactions[0]!.change, /^volledig scherm aangevraagd/);
+});
+
+test("a block that turns by itself, or a dialog that opens after a while, is not put down to the key that was pressed then", async () => {
+  for (const [query, own] of [["ms=1500", /zwembad/], ["ms=60000&melding", /dialoog/]] as const) {
+    const { reactions, unattributed } = await allKeys(`/keys-carousel.html?${query}`);
+    assert.deepEqual(reactions, [], query);
+    // What was set aside is kept, so that a judge can see that the page changed and why it did not count.
+    assert.ok(unattributed.some((entry) => own.test(entry.change)), query);
+    assert.ok(unattributed.every((entry) => entry.reasonNl === "de verandering kwam niet terug toen de toets opnieuw werd ingedrukt"), query);
+  }
+});
+
+test("a real shortcut on a page with a block that turns by itself still counts, also when it turns that same block", async () => {
+  const search = await allKeys("/keys-carousel.html?ms=1500&s");
+  assert.deepEqual(search.reactions.map(({ key, change }) => [key, change]), [["s", 'tekst verschenen: "Waar zoekt u naar?"']]);
+  const next = await allKeys("/keys-carousel.html?ms=1500&n");
+  assert.deepEqual(next.reactions.map(({ key }) => key), ["n"]);
+});
+
+test("a shortcut that takes a while is put down to its own key, and one of two keys is still seen", async () => {
+  const { reactions } = await allKeys("/keys-late.html", ["a", "b", "c", "d", "e", "f", "g", "h", "i"]);
+  assert.deepEqual(reactions.map(({ key, change }) => [key, change]), [
+    ["c", 'tekst verschenen: "Chat met ons"'],
+    ["h", 'tekst verschenen: "Overzicht van al uw zaken"'],
+  ]);
+});
+
+test("a change that cannot be tried again is not called a reaction, and says why", async () => {
+  const page = await open("/keys.html");
+  const { reaction, unattributed } = await firstKeyReaction(page, ["c"], async () => null);
+  assert.equal(reaction, null);
+  assert.match(unattributed[0]!.reasonNl, /^niet te herhalen/);
   await page.context().close();
 });
 
@@ -146,7 +192,7 @@ test("the press probe finds a box through its label and a switch through the doc
     return result!;
   };
   const box = await press("cb1");
-  assert.match(box.changeOnDown!, /toestand gewijzigd: .*checked/);
+  assert.match(String(box.changeOnDown), /toestand gewijzigd: .*checked/);
   assert.deepEqual(box.effectOnDown, ["toestand"]);
   assert.equal(box.undoneByReleasingElsewhere, false, "the box stays ticked after releasing elsewhere");
   assert.deepEqual([box.kind, box.via], ["input[checkbox]", "own"]);
@@ -163,7 +209,7 @@ test("focus is taken out of a text field before the single keys are pressed, and
   const left = await leaveTextEntry(page);
   assert.equal(left.moved, true);
   assert.match(left.focusWas!, /^input .*#q$/);
-  assert.equal(await firstKeyReaction(page, ["a", "b", "c"]), null, "a letter is no longer input");
+  assert.deepEqual(await firstKeyReaction(page, ["a", "b", "c"], async () => null), { reaction: null, unattributed: [], next: null }, "a letter is no longer input");
   assert.equal(await page.inputValue("#q"), "");
   await page.focus("#schakelaar");
   assert.equal((await leaveTextEntry(page)).moved, false);
@@ -176,7 +222,7 @@ test("the hover probe measures the text of a link while it is pointed at and whi
   const target = (await call<Described[]>(page, "hoverTargets")).find((entry) => entry.path.join() === "#pale")!;
   const contrast: NonNullable<States["hoverContrast"]> = [];
   await probeHoverTarget(page, target, { label: "P1", outDir: tempDir("loep-hover-"), screenshot: (trigger) => `${trigger}.png`, contrast });
-  const of = (trigger: string) => contrast.find((entry) => entry.trigger === trigger)!.texts[0]!;
+  const of = (trigger: string) => measured(contrast.find((entry) => entry.trigger === trigger)!.texts)[0]!;
   assert.deepEqual([of("hover").foreground, of("hover").outcome], ["#c8c8c8", "failed"], "the colour under the pointer, which the measurement at rest never sees");
   assert.deepEqual([of("focus").foreground, of("focus").outcome], ["#1a1a1a", "passed"]);
   // A field is not a link or a button: its text does not change colour under the pointer as a rule, and it is left out.
@@ -335,6 +381,59 @@ test("the wider text spacing can be in force from the moment a document loads, b
   assert.equal(effect.clippedBefore, 0);
   assert.deepEqual(effect.newlyClipped, []);
   await context.close();
+});
+
+test("subtitles that a player only offers while it plays are found by playing the video (#976)", async () => {
+  const page = await open("/late-captions.html");
+  const report = await mediaReport(page, { tryControls: true, waitMs: 200, listenFacts: true });
+  const [late, menu, without] = ["#laat", "#menu", "#zonder"].map((id) => report.elements.find((element) => element.path.join() === id)!);
+  assert.deepEqual(late!.textTracks, [], "nothing is there when the page loads");
+  assert.deepEqual(late!.whilePlaying!.captionControls.map((control) => [control.text, control.shownBefore, control.used]), [["Zet ondertitels aan", false, true]], JSON.stringify(late!.whilePlaying));
+  for (const element of [late!, menu!]) {
+    assert.equal(element.whilePlaying!.played, true);
+    assert.deepEqual(element.whilePlaying!.tracks.map((track) => [track.kind, track.src]), [["captions", `${site.origin}/captions.vtt`]], JSON.stringify(element.whilePlaying));
+    assert.ok(element.whilePlaying!.tracks[0]!.cues!.length > 0);
+  }
+  // A video without subtitles: it played, no button of another part of the page is taken for one, and its file is known now.
+  assert.deepEqual(without!.whilePlaying, { played: true, captionControls: [], tracks: [], src: `${site.origin}/tone.wav` });
+  // Without using the controls nothing is played.
+  assert.ok((await mediaReport(await open("/late-captions.html"), { waitMs: 100 })).elements.every((element) => element.whilePlaying === undefined));
+  await page.context().close();
+
+  // The sweep takes what was found into the facts it listens with.
+  const run = tempDir("loep-late-captions-");
+  mkdirSync(join(run, "pages", "video", "probes"), { recursive: true });
+  writeFileSync(join(run, "sample.json"), JSON.stringify({ items: [{ url: `${site.origin}/late-captions.html`, slug: "video" }] }));
+  const loaded = await mediaReport(await open("/late-captions.html"), { waitMs: 100, listenFacts: true });
+  writeFileSync(join(run, "pages", "video", "facts.json"), JSON.stringify({ media: loaded }));
+  writeFileSync(join(run, "pages", "video", "probes", "media.json"), JSON.stringify({ ...report, elements: [late, without] }));
+  const [found] = await mediaOfRun(run);
+  assert.deepEqual(found!.captionControls, [{ text: "Zet ondertitels aan", onlyWhilePlaying: true }]);
+  assert.deepEqual(found!.facts!.tracks.map((track) => [track.kind, track.cues!.length > 0]), [["captions", true]]);
+});
+
+test("playing a video uses only the controls of the player, and gives it only its own subtitles (#976)", async () => {
+  const page = await open("/player-traps.html");
+  const report = await mediaReport(page, { tryControls: true, waitMs: 100 });
+  assert.equal(new URL(page.url()).pathname + new URL(page.url()).search, "/player-traps.html", "no form was sent and no other page was opened");
+  // Once, as a button next to the video that may stop it; not as a button that starts the video.
+  assert.equal(await page.locator("#aanvraag").getAttribute("data-keer"), "1");
+  const [form, chapters] = ["#formulier", "#hoofdstukken"].map((id) => report.elements.find((element) => element.path.join() === id)!.whilePlaying!);
+  assert.deepEqual([form!.played, form!.captionControls, form!.tracks], [false, [], []]);
+  // Chapters that the player fetches do not keep the button from being used; the file of the track of another video is left out.
+  assert.deepEqual(chapters!.tracks.map((track) => [track.kind, new URL(track.src!).search]).sort(), [["captions", "?ondertitels"], ["fetched", "?hoofdstukken"]]);
+  await page.context().close();
+});
+
+test("a video that runs out of time is put back before the controls are tried, so that a button gets no effect it does not have (#976)", async () => {
+  for (const playingMs of [300, 700, 1100]) {
+    const page = await open("/player-traps.html");
+    const report = await mediaReport(page, { tryControls: true, waitMs: 100, playingMs });
+    const slow = report.elements.find((element) => element.path.join() === "#hoofdstukken")!;
+    assert.ok(slow.pageControls.length > 0);
+    for (const control of slow.pageControls) assert.notEqual(control.effect, "pauzeert", `${playingMs} ms: ${JSON.stringify(control)}`);
+    await page.context().close();
+  }
 });
 
 test("media are reported per element, in frames too, with what can stop them", async () => {
@@ -737,6 +836,19 @@ test("an element without text gets a name from the DOM: aria-labelledby, title, 
   const facts = await call<{ controls: { path: string[]; text: string; domLabel?: string }[] }>(page, "collectFacts");
   const label = (id: string) => facts.controls.find((control) => control.path.join(" ").endsWith(`#${id}`))?.domLabel;
   assert.deepEqual(["a", "b", "c", "d", "e"].map(label), ["Nieuwsbrief", "Zoeken", "Menu", "Sluiten", undefined], "an element with text of its own needs none");
+  await page.context().close();
+});
+
+test("a link in an SVG keeps its full address, as text, like a link in HTML (#990)", async () => {
+  const page = await open("/search-focus.html");
+  await page.evaluate(() => {
+    document.body.innerHTML = `
+      <a href="/uitleg#kop">Uitleg</a>
+      <svg width="200" height="40"><a href="/uitleg#kop"><text y="20">Uitleg in het schema</text></a></svg>`;
+  });
+  const facts = await call<{ links: { text: string; href: unknown }[] }>(page, "collectFacts");
+  assert.deepEqual(facts.links.map((link) => link.href), [`${site.origin}/uitleg#kop`, `${site.origin}/uitleg#kop`]);
+  for (const link of facts.links) assert.match(contentKey(link as unknown as IdentifiableElement), /\/uitleg#kop/);
   await page.context().close();
 });
 

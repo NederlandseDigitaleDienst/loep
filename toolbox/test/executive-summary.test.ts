@@ -146,8 +146,8 @@ test("what the writer reads is the report without its appendices and without wha
   const evaluation = example();
   const text = summarySourceText(evaluation);
   assert.match(text, /^# Toegankelijkheidsonderzoek Voorbeeldgemeente/);
-  for (const chapter of ["## Samenvatting", "## Wat nu", "## Resultaten per criterium", "## Betrouwbaarheid en beperkingen"]) assert.ok(text.includes(chapter), chapter);
-  for (const left of ["## Bijlage A", "## Bijlage B", "Versie van de evaluatie", "Gemaakt met", "## Gereedschap", "- Toolbox:", "- Runtime:", "Datum van het onderzoek"]) assert.ok(!text.includes(left), left);
+  for (const chapter of ["## Samenvatting", "## Gebreken", "## Nog uitzoeken", "## Uitkomst per criterium", "## Over dit onderzoek"]) assert.ok(text.includes(chapter), chapter);
+  for (const left of ["## Bijlage A", "## Bijlage B", "## Bijlage C", "Versie van de evaluatie", "Gemaakt met", "### Gereedschap", "- Toolbox:", "- Runtime:", "Datum van het onderzoek"]) assert.ok(!text.includes(left), left);
   // The same text with a summary in the evaluation, and after the evaluation was made again on another day.
   const later: Evaluation = { ...evaluation, evaluatedAt: "2026-10-12T09:30:00.000Z", executiveSummary: { status: "applied", paragraphs: ["Een tekst."], sources: [["status"]], templateSha256: "a", proposalSha256: "b", readingSha256: "c" } };
   assert.equal(summarySourceText(later), text);
@@ -233,7 +233,7 @@ test("summarize writes the task and the report, and puts in only a summary that 
     assert.match(opening, /De site van Voorbeeldgemeente voldoet niet aan WCAG 2\.2 niveau A en AA, de norm voor toegankelijkheid\./);
     // Who wrote it is said with the tools, next to the models of the agents, not under the text.
     assert.doesNotMatch(opening, /taalmodel/);
-    const tools = markdown.slice(markdown.indexOf("## Gereedschap"), markdown.indexOf("## Betrouwbaarheid"));
+    const tools = markdown.slice(markdown.indexOf("### Gereedschap"), markdown.indexOf("## Betrouwbaarheid"));
     assert.match(tools, /- Samenvatting bovenaan het rapport: Geschreven door een taalmodel \(voorbeeld-model-5\), uit de tekst van dit rapport zonder de bijlagen\..* kan het script niet zien\. Daarom heeft een tweede taalmodel \(lezer-model-5\) elke zin naast het rapport gelegd en aangewezen waar die staat\. Ook dat model kan zich vergissen; wie het rapport tekent, leest de samenvatting mee\./);
     // It takes the place of the sentence loep writes itself; the status loep computed stays next to it.
     assert.ok(!opening.includes(deriveReport(applied).statusSentenceNl));

@@ -1,3 +1,4 @@
+import { leaveFieldFirst } from "../instruments/pointer.ts";
 import { stateChanges as statesDiff } from "../instruments/change.ts";
 import { ensureHelpers } from "../instruments/methods/capsule.ts";
 import { undoneOnRelease } from "../lib/contradictions.ts";
@@ -5,6 +6,7 @@ import { fillClipboard, pasteOutcome, pressPaste, readPasteField, watchPasteOn, 
 import { act, UsageError, type Context, type Handler } from "./commands.ts";
 import { TEST_VALUES, testValuesForRun } from "./safety.ts";
 import { handleForRef } from "./surface.ts";
+import { isNotMeasured, measuredOr, orNotMeasured, type NotMeasured } from "../lib/not-measured.ts";
 
 const SETTLE_MS = 450;
 const short = (text: string, length: number): string => (text.length > length ? `${text.slice(0, length - 1)}…` : text);
@@ -36,26 +38,26 @@ export const paste: Handler = async (context, args) => {
   const acted = await act(context, SETTLE_MS, async () => {
     watched = await pressPaste(page);
   });
-  const after = acted.result.navigated ? null : await readPasteField(handle, value).catch(() => null);
+  const after = acted.result.navigated ? null : await orNotMeasured("wat er na het plakken in het veld staat", readPasteField(handle, value));
   const seen = watched as PasteWatched | null;
-  const { arrived, prevented, reasonNl: why } = pasteOutcome(before, after, seen, value);
-  const result = { ...acted.result, kind, pasted: value, clipboard: wrote, arrived, lengthBefore: before.length, lengthAfter: after?.length ?? null, pasteEvent: seen?.paste ?? null, beforeinputEvent: seen?.beforeinput ?? null, prevented, fieldType: before.type, reason: why };
+  const { arrived, prevented, reasonNl: why } = isNotMeasured(after) ? { arrived: after, prevented: null, reasonNl: after.reasonNl } : pasteOutcome(before, after, seen, value);
+  const lengthAfter = measuredOr(after, null)?.length ?? null;
+  const result = { ...acted.result, kind, pasted: value, clipboard: wrote, arrived, lengthBefore: before.length, lengthAfter, pasteEvent: seen?.paste ?? null, beforeinputEvent: seen?.beforeinput ?? null, prevented, fieldType: before.type, reason: why };
   const { changed: _changed, ...print } = acted.print as { changed?: boolean };
-  return { result, print: { pasted: short(value, 40), arrived, length: `${before.length} -> ${after?.length ?? "?"}`, ...(prevented ? { prevented: `${prevented}-handler` } : {}), ...(why ? { reason: why } : {}), ...print } };
+  return { result, print: { pasted: short(value, 40), arrived: isNotMeasured(arrived) ? "niet gemeten" : arrived, length: `${before.length} -> ${lengthAfter ?? "?"}`, ...(prevented ? { prevented: `${prevented}-handler` } : {}), ...(why ? { reason: why } : {}), ...print } };
 };
 
 type States = Record<string, string>;
 
-async function states(context: Context): Promise<States | null> {
+function states(context: Context): Promise<States | NotMeasured> {
   const { page } = context.surface;
-  return ensureHelpers(page)
-    .then(() => page.evaluate(() => (window as unknown as { __loepm: { controlStates: () => States } }).__loepm.controlStates()))
-    .catch(() => null);
+  return orNotMeasured("welke toestand de bedieningselementen hebben", ensureHelpers(page).then(() => page.evaluate(() => (window as unknown as { __loepm: { controlStates: () => States } }).__loepm.controlStates())));
 }
 
 interface Phase {
-  /** Whether the function of the control went off: text, state, address or a dialog changed. A colour that changes while the pointer is down does not count. */
-  changed: boolean;
+  /** Whether the function of the control went off: text, state, address or a dialog changed. A colour that changes while the pointer is down does not count. Null when nothing was seen and the states could not be read. */
+  changed: boolean | null;
+  notRead: NotMeasured | null;
   print: Record<string, unknown> | string;
   result: Record<string, unknown>;
 }
@@ -67,11 +69,12 @@ async function phase(context: Context, pauseMs: number, action: () => Promise<vo
   const before = await states(context);
   const acted = await act(context, pauseMs, action);
   const after = acted.result.navigated ? null : await states(context);
-  const stateChanges = before && after ? statesDiff(before, after, (place) => short(place, 60)) : [];
+  const notRead = isNotMeasured(before) ? before : isNotMeasured(after) ? after : null;
+  const stateChanges = !isNotMeasured(before) && after && !isNotMeasured(after) ? statesDiff(before, after, (place) => short(place, 60)) : [];
   const { changed: _nothing, focus: _focus, ...shown } = acted.print as { changed?: boolean; focus?: string };
   const print = { ...shown, ...(stateChanges.length > 0 ? { states: stateChanges.slice(0, MAX_STATES) } : {}) };
-  const changed = Object.keys(print).length > 0;
-  return { changed, print: changed ? print : "geen verandering", result: { ...acted.result, stateChanges } };
+  const seen = Object.keys(print).length > 0;
+  return { changed: seen || (notRead ? null : false), notRead, print: notRead ? { ...print, notMeasured: notRead.reasonNl } : seen ? print : "geen verandering", result: { ...acted.result, stateChanges: notRead ?? stateChanges } };
 }
 
 /**
@@ -83,6 +86,7 @@ async function phase(context: Context, pauseMs: number, action: () => Promise<vo
 export const press: Handler = async (context, _args, options) => {
   const { page } = context.surface;
   const handle = await handleOf(context);
+  await leaveFieldFirst(page, handle);
   await handle.scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => undefined);
   // In the window of the document the element is in: that is where the pointer of that document is moved.
   const box = await handle.evaluate((element) => {
@@ -117,8 +121,9 @@ export const press: Handler = async (context, _args, options) => {
     };
   }
   // Letting go off the element can also put back what the press did, as a slider of the browser does with its value (#867): that is an abort too.
-  const undoneOnAbort = down.changed && undoneOnRelease(down.result, released.result);
-  const wentThrough = !undoneOnAbort && (down.changed || released.changed);
+  const undoneOnAbort = down.changed === true && !down.notRead && !released.notRead && undoneOnRelease(down.result, released.result);
+  // Without the states of one of the two parts, what the press did can have been put back unseen.
+  const wentThrough = down.notRead || released.notRead ? null : !undoneOnAbort && (down.changed === true || released.changed === true);
   return {
     result: { mode, completesOnDown: down.changed, wentThrough, undoneOnAbort, down: down.result, afterAbort: released.result },
     print: {
@@ -126,7 +131,7 @@ export const press: Handler = async (context, _args, options) => {
       afterAbort: released.print,
       completesOnDown: down.changed,
       wentThrough,
-      note: undoneOnAbort ? "het indrukken deed iets, maar naast het element loslaten zette alles terug: afbreken kan" : wentThrough ? "de functie ging door hoewel de aanwijzer naast het element is losgelaten: afbreken kan niet" : "naast het element loslaten breekt de handeling af",
+      note: undoneOnAbort ? "het indrukken deed iets, maar naast het element loslaten zette alles terug: afbreken kan" : wentThrough === null ? "of de functie doorging, is niet gemeten: de toestand van de bedieningselementen was niet te lezen; doe press --abort opnieuw" : wentThrough ? "de functie ging door hoewel de aanwijzer naast het element is losgelaten: afbreken kan niet" : "naast het element loslaten breekt de handeling af",
     },
   };
 };

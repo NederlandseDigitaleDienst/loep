@@ -1,0 +1,23 @@
+<h1>Kaart van het gebied</h1>
+<p>Op de kaart staan de zwemplekken en de parkeerplaatsen.</p>
+<svg class="kaartbeeld" viewBox="0 0 640 360" <!--@bad 1.1.1-gebiedskaart-->aria-hidden="true"<!--@good-->role="img" aria-label="Kaart met twee zwemplekken en twee parkeerplaatsen. Dezelfde plekken staan met hun ligging in de lijst onder de kaart."<!--@end-->>
+  <rect width="640" height="360" fill="#dfe9d8"/>
+  <path d="M120 60 C260 10 480 60 520 180 S300 340 160 260 S40 120 120 60Z" fill="#9cc3dd"/>
+  <path d="M0 330 L640 300" stroke="#6b6347" stroke-width="10"/>
+  <g class="zwemmen"><circle cx="150" cy="230" r="14" fill="#0b4f7a"/><text x="172" y="236" font-size="18" fill="#10222e">Zuiderstrand</text><circle cx="430" cy="70" r="14" fill="#0b4f7a"/><text x="452" y="66" font-size="18" fill="#10222e">Noordbaai</text></g>
+  <g class="parkeren"><rect x="60" y="290" width="26" height="26" fill="#7a2f0b"/><text x="94" y="296" font-size="18" fill="#10222e">P Zuid</text><rect x="560" y="120" width="26" height="26" fill="#7a2f0b"/><text x="560" y="166" font-size="18" fill="#10222e">P Oost</text></g>
+</svg>
+<!--@bad 1.1.1-gebiedskaart--><!--@good--><h2>Plekken op de kaart</h2>
+<ul>
+  <li>Zuiderstrand: zwemplek aan de zuidwestkant van de plas</li>
+  <li>Noordbaai: zwemplek aan de noordoostkant van de plas</li>
+  <li>P Zuid: parkeerplaats aan de weg, vlak bij het Zuiderstrand</li>
+  <li>P Oost: parkeerplaats aan de oostkant</li>
+</ul><!--@end-->
+<h2 id="lagen-kop">Lagen</h2>
+<p><!--@bad 2.1.2-lagenkiezer-->Kies wat u op de kaart wilt zien.<!--@good-->Kies wat u op de kaart wilt zien. Met Tab blijft u in de lagen. Met Escape gaat u verder op de pagina, met Shift en Tab terug.<!--@end--></p>
+<div class="lagen" id="lagen" role="group" aria-labelledby="lagen-kop">
+  <label><input type="checkbox" value="zwemmen" checked> Zwemplekken</label>
+  <label><input type="checkbox" value="parkeren" checked> Parkeerplaatsen</label>
+</div>
+<p><a href="/routes.html" id="na-kaart">Bekijk de routes</a></p>

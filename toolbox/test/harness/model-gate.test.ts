@@ -7,7 +7,7 @@ import { createServer as createTlsServer } from "node:https";
 import { join } from "node:path";
 import tls from "node:tls";
 import { test } from "node:test";
-import { behindGate, choiceProblemNl, regieEnvOf, secretValues, toChoice, type Choice } from "../../src/harness/backend.ts";
+import { behindGate, choiceProblemNl, regieEnvOf, toChoice, type Choice } from "../../src/harness/backend.ts";
 import { createGate, ensureGate, gateBaseUrl, gateHealth, GATE_PROTOCOL, gateToken, heldLimit, LIMIT_HELD_MS, machineProxy, parseGatePath, stopGate, tokenPrint, type GateLogLine } from "../../src/harness/model-gate.ts";
 import { choiceKeys, readRawChoice } from "../../src/harness/settings.ts";
 import { tempDir } from "../temp-dir.ts";
@@ -97,7 +97,7 @@ test("zonder het token van de machine stuurt de poort niets door", { timeout: 30
   try {
     assert.equal((await post(at.gatePort, at.pathFor(2, "ander-token-van-gelijke-lengte"), "{}")).status, 403);
     assert.equal((await post(at.gatePort, at.pathFor(2, "kort"), "{}")).status, 403);
-    assert.equal((await post(at.gatePort, at.path.slice(TOKEN.length + 1), "{}")).status, 404, "het pad zonder token");
+    assert.equal((await post(at.gatePort, at.path.replace(/^\/[^/]+/, ""), "{}")).status, 404, "het pad zonder token");
     assert.equal(reached, 0);
     // Nor did a request without the token change the limit of the provider.
     assert.equal(at.gate.pools.size, 0);
@@ -412,14 +412,17 @@ test("https naar een IP-adres door een tunnel werkt, en een certificaat van een 
   }
 });
 
-test("het pad van de poort draagt het token, adres, grens en proxy, en verder niets", () => {
+test("het pad van de poort draagt adres, grens en proxy, met een handtekening die bij geen ander adres past", () => {
   const route = { upstream: "https://vlam.example/v1/", limit: 9, proxy: "http://localhost:1056" };
   const url = new URL(`${gateBaseUrl(route, 47821, TOKEN)}/chat/completions?x=1`);
   assert.equal(url.host, "127.0.0.1:47821");
-  assert.deepEqual(parseGatePath(`${url.pathname}${url.search}`), { token: TOKEN, route: { ...route, upstream: "https://vlam.example/v1" }, rest: "/chat/completions?x=1" });
-  assert.equal(parseGatePath("/r/bm9n"), null);
-  assert.equal(parseGatePath(url.pathname.slice(TOKEN.length + 1)), null, "zonder token geen route");
-  assert.equal(parseGatePath("/anders"), null);
+  assert.deepEqual(parseGatePath(`${url.pathname}${url.search}`, TOKEN), { signed: true, route: { ...route, upstream: "https://vlam.example/v1" }, rest: "/chat/completions?x=1" });
+  assert.equal(parseGatePath("/r/bm9n", TOKEN), null);
+  assert.equal(parseGatePath(url.pathname.replace(/^\/[^/]+/, ""), TOKEN), null, "zonder handtekening geen route");
+  assert.equal(parseGatePath("/anders", TOKEN), null);
+  // An agent knows its own address, and so this signature. With another route behind it the gate sends nothing (#177).
+  const elsewhere = new URL(gateBaseUrl({ ...route, upstream: "https://vijand.example" }, 47821, "geraden")).pathname.split("/").at(-1)!;
+  assert.equal(parseGatePath(`/${url.pathname.split("/")[1]!}/r/${elsewhere}/x`, TOKEN)?.signed, false);
 });
 
 const VLAM: Choice = { agent: "opencode", model: "vlam/vlam-code-vast", command: "vlam-code", passEnv: [] };
@@ -446,10 +449,11 @@ test("met requests-at-once praat OpenCode met de poort, zonder alles zoals het w
   assert.equal(behindGate(VLAM, provider, machine), provider);
   const gated = behindGate({ ...VLAM, requestsAtOnce: 9, requestsProxy: "http://localhost:1056" }, provider, machine) as { options: { baseURL: string; apiKey: string } };
   assert.equal(gated.options.apiKey, "{env:VLAM_KEY}");
-  const parsed = parseGatePath(new URL(gated.options.baseURL).pathname);
+  const parsed = parseGatePath(new URL(gated.options.baseURL).pathname, gateToken(machine));
   assert.deepEqual(parsed?.route, { upstream: "https://vlam.example/v1", limit: 9, proxy: "http://localhost:1056" });
   // The token of the machine, made once, readable for the person alone.
-  assert.equal(parsed?.token, gateToken(machine));
+  assert.equal(parsed?.signed, true);
+  assert.ok(!gated.options.baseURL.includes(gateToken(machine)), "het token zelf komt niet bij een agent");
   assert.equal(statSync(join(root, "poort", "token")).mode & 0o777, 0o600);
   // Written whole under another name and linked: nothing of that stays behind, and a second call reads the same.
   assert.match(gateToken(machine), /^[0-9a-f]{48}$/);
@@ -468,8 +472,6 @@ test("met requests-at-once praat OpenCode met de poort, zonder alles zoals het w
   }
   assert.deepEqual(readdirSync(join(root, "poort")), []);
   // A log of an agent never shows it: it is one of the secret values that are masked.
-  assert.ok(secretValues({ ...VLAM, requestsAtOnce: 9 }, machine).includes(gateToken(machine)));
-  assert.ok(!secretValues(VLAM, machine).includes(gateToken(machine)));
   assert.throws(() => behindGate({ ...VLAM, requestsAtOnce: 9 }, null, machine), /options\.baseURL/);
   assert.throws(() => behindGate({ ...VLAM, requestsAtOnce: 9 }, { options: { baseURL: "{env:URL}" } }, machine), /options\.baseURL/);
 
@@ -568,6 +570,35 @@ test("een poort van een oudere loep of met een oud token wordt gestopt en opnieu
     assert.equal(answer.status, 502);
   } finally {
     old.kill();
+    stopGatesIn(root);
+  }
+});
+
+test("een poort die nog aan het starten was en met het oude token de vrije poort pakt, wordt ook gestopt", { timeout: 60_000 }, async () => {
+  const port = await freePort();
+  const root = realpathSync(tempDir("model-gate-laat-"));
+  const dir = join(root, "poort");
+  const env = { PATH: process.env["PATH"] ?? "", HOME: root, LOEP_GATE_DIR: dir, LOEP_GATE_PORT: String(port) };
+  mkdirSync(dir, { recursive: true });
+  const old = await oldGate(port, {}, { protocol: GATE_PROTOCOL, token: "oud" });
+  writeFileSync(join(dir, "gate.json"), JSON.stringify({ pid: old.pid, port }));
+  // It lost the race for the port, and gets it the moment the old gate stops: before the run that stopped it looks again.
+  const late = spawn(process.execPath, ["-e", `
+    const server = require("node:http").createServer((q, s) => s.end(JSON.stringify({ gate: "loep-model-gate", protocol: ${String(GATE_PROTOCOL)}, token: "oud", pid: process.pid, pools: {} })));
+    const listen = () => server.listen(${String(port)}, "127.0.0.1");
+    server.on("listening", () => require("node:fs").writeFileSync(${JSON.stringify(join(dir, "gate.json"))}, JSON.stringify({ pid: process.pid })));
+    server.on("error", () => setTimeout(listen, 1));
+    listen();
+    console.log("klaar");`], { stdio: ["ignore", "pipe", "ignore"] });
+  await new Promise((resolve) => late.stdout.once("data", resolve));
+  try {
+    assert.equal(await ensureGate(env), port);
+    const now = await gateHealth(port);
+    assert.ok(now.kind === "gate" && now.token === tokenPrint(gateToken(env)));
+    assert.equal(late.signalCode, "SIGTERM");
+  } finally {
+    old.kill();
+    late.kill();
     stopGatesIn(root);
   }
 });

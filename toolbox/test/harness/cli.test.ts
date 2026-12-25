@@ -1,3 +1,4 @@
+import "./no-fence.ts";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -25,10 +26,12 @@ case "$2" in "Open met Read dit bestand:"*)
   echo "{\\"type\\":\\"result\\",\\"result\\":\\"${SEE}\\"}"; exit 0 ;;
 esac
 echo "$@" > args.txt
+echo begin >> "$LOEP_HOME/regies"
 run=""
 while [ $# -gt 0 ]; do case "$1" in --add-dir) run="$2"; shift ;; esac; shift; done
 echo "{}" > "$run/inventory.json"
 node ${toolbox} seal --run "$run" >/dev/null
+echo eind >> "$LOEP_HOME/regies"
 echo '{"type":"result","result":"klaar"}'
 `, { mode: 0o755 });
   // An OpenCode configuration of its own, empty: a run takes the provider from there, whatever this machine has (#802).
@@ -37,6 +40,46 @@ echo '{"type":"result","result":"klaar"}'
   call("add", "https://www.voorbeeld.nl/", "--agent", "claude", "--model", "proefmodel", "--organisation", "Ministerie van Voorbeeld", "--name", "Voorbeeld");
   return { home: dir, call };
 }
+
+/** Hoeveel regies er hooguit tegelijk liepen, uit wat de nagemaakte regie bij haar begin en eind opschrijft. */
+function mostAtOnce(dir: string): number {
+  let now = 0;
+  let most = 0;
+  for (const line of readFileSync(join(dir, "regies"), "utf8").trim().split("\n")) {
+    now += line === "begin" ? 1 : -1;
+    most = Math.max(most, now);
+  }
+  return most;
+}
+
+test("--sites n werkt de hele rij af met n tegelijk, en zonder --sites loopt er één (#961)", () => {
+  const { home: dir, call } = home();
+  const others = ["tweede.nl", "derde.nl", "vierde.nl"];
+  for (const slug of others) call("add", `https://www.${slug}/`, "--agent", "claude", "--model", "proefmodel", "--organisation", "Ministerie van Voorbeeld", "--name", slug);
+  const phases = () => ["voorbeeld.nl", ...others].map((slug) => readState(join(dir, ".loep", "state.json")).sites[slug]?.phase);
+  assert.equal(call("run").status, 0);
+  assert.deepEqual(phases(), ["klaar", undefined, undefined, undefined]);
+  const run = call("run", "--sites", "2");
+  assert.equal(run.status, 0, String(run.stderr));
+  assert.deepEqual(phases(), ["klaar", "klaar", "klaar", "klaar"], "een vrije plaats gaat naar de volgende site");
+  assert.equal(mostAtOnce(dir), 2, "nooit meer dan gevraagd");
+});
+
+test("na een site die met een fout stopt, vraagt loep het model opnieuw voor de volgende begint (#961)", () => {
+  const { home: dir, call } = home();
+  for (const slug of ["tweede.nl", "derde.nl"]) call("add", `https://www.${slug}/`, "--agent", "claude", "--model", "proefmodel", "--organisation", "Ministerie van Voorbeeld", "--name", slug);
+  // Het model antwoordt één keer; daarna is de limiet bereikt, voor de regie en voor de volgende vraag.
+  writeFileSync(join(dir, "bin", "claude"), `#!/bin/sh
+case "$2" in "Open met Read dit bestand:"*)
+  if [ -f "$LOEP_HOME/op" ]; then echo "limiet bereikt" >&2; exit 1; fi
+  echo "{\\"type\\":\\"result\\",\\"result\\":\\"${SEE}\\"}"; exit 0 ;;
+esac
+touch "$LOEP_HOME/op"; echo "limiet bereikt" >&2; exit 1
+`, { mode: 0o755 });
+  call("run", "--sites", "1");
+  const { sites } = readState(join(dir, ".loep", "state.json"));
+  assert.deepEqual(["voorbeeld.nl", "tweede.nl", "derde.nl"].map((slug) => sites[slug]?.phase === "fout"), [true, false, false], "de andere sites zijn niet begonnen");
+});
 
 test("de opties van loep gaan ongelezen door, ook zonder --", () => {
   // `loep audit login <site> --idle` staat zo in de documentatie en in vraag.md; de backlog kende --idle niet en weigerde.
@@ -322,10 +365,11 @@ test("een breedteschema van één site houdt de run op één site, ook met LOEP_
   const run = spawnSync("node", [cli, "run", "--sites", "2"], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   assert.equal(run.status, 0, String(run.stderr));
   assert.match(String(run.stdout), /Breedte: 1 site \(het breedteschema, van 00:00 tot 00:00\)\./);
-  assert.match(String(run.stdout), /Er start 1 site, niet 2: de machine houdt het bij 1 naast elkaar\./, "loep zegt dat er minder starten dan gevraagd (#759)");
+  assert.match(String(run.stdout), /Er loopt 1 site tegelijk, niet 2: de machine houdt het bij 1 naast elkaar\./, "loep zegt dat er minder tegelijk lopen dan gevraagd (#759)");
   const state = readState(join(dir, ".loep", "state.json"));
   assert.equal(state.sites["voorbeeld.nl"]?.phase, "klaar", "de eerste site liep");
-  assert.equal(state.sites["tweede.nl"], undefined, "de tweede is niet begonnen, want het schema staat er één toe");
+  assert.equal(state.sites["tweede.nl"]?.phase, "klaar", "de tweede kwam erna aan de beurt (#961)");
+  assert.equal(mostAtOnce(dir), 1, "het schema staat er één tegelijk toe");
 });
 
 test("een kapot breedteschema wordt gemeld en loep rekent met de standaard (#757)", () => {
@@ -362,7 +406,8 @@ test("een ongeldige LOEP_MAX_SITES maakt de grens niet losser (#759)", () => {
     assert.match(String(run.stdout), new RegExp(`Breedte: 1 site \\(LOEP_MAX_SITES is "${value}", dat is geen heel getal van 1 of meer; de machine staat er 1 toe\\)\\.`));
     const state = readState(join(dir, ".loep", "state.json"));
     assert.equal(state.sites["voorbeeld.nl"]?.phase, "klaar", `${value}: de eerste site liep`);
-    assert.equal(state.sites["tweede.nl"], undefined, `${value}: de tweede begon niet, want de machine staat er maar één toe`);
+    assert.equal(state.sites["tweede.nl"]?.phase, "klaar", `${value}: de tweede kwam erna`);
+    assert.equal(mostAtOnce(dir), 1, `${value}: de machine staat er maar één tegelijk toe`);
   }
 });
 

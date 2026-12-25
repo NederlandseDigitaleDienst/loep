@@ -121,12 +121,39 @@ export async function sessionProcessRunning(runDir: string): Promise<boolean> {
 }
 
 /** Stop every session of this run and wait until its process is gone, with the browser it holds; nothing when none runs. */
-export async function stopSessions(runDir: string): Promise<void> {
+export async function stopAllSessions(runDir: string): Promise<void> {
   const socket = runningSocket(runDir);
   if (socket === null || !(await alive(socket))) return;
   await send(socket, { op: "stop" });
   // The process takes its pointer away last, after the browser.
   for (let attempt = 0; attempt < 150 && existsSync(pointerPath(runDir)); attempt++) await new Promise((resolve) => setTimeout(resolve, 100));
+}
+
+/** In the environment of an agent of the waves: which agent it is, so its sessions can be stopped once it is gone. */
+export const OWNER_ENV = "LOEP_AGENT";
+/** The process that started an agent, and the agent itself: every start of an agent is another owner. */
+export const ownerOfAgent = (agent: string, pid = process.pid): string => `${pid}:${agent}`;
+/** A stop waits for the command that runs and for what a session does in the background. A process that takes longer is left alone. */
+const RELEASE_MS = 60_000;
+
+/**
+ * Stop the sessions an agent of the waves started, after its process ended (#972). Never an error: without a session
+ * process there is nothing to stop, and a session that stays is stopped by the next start that needs its place.
+ */
+export async function releaseSessionsOf(runDir: string, owner: string): Promise<string[]> {
+  const socket = runningSocket(runDir);
+  if (socket === null) return [];
+  const answer = await send(socket, { op: "release", owner }, RELEASE_MS).catch(() => null); // empty: no session process answered, so nothing was stopped
+  return answer?.ok === true ? (answer.print.stopped as string[]) : [];
+}
+
+/** Stop these sessions of a run when they still run, for agents that came back. Never an error, as above. */
+export async function stopSessions(runDir: string, sessions: string[]): Promise<string[]> {
+  const socket = runningSocket(runDir);
+  if (socket === null) return [];
+  const stopped: string[] = [];
+  for (const session of sessions) if ((await send(socket, { op: "stop", session }, RELEASE_MS).catch(() => null))?.ok === true) stopped.push(session); // empty: no session process answered, so nothing was stopped
+  return stopped;
 }
 
 /** A session process of a run on this machine that holds sessions now. */
@@ -185,7 +212,8 @@ export async function serve(runDir: string, options: ServeOptions): Promise<void
   const limits = Object.fromEntries(Object.entries({ maxSessions: options.maxSessions, navigationDelayMs: options.navigationDelayMs, commandTimeoutMs: options.commandTimeoutMs, idleTimeoutMs: options.idleTimeoutMs, secondBrowsers: options.secondBrowsers }).filter(([, value]) => value !== undefined));
   // Everything a session can do is loaded here, once, when the process starts.
   const { Daemon } = await import("./daemon.ts");
-  const daemon = await Daemon.create(runDir, scope, limits);
+  const { keysDir } = await import("./provenance.ts");
+  const daemon = await Daemon.create(runDir, scope, limits, keysDir());
   let closing = false;
   let server: Server;
   const shutdown = async (): Promise<void> => {
@@ -217,7 +245,8 @@ export async function serve(runDir: string, options: ServeOptions): Promise<void
         }
         connection.end(`${JSON.stringify(response)}\n`, () => {
           // The last session is gone: nothing left to hold a browser for.
-          if (daemon.sessionCount === 0 && (JSON.parse(line) as Request).op === "stop") void shutdown();
+          const { op } = JSON.parse(line) as Request;
+          if (daemon.sessionCount === 0 && (op === "stop" || (op === "release" && (response.print.stopped as string[]).length > 0))) void shutdown();
         });
       })();
     });
@@ -383,7 +412,7 @@ export async function sessionCli(argv: string[]): Promise<number> {
         return (Array.isArray(value) ? value : [value]).flatMap((entry) => [`--${name}`, entry]);
       });
       const socket = await ensureDaemon(run, forwarded);
-      return print(await send(socket, { op: "start", session, ...(values.model !== undefined ? { model: values.model } : {}), ...(values.key !== undefined ? { key: values.key } : {}), ...(number("max-sessions") !== undefined ? { maxSessions: number("max-sessions")! } : {}), limits: { ...(number("max-commands") !== undefined ? { maxCommands: number("max-commands")! } : {}), ...(number("max-minutes") !== undefined ? { maxMinutes: number("max-minutes")! } : {}) } }));
+      return print(await send(socket, { op: "start", session, ...(values.model !== undefined ? { model: values.model } : {}), ...(values.key !== undefined ? { key: values.key } : {}), ...(process.env[OWNER_ENV] ? { owner: process.env[OWNER_ENV] } : {}), ...(number("max-sessions") !== undefined ? { maxSessions: number("max-sessions")! } : {}), limits: { ...(number("max-commands") !== undefined ? { maxCommands: number("max-commands")! } : {}), ...(number("max-minutes") !== undefined ? { maxMinutes: number("max-minutes")! } : {}) } }));
     }
     if (group === "session" && command === "dossier") {
       // The dossier is a file of the run: reading it needs no browser and is no measurement.

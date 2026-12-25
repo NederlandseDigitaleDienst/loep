@@ -57,6 +57,8 @@ export interface SweepWork {
    * null when it did not. Absent before `collect` found them, or when the run has none.
    */
   mediaFiles?: (number | null)[];
+  /** How many players play a stream instead of a file: `documents` opens each again and records it while it plays. */
+  mediaStreams?: number;
 }
 
 /**
@@ -142,9 +144,10 @@ export const SWEEP_COEFFICIENTS = {
    * time. On the test site three files of 5 to 12 seconds took 5.5 seconds together on a busy machine, about
    * 1.5 seconds a file and 0.1 a second of sound; per second of sound twice that is taken, as whisper was not
    * timed on long files yet. A file of unknown length is reckoned at three minutes. Listening stops at the limits
-   * of `LISTEN_LIMITS`: a number of files, and a time for the run.
+   * of `LISTEN_LIMITS`: a number of files, and a time for the run. A stream is recorded while it plays, for at
+   * most 45 seconds: with opening the page, starting, jumping and measuring 75 is taken.
    */
-  listen: { perFile: 2, perMediaSecond: 0.2, typicalSeconds: 180, maxMediaSeconds: 600 },
+  listen: { perFile: 2, perMediaSecond: 0.2, typicalSeconds: 180, maxMediaSeconds: 600, perStream: 75 },
   /**
    * How much slower one page, pass or group gets when more run at once: `1 + (at once − 1) × slowdown`.
    * The browsers share this machine and the site. From the run elsewhere with six at once: `states` took
@@ -432,8 +435,9 @@ export function runningStep(plan: StepPlan, progress: StepProgress, now?: string
 }
 
 /** Seconds `documents` takes to listen to the audio and video files of the run, within the limits of listening. Zero without files. */
-export function listenSeconds(work: Pick<SweepWork, "mediaFiles">): number {
+export function listenSeconds(work: Pick<SweepWork, "mediaFiles" | "mediaStreams">): number {
   const c = SWEEP_COEFFICIENTS.listen;
-  const each = (work.mediaFiles ?? []).slice(0, LISTEN_LIMITS.maxFiles).map((duration) => c.perFile + c.perMediaSecond * Math.min(c.maxMediaSeconds, duration ?? c.typicalSeconds));
+  const files = (work.mediaFiles ?? []).map((duration) => c.perFile + c.perMediaSecond * Math.min(c.maxMediaSeconds, duration ?? c.typicalSeconds));
+  const each = [...files, ...Array.from({ length: work.mediaStreams ?? 0 }, () => c.perStream)].slice(0, LISTEN_LIMITS.maxFiles);
   return Math.round(Math.min(LISTEN_LIMITS.runMs / 1000, each.reduce((total, seconds) => total + seconds, 0)));
 }

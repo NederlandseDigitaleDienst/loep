@@ -10,12 +10,12 @@ import { bytesUnder, runDataDir } from "./opencode-data.ts";
 import { BACKENDS, choiceNl, choiceProblemNl, DEFAULT_AGENT, notReadyNl, sameChoice, toChoice, unusableNl, type Backend, type Choice, type RawChoice } from "./backend.ts";
 import { addSite, readBacklog, siteChoice, type Site } from "./backlog.ts";
 import { choiceCheck, doctor, doctorTextNl, freeFloorGb, freeGb, runChecks } from "./doctor.ts";
-import { FIXTURES, keyVerdictNl, metingHome, prepareBacklog, silent } from "./meting.ts";
+import { keyVerdictNl, metingHome, metingSet, prepareBacklog, silent } from "./meting.ts";
 import { backlogPath, cliArgs, homeDir, reportsDir, siteDir, stateDir, statePath, toolboxCli } from "./paths.ts";
 import { commandNl, commandStatusNl, quotedNl, vetCommand } from "./question.ts";
 import { lastWords, readTranscript } from "./run.ts";
 import { readSchedule, windowAt } from "./breedte.ts";
-import { handOutMissing, lockPath, lockPaths, NotStartedError, pauseSite, runSite, spaceForRunNl, StoppedError, transcriptPath } from "./runner.ts";
+import { handOutMissing, lockPath, lockPaths, NotStartedError, pauseSite, runSite, spaceForRunNl, spaceProblemNl, StoppedError, transcriptPath } from "./runner.ts";
 import { acquireLock, brokenStateNl, changeSite, isGone, PHASES_NL, readLock, readState, readStateOrThrow, readStateStrict, regieRuns, releaseLock, siteState, standNl, stillRuns, updateSite, type RunnerLock, type SiteState } from "./state.ts";
 import { momentNl } from "./time.ts";
 import { takeoverNl } from "./opencode-config.ts";
@@ -48,7 +48,10 @@ const USAGE = `loep setup|add|run|status|pause|resume|stop|log|watch|doctor: het
                                          samen geldt voor deze site alleen wat je hier opgeeft
   run [--sites <n>] [--only <site>] [--new]
                                          De backlog afwerken: een regie per site, in de orde van het
-                                         bestand. Een site die op een mens wacht slaat loep over.
+                                         bestand. Met --sites <n> lopen er tot n tegelijk, en is er
+                                         een klaar, dan begint de volgende tot de rij op is. Zonder
+                                         --sites loopt er één site, en daarna stopt loep.
+                                         Een site die op een mens wacht slaat loep over.
                                          --new begint naast de run die er al staat, met een nieuwe map,
                                          ook voor een site die klaar is of wacht
   resume <site> [--what <tekst>]         Ga verder met een site die stopte, met wat de mens deed
@@ -75,12 +78,15 @@ De backlog staat in ${backlogPath()} en de stand van de backlog in ${stateDir()}
 `;
 
 /** The help of `loep dev meting`: the one verb of the harness that lives under `dev`. */
-const METING_USAGE = `loep dev meting [--sites <n>] [--only <site>] [--new]
+const METING_USAGE = `loep dev meting [--set gebreken|lastig] [--sites <n>] [--only <site>] [--new]
                 [--agent <agent>] [--model <model>] [--command <programma>] [--pass-env <naam>]... [--images]
 
 Meet loep op zijn eigen testwebsites, met de regie en de skill, in een backlog apart van die van echte
-eigenaren. Vereist een draaiende testsite: just testsite.
+eigenaren. Vereist een draaiende testsite: just testsite, of voor --set lastig: just testsite-lastig.
 
+  --set <set>   gebreken (standaard): de testsite met ingebouwde gebreken en de schone tweeling. lastig:
+                pagina's die fout lijken en goed zijn, en dezelfde pagina's echt fout; de uitslag
+                zegt welk deel van de bevindingen onterecht is
   --sites <n>   Hoeveel testwebsites, één voor één
   --only <site> Alleen deze site
   --new         Begin naast de run die er al staat
@@ -90,6 +96,7 @@ eigenaren. Vereist een draaiende testsite: just testsite.
 `;
 
 const OPTIONS = {
+  set: { type: "string" },
   slug: { type: "string" },
   name: { type: "string" },
   organisation: { type: "string" },
@@ -541,6 +548,9 @@ async function runBacklog(options: { sites?: string | undefined; only?: string |
   return notStarted;
 }
 
+/** How long a good answer of a model counts for the next site with the same choice. */
+const PROBE_KEPT_MS = 10 * 60_000;
+
 /** The body of `runBacklog`; `notStarted` keeps every site that was to start and did not. */
 async function workBacklog(options: { sites?: string | undefined; only?: string | undefined; newRun?: boolean | undefined }, signal: AbortSignal, notStarted: Set<string>): Promise<void> {
   const backlog = readBacklog(backlogPath());
@@ -596,13 +606,12 @@ async function workBacklog(options: { sites?: string | undefined; only?: string 
     process.exitCode = 1;
     return;
   }
-  // The machine says how many run beside each other, the row says which. A site that another loep holds
-  // does not use up a slot: its worker takes the next site in the row instead (#760).
+  // The machine says how many run beside each other, the row says which. A site that another loep holds does not use
+  // up a slot (#760), and a site that is done gives its slot to the next one until the row is empty (#961).
   const concurrency = Math.min(asked, room);
   if (concurrency < asked) {
     const why = running.length === 0 ? `de machine houdt het bij ${width} naast elkaar` : `de machine houdt het bij ${width} naast elkaar, en er lopen er al ${running.length}`;
-    const start = concurrency === 1 ? "Er start 1 site" : `Er starten ${concurrency} sites`;
-    process.stdout.write(`${start}, niet ${asked}: ${why}.\n`);
+    process.stdout.write(`Er ${concurrency === 1 ? "loopt 1 site" : `lopen ${concurrency} sites`} tegelijk, niet ${asked}: ${why}.\n`);
   }
   // The floor is for the last site that starts; the ones before it need room of their own. Without this, three
   // runs of 250 pages could begin on the same 15 GB and fill the disk halfway (#783).
@@ -615,28 +624,50 @@ async function workBacklog(options: { sites?: string | undefined; only?: string 
     return;
   }
   // Sites that share a choice share the question and its answer. A failure is not kept: it can be over by
-  // the time the next site asks.
-  const probes = new Map<string, Promise<string | null>>();
+  // the time the next site asks. A good answer is kept for the sites that start together, and not for one that
+  // starts hours later: a limit can be reached in between.
+  const probes = new Map<string, { at: number; answer: Promise<string | null> }>();
   const probe = (choice: Choice): Promise<string | null> => {
     const key = JSON.stringify(choice);
     const known = probes.get(key);
-    if (known !== undefined) return known;
-    const asked = probeProblemNl(choice, { signal }).then((problem) => {
+    if (known !== undefined && Date.now() - known.at < PROBE_KEPT_MS) return known.answer;
+    const answer = probeProblemNl(choice, { signal }).then((problem) => {
       if (problem !== null) probes.delete(key);
       return problem;
     });
-    probes.set(key, asked);
-    return asked;
+    probes.set(key, { at: Date.now(), answer });
+    return answer;
   };
   const pool = runnable;
+  // Without --sites one site, as `loep run` always did: a run costs hours. With --sites n the whole row, n at a time.
+  const limit = options.sites === undefined ? 1 : Infinity;
   let started = 0;
+  let active = 0;
   let stopped = false;
+  /**
+   * Why no further site may start, once one ran: what was checked at the start can be hours old. The schedule can
+   * have become narrower, another loep can have taken a place, and the runs before it filled the disk.
+   */
+  const noNextNl = (): string | null => {
+    const now = machineWidth().width;
+    const beside = runningSites().length;
+    if (beside >= now) return `er lopen er nu ${beside} naast elkaar en de machine houdt het bij ${now}`;
+    const free = freeGb(homeDir());
+    const shortage = spaceProblemNl(free) ?? spaceForRunNl(free, active + 1);
+    if (shortage !== null) process.exitCode = 1;
+    return shortage;
+  };
   const work = async (): Promise<void> => {
     for (;;) {
-      if (stopped || signal.aborted || started >= concurrency) return;
-      const entry = pool.shift();
-      if (entry === undefined) return;
+      if (stopped || signal.aborted || started >= limit || pool.length === 0) return;
+      const refusal = started >= concurrency ? noNextNl() : null;
+      if (refusal !== null) {
+        process.stdout.write(`Er start hier geen volgende site: ${refusal}.\n`);
+        return;
+      }
+      const entry = pool.shift()!;
       started += 1;
+      active += 1;
       try {
         const result = await withSiteLock(entry.slug, async () => {
           // Another loep can have finished this site since the list was made.
@@ -651,6 +682,8 @@ async function workBacklog(options: { sites?: string | undefined; only?: string 
         // Also for a site that did not start because its last outcome was still to be told.
         notStarted.delete(entry.slug);
         report(entry, result);
+        // The model may be what failed: the next site asks it again instead of taking the good answer from before.
+        if (result.phase === "fout") probes.clear();
         // A regie that stopped because somebody stopped loep is no reason to begin the next site.
         if (result.phase === "gepauzeerd") {
           stopped = true;
@@ -664,10 +697,13 @@ async function workBacklog(options: { sites?: string | undefined; only?: string 
         if (error instanceof SiteBusyError || error instanceof NotStartedError) started -= 1;
         process.stderr.write(`loep: ${(error as Error).message}\n`);
         if (!(error instanceof SiteBusyError)) process.exitCode = 1;
+      } finally {
+        active -= 1;
       }
     }
   };
   await Promise.all(Array.from({ length: concurrency }, work));
+  if (limit === Infinity && pool.length > 0) process.stdout.write(`Nog niet gestart: ${pool.map((entry) => entry.slug).join(", ")}. Ga verder met: loep run --sites ${asked}\n`);
 }
 
 /** Continue a site that stopped, with what the person did since. */
@@ -1058,19 +1094,20 @@ async function main(argv: string[]): Promise<void> {
         if (problem !== null) throw new Error(`${problem}. Er is niets gestart`);
         return choice;
       };
+      const { fixtures, recipe } = metingSet(values.set, values.only);
       process.env["LOEP_HOME"] = metingHome();
-      const silence = await silent();
+      const silence = await silent(fixtures);
       if (silence.length > 0) {
-        throw new Error(`de testsite antwoordt niet op ${silence.map((fixture) => fixture.url).join(" en ")}. Start hem in een ander venster met: just testsite, en probeer het daarna opnieuw`);
+        throw new Error(`de testsite antwoordt niet op ${silence.map((fixture) => fixture.url).join(" en ")}. Start hem in een ander venster met: just ${recipe}, en probeer het daarna opnieuw`);
       }
-      const prepared = prepareBacklog(backlogPath(), choose);
+      const prepared = prepareBacklog(backlogPath(), choose, fixtures);
       for (const fixture of prepared.added) process.stdout.write(`${fixture.slug} staat vanaf nu in de backlog van de meting.\n`);
-      process.stdout.write(`De meting van ${FIXTURES.map((fixture) => fixture.name).join(" en ")} staat in ${metingHome()}.\n`);
-      const wanted = values.sites === undefined ? FIXTURES.length : Number(values.sites);
+      process.stdout.write(`De meting van ${fixtures.map((fixture) => fixture.name).join(" en ")} staat in ${metingHome()}.\n`);
+      const wanted = values.sites === undefined ? fixtures.length : Number(values.sites);
       if (!Number.isInteger(wanted) || wanted < 1) throw new Error("--sites moet een heel getal van 1 of meer zijn");
       // The meting measures loep itself, so it runs one site at a time: two fixtures beside each other
       // would change what it measures (#760).
-      const slugs = values.only !== undefined ? [values.only] : FIXTURES.slice(0, wanted).map((fixture) => fixture.slug);
+      const slugs = values.only !== undefined ? [values.only] : fixtures.slice(0, wanted).map((fixture) => fixture.slug);
       for (const slug of slugs) {
         const notStarted = await runBacklog({ only: slug, sites: "1", newRun: values.new === true });
         // A paused run means loep was stopped: the next testwebsite would cost hours and tokens for nothing.

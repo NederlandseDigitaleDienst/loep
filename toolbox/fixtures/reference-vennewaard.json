@@ -1,0 +1,10 @@
+{
+  "kind": "answer-key",
+  "wcagVersion": "2.2",
+  "sampleNote": "De testsite Vennewaard heeft 12 pagina's en een foutpagina.",
+  "outcomeNote": "Op deze site staan 49 plekken die op een gebrek lijken en aan de norm voldoen. Geen enkel criterium hoort te worden afgekeurd.",
+  "failed": [],
+  "failedOnlyInDocuments": [],
+  "problemCount": 0,
+  "findings": []
+}

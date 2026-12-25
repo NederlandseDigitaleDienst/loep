@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="nl">
+<head><meta charset="utf-8"><title>Breder dan het venster - Testsite sessie</title>
+<style>
+  body { margin: 0; font: 16px/1.4 sans-serif; }
+  .strip { position: relative; height: 40px; }
+  .strip::before { content: ""; position: absolute; left: 0; top: 0; width: 120%; height: 40px; background: #eee; }
+  .word::before { content: "Nieuw"; }
+  .wide { width: 1600px; }
+  .cut { overflow: hidden; width: 200px; }
+</style></head>
+<body>
+<h1>Breedte</h1>
+<div class="strip"></div>
+<div class="cut"><p class="wide" style="text-align: right">Afgekapt binnen een vak</p></div>
+<div id="slot"></div>
+<script>
+const parts = {
+  text: '<p id="extra" class="wide" style="text-align: right">Tekst voorbij de rand</p>',
+  control: '<div class="wide" style="text-align: right"><button id="extra" type="button" aria-label="Verder"></button></div>',
+  image: '<div class="wide" style="text-align: right"><img id="extra" src="/chart.png" alt="" width="50" height="50"></div>',
+  pseudo: '<div id="extra" class="wide word"></div>',
+};
+document.getElementById("slot").innerHTML = parts[new URLSearchParams(location.search).get("with")] ?? "";
+</script>
+</body>
+</html>

@@ -18,19 +18,22 @@ import { picturesWithText, recountRecognised, type PictureCache, type PictureRep
 import { visualOrder } from "../instruments/order.ts";
 import { overflowAtSize, spacingEffect, spacingFromLoad, TEXT_SPACING_NOTE, ZOOM200_MIN_WIDTH, type ContentInventory } from "../instruments/overflow.ts";
 import { textScaling, textSizes, type TextSize } from "../instruments/textsize.ts";
-import { withinTime } from "../instruments/limit.ts";
+import { StepStop, withinTime } from "../instruments/limit.ts";
+import { PAGE_LIMITS_MS, tryPages, withPages } from "../browser/open.ts";
 import { readJson, sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
 import { RUN_FILES, STATE_FILES, writeEvidence, type StateFile } from "../lib/evidence-files.ts";
 import { RESIZE_IN_FULLSCREEN_NL } from "../browser/fullscreen.ts";
 import { inOrder } from "../lib/atonce.ts";
 import { enginesToRetry, runEngines, type EngineRun } from "../lib/engines.ts";
+import { findNotMeasured, isNotMeasured, orNotMeasured, type NotMeasured } from "../lib/not-measured.ts";
 import type { RecipeSteps } from "../lib/operables.ts";
 import { frameStanding, loadSiteModel, pageTypeOf, REVIEW_STATE_CHECK, SITE_MODEL_FILE, type Component, type Postcondition, type SiteModel } from "../lib/sitemodel.ts";
-import { blockersKey, engineRetryReason, missedNl, missedResources, readStamp, STATE_STAMP, stateKey, type Missed } from "../lib/sweepstamp.ts";
+import { blockersKey, engineRetryReason, missedNl, missedResources, readStamp, standsUnder, STATE_STAMP, stateKey, type Fresh, type Missed } from "../lib/sweepstamp.ts";
 import { writeOriginsOf, writesForRun } from "../lib/writes.ts";
 import { spokenByItself, type SpokenByItself } from "../instruments/methods/speech.ts";
 import type { LastStepSpeech, Recipe } from "../session/daemon.ts";
 import { adoptPage, frameAt, holds, installReplay, loadRecipes, onceMoreAfterTimeout, overlays, replayEnv, replayFromClean, replaySteps, type Overlay } from "../session/recipe.ts";
+import { throwIfSiteUnavailable } from "../session/blockade.ts";
 import { watchRedirectsOn, type Guard } from "../session/safety.ts";
 import { openSurface, type Env, type Surface } from "../session/surface.ts";
 import { EFFECT_STORE, IMAGE_WAIT_MS, type Box } from "../session/effect.ts";
@@ -126,7 +129,9 @@ export interface CapturedState {
    */
   frame?: { address: string; measuredInFrame: boolean; reasonNl: string | null };
   /** What a simulated screen reader said by itself during the step that opened the state. Absent for a blocker in place, when that step replaced the page, and in older runs. */
-  spokenByItself?: SpokenByItself;
+  spokenByItself?: SpokenByItself | NotMeasured;
+  /** Text that became visible outside a live region during that step, and where focus went. Absent in the same cases. */
+  textOnOpening?: NonNullable<LastStepSpeech["text"]>;
   /**
    * For a component: its recipe played on one page of every page type it stands on, in a portrait window. The state
    * itself is measured once, on the page the recipe was recorded on; this says whether the component opens on the
@@ -219,7 +224,6 @@ export function portraitFor(viewport: { minWidth?: number; maxWidth?: number } |
 }
 /** A recipe recorded in a window narrower than this is one of the narrow layout: such a window is portrait already. */
 const NARROW_LAYOUT_BELOW = 768;
-const INSTANCE_TIMEOUT_MS = 60_000;
 
 /**
  * The window a component is opened in on each of its page types: the portrait window, as wide as
@@ -246,20 +250,15 @@ export interface ComponentOnPage {
  * The sweep opens a component on a page of every page type this way, and `check-site` tries the
  * same before the sweep; the two must not drift apart. The caller closes the context of the surface.
  */
-export async function openComponentOn(env: Env, recipe: Recipe & { start: NonNullable<Recipe["start"]> }, post: Postcondition | null, url: string, size: { width: number; height: number }, limitMs = INSTANCE_TIMEOUT_MS): Promise<ComponentOnPage> {
+export async function openComponentOn(env: Env, recipe: Recipe & { start: NonNullable<Recipe["start"]> }, post: Postcondition | null, url: string, size: { width: number; height: number }, limitMs = PAGE_LIMITS_MS.component): Promise<ComponentOnPage> {
   // The work goes on past the limit: every context it opens, also one that only comes after the limit, is closed then.
-  const contexts = new Set<BrowserContext>();
-  let abandoned = false;
-  const keep = (context: BrowserContext): void => {
-    contexts.add(context);
-    if (abandoned) void context.close().catch(() => undefined);
-  };
+  const stop = new StepStop();
   const limited = await withinTime(limitMs, async (): Promise<ComponentOnPage> => {
     const result = await onceMoreAfterTimeout(async () => {
-      if (abandoned) return { surface: null, ok: false, reasonNl: null, opened: [] as string[] };
+      if (stop.stopped) return { surface: null, ok: false, reasonNl: null, opened: [] as string[] };
       let opened: Surface;
       try {
-        ({ surface: opened } = await openSurface(env, { ...recipe.start, url, ...size }, keep));
+        ({ surface: opened } = await openSurface(env, { ...recipe.start, url, ...size }, (context) => stop.watch(context)));
       } catch (error) {
         return { surface: null, ok: false, reasonNl: `de pagina laadt niet: ${(error as Error).message.split("\n")[0]}`, opened: [] as string[] };
       }
@@ -268,10 +267,9 @@ export async function openComponentOn(env: Env, recipe: Recipe & { start: NonNul
       return { surface: opened, ok: replayed.ok, reasonNl: replayed.reasonNl, ...(replayed.timedOut ? { timedOut: true } : {}), opened: replayed.ok ? (replayed.effect?.controls ?? []) : [] };
     });
     return { surface: result.surface, reached: result.ok, reasonNl: result.reasonNl, opened: result.opened, ...(result.firstTimeoutNl !== undefined ? { firstTimeoutNl: result.firstTimeoutNl } : {}) };
-  });
+  }, stop);
   if (limited.ok) return limited.value;
-  abandoned = true;
-  await Promise.all([...contexts].map((context) => context.close().catch(() => undefined)));
+  await stop.stop();
   return { surface: null, reached: false, reasonNl: limited.reason, opened: [] };
 }
 
@@ -301,7 +299,8 @@ export interface Opened {
   reasonNl: string | null;
   post: Postcondition | null;
   /** What was said by itself during the last step of the recipe, on the first opening of a state. */
-  spoken?: SpokenByItself;
+  spoken?: SpokenByItself | NotMeasured;
+  text?: NonNullable<LastStepSpeech["text"]>;
   /** Why the first attempt stopped, when a step timed out and the recipe was played once more. */
   firstTimeoutNl?: string;
 }
@@ -329,19 +328,32 @@ export interface StateOpener {
 
 const spaced = (context: BrowserContext): void => void spacingFromLoad(context);
 
+interface FocusPlace {
+  tag: string;
+  text: string;
+  region: string | null;
+}
+
+/** Where focus is on a page, in a few words; null when no element has it. */
+async function focusPlace(page: Page): Promise<FocusPlace | null> {
+  const now = await call<{ tag: string; text: string; region: string | null } | null>(page, "focusState");
+  return now ? { tag: now.tag, text: now.text.slice(0, 80), region: now.region } : null;
+}
+
 export interface SiteStates {
   siteSha256: string;
   /** What was put into every browser context of the sweep so the blockers do not come up: the cookies and stored values their recipes left behind. */
   seeded: { blockers: string[]; cookies: number; storedValues: number };
   /** Blockers that came up anyway and were closed on the page itself. */
   dismissals: Dismissal[];
+  /** Per blocker, closed on a fresh page: where focus was then and where the next Tab went (null: on nothing, or out of the document). Absent in older runs; a blocker whose recipe went to another page has no row. */
+  closings?: { blocker: string; page: string; focus: FocusPlace | null; nextTabStop: FocusPlace | null | NotMeasured }[];
   /** Write requests pages of the sweep tried to send by themselves and that were refused, as every request other than GET is. Content that loads that way is missing from the evidence. */
   refusedWrites?: { url: string; method: string; address: string; count: number }[];
   states: CapturedState[];
 }
 
 export const SITE_STATES_FILE = RUN_FILES.siteStates.file;
-const STATE_TIMEOUT_MS = 180_000;
 const STATE_TAB_STOPS = 60;
 /** Why a Tab walk in a state did not start where the opening left focus. */
 const START_AT_TOP_NL = "het element dat na het openen de focus had, nam de focus voor de Tab-loop niet meer terug; de loop begon bovenaan het document";
@@ -389,7 +401,7 @@ export async function textBehindSomething(page: Page, places: string[]): Promise
       window.scrollTo(original[0], original[1]);
       return found;
     }, places)
-    .catch(() => places.map(() => null));
+    .catch(() => places.map(() => null)); // empty: read as in front, so nothing is left out: a judge then gets text to look at that a visitor may not see
 }
 
 /** Where the picture of a state was taken: the box of what changed, and whether the picture shows it. */
@@ -542,7 +554,7 @@ export async function frameState(page: Page, post: Postcondition | null): Promis
       },
       [EFFECT_STORE, post?.selector ?? null, post?.kind ?? null, !inFrame, REGION_MARGIN, REGION_MAX_RATIO] as const,
     )
-    .catch(() => null);
+    .catch(() => null); // empty: what the picture shows is then noted as not known
   if (!framed || "nothing" in framed) return { ...unknown, changeKnown: framed?.changeKnown ?? false };
   // A state inside an embedded window is pictured in that window: whether the picture shows it is not known from here.
   return { ...framed, window: viewport, ...(inFrame ? { inPicture: null } : {}) };
@@ -584,7 +596,7 @@ export async function waitForPictures(page: Page): Promise<void> {
         }
         return waiting;
       }, EFFECT_STORE)
-      .catch(() => 0);
+      .catch(() => 0); // empty: no waiting for the pictures of a page that does not answer; the picture that follows says so itself
     if (pending === 0 || Date.now() >= until) return;
     await page.waitForTimeout(200);
   }
@@ -636,6 +648,8 @@ export class ModelSweep {
   private readonly refusedWrites = new Map<string, NonNullable<SiteStates["refusedWrites"]>[number]>();
   /** Ids of the states an earlier sweep captured and this one kept, because their recipes did not change. */
   readonly reusedStates: string[] = [];
+  /** Where focus was after each blocker was closed on a fresh page, before the sweep began. */
+  private readonly closings: NonNullable<SiteStates["closings"]> = [];
   /** What text recognition read per picture in this sweep: the same picture on another page or in a state is read once. */
   readonly pictureCache: PictureCache;
 
@@ -682,24 +696,40 @@ export class ModelSweep {
    */
   private async seed(): Promise<void> {
     for (const blocker of this.model.blockers) {
-      const replay = await replayFromClean(this.env, this.recipes[blocker.recipe]!, blocker.postcondition);
-      try {
-        if (!replay.ok || !replay.surface) {
-          process.stderr.write(`sitemodel: blokkade ${blocker.id} sluit niet meer: ${replay.reasonNl}\n`);
-          continue;
-        }
+      const closed = await tryPages(PAGE_LIMITS_MS.state, async () => {
+        const replay = await replayFromClean(this.env, this.recipes[blocker.recipe]!, blocker.postcondition);
+        if (!replay.ok || !replay.surface) return { reasonNl: replay.reasonNl, state: null };
         const state = await replay.surface.context.storageState();
-        for (const cookie of state.cookies) if (!this.storage.cookies.some((known) => known.name === cookie.name && known.domain === cookie.domain && known.path === cookie.path)) this.storage.cookies.push(cookie);
-        for (const origin of state.origins) {
-          const known = this.storage.origins.find((entry) => entry.origin === origin.origin);
-          if (!known) this.storage.origins.push({ origin: origin.origin, localStorage: [...origin.localStorage] });
-          else for (const item of origin.localStorage) if (!known.localStorage.some((other) => other.name === item.name)) known.localStorage.push(item);
-        }
-        this.seededBlockers.push(blocker.id);
-      } finally {
-        await replay.surface?.context.close().catch(() => undefined);
+        // After the cookies were read: a Tab can set something off.
+        const closing = await this.placeAfterClosing(blocker, replay.surface.page);
+        return { reasonNl: null, state, closing };
+      });
+      if (!closed.ok && closed.error) throw closed.error;
+      const state = closed.ok ? closed.value.state : null;
+      if (state === null) {
+        process.stderr.write(`sitemodel: blokkade ${blocker.id} sluit niet meer: ${closed.ok ? closed.value.reasonNl : closed.reason}\n`);
+        continue;
       }
+      for (const cookie of state.cookies) if (!this.storage.cookies.some((known) => known.name === cookie.name && known.domain === cookie.domain && known.path === cookie.path)) this.storage.cookies.push(cookie);
+      for (const origin of state.origins) {
+        const known = this.storage.origins.find((entry) => entry.origin === origin.origin);
+        if (!known) this.storage.origins.push({ origin: origin.origin, localStorage: [...origin.localStorage] });
+        else for (const item of origin.localStorage) if (!known.localStorage.some((other) => other.name === item.name)) known.localStorage.push(item);
+      }
+      this.seededBlockers.push(blocker.id);
+      if (closed.ok && closed.value.closing) this.closings.push(closed.value.closing);
     }
+  }
+
+  /** Where a keyboard user is once a blocker is closed. Undefined when its recipe went on to another page. */
+  private async placeAfterClosing(blocker: SiteModel["blockers"][number], page: Page): Promise<NonNullable<SiteStates["closings"]>[number] | undefined> {
+    const start = this.recipes[blocker.recipe]!.start?.url;
+    if (start === undefined || page.url().split("#")[0] !== start.split("#")[0]) return undefined;
+    const focus = await focusPlace(page);
+    const where = page.url();
+    await page.keyboard.press("Tab");
+    // A page can leave when something gets focus.
+    return { blocker: blocker.id, page: where, focus, nextTabStop: await orNotMeasured("na het sluiten van de melding is niet te lezen waar de volgende Tab terechtkwam", focusPlace(page)) };
   }
 
   /** Hash of the part of the model every page in its default state depends on: the blockers and their recipes. */
@@ -877,9 +907,9 @@ export class ModelSweep {
   private async viewOf(page: Page, address: string | undefined): Promise<{ view: Page; frame?: NonNullable<CapturedState["frame"]> }> {
     if (!address) return { view: page };
     const frame = frameAt(page, address);
-    const readable = frame ? await frame.evaluate(readableFrame).catch(() => false) : false;
+    const readable = frame ? await frame.evaluate(readableFrame).catch(() => false) : false; // empty: the reason below says it
     if (frame && readable) {
-      const view = await frameAsPage(page, frame).catch(() => null);
+      const view = await frameAsPage(page, frame).catch(() => null); // empty: the reason below says it
       if (view) return { view, frame: { address, measuredInFrame: true, reasonNl: null } };
     }
     return { view: page, frame: { address, measuredInFrame: false, reasonNl: frame ? "het venster was niet te lezen; gemeten is de pagina eromheen" : "het venster stond bij het meten niet op de pagina; gemeten is de pagina eromheen" } };
@@ -980,7 +1010,7 @@ export class ModelSweep {
       return atSize(measured, viewport, held);
     });
     // The drawn size of the text as the state is, and at 200% zoom: what only the text larger is laid next to.
-    const sizesBefore = await textSizes(page).catch(() => []);
+    const sizesBefore = await orNotMeasured("de tekstgrootte in de toestand", textSizes(page));
     let sizesAtZoom: TextSize[] = [];
     // A window narrower than twice 320 pixels at 200% is narrower than the reflow width: that is the measurement above, for 1.4.10.
     if (size.width >= ZOOM200_MIN_WIDTH)
@@ -995,13 +1025,16 @@ export class ModelSweep {
       });
     // Only the text larger, in the window of the state (1.4.4): no new load, the font size is put back afterwards.
     // A failure is written down too: the state was tried, and the gate does not send the sweep back for it.
-    const scaled = await textScaling(page, sizesBefore, sizesAtZoom, file("textScalingScreenshot")).then(
+    const scaled = await (async () => {
+      if (isNotMeasured(sizesBefore)) throw new Error(sizesBefore.reasonNl);
+      return textScaling(page, sizesBefore, sizesAtZoom, file("textScalingScreenshot"));
+    })().then(
       (scaling) => ({ ok: true as const, scaling }),
       (error: Error) => ({ ok: false as const, reasonNl: `alleen de tekst vergroten lukte niet: ${error.message.split("\n")[0]}` }),
     );
     if (scaled.ok) {
       // Whether the state still holds is asked apart: a check that throws does not undo a measurement that worked.
-      const stillReached = await stillThere().catch(() => null);
+      const stillReached = await stillThere().catch(() => null); // empty: null says it is not known
       await write("textScaling", { viewport: size, ...scaled.scaling, stateStillReachedAfterwards: stillReached });
     } else {
       delete files.textScalingScreenshot;
@@ -1015,7 +1048,7 @@ export class ModelSweep {
     // Asked after focus went back: moving focus can close what was opened.
     const heldBefore = await stillThere();
     // Whether it held after is asked right after the last Tab, before the walk takes focus away to compare.
-    const walked = await tabWalk(page, { continueAfterFocusLoss: true, focusDir: join(absolute, "focus"), focusPath: join(dir, "focus"), maxStops: STATE_TAB_STOPS, stillOpen: stillThere });
+    const walked = await tabWalk(page, { continueAfterFocusLoss: true, ...(back === "top" ? { fromTop: true } : {}), focusDir: join(absolute, "focus"), focusPath: join(dir, "focus"), maxStops: STATE_TAB_STOPS, stillOpen: stillThere });
     await write("tabwalk", { ...walked, ...start, stateStillReachedBefore: heldBefore });
     // What can be a time limit in this state (2.2.1). Waiting timers are set off, which changes the page: after everything else but the paste.
     await extra("timeLimits", async () => ({ ...(await timeLimits(page, this.seededCookies)) }));
@@ -1147,7 +1180,7 @@ export class ModelSweep {
       if (opened.surface) surfaces.push(opened.surface);
       return opened;
     };
-    const limited = await withinTime(STATE_TIMEOUT_MS, async (): Promise<CapturedState | null> => {
+    const limited = await withinTime(PAGE_LIMITS_MS.state, async (): Promise<CapturedState | null> => {
       const opened = await open();
       if (!opened.reached || !opened.surface) return null;
       const files = { ...state.files };
@@ -1155,7 +1188,6 @@ export class ModelSweep {
       // Taken again with the recipe of the stamp: whatever it shows, the next sweep does not take it again for the same reason.
       return { ...state, files, picture: { ...picture, retaken: true } };
     });
-    for (const surface of surfaces) await surface.context.close().catch(() => undefined);
     return limited.ok ? limited.value : null;
   }
 
@@ -1170,7 +1202,7 @@ export class ModelSweep {
       return opened;
     };
     let clippedBefore: { path: string[] }[] = [];
-    const limited = await withinTime(STATE_TIMEOUT_MS, async (): Promise<CapturedState> => {
+    const limited = await withinTime(PAGE_LIMITS_MS.state, async (): Promise<CapturedState> => {
       let opened = await open();
       // A stylesheet or script of the site itself that failed on the way: the state is opened once more, before anything is measured.
       if (opened.surface && missedOn(opened.surface).length > 0) {
@@ -1201,7 +1233,7 @@ export class ModelSweep {
       opened = measuredOn;
       const { clippedBefore: clipped, ...measured } = await this.measure(measuredOn.surface.page, view, base.id, opened.post, files, retriedAfterTimeout);
       clippedBefore = clipped;
-      return { ...base, ...where, reached: true, reasonNl: null, ...measured, picture, ...(frame ? { frame } : {}), ...(opened.spoken ? { spokenByItself: opened.spoken } : {}) };
+      return { ...base, ...where, reached: true, reasonNl: null, ...measured, picture, ...(frame ? { frame } : {}), ...(opened.spoken ? { spokenByItself: opened.spoken } : {}), ...(opened.text ? { textOnOpening: opened.text } : {}) };
     });
     const refusals = new Map<string, NonNullable<CapturedState["refused"]>[number]>();
     for (const entry of surfaces[0]?.guard.blocked ?? []) {
@@ -1220,10 +1252,9 @@ export class ModelSweep {
     if (missed.length > 0) state.notLoaded = missed;
     if (state.reached) {
       // A limit of its own: what the first opening measured stands, whatever happens here.
-      const again = await withinTime(STATE_TIMEOUT_MS, () => this.reopened(opener, open, state.files, clippedBefore));
+      const again = await withinTime(PAGE_LIMITS_MS.state, () => this.reopened(opener, open, state.files, clippedBefore));
       Object.assign(state, again.ok ? again.value : { contrastDark: null, variantsNotReached: ["textSpacing", "focusCovered", "contrastDark", ...(filledFields(opener.base.recipe ? this.recipes[opener.base.recipe] : undefined).length > 0 ? ["timeLimitsAfterSubmit"] : [])].filter((variant) => !state.files[variant] && !(variant === "contrastDark" && opener.ownScheme)).map((variant) => ({ variant, reasonNl: again.reason })) });
     }
-    for (const surface of surfaces) await surface.context.close().catch(() => undefined);
     process.stderr.write(`sitemodel: ${state.id} ${state.reached ? "vastgelegd" : `niet bereikt: ${state.reasonNl}`}${state.firstTimeoutNl !== undefined ? ` (tweede poging; de eerste stopte op een time-out: ${state.firstTimeoutNl})` : ""}\n`);
     return state;
   }
@@ -1290,10 +1321,14 @@ export class ModelSweep {
             const speech: LastStepSpeech | undefined = how.scheme || how.spaced || how.keys || how.submit ? undefined : { heard: [] };
             const replay = await onceMoreAfterTimeout(() => {
               // What the reader heard on an attempt that stopped does not belong to the opening that counts.
-              if (speech) speech.heard.length = 0;
+              if (speech) {
+                speech.heard.length = 0;
+                delete speech.notHeard;
+                delete speech.text;
+              }
               return replayFromClean(this.env, recipe, entry.postcondition, how.scheme ? { scheme: how.scheme } : {}, how.spaced ? spaced : undefined, speech);
             });
-            return { surface: replay.surface, reached: replay.ok, reasonNl: replay.reasonNl, post: entry.postcondition, ...(speech && speech.heard.length > 0 ? { spoken: spokenByItself(speech.heard) } : {}), ...(replay.firstTimeoutNl !== undefined ? { firstTimeoutNl: replay.firstTimeoutNl } : {}) };
+            return { surface: replay.surface, reached: replay.ok, reasonNl: replay.reasonNl, post: entry.postcondition, ...(speech?.notHeard ? { spoken: speech.notHeard } : speech && speech.heard.length > 0 ? { spoken: spokenByItself(speech.heard) } : {}), ...(speech?.text ? { text: speech.text } : {}), ...(replay.firstTimeoutNl !== undefined ? { firstTimeoutNl: replay.firstTimeoutNl } : {}) };
           },
         });
       }
@@ -1321,16 +1356,12 @@ export class ModelSweep {
       }
       const base = { pageType: typeId, url: type.representative, viewport: size };
       const shot = join("site-states", state.id, "types", `${typeId.replace(/[^a-z0-9-]/gi, "_")}.png`);
-      let surface: Surface | null = null;
-      const limited = await withinTime(INSTANCE_TIMEOUT_MS, async (): Promise<StateInstance> => {
+      const limited = await tryPages(PAGE_LIMITS_MS.component, async (): Promise<StateInstance> => {
         let opened = await openOn(type.representative, size);
-        surface = opened.surface;
         // A stylesheet or script of the site itself that failed on the way: the page is opened once more, before it is pictured.
         if (opened.surface && missedOn(opened.surface).length > 0) {
           process.stderr.write(`sitemodel: ${state.id} op ${typeId} nog een keer geopend: ${missedNl(missedOn(opened.surface))}\n`);
-          await opened.surface.context.close().catch(() => undefined);
           opened = await openOn(type.representative, size);
-          surface = opened.surface;
         }
         const retried = opened.firstTimeoutNl !== undefined ? { firstTimeoutNl: opened.firstTimeoutNl } : {};
         if (retried.firstTimeoutNl !== undefined) process.stderr.write(`sitemodel: ${state.id} op ${typeId}: tweede poging na een time-out (${retried.firstTimeoutNl})\n`);
@@ -1344,7 +1375,6 @@ export class ModelSweep {
         const missed = missedOn(opened.surface);
         return { ...base, reached: true, reasonNl: null, opened: opened.opened, screenshot: shot, rotatedQuarterTurn: content.rotatedQuarterTurn.length, ...retried, ...(missed.length > 0 ? { notLoaded: missed } : {}) };
       });
-      await (surface as Surface | null)?.context.close().catch(() => undefined);
       rows.push(limited.ok ? limited.value : { ...base, reached: false, reasonNl: limited.reason, opened: [], screenshot: null, rotatedQuarterTurn: 0 });
     }
     process.stderr.write(`sitemodel: ${state.id} op ${rows.filter((row) => row.reached).length} van ${rows.length} paginatypen geopend in een staand venster\n`);
@@ -1357,14 +1387,14 @@ export class ModelSweep {
    * With `atOnce` more than one state is captured at the same time; what is written is the same.
    * `seenPictures` holds the pictures the pages of this sweep read: a state counts a picture as read only when no page did.
    */
-  async captureStates(options: { fresh?: boolean; atOnce?: number; seenPictures?: Set<string> } = {}): Promise<CapturedState[]> {
+  async captureStates(options: { fresh?: Fresh; atOnce?: number; seenPictures?: Set<string> } = {}): Promise<CapturedState[]> {
     const openers = this.openers();
     const root = join(this.runDir, "site-states");
     // What an earlier sweep captured under names the model no longer has must not linger next to the new states.
-    if (options.fresh) await rm(root, { recursive: true, force: true });
+    if (options.fresh === true) await rm(root, { recursive: true, force: true });
     else for (const name of existsSync(root) ? await readdir(root) : []) if (!openers.some((opener) => opener.base.id === name)) await rm(join(root, name), { recursive: true, force: true });
     const rejected = await rejectedPictures(this.runDir);
-    const captured = await inOrder(openers.length, options.atOnce ?? 1, (index) => timelineSpan(`toestand ${openers[index]!.base.id}`, () => this.captureOne(openers[index]!, root, rejected)), (_, entry) => void (entry.reused && this.reusedStates.push(entry.state.id)));
+    const captured = await inOrder(openers.length, options.atOnce ?? 1, (index) => timelineSpan(`toestand ${openers[index]!.base.id}`, () => this.captureOne(openers[index]!, root, rejected, options.fresh)), (_, entry) => void (entry.reused && this.reusedStates.push(entry.state.id)));
     // A picture that two states read at the same time counts where it would have with one state after the other.
     const seen = options.seenPictures ?? new Set<string>();
     for (const { state, reused } of captured) {
@@ -1377,18 +1407,28 @@ export class ModelSweep {
   }
 
   /** One state: kept from an earlier sweep, or captured now. */
-  private async captureOne(opener: StateOpener, root: string, rejected: Map<string, Set<string>> = new Map()): Promise<{ state: CapturedState; reused: boolean }> {
+  private async captureOne(opener: StateOpener, root: string, rejected: Map<string, Set<string>> = new Map(), fresh?: Fresh): Promise<{ state: CapturedState; reused: boolean }> {
     if (!opener.open) {
       return { state: { ...opener.base, refused: [], url: null, viewport: null, reached: false, reasonNl: `de verkenner kon het niet openen: ${opener.notOpenedNl ?? ""}`, stillReachedAfterMeasuring: null, dir: null, files: {}, engineSummary: null, contrast: null, largestOverlayShare: null }, reused: false };
     }
     const stampPath = join(root, opener.base.id, STATE_STAMP);
-    const stamp = await readStamp<{ key: string; state: CapturedState }>(stampPath);
+    const stamp = standsUnder(stampPath, fresh) ? await readStamp<{ key: string; state: CapturedState }>(stampPath) : null;
     let state: CapturedState;
     // A rule engine that ran out of time in this state before gets one more try; the measurement taken now is that try, whatever else made it.
     const engines = stamp?.state.files.engines;
     const timedOut = engines ? enginesToRetry([await readStamp<EngineRun>(join(this.runDir, engines))]) : [];
     // A state captured while a stylesheet or script of the site did not arrive is captured again, also with the same recipe.
     const missed = stamp?.state.notLoaded ?? [];
+    // A state in which reading what sending showed did not work is captured again: the mark says nobody saw it (#180).
+    const afterSubmit = stamp?.state.files.timeLimitsAfterSubmit;
+    const { facts: factsFile, paste: pasteFile } = stamp?.state.files ?? {};
+    const unread = [
+      ...(afterSubmit ? findNotMeasured(await readStamp<object>(join(this.runDir, afterSubmit))) : []),
+      ...(pasteFile ? findNotMeasured(await readStamp<object>(join(this.runDir, pasteFile))) : []),
+      ...(factsFile ? findNotMeasured((await readStamp<{ media?: object }>(join(this.runDir, factsFile)))?.media) : []),
+      ...findNotMeasured(stamp?.state.spokenByItself),
+      ...findNotMeasured(stamp?.state.textOnOpening),
+    ];
     // A state whose picture the review of the gate rejected is captured again, also when the explorer left its recipe as it was.
     const shot = stamp?.state.files.screenshot;
     const refused = shot !== undefined && rejected.has(opener.base.id) && existsSync(join(this.runDir, shot)) && rejected.get(opener.base.id)!.has(await sha256File(join(this.runDir, shot)));
@@ -1396,9 +1436,9 @@ export class ModelSweep {
     const resize = stamp !== null ? resizeOwedNl(stamp.state) : null;
     // A picture that missed the state, or one from before the sweep noted where the change is, is taken again.
     const picture = stamp !== null ? pictureOwedNl(stamp.state) : null;
-    const measurementStands = stamp !== null && stamp.key === opener.key && stamp.state.reached && timedOut.length === 0 && missed.length === 0 && !refused && resize === null;
+    const measurementStands = stamp !== null && stamp.key === opener.key && stamp.state.reached && timedOut.length === 0 && missed.length === 0 && unread.length === 0 && !refused && resize === null;
     // A picture that missed the state, or one from before the sweep noted where the change is, is taken again on its own: the measurements stand.
-    const repictured = measurementStands && picture !== null ? await this.retakePicture({ ...opener, open: opener.open }, stamp.state) : null;
+    const repictured = measurementStands && picture !== null ? await withPages(null, () => this.retakePicture({ ...opener, open: opener.open! }, stamp.state)) : null;
     if (repictured) process.stderr.write(`sitemodel: ${opener.base.id} alleen het beeld opnieuw gemaakt: ${picture}\n`);
     const reused = measurementStands && (picture === null || repictured !== null);
     if (reused) {
@@ -1411,10 +1451,14 @@ export class ModelSweep {
       if (retry) process.stderr.write(`sitemodel: ${opener.base.id} opnieuw gemeten: ${retry}\n`);
       if (refused && stamp?.key === opener.key) process.stderr.write(`sitemodel: ${opener.base.id} opnieuw gemeten: de poort keurde het beeld van de vorige opname af\n`);
       if (missed.length > 0 && stamp?.key === opener.key) process.stderr.write(`sitemodel: ${opener.base.id} opnieuw gemeten: bij de vorige opname ${missedNl(missed)}\n`);
+      if (unread.length > 0 && stamp?.key === opener.key) process.stderr.write(`sitemodel: ${opener.base.id} opnieuw gemeten: ${unread[0]!.reasonNl}\n`);
       if (resize !== null && stamp?.key === opener.key) process.stderr.write(`sitemodel: ${opener.base.id} opnieuw gemeten: ${resize}\n`);
       if (picture !== null && stamp?.key === opener.key) process.stderr.write(`sitemodel: ${opener.base.id} opnieuw gemeten: ${picture}\n`);
+      // While the site is down nothing is thrown away: the sweep waits, and comes back to this state (#978).
+      throwIfSiteUnavailable();
       await rm(join(root, opener.base.id), { recursive: true, force: true });
-      state = await this.capture({ ...opener, open: opener.open }, timedOut.length > 0);
+      state = await withPages(null, () => this.capture({ ...opener, open: opener.open! }, timedOut.length > 0));
+      if (!state.reached) throwIfSiteUnavailable();
       // A state that did not open is tried again by the next sweep.
       if (state.reached) await writeJson(stampPath, { key: opener.key, state });
     }
@@ -1422,6 +1466,7 @@ export class ModelSweep {
     if (state.reached && state.kind === "component") {
       const before = JSON.stringify(state.perPageType ?? null);
       state.perPageType = await this.instances(opener, state);
+      if (state.perPageType.some((row) => !row.reached)) throwIfSiteUnavailable();
       if (JSON.stringify(state.perPageType) !== before) await writeJson(stampPath, { key: opener.key, state });
     }
     if (state.pageTypes.length === 0) {
@@ -1436,6 +1481,7 @@ export class ModelSweep {
       siteSha256: await sha256File(join(this.runDir, SITE_MODEL_FILE)),
       seeded: { blockers: this.seededBlockers, cookies: this.storage.cookies.length, storedValues: this.storage.origins.reduce((sum, origin) => sum + origin.localStorage.length, 0) },
       dismissals: this.dismissals,
+      closings: this.closings,
       refusedWrites: [...this.refusedWrites.values()].sort((a, b) => a.url.localeCompare(b.url) || a.address.localeCompare(b.address)),
       states,
     };

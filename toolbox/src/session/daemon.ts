@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import type { Browser, BrowserContext } from "playwright";
 import { launchBrowser } from "../browser/session.ts";
 import { withinTime } from "../instruments/limit.ts";
+import { RECORDING_LIMIT_MS } from "../instruments/record-media.ts";
 import { startListening, stopListening, type Heard } from "../instruments/methods/speech.ts";
 import { EXTENSION, extensionOf, MIN_EXTENSION_REASON, type Extension } from "../lib/budget.ts";
 import { canonicalJson, readJson, writeJson } from "../lib/canonical.ts";
@@ -18,6 +19,7 @@ import { budgetOutPointNl, setSendDeadline, writeBudget, writeBudgets, writeBudg
 import { SEARCH_HELD_BACK_NL } from "../lib/reads.ts";
 import { loadSiteModel, STEP_NOT_FOUND_NL, type Postcondition, type SiteModel } from "../lib/sitemodel.ts";
 import { Images, ObservationLog, observationId, readObservation, type Locators, type Observation, type StartState, type StateRecord, type Step, type TargetRecord } from "./observations.ts";
+import { ObservationSigner } from "./provenance.ts";
 import { holds, POSTCONDITION_WAIT_MS } from "./recipe.ts";
 import { toolsOutcome, waitOutcome, type Services } from "./opinions.ts";
 import { SecondBrowsers } from "./second.ts";
@@ -28,16 +30,21 @@ import { documentOutcome } from "./document-command.ts";
 import { sheetOutcome } from "./sheet.ts";
 import { VOICEOVER_COMMAND_MS, voiceoverOutcome } from "./voiceover-command.ts";
 import { DEFAULT_DAEMON_LIMITS, DEFAULT_SESSION_LIMITS, Politeness, printedScope, type Blocked, type DaemonLimits, type Scope, type SessionLimits } from "./safety.ts";
+import { taskBudget } from "./task-budget.ts";
 import { find, homeOf, leftScope, openSurface, pageFacts, resolvePath, resolveRef, resolveStep, sayFrame, stateOf, syncRefs, tgs, toRecord, type Env, type Refused, type Surface, type TargetInfo } from "./surface.ts";
 import { runPace } from "../lib/pace.ts";
 import { openTimelineFrame } from "../lib/timeline.ts";
+import { compareChange, readChangeState, type ChangeState } from "../instruments/change.ts";
+import { isNotMeasured, orNotMeasured, type NotMeasured } from "../lib/not-measured.ts";
 
 /** The code a session measured with: evaluate names a session that ran on other code than the rest of the run. */
 const SESSION_TOOLBOX = (({ commit, dirty }) => ({ commit, dirty }))(toolchain(null).toolbox);
 
 export interface Request {
-  /** `command` is one command in a session; the other four manage sessions. */
-  op: "start" | "stop" | "list" | "extend" | "command";
+  /** `command` is one command in a session; the others manage sessions. `release` stops the sessions of an agent that is gone (`owner`). */
+  op: "start" | "stop" | "list" | "extend" | "release" | "command";
+  /** With `start` and `release`: which agent of the waves this is (`ownerOfAgent` in client.ts). */
+  owner?: string;
   /** `session extend --reason`: what is still to be measured. */
   reason?: string;
   session?: string;
@@ -60,19 +67,35 @@ export interface Request {
 export const ownedSessionNl = (name: string, wrongKey: boolean): string =>
   `geweigerd: sessie "${name}" loopt al en heeft een eigenaar${wrongKey ? ", en deze sleutel hoort er niet bij" : ""}. Een tweede start laat twee agents in één sessie meten. Startte jij deze sessie zelf en wil je hem voortzetten, geef dan de sleutel mee die session start je gaf: session start --session ${name} --key <sleutel>. Heb je die sleutel niet, dan meet een andere agent al onder deze sessienaam: meet niet verder en meld dat sessie "${name}" al in gebruik is`;
 
+/** What an agent answers when there was no room for its session. The workflow knows these words: they count no attempt. */
+export const NO_PLACE_ANSWER_NL = "geen plaats voor een sessie";
+
 /**
- * What to do when the process has no room for another session. Fewer at the same time is what
- * protects the site, so waiting comes first and a higher limit last.
+ * What to do when the process has no room for another session: first for an agent, which must not wait, because
+ * nobody hears that it does (#972), then for whoever leads the evaluation. Fewer at the same time is what
+ * protects the site, so a higher limit comes last. `running` are the sessions that hold the places.
  */
-export const tooManySessionsNl = (running: number, max: number): string =>
-  `er lopen al ${running} sessies en dit sessieproces laat er hooguit ${max} tegelijk toe. Wacht tot een agent zijn sessie stopt, of stop een sessie die is blijven hangen (session list toont ze, session stop --session <naam> stopt er een). Start naast je eigen sessie hooguit ${Math.max(max - 1, 1)} ${max > 2 ? "agents" : "agent"} tegelijk. Meer kan alleen als de eigenaar van de site het toestaat: stop dan alle sessies (session stop) en start opnieuw met session start --max-sessions <aantal>`;
+export const tooManySessionsNl = (running: string[], max: number): string =>
+  `er lopen al ${running.length} sessies en dit sessieproces laat er hooguit ${max} tegelijk toe. De plaatsen zijn bezet door: ${running.join("; ")}. Voer je een opdracht uit, wacht dan niet en stop geen sessie van een ander: schrijf niets op en antwoord alleen met: ${NO_PLACE_ANSWER_NL}. Leid je het onderzoek: stop een sessie die is blijven hangen (session stop --session <naam>). Start naast je eigen sessie hooguit ${Math.max(max - 1, 1)} ${max > 2 ? "agents" : "agent"} tegelijk. Meer kan alleen als de eigenaar van de site het toestaat: stop dan alle sessies (session stop) en start opnieuw met session start --max-sessions <aantal>`;
 
 /** How long a session past its minutes may sit without a request before a new start may stop it. */
 export const ABANDONED_AFTER_MINUTES = 15;
 
+/** Whether the process that started the agent of a session is gone, and the agent with it. */
+function ownerGone(owner: string | null): boolean {
+  const pid = Number(owner?.split(":")[0]);
+  if (!Number.isInteger(pid) || pid < 1) return false;
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ESRCH";
+  }
+}
+
 /** What a start says when it stopped sessions whose agent was gone. */
 export const abandonedNl = (names: string[]): string =>
-  `${names.length === 1 ? "sessie" : "sessies"} ${names.join(", ")} ${names.length === 1 ? "stond" : "stonden"} al minstens ${ABANDONED_AFTER_MINUTES} minuten over ${names.length === 1 ? "haar" : "hun"} tijd zonder verzoek en ${names.length === 1 ? "is" : "zijn"} gestopt om plaats te maken; wie zo'n sessie weer start, gaat verder met wat er gebruikt was`;
+  `${names.length === 1 ? "sessie" : "sessies"} ${names.join(", ")} ${names.length === 1 ? "had" : "hadden"} geen agent meer of ${names.length === 1 ? "stond" : "stonden"} al minstens ${ABANDONED_AFTER_MINUTES} minuten over ${names.length === 1 ? "haar" : "hun"} tijd zonder verzoek, en ${names.length === 1 ? "is" : "zijn"} gestopt om plaats te maken; wie zo'n sessie weer start, gaat verder met wat er gebruikt was`;
 
 export interface Response {
   ok: boolean;
@@ -93,11 +116,15 @@ interface Session {
   models: string[];
   /** What `session start` gave whoever started the session: a later start of the running session needs it. Not written to the run. */
   key: string;
+  /** The agent of the waves that started the session (`ownerOfAgent`); null when nobody said. Its session stops when that agent is gone. */
+  owner: string | null;
   commands: number;
   surface: Surface | null;
   /** Commands of one session run one after another. */
   queue: Promise<unknown>;
   blockedTotal: number;
+  /** What the pages of this session loaded from hosts outside the scope, per host, also of a page that has made way for another. */
+  outsideLoaded: Record<string, number>;
   /** The slow methods of this session that run in the background. */
   jobs: Jobs;
   /** When the agent of this session last asked anything of it, also a command that was refused. */
@@ -185,10 +212,14 @@ export class Daemon {
   /** WebKit and Firefox, started the first time a method asks for them. */
   private readonly second: SecondBrowsers;
   private toolsRecorded = false;
+  /** Signs what the sessions of this process write (#178). Made at the first start of a session, so a refused start leaves nothing in the run. */
+  private signer: ObservationSigner | null = null;
+  private readonly keysDir: string | null;
   lastCommandAt = Date.now();
 
-  private constructor(runDir: string, browser: Browser, scope: Scope, limits: DaemonLimits) {
+  private constructor(runDir: string, browser: Browser, scope: Scope, limits: DaemonLimits, keysDir: string | null) {
     this.runDir = runDir;
+    this.keysDir = keysDir;
     this.limits = limits;
     // The visit after a pause asks with the browser and the scope of the sessions, as an agent's next page would.
     const blockade = new Blockade(runDir, Date.now, undefined, undefined, { browser, scope });
@@ -203,8 +234,9 @@ export class Daemon {
     this.second = new SecondBrowsers(this.env, runSteps);
   }
 
-  static async create(runDir: string, scope: Scope, limits: Partial<DaemonLimits> = {}): Promise<Daemon> {
-    return new Daemon(runDir, await launchBrowser(), scope, { ...DEFAULT_DAEMON_LIMITS, ...runPace(runDir), ...limits });
+  /** `keysDir`: the folder outside the run where the key of this process is kept too; null keeps it only in the run. */
+  static async create(runDir: string, scope: Scope, limits: Partial<DaemonLimits> = {}, keysDir: string | null = null): Promise<Daemon> {
+    return new Daemon(runDir, await launchBrowser(), scope, { ...DEFAULT_DAEMON_LIMITS, ...runPace(runDir), ...limits }, keysDir);
   }
 
   get sessionCount(): number {
@@ -229,10 +261,11 @@ export class Daemon {
         const sending = this.writeBudgets();
         return { ok: true, run: resolve(this.runDir), print: { sessions: [...this.sessions.values()].map((session) => this.budget(session)), ...printedScope(this.env.scope.hosts), ...(sending ? { writes: writeBudgetsNl(sending) } : {}) } };
       }
+      if (request.op === "release") return await this.release(request.owner ?? "");
       const name = request.session ?? "main";
       if (!SESSION_NAME.test(name)) throw new Error(`"${name}" is geen geldige sessienaam (kleine letters, cijfers, - en _)`);
       if (request.op === "start") {
-        const response = await this.start(name, request.limits ?? {}, cleanModel(request.model), request.key);
+        const response = await this.start(name, request.limits ?? {}, cleanModel(request.model), request.key, request.owner ?? null);
         // Whoever counted on another limit starts more agents than there is room for, or fewer than the owner of the site allows.
         if (request.maxSessions !== undefined && request.maxSessions !== this.limits.maxSessions) {
           response.print.warning = `het sessieproces liep al en laat ${this.limits.maxSessions} sessies tegelijk toe, niet ${request.maxSessions}. Reken met ${this.limits.maxSessions}, of stop alle sessies (session stop) en start opnieuw met --max-sessions ${request.maxSessions}`;
@@ -335,13 +368,16 @@ export class Daemon {
     return join(this.runDir, "observations", name, "session.json");
   }
 
-  private async start(name: string, limits: Partial<SessionLimits>, model: string | null = null, key?: string): Promise<Response> {
+  private async start(name: string, named: Partial<SessionLimits>, model: string | null = null, key?: string, owner: string | null = null): Promise<Response> {
     // A session writes into the run: on a sealed run that breaks the seal. A recheck has a folder of its own outside the seal.
     refuseUnderSeal(this.sessionFilePath(name));
+    // An agent that is gone cannot hand on its key: its session starts again, with what was used of its budget.
+    if (ownerGone(this.sessions.get(name)?.owner ?? null)) await this.stop(name);
     const existing = this.sessions.get(name);
     if (existing) {
       // A running session has one owner: whoever has its key. Anyone else would measure in its page and on its budget.
       if (key !== existing.key) throw new Error(ownedSessionNl(name, key !== undefined));
+      existing.owner = owner ?? existing.owner;
       if (model && !existing.models.includes(model)) {
         existing.models.push(model);
         await this.writeSessionFile(existing);
@@ -349,15 +385,20 @@ export class Daemon {
       return { ok: true, print: { ...this.budget(existing), ...(existing.models.length > 0 ? { model: existing.models.join(", ") } : {}), key: existing.key, note: "de sessie liep al; je gaat verder met je eigen sessie", limits: { maxSessions: this.limits.maxSessions } } };
     }
     const released = this.sessions.size >= this.limits.maxSessions ? await this.releaseAbandoned() : [];
-    if (this.sessions.size >= this.limits.maxSessions) throw new Error(tooManySessionsNl(this.sessions.size, this.limits.maxSessions));
-    const log = new ObservationLog(this.runDir, name);
+    if (this.sessions.size >= this.limits.maxSessions) throw new Error(tooManySessionsNl(this.placesNl(), this.limits.maxSessions));
+    this.signer ??= ObservationSigner.open(this.runDir, this.keysDir);
+    const log = new ObservationLog(this.runDir, name, this.signer);
     await log.init();
     // The budget belongs to the name of the session within the run, not to a process and not to one start:
     // whoever starts a session that existed before, after a stop or after the process went away, goes on with
     // what was used, the clock of the first start and the limits of the first start. A later start can lower a limit, never raise it.
     const filePath = this.sessionFilePath(name);
-    const earlier = existsSync(filePath) ? await readJson<{ startedAt?: string; commands?: number; blocked?: number; limits?: Partial<SessionLimits>; models?: unknown; extensions?: unknown }>(filePath).catch(() => null) : null;
+    const earlier = existsSync(filePath) ? await readJson<{ startedAt?: string; commands?: number; blocked?: number; outsideScopeLoaded?: Record<string, number>; limits?: Partial<SessionLimits>; models?: unknown; extensions?: unknown }>(filePath).catch(() => null) : null;
     const resumed = earlier && earlier.startedAt ? earlier : null;
+    // The task of the session says what it may use; whoever starts it can only name less (#178).
+    const task = taskBudget(this.runDir, name);
+    const limits: Partial<SessionLimits> = task ? { maxCommands: Math.min(named.maxCommands ?? task.maxCommands, task.maxCommands), maxMinutes: Math.min(named.maxMinutes ?? task.maxMinutes, task.maxMinutes) } : named;
+    const overTask = task !== null && ((named.maxCommands ?? 0) > task.maxCommands || (named.maxMinutes ?? 0) > task.maxMinutes);
     const asked = { ...DEFAULT_SESSION_LIMITS, ...limits };
     // What the session added itself stays: a later start names the budget of the task, and that is compared with what the session started with.
     const extensions = resumed && Array.isArray(resumed.extensions) ? (resumed.extensions as Extension[]) : [];
@@ -371,7 +412,7 @@ export class Daemon {
     // Who starts the session says which model it runs on; a later start on another model is added, not put in its place.
     const models = (resumed && Array.isArray(resumed.models) ? resumed.models : []).map(cleanModel).filter((entry): entry is string => entry !== null);
     if (model && !models.includes(model)) models.push(model);
-    const session: Session = { name, log, limits: kept, extensions, startedAt: resumed ? Date.parse(resumed.startedAt!) : Date.now(), models, key: randomBytes(4).toString("hex"), commands: resumed?.commands ?? 0, surface: null, queue: Promise.resolve(), blockedTotal: resumed?.blocked ?? 0, jobs: new Jobs(), lastActiveAt: Date.now() };
+    const session: Session = { name, log, limits: kept, extensions, startedAt: resumed ? Date.parse(resumed.startedAt!) : Date.now(), models, key: randomBytes(4).toString("hex"), owner, commands: resumed?.commands ?? 0, surface: null, queue: Promise.resolve(), blockedTotal: resumed?.blocked ?? 0, outsideLoaded: { ...resumed?.outsideScopeLoaded }, jobs: new Jobs(), lastActiveAt: Date.now() };
     this.sessions.set(name, session);
     await this.writeSessionFile(session);
     if (!this.toolsRecorded) {
@@ -387,6 +428,7 @@ export class Daemon {
         model: models.length > 0 ? models.join(", ") : "niet opgegeven; geef het op met session start --model \"<naam en versie>\"",
         ...(resumed ? { note: `sessie bestond al: ${session.commands} van ${session.limits.maxCommands} gebruikt, ${Math.round(((Date.now() - session.startedAt) / 60_000) * 10) / 10} van ${session.limits.maxMinutes} minuten sinds de eerste start` } : {}),
         ...printedScope(this.env.scope.hosts),
+        ...(overTask ? { taskBudget: `de opdracht van deze sessie geeft ${task.maxCommands} commando's en ${task.maxMinutes} minuten; meer dan dat krijgt ze niet bij de start` } : {}),
         observations: `${log.relativeDir}/<nr>.json`,
         limits: { commandTimeoutSeconds: this.limits.commandTimeoutMs / 1000, navigationDelayMs: this.limits.navigationDelayMs, maxSessions: this.limits.maxSessions },
         ...(released.length > 0 ? { released: abandonedNl(released) } : {}),
@@ -394,15 +436,29 @@ export class Daemon {
     };
   }
 
+  /** The sessions that hold the places, for a start that found none: what each used of its time and when it was last heard. */
+  private placesNl(): string[] {
+    const minutes = (since: number): number => Math.round((Date.now() - since) / 60_000);
+    return [...this.sessions.values()].map((session) => `${session.name} (${minutes(session.startedAt)} van ${session.limits.maxMinutes} minuten, laatste verzoek ${minutes(session.lastActiveAt)} minuten geleden)`);
+  }
+
+  /** Stop the sessions of an agent whose process ended, with a verdict or without: nobody else will (#972). */
+  private async release(owner: string): Promise<Response> {
+    const own = [...this.sessions.values()].filter((session) => owner !== "" && session.owner === owner).map((session) => session.name);
+    for (const name of own) await this.stop(name).catch(() => undefined);
+    return { ok: true, print: { stopped: own, remaining: this.sessions.size } };
+  }
+
   /**
-   * Stop the sessions whose agent is gone, to make room: past their minutes, so every measuring
+   * Stop the sessions whose agent is gone, to make room. That is known when the process that started the
+   * agent is gone. Otherwise it shows: past their minutes, so every measuring
    * command is refused, and nothing asked of them for a while. An agent that is stopped from outside
    * (the workflow, a full disk) cannot stop its session, and it would hold a place for the rest of
    * the run. A session that never measured anything, such as the one of whoever runs the evaluation, stays.
    */
   private async releaseAbandoned(): Promise<string[]> {
     const now = Date.now();
-    const abandoned = [...this.sessions.values()].filter((session) => session.commands > 0 && (now - session.startedAt) / 60_000 >= session.limits.maxMinutes + ABANDONED_AFTER_MINUTES && (now - session.lastActiveAt) / 60_000 >= ABANDONED_AFTER_MINUTES);
+    const abandoned = [...this.sessions.values()].filter((session) => ownerGone(session.owner) || (session.commands > 0 && (now - session.startedAt) / 60_000 >= session.limits.maxMinutes + ABANDONED_AFTER_MINUTES && (now - session.lastActiveAt) / 60_000 >= ABANDONED_AFTER_MINUTES));
     for (const session of abandoned) await this.stop(session.name);
     return abandoned.map((session) => session.name);
   }
@@ -438,7 +494,7 @@ export class Daemon {
       limits: { ...session.limits, ...this.limits },
       ...(session.extensions.length > 0 ? { extensions: session.extensions } : {}),
       scope: this.env.scope,
-      outsideScopeLoaded: session.surface?.guard.outsideScopeLoaded ?? {},
+      outsideScopeLoaded: session.outsideLoaded,
       toolbox: SESSION_TOOLBOX,
     });
   }
@@ -468,7 +524,8 @@ export class Daemon {
     const turn: Turn = { target: null, blocked: [], cancelled: false, contexts: [], usage: false };
     const multiplier = command === "replay" || (command === "open" && options.state) ? 4 : 1;
     // A reading by VoiceOver can wait for the one virtual Mac, and then takes most of a minute itself.
-    const limitMs = command === "voiceover" ? Math.max(this.limits.commandTimeoutMs, VOICEOVER_COMMAND_MS) : this.limits.commandTimeoutMs * multiplier;
+    // Recording a stream takes as long as what it records, and what was recorded still has to be measured after that.
+    const limitMs = command === "voiceover" ? Math.max(this.limits.commandTimeoutMs, VOICEOVER_COMMAND_MS) : command === "media" && options.listen === true ? this.limits.commandTimeoutMs + RECORDING_LIMIT_MS : this.limits.commandTimeoutMs * multiplier;
     // A write that has to wait for its turn waits within this command, and leaves it time to show what came of it.
     setSendDeadline(session.name, started + limitMs - SEND_MARGIN_MS);
     const limited = await withinTime(limitMs, () => this.work(session, command, rawArgs, options, turn, before, images, id).catch((error: Error) => {
@@ -494,6 +551,7 @@ export class Daemon {
     // Everything refused since the previous command, also what the page tried by itself in between.
     const blocked: Blocked[] = [...turn.blocked, ...(surface ? surface.guard.blocked.splice(0) : []), ...this.second.takeRefused(session.name)];
     session.blockedTotal += blocked.length;
+    for (const [host, count] of Object.entries(session.surface?.guard.outsideScopeLoaded ?? {})) session.outsideLoaded[host] = Math.max(session.outsideLoaded[host] ?? 0, count);
     // What went through to a test environment where the run may write; nothing on any other site.
     const written = surface?.guard.passed?.splice(0) ?? [];
     // Messages played from a recording instead of sent.
@@ -890,6 +948,22 @@ export async function execute(context: Context, command: string, args: string[],
 export interface LastStepSpeech {
   /** Per document that was listened in; stays empty when the step replaced the page or is not an action on the page. */
   heard: Heard[];
+  /** Set when a document that was listened to did not say what was heard. */
+  notHeard?: NotMeasured;
+  /** Text that became visible outside every live region in that step, and where focus went. Absent when the step replaced the page. */
+  text?: { appeared: string[]; more: number; focus: string | null } | NotMeasured;
+}
+
+const MAX_TEXTS = 8;
+const CHANGE_NOT_READ = "wat er in de laatste stap op de pagina veranderde";
+
+/** What became visible since a reading and no live region says. Null when the document was replaced: then everything is new. */
+async function textOutsideRegions(page: Surface["page"], before: ChangeState): Promise<{ appeared: string[]; more: number; focus: string | null } | null> {
+  const after = await readChangeState(page);
+  const change = compareChange(before, after);
+  if (change.navigated) return null;
+  const outside = change.appeared.filter((text) => !after.live.some((said) => said.includes(text)));
+  return { appeared: outside.slice(0, MAX_TEXTS).map((text) => text.slice(0, 160)), more: Math.max(0, outside.length - MAX_TEXTS), focus: change.focus };
 }
 
 /** Execute recorded steps on a fresh page. Returns the first step that could not be done, or null. */
@@ -944,9 +1018,11 @@ export async function runSteps(env: Env, surface: Surface, steps: Step[], images
     }
     // The reader listens in the tab itself, and in the embedded frame the step acts in.
     const listening: Surface["page"][] = [];
+    let before: ChangeState | NotMeasured | null = null;
     if (speech && index === steps.length - 1 && step.command !== "goto") {
       const inner = info?.frame ? ((await homeOf(surface, info).catch(() => null))?.surface.page ?? null) : null;
       for (const page of [surface.top.page, ...(inner ? [inner] : [])]) if (await startListening(page).then(() => true, () => false)) listening.push(page);
+      before = await orNotMeasured(CHANGE_NOT_READ, readChangeState(surface.top.page));
     }
     // Worth saying only when the selector chain did not lead to the element by itself.
     if (info && info.matchedBy !== "selector") matches?.push(`stap ${index + 1} (${step.command}): gevonden via ${info.matchedBy === "role-and-name" ? "rol en naam" : info.matchedBy === "structure" ? "de plek in de code, zonder id" : "de selector, al is het element anders dan bij het opnemen"}`);
@@ -969,7 +1045,12 @@ export async function runSteps(env: Env, surface: Surface, steps: Step[], images
     } finally {
       for (const page of listening) {
         const heard = await stopListening(page);
-        if (heard) speech!.heard.push(heard);
+        if (isNotMeasured(heard)) speech!.notHeard = heard;
+        else if (heard) speech!.heard.push(heard);
+      }
+      if (before) {
+        const text = isNotMeasured(before) ? before : await orNotMeasured(CHANGE_NOT_READ, textOutsideRegions(surface.top.page, before));
+        if (text) speech!.text = text;
       }
     }
   }

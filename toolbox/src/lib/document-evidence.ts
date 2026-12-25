@@ -72,6 +72,13 @@ const pictureFile = (facts: DocumentFacts): Record<string, unknown> =>
       }
     : {};
 
+/** The captions of the figures in which a page, or an opened state of one, links to a picture: they can describe it. */
+function captionsOf(run: RunData, url: string): { figureCaptions?: string[] } {
+  const facts = [...(run.pages ?? []).map((page) => page.facts), ...Object.values(run.stateEvidence ?? {}).flatMap((state) => state.facts ?? [])];
+  const found = new Set(facts.flatMap(({ links }) => links.filter((link) => link.figureCaption && link.href?.split("#")[0] === url).map((link) => link.figureCaption!)));
+  return found.size > 0 ? { figureCaptions: [...found].slice(0, 4) } : {};
+}
+
 const images: Part = (facts) => ({
   ...pictureFile(facts),
   images: { total: facts.pdf?.counts.images ?? facts.images.length, withAlternative: facts.images.filter((image) => image.alt).length, decorative: facts.images.filter((image) => image.decorative).length, withoutAlternative: capped(facts.images.filter((image) => !image.alt && !image.decorative).map((image) => ({ page: image.page, context: image.context }))), alternatives: capped(facts.images.filter((image) => image.alt).map((image) => ({ page: image.page, alt: image.alt }))) },
@@ -95,7 +102,7 @@ const order: Part = (facts) => ({
 
 const imagesOfText: Part = (facts) => ({
   ...pictureFile(facts),
-  ...(facts.pdf ? { scanPages: facts.pdf.scanPages, pagesWithoutText: facts.pdf.pageText.filter((page) => page.characters < 20).map((page) => ({ page: page.page, recognisedWords: page.recognisedWords, scanOnly: page.scanOnly })), ...(facts.pdf.scanNotCheckedNl ? { scanNotCheckedNl: facts.pdf.scanNotCheckedNl } : {}), imageObjectsInContent: facts.pdf.imageObjects } : {}),
+  ...(facts.pdf ? { scanPages: facts.pdf.scanPages, pagesWithoutText: facts.pdf.pageText.filter((page) => page.characters < 20).map((page) => ({ page: page.page, characters: page.characters, recognisedWords: page.recognisedWords, notInTextLayer: page.notInTextLayer ?? null, scanOnly: page.scanOnly })), ...(facts.pdf.scanNotCheckedNl ? { scanNotCheckedNl: facts.pdf.scanNotCheckedNl } : {}), imageObjectsInContent: facts.pdf.imageObjects } : {}),
   images: capped(facts.images.map((image) => ({ page: image.page, alt: image.alt, context: image.context }))),
   note: facts.image ? "Tekstherkenning is op het hele bestand gedaan; zie pictureFile." : "Of een afbeelding tekst bevat, is niet per afbeelding gemeten. Bekijk de pagina's met `document <label> --page n`.",
 });
@@ -142,6 +149,8 @@ export function documents(run: RunData, criterion: string): unknown {
           title: facts.title,
           pages: facts.pages,
           linkTexts: [...new Set(document.item.linkedFrom.map((link) => link.text))].slice(0, 4),
+          // What a picture says can stand next to the link to it, so the judge needs the page of that link (#974).
+          ...(facts.kind === "image" ? { linkedOn: [...new Set(document.item.linkedFrom.map((link) => run.pages?.find((page) => page.item.url === link.page)?.label ?? link.page))].slice(0, 4), ...captionsOf(run, document.item.url) } : {}),
           ...(part ? part(facts) : {}),
           ...(facts.plain ? { plainText: { format: facts.plain.format, contentType: facts.plain.contentType, charset: facts.plain.charset, validUtf8: facts.plain.validUtf8, downloadNames: [...new Set(document.item.linkedFrom.flatMap((link) => (link.download ? [link.download] : [])))], ...(charsetNoteNl(facts.plain) ? { charsetNoteNl: charsetNoteNl(facts.plain) } : {}) } } : {}),
           ...pdfUa(facts, criterion),

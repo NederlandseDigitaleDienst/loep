@@ -9,7 +9,8 @@ import { maskText } from "./secrets.ts";
  * (`--navigation-delay <seconds>`), for a site that refuses connections after a number of page
  * loads in a short time. It holds for the inventory itself, check-site, the sweep and the sessions
  * of the agents. A run without it keeps the default pace. A 429 makes the run go slower too (see
- * `slowRunAfter429`), for the rest of the run and also after the pause.
+ * `slowRunAfter429`), for the rest of the run and also after the pause. So do connections the site
+ * refuses or resets, and a firewall that refuses pages (#978).
  */
 
 /** The pace a 429 leaves the run with: twice what it had, and at least this many milliseconds between two navigations (#749). */
@@ -34,12 +35,17 @@ export function setSlowAfter429MsForFixture(delayMs: number | null): void {
  */
 export const SLOWED_FILE = "slowed-after-429.json";
 
-/** A 429 made the run go slower: when the site asked, which origin asked, and the pace from then on. */
+/** What made the run go slower: a 429, connections the site refused or reset, or a firewall that refused pages with 401 or 403 (#978). */
+export type SlowReason = "429" | "connection" | "refused";
+
+/** Something made the run go slower: when the site asked, which origin asked, and the pace from then on. */
 export interface SlowMark {
   at: string;
   origin: string;
   /** Milliseconds between two navigations to one host from then on. */
   delayMs: number;
+  /** Absent for a 429. */
+  reason?: Exclude<SlowReason, "429">;
 }
 
 /** Something that spaces navigations and can be told to go slower: `Politeness` of a session process or of the sweep. */
@@ -65,7 +71,7 @@ const slowMarkOf = (value: unknown): SlowMark | null => {
   if (value === null || typeof value !== "object") return null;
   const entry = value as Partial<SlowMark>;
   return typeof entry.at === "string" && typeof entry.origin === "string" && typeof entry.delayMs === "number" && Number.isFinite(entry.delayMs) && entry.delayMs >= 0
-    ? { at: entry.at, origin: entry.origin, delayMs: entry.delayMs }
+    ? { at: entry.at, origin: entry.origin, delayMs: entry.delayMs, ...(entry.reason === "connection" || entry.reason === "refused" ? { reason: entry.reason } : {}) }
     : null;
 };
 
@@ -109,7 +115,7 @@ export function runNavigationDelayMs(runDir: string): number | null {
  * The pace from then on, also when the run cannot take the mark (as on a full disk: this process goes slower all
  * the same); null only when the run was slowed before, so there is nothing new to tell.
  */
-export function slowRunAfter429(runDir: string, origin: string, now: number = Date.now()): number | null {
+export function slowRunAfter429(runDir: string, origin: string, now: number = Date.now(), reason: SlowReason = "429"): number | null {
   if (runSlowedBy429(runDir) !== null) return null;
   const previous = runNavigationDelayMs(runDir) ?? 0;
   const delayMs = Math.max(previous * 2, slowAfter429Ms);
@@ -118,7 +124,7 @@ export function slowRunAfter429(runDir: string, origin: string, now: number = Da
   if (underSeal(path) === null) {
     const temporary = `${path}.${process.pid}.tmp`;
     try {
-      writeFileSync(temporary, maskText(path, canonicalJson({ at: new Date(now).toISOString(), origin, delayMs })));
+      writeFileSync(temporary, maskText(path, canonicalJson({ at: new Date(now).toISOString(), origin, delayMs, ...(reason === "429" ? {} : { reason }) })));
       renameSync(temporary, path);
     } catch {
       try {
@@ -157,7 +163,8 @@ export function slowedAfter429Nl(runDir: string): string | null {
   if (mark === null) return null;
   // Date and time from the same clock: the run notes the moment in UTC, the reader reads it in the time of the machine.
   const at = new Date(mark.at);
-  return `De site vroeg om minder verkeer: na een 429 op ${dateNl(at)} om ${at.toTimeString().slice(0, 5)} ging het onderzoek met ${secondsNl(mark.delayMs)} tussen twee navigaties verder.`;
+  const why = mark.reason === "connection" ? "De site verbrak of weigerde verbindingen: vanaf" : mark.reason === "refused" ? "De site weigerde pagina's met 401 of 403 (een firewall of botfilter): vanaf" : "De site vroeg om minder verkeer: na een 429 op";
+  return `${why} ${dateNl(at)} om ${at.toTimeString().slice(0, 5)} ging het onderzoek met ${secondsNl(mark.delayMs)} tussen twee navigaties verder.`;
 }
 
 /** The run's delay as a partial set of limits, to lay over the defaults and under what was asked for explicitly. */

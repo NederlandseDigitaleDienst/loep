@@ -1,0 +1,1 @@
+Een pagina die alleen opzij schuift door een te breed vlak zonder inhoud, heeft geen horizontale scroll meer bij 1.4.10. Schuift ze wel naar inhoud, dan noemt het dossier wat er voorbij de rand staat (`pastEdge`). (#974)

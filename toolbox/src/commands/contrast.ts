@@ -4,17 +4,20 @@ import { recordTimeline } from "../lib/timeline.ts";
 import { ProgressFile } from "../lib/progress.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { confirmLogin, firstLineOf, INPAGE_PATH, launchBrowser, loadSampled, newContext, retryOnce, withinPageTime, type ColorScheme } from "../browser/session.ts";
+import { confirmLogin, openContext, openTab, PAGE_LIMITS_MS, withPages } from "../browser/open.ts";
+import { firstLineOf, launchBrowser, loadSampled, retryOnce, type ColorScheme } from "../browser/session.ts";
 import { readJson, writeJson } from "../lib/canonical.ts";
 import { RUN_FILES, writeEvidence } from "../lib/evidence-files.ts";
 import { LoginExpired } from "../lib/login.ts";
+import { SiteUnavailable } from "../session/blockade.ts";
 import { stepStart, writeManifest } from "../lib/manifest.ts";
+import { findNotMeasured } from "../lib/not-measured.ts";
 import { hoverFocusContrast, hoverFocusKey, pageContrast, type PageContrast } from "../instruments/contrast.ts";
 import { forcedColoursProbe } from "../instruments/forced.ts";
 import { SMALLEST } from "./collect.ts";
 import { ModelSweep } from "./modelsweep.ts";
 import type { Sample } from "./sample.ts";
-import { CONTRAST_STAMP, measuredPages, pageKey, readStamp } from "../lib/sweepstamp.ts";
+import { CONTRAST_STAMP, measuredPages, pageKey, readStamp, standsUnder, type Fresh } from "../lib/sweepstamp.ts";
 import { Crowd, inOrder, sweepAtOnce, withSpacing } from "../lib/atonce.ts";
 
 export { FLAT_BACKGROUND_SHARE, measure, measureControl, measureGraphic, NON_TEXT_RATIO } from "../instruments/contrast.ts";
@@ -31,9 +34,6 @@ export interface NotMeasured {
   reasonNl: string;
 }
 
-/** One try at one page in one pass, counted by Node: a page with many links takes minutes under the pointer and with focus. */
-const PAGE_LIMIT_MS = 15 * 60_000;
-
 /**
  * Measure the contrast of every piece of visible text against what is actually painted behind it.
  * A page `collect` found unchanged since this was last measured, under the same blockers, keeps
@@ -44,11 +44,11 @@ const PAGE_LIMIT_MS = 15 * 60_000;
  * one page is not measured again on the next: within a pass the order counts. With `atOnce` the
  * passes run at the same time, at most four; what is written is the same as with one after the other.
  */
-export async function contrast(runDir: string, options: { fresh?: boolean; atOnce?: number } = {}): Promise<PageContrast[]> {
+export async function contrast(runDir: string, options: { fresh?: Fresh; atOnce?: number } = {}): Promise<PageContrast[]> {
   return recordTimeline(runDir, "contrast", () => contrastRecorded(runDir, options));
 }
 
-async function contrastRecorded(runDir: string, options: { fresh?: boolean; atOnce?: number }): Promise<PageContrast[]> {
+async function contrastRecorded(runDir: string, options: { fresh?: Fresh; atOnce?: number }): Promise<PageContrast[]> {
   const startedAt = stepStart();
   const sample = await readJson<Sample>(join(runDir, "sample.json"));
   const settings = sweepAtOnce(runDir, options.atOnce ?? 1);
@@ -62,7 +62,7 @@ async function contrastRecorded(runDir: string, options: { fresh?: boolean; atOn
     const sweep = await ModelSweep.load(runDir, browser);
     // What `collect` says about each page now, against what it said when the contrast was last measured.
     const now = await measuredPages(runDir, sample.items);
-    const stamp = options.fresh ? null : await readStamp<{ pages: Measured }>(join(runDir, CONTRAST_STAMP));
+    const stamp = !standsUnder(join(runDir, CONTRAST_STAMP), options.fresh) ? null : await readStamp<{ pages: Measured }>(join(runDir, CONTRAST_STAMP));
     const previous = stamp && existsSync(join(runDir, "contrast.json")) ? await readJson<PageContrast[]>(join(runDir, "contrast.json")) : [];
     const kept = (item: Sample["items"][number], scheme: ColorScheme, width: number | null): PageContrast | null => {
       const [current, then] = [now[item.slug], stamp?.pages[item.slug]];
@@ -78,90 +78,76 @@ async function contrastRecorded(runDir: string, options: { fresh?: boolean; atOn
     const crowd = new Crowd();
     const laneOf = (index: number): string => `${passes[index]!.scheme}${passes[index]!.viewport ? `-${passes[index]!.viewport!.width}` : ""}`;
     const progress = new ProgressFile(runDir, "contrast", passes.map((_, index) => laneOf(index)), atOnce);
-    const pass = async (index: number): Promise<void> => {
+    const pass = (index: number): Promise<void> => withPages(null, async () => {
       const { viewport, scheme } = passes[index]!;
       const scope = scopes[index]!;
       const own = measuredIn[index]!;
       progress.start(laneOf(index));
       // Each page in the default window and at 320 pixels wide, where a menu and a header can have other colours.
-      const context = await newContext(browser, { colorScheme: scheme, ...(viewport ? { viewport } : {}) }, scope.guard);
-      await context.addInitScript({ path: INPAGE_PATH });
-      await scope.install(context);
-      try {
-        // A link or button is measured under the pointer and with focus on the first page it stands on, once per scheme.
-        const seen = new Set<string>();
-        for (const [position, item] of sample.items.entries()) {
-          const known = kept(item, scheme, viewport?.width ?? null);
-          const nr = index * sample.items.length + position;
-          progress.tick(laneOf(index), "pages", position, sample.items.length);
-          // A measurement from before the pointer and focus were measured on every page is not kept in the default window.
-          if (known && (viewport || known.hoverFocus)) {
-            own.results.push(known);
-            for (const row of known.hoverFocus?.rows ?? []) seen.add(hoverFocusKey(row));
-            own.reused++;
-            continue;
-          }
-          const what = `${item.url} ${scheme === "dark" ? "donker" : "licht"}${viewport ? ` ${viewport.width} breed` : ""}`;
-          const started = Date.now();
-          // A try that failed leaves nothing behind: the blockers it closed and the links it measured are forgotten before the next.
-          const mark = scope.mark();
-          const seenBefore = [...seen];
-          const forget = (): void => {
-            scope.rewind(mark);
-            seen.clear();
-            for (const key of seenBefore) seen.add(key);
-          };
-          const measureOnce = async (): Promise<PageContrast> => {
-            forget();
-            const tab = await context.newPage();
-            // Watched before the load: a page that redirects into an excluded path is not opened at all (#739).
-            await scope.watchRedirects(tab);
-            try {
-              // A page that keeps the browser busy never answers: its tab is closed when the time is up.
-              return await withinPageTime(
-                PAGE_LIMIT_MS,
-                async () => {
-                  const settle = (loaded: Page): Promise<void> => scope.dismiss(context, loaded, `contrast:${scheme}${viewport ? `:${viewport.width}` : ""}`, scheme);
-                  let { page } = await loadSampled(tab, item, settle);
-                  const began = (): Promise<number | null> => page.evaluate(() => performance.timeOrigin).catch(() => null);
-                  const loadedDocument = await began();
-                  const measured = await pageContrast(page);
-                  // A slider whose step loaded another document (#806): what follows is measured on the sampled page, loaded again.
-                  if ((await began()) !== loadedDocument) ({ page } = await loadSampled(tab, item, settle));
-                  // Forced colours take the colour scheme and the window as they are: once per page is enough to see what a page builds from shadows and backgrounds.
-                  const forced = scheme === "light" && !viewport ? { forced: await forcedColoursProbe(page) } : {};
-                  // The colours of links and buttons under the pointer and with focus, in both schemes, in the default window.
-                  const hoverFocus = !viewport ? { hoverFocus: await hoverFocusContrast(page, seen) } : {};
-                  return { url: item.url, slug: item.slug, scheme, ...(viewport ? { width: viewport.width } : {}), ...measured, ...forced, ...hoverFocus };
-                },
-                () => tab.close(),
-              );
-            } finally {
-              await tab.close().catch(() => undefined);
-            }
-          };
-          try {
-            own.results.push(await sayingItRuns(`contrast ${nr + 1}/${total} ${what}`, () => retryOnce(what, measureOnce, crowd)));
-            process.stderr.write(progressLine("contrast", null, nr, total, `${what} ${Date.now() - started}ms`));
-          } catch (error) {
-            if (error instanceof LoginExpired) throw error;
-            // A page that fails twice is left out and named; the rest of the pages are measured.
-            forget();
-            own.notMeasured.push({ url: item.url, slug: item.slug, scheme, width: viewport?.width ?? null, reasonNl: firstLineOf(error) });
-            process.stderr.write(progressLine("contrast", null, nr, total, `${what} niet gemeten: ${firstLineOf(error)}`));
-          }
+      const context = await openContext(browser, { colorScheme: scheme, ...(viewport ? { viewport } : {}), sweep: scope });
+      // A link or button is measured under the pointer and with focus on the first page it stands on, once per scheme.
+      const seen = new Set<string>();
+      for (const [position, item] of sample.items.entries()) {
+        const known = kept(item, scheme, viewport?.width ?? null);
+        const nr = index * sample.items.length + position;
+        progress.tick(laneOf(index), "pages", position, sample.items.length);
+        // A measurement from before the pointer and focus were measured on every page is not kept in the default window.
+        // One in which a text was not measured is not kept either (#180).
+        if (known && (viewport || (known.hoverFocus && findNotMeasured(known.hoverFocus).length === 0))) {
+          own.results.push(known);
+          for (const row of known.hoverFocus?.rows ?? []) seen.add(hoverFocusKey(row));
+          own.reused++;
+          continue;
         }
-        progress.end(laneOf(index));
-      } finally {
-        await context.close().catch(() => undefined);
+        const what = `${item.url} ${scheme === "dark" ? "donker" : "licht"}${viewport ? ` ${viewport.width} breed` : ""}`;
+        const started = Date.now();
+        // A try that failed leaves nothing behind: the blockers it closed and the links it measured are forgotten before the next.
+        const mark = scope.mark();
+        const seenBefore = [...seen];
+        const forget = (): void => {
+          scope.rewind(mark);
+          seen.clear();
+          for (const key of seenBefore) seen.add(key);
+        };
+        const measureOnce = async (): Promise<PageContrast> => {
+          forget();
+          // A page that keeps the browser busy never answers: its tab is closed when the time is up.
+          return withPages(PAGE_LIMITS_MS.contrast, async () => {
+            const tab = await openTab(context, scope);
+            const settle = (loaded: Page): Promise<void> => scope.dismiss(context, loaded, `contrast:${scheme}${viewport ? `:${viewport.width}` : ""}`, scheme);
+            let { page } = await loadSampled(tab, item, settle);
+            // empty: a document that does not answer fails in the measurement that follows
+            const began = (): Promise<number | null> => page.evaluate(() => performance.timeOrigin).catch(() => null);
+            const loadedDocument = await began();
+            const measured = await pageContrast(page);
+            // A slider whose step loaded another document (#806): what follows is measured on the sampled page, loaded again.
+            if ((await began()) !== loadedDocument) ({ page } = await loadSampled(tab, item, settle));
+            // Forced colours take the colour scheme and the window as they are: once per page is enough to see what a page builds from shadows and backgrounds.
+            const forced = scheme === "light" && !viewport ? { forced: await forcedColoursProbe(page) } : {};
+            // The colours of links and buttons under the pointer and with focus, in both schemes, in the default window.
+            const hoverFocus = !viewport ? { hoverFocus: await hoverFocusContrast(page, seen) } : {};
+            return { url: item.url, slug: item.slug, scheme, ...(viewport ? { width: viewport.width } : {}), ...measured, ...forced, ...hoverFocus };
+          });
+        };
+        try {
+          own.results.push(await sayingItRuns(`contrast ${nr + 1}/${total} ${what}`, () => retryOnce(what, measureOnce, crowd)));
+          process.stderr.write(progressLine("contrast", null, nr, total, `${what} ${Date.now() - started}ms`));
+        } catch (error) {
+          if (error instanceof LoginExpired || error instanceof SiteUnavailable) throw error;
+          // A page that fails twice is left out and named; the rest of the pages are measured.
+          forget();
+          own.notMeasured.push({ url: item.url, slug: item.slug, scheme, width: viewport?.width ?? null, reasonNl: firstLineOf(error) });
+          process.stderr.write(progressLine("contrast", null, nr, total, `${what} niet gemeten: ${firstLineOf(error)}`));
+        }
       }
-    };
+      progress.end(laneOf(index));
+    });
     try {
       await withSpacing({ ...settings, atOnce }, () => inOrder(passes.length, atOnce, pass, (index) => sweep.absorb(scopes[index]!)));
       await confirmLogin(browser);
     } catch (error) {
-      // A session that ran out: what was measured until then is kept, and the next run measures the rest.
-      if (error instanceof LoginExpired) {
+      // A session that ran out, or a site that is down: what was measured until then is kept, and the next run measures the rest.
+      if (error instanceof LoginExpired || error instanceof SiteUnavailable) {
         await writeEvidence(runDir, RUN_FILES, "contrast", results());
         await writeJson(join(runDir, CONTRAST_STAMP), { pages: now });
       }

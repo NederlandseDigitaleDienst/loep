@@ -1,7 +1,8 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Browser, BrowserContext, Page, Response } from "playwright";
-import { launchBrowser, newContext, setTestEnvironment } from "../browser/session.ts";
+import { openContext, openTab, PAGE_LIMITS_MS, withPages } from "../browser/open.ts";
+import { launchBrowser, setTestEnvironment } from "../browser/session.ts";
 import { landingFellBack, LOGIN_SESSION_FILE, loginCookieHeader, markOf, readLoginFile, siteOriginOfRun } from "../lib/login.ts";
 import { approvedReads } from "../lib/sitemodel.ts";
 import { trialFetch } from "../lib/writes.ts";
@@ -25,13 +26,6 @@ const CHALLENGE_TITLES = [/^just a moment\b/i, /^attention required\b/i, /^check
 const PARSE_SECONDS = 10;
 
 /**
- * The longest a whole visit may take: the navigation, the parsing and the wait for a check, and a little more. A page
- * whose script keeps the browser busy can hold up reading its title for ever; the probe of a session process would
- * then never end, and the pause of the site with it.
- */
-const VISIT_SECONDS = PROBE_SECONDS + PARSE_SECONDS + CHALLENGE_WAIT_SECONDS + 5;
-
-/**
  * The headers of the plain request: a fetch of node announces itself as such, and a firewall that looks at the
  * visitor can drop it without an answer while it lets a browser through. Without an answer the probe would take the
  * site for gone and never ask the browser. The header says a Chromium as the sessions use.
@@ -42,17 +36,17 @@ const REQUEST_HEADERS: Record<string, string> = {
   "accept-language": "nl-NL,nl;q=0.9,en;q=0.8",
 };
 
-/** What a visit got: the status of the document and its headers, and the title of the page; a status of null when nothing came. */
+/** What a visit got: the status of the document and its headers, and the title of the page, null when it could not be read; a status of null when nothing came. */
 export interface Visit {
   status: number | null;
   headers: Record<string, string>;
-  title: string;
+  title: string | null;
 }
 
 /** Whether a page is a check against robots: the header Cloudflare sets on one, or a title such a check uses. */
 export function isChallengePage(visit: Visit): boolean {
   if ((visit.headers["cf-mitigated"] ?? "").toLowerCase() === "challenge") return true;
-  const title = visit.title.trim();
+  const title = visit.title?.trim() ?? "";
   return CHALLENGE_TITLES.some((pattern) => pattern.test(title));
 }
 
@@ -69,7 +63,8 @@ export function visitAllows(visit: Visit): boolean {
   if (REFUSAL_STATUSES.has(visit.status) && visit.headers["www-authenticate"] === undefined) return false;
   // What the guard answers for a navigation it held back: nothing came from the site.
   if (visit.status === 204) return false;
-  return !isChallengePage(visit);
+  // A page whose title cannot be read, also after the wait, can be such a check, and gives a session nothing to measure.
+  return visit.title !== null && !isChallengePage(visit);
 }
 
 /** Whether a plain request gets any answer at all: a connection that fails or no answer in time says the site is really down. */
@@ -109,7 +104,7 @@ function watchDocument(page: Page): () => Response | null {
 }
 
 async function visitOf(page: Page, response: Response | null): Promise<Visit> {
-  return { status: response?.status() ?? null, headers: response?.headers() ?? {}, title: await page.title().catch(() => "") };
+  return { status: response?.status() ?? null, headers: response?.headers() ?? {}, title: await page.title().catch(() => null) }; // empty: null is a title that was not read
 }
 
 /**
@@ -118,26 +113,14 @@ async function visitOf(page: Page, response: Response | null): Promise<Visit> {
  * outside the scope. The blockade of the run is left out of this one context, or it would refuse the visit that
  * asks whether the pause can end. Nothing that could change the site goes out.
  */
-export async function visitInBrowser(browser: Browser, runDir: string, url: string, scope?: Scope): Promise<Visit> {
-  const context = await newContext(browser, { writes: null, reads: [], runDir, withoutBlockade: true });
-  let timer: NodeJS.Timeout | undefined;
-  const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`het bezoek duurde langer dan ${VISIT_SECONDS} seconden`)), VISIT_SECONDS * 1000);
-  });
-  try {
-    return await Promise.race([visitOn(browser, context, runDir, url, scope), deadline]);
-  } finally {
-    clearTimeout(timer);
-    await context.close().catch(() => undefined);
-  }
-}
+export const visitInBrowser = (browser: Browser, runDir: string, url: string, scope?: Scope): Promise<Visit> => withPages(PAGE_LIMITS_MS.visit, () => visitOn(browser, runDir, url, scope));
 
-/** The visit itself, on a context the caller closes. */
-async function visitOn(browser: Browser, context: BrowserContext, runDir: string, url: string, scope?: Scope): Promise<Visit> {
+async function visitOn(browser: Browser, runDir: string, url: string, scope?: Scope): Promise<Visit> {
+  const context = await openContext(browser, { writes: null, reads: [], runDir, withoutBlockade: true, bare: true });
   const guard: Guard = { blocked: [], outsideScopeLoaded: {} };
   const readOnly = await readOnlyScope(runDir, url, scope);
   await guardContext(context, readOnly, guard, []);
-  const page = await context.newPage();
+  const page = await openTab(context);
   // Pausing a response needs Chromium's protocol; another browser gets the same watch through its routes, as in a session.
   if (browser.browserType().name() === "chromium") await guardRedirects(page, readOnly, guard);
   else await guardRedirectsByRoute(context, readOnly, guard);
@@ -145,12 +128,12 @@ async function visitOn(browser: Browser, context: BrowserContext, runDir: string
   // Committed is enough to know the answer; the document is then given a moment to be parsed, for its title. A page
   // that sends a form by itself as it loads starts a navigation the guard holds back, and that should not cost the
   // whole time of the probe.
-  const response = await page.goto(url, { waitUntil: "commit", timeout: PROBE_SECONDS * 1000 }).catch(() => null);
+  const response = await page.goto(url, { waitUntil: "commit", timeout: PROBE_SECONDS * 1000 }).catch(() => null); // empty: a visit without an answer has status null
   await page.waitForLoadState("domcontentloaded", { timeout: PARSE_SECONDS * 1000 }).catch(() => undefined);
   let visit = await visitOf(page, document() ?? response);
   // A check against robots lets a browser through after a few seconds, as it would a session: wait for that, a while.
   const until = Date.now() + CHALLENGE_WAIT_SECONDS * 1000;
-  while (visit.status !== null && isChallengePage(visit) && Date.now() < until) {
+  while (visit.status !== null && (visit.title === null || isChallengePage(visit)) && Date.now() < until) {
     await page.waitForTimeout(500).catch(() => undefined);
     visit = await visitOf(page, document() ?? response);
   }
@@ -175,19 +158,23 @@ export async function loginHolds(runDir: string): Promise<boolean | null> {
   const hosts = full.siteHosts ?? full.hosts;
   const scope: Scope = { ...readOnly, hosts, siteHosts: hosts };
   const browser = await launchBrowser();
-  try {
-    const context = await newContext(browser, { storageState: session.storageState, writes: null, runDir, withoutBlockade: true });
+  const visit = async (): Promise<boolean | null> => {
+    const context = await openContext(browser, { storageState: session.storageState, writes: null, runDir, withoutBlockade: true, bare: true });
     // Nothing may be sent, but an app that renews its login with a request has to be able to, as in a session.
+    // Without a permission, as in a recheck, the context has the environments the evaluation declared.
     if (writes) setTestEnvironment(context, { origins: writes.origins, loggedIn: true });
     const guard: Guard = { blocked: [], outsideScopeLoaded: {} };
     await guardContext(context, scope, guard, approvedReads(runDir));
-    const page = await context.newPage();
+    const page = await openTab(context);
     await guardRedirects(page, scope, guard);
     const sentAway = watchSentAway(page, scope, guard, mark.landingUrl);
     const document = watchDocument(page);
     const fellBack = await landingFellBack(page, mark).catch((error: Error) => error);
     if (sentAway() || typeof fellBack === "string") return false;
     return fellBack !== null || (document()?.status() ?? 0) >= 400 ? null : true;
+  };
+  try {
+    return await withPages(PAGE_LIMITS_MS.login, visit);
   } catch {
     return null;
   } finally {

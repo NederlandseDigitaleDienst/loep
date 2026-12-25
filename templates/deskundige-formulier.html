@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Beoordeling van bevindingen, pakket {{label}}</title>
+<style>
+:root { color-scheme: light dark; --tekst: #1a1a1a; --vlak: #fff; --rand: #6b6b6b; --accent: #154273; --fout: #a30000; }
+@media (prefers-color-scheme: dark) { :root { --tekst: #f2f2f2; --vlak: #1b1b1b; --rand: #a6a6a6; --accent: #a9cdf5; --fout: #ff9c9c; } }
+* { box-sizing: border-box; }
+body { margin: 0 auto; max-width: 48rem; padding: 1.5rem 1rem 4rem; background: var(--vlak); color: var(--tekst); font: 1.0625rem/1.5 system-ui, sans-serif; overflow-wrap: anywhere; }
+h1, h2, h3 { line-height: 1.25; }
+h3 { margin: 0 0 .5rem; font-size: 1.125rem; }
+a { color: var(--accent); }
+section.bevinding { border-top: 1px solid var(--rand); padding: 1.5rem 0; }
+dl { margin: 0 0 1rem; }
+dt { font-weight: 600; }
+dd { margin: 0 0 .5rem; }
+fieldset { border: 1px solid var(--rand); border-radius: .25rem; margin: 0 0 1rem; padding: .5rem 1rem 1rem; }
+legend { font-weight: 600; padding: 0 .25rem; }
+fieldset label { display: block; padding: .25rem 0; }
+input[type=radio] { width: 1.25rem; height: 1.25rem; vertical-align: text-bottom; accent-color: var(--accent); }
+.veld { display: block; font-weight: 600; }
+textarea { width: 100%; }
+textarea, select, button, input[type=file] { font: inherit; color: inherit; background: var(--vlak); border: 1px solid var(--rand); border-radius: .25rem; padding: .5rem; max-width: 100%; }
+button { border: 2px solid var(--accent); color: var(--accent); font-weight: 600; cursor: pointer; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+#fouten { border: 2px solid var(--fout); padding: 0 1rem 1rem; margin: 1.5rem 0; }
+#gokken li { margin-bottom: 1rem; }
+#gokken select { display: block; margin-top: .25rem; }
+[hidden] { display: none; }
+</style>
+</head>
+<body data-pakket="{{package}}">
+<main>
+<h1>Beoordeling van bevindingen, pakket {{label}}</h1>
+<p>Dit formulier bevat {{count}} bevindingen over de toegankelijkheid van een website, getoetst aan WCAG {{wcag}}, niveau A en AA. Ze komen uit meer dan één onderzoek en staan in willekeurige volgorde. U beoordeelt of elke bevinding klopt.</p>
+
+<h2>Zo werkt het</h2>
+<ul>
+<li>Bekijk elke bevinding op de website zelf, met de hulpmiddelen die u in een onderzoek ook gebruikt.</li>
+<li>Oordeel alleen over wat er staat, op de plek die genoemd is. Ziet u op die pagina een andere fout, dan verandert dat uw oordeel niet.</li>
+<li>Overleg niet met de andere beoordelaar of met de makers van de onderzoeken.</li>
+<li>Het formulier werkt zonder internet en verstuurt niets. Bewaar het resultaat als bestand en geef dat terug aan degene van wie u het formulier kreeg. Zet geen namen in de toelichting.</li>
+</ul>
+
+<h2>De vier antwoorden</h2>
+<dl>
+<dt>Terecht</dt><dd>Het gebrek bestaat en het criterium keurt het af. U zou het criterium er in een onderzoek op afkeuren.</dd>
+<dt>Discutabel</dt><dd>De waarneming klopt en een regel steunt de afkeuring, maar een andere regel of het doel van het criterium wijst hier de andere kant op. Noem beide.</dd>
+<dt>Onterecht</dt><dd>De waarneming klopt niet, of geen regel (het criterium, de uitleg of een techniek van W3C) steunt de afkeuring, of een tekst van W3C staat de situatie toe. Noem wat u zag of welke tekst het is.</dd>
+<dt>Niet na te gaan</dt><dd>U kunt het niet controleren, bijvoorbeeld omdat de pagina is veranderd. Schrijf op waarom.</dd>
+</dl>
+
+<noscript><p><strong>Dit formulier heeft JavaScript nodig om uw antwoorden te bewaren. Zet het aan voor dit bestand.</strong></p></noscript>
+
+<h2>Verder met een bewaard bestand</h2>
+<p><label class="veld" for="openen">Open een eerder bewaard bestand</label> <input type="file" id="openen" accept=".json,application/json"></p>
+<p id="melding-openen" role="status"></p>
+
+<fieldset><legend>Welke beoordelaar bent u?</legend>
+<label><input type="radio" name="beoordelaar" value="1"> Beoordelaar 1</label>
+<label><input type="radio" name="beoordelaar" value="2"> Beoordelaar 2</label>
+</fieldset>
+
+<h2>Bevindingen</h2>
+{{items}}
+
+<h2 id="afronden">Afronden</h2>
+<p id="stand"></p>
+<div id="fouten" tabindex="-1" hidden><h3>Nog niet compleet</h3><ul></ul></div>
+<p>Na het afronden liggen uw oordelen vast en volgt nog één vraag. Wilt u later verder, bewaar dan eerst een tussenstand.</p>
+<p><button type="button" id="klaar">Oordelen afronden</button></p>
+
+<div id="gokken" hidden>
+<h2 id="gokken-kop" tabindex="-1">Laatste vraag: waar kwam de bevinding vandaan?</h2>
+<p>Een deel van de bevindingen komt van een programma en een deel van een mens. We willen weten of dat aan de tekst te zien was. Dacht u bij het beoordelen te weten wie een bevinding had gedaan, kies dat dan. Weet u het niet, laat dan "Geen idee" staan. Uw oordelen liggen nu vast.</p>
+<ul>
+{{guesses}}
+</ul>
+</div>
+
+<p><button type="button" id="bewaren">Bewaar als bestand</button></p>
+<p id="melding" role="status"></p>
+</main>
+<script>
+"use strict";
+(() => {
+  const pack = document.body.dataset.pakket;
+  const store = `loep-deskundige-${pack}`;
+  const sections = [...document.querySelectorAll("section.bevinding")];
+  const byId = (id) => document.getElementById(id);
+  const checked = (name) => document.querySelector(`input[name="${name}"]:checked`)?.value ?? null;
+  const say = (text, place = "melding") => { byId(place).textContent = text; };
+  let finished = false;
+
+  const collect = () => ({
+    schema: "loep/expert-answers/1",
+    package: pack,
+    judge: Number(checked("beoordelaar")) || null,
+    finished,
+    items: sections.map(({ dataset: { nr } }) => ({ nr, class: checked(`oordeel-${nr}`), reasonNl: byId(`reden-${nr}`).value.trim() })),
+    guesses: finished ? [...document.querySelectorAll("[data-gok]")].map((select) => ({ nr: select.dataset.gok, origin: select.value })) : [],
+  });
+
+  const progress = () => {
+    const done = sections.filter(({ dataset: { nr } }) => checked(`oordeel-${nr}`)).length;
+    byId("stand").textContent = `${done} van de ${sections.length} bevindingen hebben een oordeel.`;
+  };
+
+  /** Once the origin is asked about, a judgement can no longer change: it was given without that question in mind. */
+  const lock = () => {
+    finished = true;
+    for (const field of document.querySelectorAll("section.bevinding input, input[name=beoordelaar]")) field.disabled = true;
+    for (const field of document.querySelectorAll("section.bevinding textarea")) field.readOnly = true;
+    byId("klaar").hidden = true;
+    byId("gokken").hidden = false;
+  };
+
+  const choose = (name, value) => { for (const radio of document.getElementsByName(name)) radio.checked = radio.value === String(value); };
+  const restore = (saved) => {
+    if (saved.package !== pack) throw new Error("Dit bestand hoort bij een ander formulier.");
+    if (finished && !saved.finished) throw new Error("Uw oordelen liggen al vast. Dit bestand is een eerdere tussenstand.");
+    choose("beoordelaar", saved.judge);
+    for (const { nr, class: value, reasonNl } of saved.items) {
+      choose(`oordeel-${nr}`, value);
+      byId(`reden-${nr}`).value = reasonNl;
+    }
+    for (const { nr, origin } of saved.guesses) byId(`gok-${nr}`).value = origin;
+    if (saved.finished) lock();
+    progress();
+  };
+
+  const keep = () => {
+    progress();
+    try {
+      localStorage.setItem(store, JSON.stringify(collect()));
+    } catch {
+      say("Deze browser onthoudt uw antwoorden niet. Bewaar ze tussendoor als bestand.");
+    }
+  };
+
+  const problems = () => {
+    const list = [];
+    if (!checked("beoordelaar")) list.push([document.querySelector("input[name=beoordelaar]"), "Kies of u beoordelaar 1 of 2 bent"]);
+    for (const { dataset: { nr } } of sections) {
+      const value = checked(`oordeel-${nr}`);
+      if (!value) list.push([document.querySelector(`input[name="oordeel-${nr}"]`), `${nr}: kies een oordeel`]);
+      else if (value !== "terecht" && !byId(`reden-${nr}`).value.trim()) list.push([byId(`reden-${nr}`), `${nr}: schrijf een toelichting`]);
+    }
+    return list;
+  };
+
+  byId("klaar").addEventListener("click", () => {
+    const list = problems();
+    const box = byId("fouten");
+    box.hidden = list.length === 0;
+    box.querySelector("ul").replaceChildren(...list.map(([field, text]) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = text;
+      button.addEventListener("click", () => field.focus());
+      const item = document.createElement("li");
+      item.append(button);
+      return item;
+    }));
+    if (list.length > 0) return box.focus();
+    lock();
+    keep();
+    byId("gokken-kop").focus();
+  });
+
+  byId("bewaren").addEventListener("click", () => {
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([`${JSON.stringify(collect(), null, 2)}\n`], { type: "application/json" }));
+    link.download = `oordelen-{{label}}-${checked("beoordelaar") ?? "x"}${finished ? "" : "-tussenstand"}.json`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+    say(finished ? "Bewaard. Dit is het bestand om terug te geven." : "Tussenstand bewaard. Rond de oordelen af voordat u het bestand teruggeeft.");
+  });
+
+  byId("openen").addEventListener("change", async ({ target }) => {
+    try {
+      const saved = JSON.parse(await target.files[0].text());
+      const answered = collect().items.some((item) => item.class || item.reasonNl);
+      if (saved.package === pack && !finished && answered && !confirm("Hier staan al antwoorden. Het bestand vervangt ze allemaal. Doorgaan?")) return say("Het bestand is niet geopend. Uw antwoorden staan er nog.", "melding-openen");
+      restore(saved);
+      keep();
+      say("Het bestand is geopend.", "melding-openen");
+    } catch (error) {
+      say(`Het bestand is niet te openen. ${error.message}`, "melding-openen");
+    } finally {
+      target.value = "";
+    }
+  });
+
+  document.addEventListener("change", (event) => { if (event.target.id !== "openen") keep(); });
+  document.addEventListener("input", (event) => { if (event.target.matches("textarea")) keep(); });
+  try {
+    const saved = localStorage.getItem(store);
+    if (saved) restore(JSON.parse(saved));
+  } catch {
+    say("De antwoorden van de vorige keer zijn niet teruggevonden. Open uw bewaarde bestand.", "melding-openen");
+  }
+  progress();
+})();
+</script>
+</body>
+</html>

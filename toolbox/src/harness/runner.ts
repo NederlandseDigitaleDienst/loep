@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, renameSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, renameSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { siteChoice, type Site } from "./backlog.ts";
 import { choiceNl, dataHomeFor, gateFor, isClaude, notReadyNl, providerOf, regieArgs, regieEnvOf, sameChoice, type Choice } from "./backend.ts";
@@ -8,8 +8,9 @@ import { probeProblemNl } from "./probe.ts";
 import { freeFloorGb, freeGb } from "./doctor.ts";
 import { isPacked } from "../lib/pack.ts";
 import { cliArgs, homeDir, reportsDir, runDirFor, siteDir, stateDir, statePath, toolboxCli } from "./paths.ts";
+import { fence, fenceNl, type Fence } from "./fence/fence.ts";
 import { continueNl, regiePrompt } from "./regie.ts";
-import { isSealed, readQuestion, runSnapshot, startRegie } from "./run.ts";
+import { isSealed, lastErrorLine, readQuestion, runSnapshot, startRegie } from "./run.ts";
 import { changeSite, readStateOrThrow, regieRuns, siteState, updateSite, type SiteState } from "./state.ts";
 import { groupRuns, letSignalsIn } from "./process.ts";
 import { closeStarted, openStarted, STARTED_ENV, startedNl, startedRuns, stopStarted } from "./started.ts";
@@ -456,23 +457,28 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
       const own = choice.opencodeProvider ? `, met provider ${choice.model.split("/")[0]!} uit je eigen configuratie, vastgelegd bij de run` : "";
       log(`regie: OpenCode draait op de configuratie van loep${own}`);
     }
+    log(`regie: ${fenceNl()}`);
     log(`regie start${resumeNl ? " (hervat)" : ""}: ${run}`);
 
     let continues = options.byPerson === true ? 0 : known.continues;
     for (;;) {
       let regiePid: number | null = null;
       const before = runSnapshot(run);
+      const saidBefore = statSync(transcriptPath(site), { throwIfNoEntry: false })?.size ?? 0;
       let result: Awaited<ReturnType<typeof startRegie>>;
       // The data folder of opencode for this turn: a resume starts a new session, so nothing in it outlives the regie.
       let dataHome: string | null = null;
+      let fenced: Fence | null = null;
       try {
         await gateFor(choice);
         dataHome = dataHomeFor(choice, run);
+        // `audit waves` reads the choice of this run from the state, so the regie and the waves cannot differ.
+        const env = { ...regieEnvOf(choice, process.env, dataHome), [STARTED_ENV]: started };
+        fenced = fence(env, { agent: choice.agent, model: choice.model, role: "regie", run, cwd: dir, origins: [site.url, ...site.alsoOrigins] });
         result = await startRegie({
           choice,
           args: regieArgs(choice, regiePrompt({ site, run, atOnce: site.atOnce, resumeNl }), run),
-          // `audit waves` reads the choice of this run from the state, so the regie and the waves cannot differ.
-          env: { ...regieEnvOf(choice, process.env, dataHome), [STARTED_ENV]: started },
+          env: fenced.env,
           cwd: dir,
           transcript: transcriptPath(site),
           onStep: (found) => {
@@ -491,6 +497,7 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
         });
       } catch (error) {
         if (dataHome !== null) removeDataHome(dataHome, log);
+        fenced?.close();
         log(`de regie startte niet: ${error instanceof Error ? error.message : String(error)}`);
         return settle({ phase: "fout", pid: null, regiePid: null, regieSince: null, step: "start" });
       }
@@ -508,7 +515,10 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
       // The regie is gone. Only after a stop can it still be stopping in its group, and then loep stops too: the
       // next start of the site sweeps the folder. After a normal turn whatever stays in the group (a tunnel of a
       // start script) does not use it, and a run of many turns would otherwise keep a database for every turn.
-      if (dataHome !== null && !(interrupted && agentRuns())) removeDataHome(dataHome, log);
+      if (!(interrupted && agentRuns())) {
+        if (dataHome !== null) removeDataHome(dataHome, log);
+        fenced.close();
+      }
       if (interrupted) {
         // Somebody stopped loep: no next turn and no next site. The run stays for resume.
         log(`regie onderbroken (code ${String(result.code)}${result.signal ? `, signaal ${result.signal}` : ""}, laatste stap ${step ?? "geen"}); de run blijft staan`);
@@ -520,6 +530,8 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
       const grew = runSnapshot(run) !== before;
       log(`regie stopt (code ${String(result.code)}${result.signal ? `, signaal ${result.signal}` : ""}, laatste stap ${step ?? "geen"})`);
       const half = question === null && !sealed;
+      const error = step === null && result.code !== 0 ? lastErrorLine(transcriptPath(site), saidBefore) : null;
+      if (error !== null) log(`de agent stopte met: ${error}`);
       // `verify` above kept loep busy for seconds, and a stop in that time has to be heard before the next turn.
       await letSignalsIn();
       if (stopped()) {
@@ -545,7 +557,7 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
       for (const file of handouts) log(`rapport: ${file}`);
       if (phase === "klaar" && handouts.length === 0) log("geen rapport om uit te geven: de run heeft geen evaluation.json, of handout faalde");
       log(`stand: ${phase}`);
-      return settle({ phase, pid: null, toldNl: null, step, question, handouts, continues: phase === "klaar" || phase === "vraagt" ? 0 : continues });
+      return settle({ phase, pid: null, toldNl: null, step: phase === "fout" && error !== null ? `start, fout van de agent: ${error}` : step, question, handouts, continues: phase === "klaar" || phase === "vraagt" ? 0 : continues });
     }
   } finally {
     // A throw after the timer exists leaves it behind otherwise, and loep would keep writing the warning

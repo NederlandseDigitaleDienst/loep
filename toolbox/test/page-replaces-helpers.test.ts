@@ -135,7 +135,7 @@ test("a script of the page cannot replace an element in the registry that loep's
       return registry[ref]!.localName;
     }, heading.ref);
     assert.equal(swapped, "h1");
-    assert.equal((await call<{ visible: boolean } | null>(tab, "paintedBox", heading.ref))?.visible, true);
+    assert.equal((await call<{ hidden: boolean } | null>(tab, "focusLook", heading.ref))?.hidden, false);
   } finally {
     await tab.context().close();
   }

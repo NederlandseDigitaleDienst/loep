@@ -15,6 +15,13 @@
       "reasonNl": "De ingesloten YouTube-speler zonder cookies vraagt hiermee de gegevens op van de video die hij gaat afspelen, zoals de adressen van beeld en geluid en de ondertitels. Het verzoek vraagt alleen op en wijzigt niets op de site."
     },
     {
+      "id": "youtube-stream",
+      "method": "POST",
+      "origin": "https://*.googlevideo.com",
+      "path": "/videoplayback",
+      "reasonNl": "De ingesloten YouTube-speler haalt hiermee beeld en geluid op van de video die speelt, bij een server van YouTube waarvan de naam per video verschilt. Het verzoek vraagt alleen de volgende stukken van de video en wijzigt niets op de site."
+    },
+    {
       "id": "kcm-survey-start",
       "method": "POST",
       "origin": "https://viewerapi.kcmg.nl",

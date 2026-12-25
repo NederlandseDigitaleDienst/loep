@@ -5,11 +5,12 @@ import type { Crowd } from "../lib/atonce.ts";
 import { applyChange, changeCovers, changeOfRun, recordAttempts, type Change } from "../lib/change.ts";
 import { isPrivateHost } from "../lib/origins.ts";
 import { CHALLENGE_RULE, isChallenge, servedByCloudflare } from "../lib/challenge.ts";
-import { confirmLoginOn, LoginExpired, loginForRun, logsOut, registerSessionSecrets, runLoginMark, runLoginState, runOfLogin, sessionWithAliases, throwIfLoginExpired, watchLogin } from "../lib/login.ts";
+import { LoginExpired, loginForRun, logsOut, registerSessionSecrets, runLoginMark, runLoginState, runOfLogin, sessionWithAliases, throwIfLoginExpired, watchLogin } from "../lib/login.ts";
 import { environmentReadFor, inTestEnvironment, type EnvironmentRead, type TestEnvironment } from "../lib/environment-reads.ts";
 import { addressOf, fixedReadFor, noteFixedRead, noteRefusedRead, readDecision, readRuleFor, runReads, type ReadRequest } from "../lib/reads.ts";
-import { claimInTurn, claimLink, isThisMachine, isWriteOrigin, runWrites, SocketFrames, type PassedWrite, type SendDeadline, type WriteAccess } from "../lib/writes.ts";
-import { LONGEST_FAILURE_PAUSE_SECONDS, LONGEST_RETRY_AFTER_SECONDS, OriginBlocked, REFUSAL_STATUSES, runBlockade } from "../session/blockade.ts";
+import { claimInTurn, claimLink, isThisMachine, isWriteOrigin, runWrites, testEnvironmentsForRun, SocketFrames, type PassedWrite, type SendDeadline, type WriteAccess } from "../lib/writes.ts";
+import { NO_ANSWER } from "../lib/no-answer.ts";
+import { OriginBlocked, REFUSAL_STATUSES, runBlockade, throwIfSiteUnavailable } from "../session/blockade.ts";
 import { excludedPageNl, guardSecretRedirects, loginScopeOf, siteHostsOfRun, MESSAGE_VALUES, noteRefusedByBlockade, onSite, runScope, secretLeavesRunNl, secretRedirectsWatched } from "../session/safety.ts";
 import { answerRefusalNl, httpRecordings, httpReplayNl, httpSendOf, keptHeaders, playRecording, socketRecordings, type HttpRecordings, type PassedReplay, type Recorder } from "../lib/recordings.ts";
 import { shieldForRun, type Shield } from "../lib/secrets.ts";
@@ -19,6 +20,8 @@ import { frameAsPage } from "./frame.ts";
 import { holdsConnection, holdsFrame } from "./hold.ts";
 import { gotoEnd, ONWARD_HEADER, onwardPage, passOnwardPage, REFUSED_ANSWER } from "./onward.ts";
 import { boundaryForContext, markInsideBoundary, shieldedFetch, shieldOf } from "./boundary.ts";
+import { privateFromPublicSite } from "../lib/origins.ts";
+import { answerWorkerScript, asksWorkerScript, socketWantedBy, watchWorkers } from "./workers.ts";
 import { scriptsInFlight, trackRequests, waitForQuietNetwork, type SettleNote } from "./settle.ts";
 
 /** The read-only helper library that is injected into every page under test. */
@@ -129,6 +132,13 @@ function trialOf(route: Route, context: BrowserContext): { change: Change; runDi
   return trial && route.request().method() === "GET" && changeCovers(trial.change, route.request().url()) ? trial : null;
 }
 
+/** The text with the edits of the trial made in it. What became of each edit is written down. */
+function editedText(trial: { change: Change; runDir: string }, url: string, text: string): string {
+  const edited = applyChange(trial.change, url, text);
+  recordAttempts(trial.runDir, edited.attempts);
+  return edited.text;
+}
+
 /** An answer as the browser gets it: with the change of a trial made in its text, or as it came. */
 async function giveAnswer(route: Route, response: APIResponse, context: BrowserContext): Promise<void> {
   const trial = trialOf(route, context);
@@ -137,10 +147,10 @@ async function giveAnswer(route: Route, response: APIResponse, context: BrowserC
   const bytes = await response.body();
   const read = bytes.toString("utf8");
   // Text in another encoding would come back damaged, so no edit is made in it: its attempt says the text was not found.
-  const { text, attempts } = applyChange(trial.change, route.request().url(), Buffer.from(read, "utf8").equals(bytes) ? read : "");
-  recordAttempts(trial.runDir, attempts);
+  const isWhole = Buffer.from(read, "utf8").equals(bytes);
+  const text = editedText(trial, route.request().url(), isWhole ? read : "");
   // An answer no edit was made in goes on as it came, byte for byte.
-  if (!attempts.some((attempt) => attempt.matches === 1)) return route.fulfill({ response });
+  if (!isWhole || text === read) return route.fulfill({ response });
   // The text here is unpacked and has another length; an answer kept under its old tag would come back unchanged.
   const { "content-encoding": _encoding, "content-length": _length, etag: _etag, "last-modified": _modified, ...headers } = response.headers();
   return route.fulfill({ status: response.status(), headers, body: Buffer.from(text, "utf8") });
@@ -149,8 +159,13 @@ async function giveAnswer(route: Route, response: APIResponse, context: BrowserC
 /** Let a request go on: to the network, or in a context that opens no connection, through the proxy from here. The one way a request of a browser leaves, other than what a page holds already. */
 export async function proceed(route: Route, context: BrowserContext, mayFollow: MayGo = () => true): Promise<void> {
   const url = route.request().url();
-  const isTried = trialOf(route, context) !== null;
-  if (!isTried && (!withoutConnections.has(context) || !/^https?:/i.test(url))) return route.continue();
+  const trial = trialOf(route, context);
+  if (/^https?:/i.test(url) && asksWorkerScript(route.request())) {
+    const edit = trial === null ? undefined : (script: string): string => editedText(trial, url, script);
+    // The page went away while the script was on its way; there is nobody left to answer.
+    return answerWorkerScript(route, mayFollow, RENDERING.navigationTimeoutMs, edit).catch(() => route.abort("failed").catch(() => undefined));
+  }
+  if (trial === null && (!withoutConnections.has(context) || !/^https?:/i.test(url))) return route.continue();
   const fetched = async (): Promise<void> => {
     try {
       const response = await route.fetch({ maxRedirects: 0, timeout: RENDERING.navigationTimeoutMs });
@@ -366,6 +381,7 @@ function watchLanding(context: BrowserContext, sent: Request): LandingWatch {
       at = at.redirectedFrom();
     }
     if (at !== sent || hops.length === 0 || (response.status() >= 300 && response.status() < 400)) return;
+    // empty: landingRefusalNl then says that the page was not to be read
     finish({ hops, response, body: response.body().catch(() => null) });
   };
   const onClose = (): void => finish(null);
@@ -398,6 +414,7 @@ async function recordAnswer(recordings: HttpRecordings, sent: { method: string; 
   if (response.status() >= 300 && response.status() < 400 && !refusedNl) {
     const landed = await landing.landed;
     if (!landed) return;
+    // empty: a hop without an answer gets status 0, which is no page to play back
     chain = await Promise.all(landed.hops.map(async (hop) => ({ url: hop.url(), status: hop === landed.response.request() ? landed.response.status() : ((await hop.response().catch(() => null))?.status() ?? 0) })));
     refusedNl = await landingRefusalNl(landed, chain, sent.origin, sent.shield);
   } else landing.cancel();
@@ -650,6 +667,7 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
   }
   if (boundary.proxy) await markInsideBoundary(context, runDir!, boundary.proxy);
   context.setDefaultNavigationTimeout(RENDERING.navigationTimeoutMs);
+  await watchWorkers(context);
   // Settling counts the requests of a page, also those from before it was asked to settle.
   context.on("page", trackRequests);
   const viaCloudflare = new Set<string>();
@@ -672,6 +690,11 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
       // A response without an address with a host, such as one for data: or blob:.
     }
   });
+  // A navigation that got no answer at all: several in a row are the site that is down or refuses this machine, not pages that fail (#978).
+  context.on("requestfailed", (request) => {
+    const error = request.failure()?.errorText ?? "";
+    if (blockade && request.isNavigationRequest() && NO_ANSWER.test(error) && blockade.ofSite(request.url())) blockade.blockade.failed(request.url(), { distinct: true, error });
+  });
   // A copy button writes to the clipboard. A browser that was not given permission refuses, and the page then reports a
   // failure no visitor gets. Only Chromium knows this permission (in WebKit and Firefox asking for it is an error), and
   // only writing is allowed: what is on a clipboard is no business of a page under test.
@@ -679,8 +702,9 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
   const writes = options.writes === undefined ? runWrites() : options.writes;
   // A read of the test environment is no write: a context that may send nothing (writes: null), such as the one that checks
   // whether the login still holds, still reads as the app does, or the renewal of a short session would look like a logout.
-  const environment = writes ?? runWrites();
-  setTestEnvironment(context, environment ? { origins: environment.origins, loggedIn: login !== undefined } : null);
+  // A recheck has no permission at all, and reads on the environments the evaluation declared (#988).
+  const environment = (writes ?? runWrites())?.origins ?? (runDir !== undefined ? testEnvironmentsForRun(runDir).flat() : []);
+  setTestEnvironment(context, { origins: environment, loggedIn: login !== undefined });
   const reads = options.reads ?? runReads();
   // In a command of the sweep, the scope of the run as a session has it: a secret of the run stays off a host outside it, as in a session.
   // A context with the login of a run outside the sweep (the inventory, the check of the login) keeps it off every host but the site too.
@@ -711,6 +735,7 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
       countRefusal(guard, route.request());
       return route.request().isNavigationRequest() ? route.fulfill({ status: 204, body: "" }) : route.abort("blockedbyclient");
     };
+    if (socketWantedBy(route.request().url()) !== null) return refuse();
     // Logging out ends the session for everything that comes after: such a request never leaves, whatever its method.
     const personal = writes?.runDir !== undefined && shieldForRun(writes.runDir)?.touchesGuarded(route.request().url());
     if (logsOut(route.request().url()) && !personal) return refuse();
@@ -724,6 +749,8 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
     if (method === "GET" || method === "HEAD") {
       // A part of the site the run leaves out (inventory --exclude-path): the sweep opens no page there, as a session does not.
       if (scope && route.request().isNavigationRequest() && excludedPageNl(scope, route.request().url()) !== null) return refuse();
+      // An address in a local network is no part of a site on the internet, and does not open here either (see `readsOutside`).
+      if (scope && privateFromPublicSite(route.request().url(), (scope.siteHosts ?? scope.hosts).map((host) => `https://${host}`))) return refuse();
       // A window of another party is in the scope, but is that other party: only a read of the site itself goes without asking whether it carries a secret of the run.
       if (scope && !onSite(scope, route.request().url())) return refuseLeaving(route, context, scope).then((refused) => (refused ? undefined : openRead(route)));
       return openRead(route);
@@ -856,21 +883,34 @@ export async function loadPage(page: Page, url: string, referer?: string): Promi
   // A session that ran out is not tried again page after page.
   throwIfLoginExpired();
   const options = { waitUntil: "load" as const, ...(referer ? { referer } : {}) };
-  // A site that asked for a pause gets it, also one after failures: the sweep has no agent waiting on it. One that refused the evaluation is not asked, and the page is not measured.
-  const blockade = runBlockade()?.blockade;
-  const refused = await blockade?.pause(url, LONGEST_FAILURE_PAUSE_SECONDS);
+  // A site that asked for a short pause gets it here. One that is down or refuses the run stops the command, and one that refused for good is not asked: the page is not measured.
+  const current = runBlockade();
+  const blockade = current?.blockade;
+  const refused = await blockade?.pauseInSweep(url);
   if (refused) throw new OriginBlocked(url, refused);
   trackRequests(page);
-  let response = await gotoEnd(page, url, options);
+  let answered = false;
+  const sawAnswer = (): void => void (answered = true);
+  page.on("response", sawAnswer);
+  let response = await gotoEnd(page, url, options)
+    .catch(async (error: Error) => {
+      // A navigation that waited out its time without a single answer counts as no answer too.
+      if (current && error.name === "TimeoutError" && !answered && current.ofSite(url)) current.blockade.failed(url, { distinct: true });
+      // The page that made it clear that the site is down is no page that failed.
+      throwIfSiteUnavailable();
+      throw error;
+    })
+    .finally(() => page.off("response", sawAnswer));
   if (blockade && response?.status() === 429) {
     // What the site asked for, or the first pause of the doubling: the sweep has no agent waiting on it, and waits a page out.
-    const again = await blockade.pause(url, LONGEST_RETRY_AFTER_SECONDS);
+    const again = await blockade.pauseInSweep(url);
     if (again) throw new OriginBlocked(url, again);
     response = await gotoEnd(page, url, options);
     if (response?.status() === 429) {
       // Still 429 after the pause: the page is no page. Returning it would measure the error page under the
       // name of the real one; the response listener already noted the next pause (#749, review).
       const still = blockade.refuses(url);
+      throwIfSiteUnavailable();
       if (still) throw new OriginBlocked(url, still);
       throw new Error(`${url} antwoordde ook na de pauze met 429 (te veel verzoeken); de pagina is niet gemeten`);
     }
@@ -885,7 +925,10 @@ export async function loadPage(page: Page, url: string, referer?: string): Promi
   // A navigation that a firewall refused is no page of the site: the response listener noted the blockade as the answer
   // came in, and the error page is not measured as the page that was asked for. A reload after a login check may have been allowed again.
   const refusal = blockade?.refuses(url);
-  if (refusal?.reason === "refused") throw new OriginBlocked(url, refusal);
+  if (refusal?.reason === "refused") {
+    throwIfSiteUnavailable();
+    throw new OriginBlocked(url, refusal);
+  }
   if (await revealOnScroll(page)) settle = (await settlePage(page)) ?? settle;
   return {
     status: response?.status() ?? null,
@@ -920,13 +963,14 @@ export async function revealOnScroll(page: Page): Promise<boolean> {
       stops.push(height);
       return { stops, left: window.scrollX, top: window.scrollY };
     }, REVEAL)
-    .catch(() => null);
+    .catch(() => null); // empty: a document that went away meanwhile is not walked: measureLoaded sees that it went, and loads the page again
   if (!plan) return false;
   await page.evaluate(markHiddenText, REVEAL.maxHidden).catch(() => undefined);
   let shown = 0;
   for (const y of plan.stops) {
     await page.evaluate((top) => window.scrollTo({ top, behavior: "instant" as ScrollBehavior }), y).catch(() => undefined);
     await page.waitForTimeout(REVEAL.pauseMs);
+    // empty: the number of the stop before stands
     shown = (await page.evaluate(takeShownState, SHOWN_PROPERTIES).catch(() => null)) ?? shown;
   }
   await page.evaluate(({ left, top }) => window.scrollTo({ left, top, behavior: "instant" as ScrollBehavior }), plan).catch(() => undefined);
@@ -1016,30 +1060,6 @@ export async function retryOnce<T>(what: string, work: () => Promise<T>, crowd?:
 /** The first line of an error: Playwright appends its call log below it. */
 export const firstLineOf = (error: unknown): string => ((error as Error)?.message ?? String(error)).split("\n")[0]!;
 
-/**
- * The context in which loep checks whether the login of the run still holds: the session, the boundary and the read rules
- * of the test environment as in every context of the run, and nothing that could change something. The dry run of the login
- * (`check-login`) opens its pages in this same context, so what it finds is what this check meets.
- */
-export const loginCheckContext = (browser: Browser, guard?: WriteGuard): Promise<BrowserContext> => newContext(browser, { writes: null }, guard);
-
-/**
- * In a run with a login: open the page that only shows with a session and stop with a
- * `LoginExpired` when it is the login screen. A command of the sweep asks this before and
- * after its work, so that a session that ran out on pages anybody may see is noticed too.
- */
-export async function confirmLogin(browser: Browser): Promise<void> {
-  const mark = runLoginMark();
-  if (!mark) return;
-  throwIfLoginExpired();
-  const context = await loginCheckContext(browser);
-  try {
-    await confirmLoginOn(await context.newPage(), mark);
-  } finally {
-    await context.close().catch(() => undefined);
-  }
-}
-
 /** How an embedded window of the sample was measured: where it stands, or on its own with the reason. */
 export interface Placement {
   /** The page it stands on, when it was measured there. */
@@ -1074,6 +1094,7 @@ export async function loadSampled(tab: Page, item: { url: string; embeddedOn?: s
   await loadPage(tab, on);
   await settle(tab);
   const frame = tab.frames().find((entry) => entry !== tab.mainFrame() && entry.url() === item.url) ?? tab.frames().find((entry) => entry !== tab.mainFrame() && sameDocument(entry.url(), item.url));
+  // empty: the window is then opened on its own, and the placement says why
   const readable = frame ? await frame.evaluate(readableFrame).catch(() => false) : false;
   if (frame && readable) return { page: await frameAsPage(tab, frame), placement: { inPlaceOn: on, apartNl: null } };
   await loadPage(tab, item.url, on);
@@ -1088,6 +1109,7 @@ const NAVIGATED_AWAY = /Execution context was destroyed|Cannot find context with
 export const SELF_NAVIGATION_TRIES = 2;
 
 /** When the document of a page began: a page that reloaded itself has a new one. Null when the page does not answer. */
+// empty: without an answer nobody can tell that the page loaded itself again, and the error of the measurement stands
 const documentBeganAt = async (page: Page): Promise<number | null> => answerWithin(2000, page.evaluate(() => performance.timeOrigin), "").catch(() => null);
 
 /**
@@ -1126,7 +1148,7 @@ export class PageBusy extends Error {
 }
 
 /** Begins as the time limit of a command of the session does, which then closes the page. */
-const busyNl = (limitMs: number, when: string): string => `geen antwoord binnen ${limitMs / 1000} seconden${when}: een script van de pagina houdt de browser misschien bezig`;
+export const busyNl = (limitMs: number, when: string): string => `geen antwoord binnen ${limitMs / 1000} seconden${when}: een script van de pagina houdt de browser misschien bezig`;
 
 /** Wait at most `limitMs` for a promise, counted by Node; a promise that is still open then throws a `PageBusy`. */
 async function answerWithin<T>(limitMs: number, answer: Promise<T>, reasonNl: string): Promise<T> {
@@ -1138,45 +1160,6 @@ async function answerWithin<T>(limitMs: number, answer: Promise<T>, reasonNl: st
     return await Promise.race([answer, limit]);
   } finally {
     clearTimeout(timer);
-  }
-}
-
-/**
- * Run the work on one page with a time limit counted by Node. When the time is up, `discard` closes
- * what the work runs on (its tab or its browser contexts), the work gets a moment to end, and a
- * `PageBusy` is thrown: the command notes the page as not measured and goes on.
- */
-export async function withinPageTime<T>(limitMs: number, work: () => Promise<T>, discard: () => Promise<unknown>): Promise<T> {
-  const running = work();
-  try {
-    return await answerWithin(limitMs, running, busyNl(limitMs, ""));
-  } catch (error) {
-    if (error instanceof PageBusy) {
-      await discard().catch(() => undefined);
-      // Closed, every call to the page fails at once; the work ends before the next try begins.
-      await answerWithin(10_000, running, "").catch(() => undefined);
-    }
-    throw error;
-  }
-}
-
-/** The browser contexts of one try of work on a page: all closed when the time is up, and no new one after that. */
-export class PageContexts {
-  private readonly open = new Set<BrowserContext>();
-  private closed = false;
-
-  add(context: BrowserContext): BrowserContext {
-    if (this.closed) {
-      void context.close().catch(() => undefined);
-      throw new PageBusy("de tijd voor deze pagina is op");
-    }
-    this.open.add(context);
-    return context;
-  }
-
-  async closeAll(): Promise<void> {
-    this.closed = true;
-    await Promise.all([...this.open].map((context) => context.close().catch(() => undefined)));
   }
 }
 
@@ -1211,11 +1194,12 @@ export async function settlePage(page: Page): Promise<SettleNote | null> {
         visit(document);
         return [...names];
       })
-      .catch(() => [] as string[]);
+      .catch(() => [] as string[]); // empty: a page that went away has nothing to wait for; the freeze below notices a page that no longer answers
     let quietSince = performance.now();
     while (waiting.length > 0 && left() > 0 && (performance.now() - quietSince < DEFINITION_STALL_MS || scriptsInFlight(page) > 0)) {
       await new Promise((resolve) => setTimeout(resolve, 100));
       if (scriptsInFlight(page) > 0) quietSince = performance.now();
+      // empty: a page that went away has nothing left to wait for; the freeze below notices a page that no longer answers
       const still = await page.evaluate((names) => names.filter((name) => !customElements.get(name)), waiting).catch(() => [] as string[]);
       if (still.length < waiting.length) quietSince = performance.now();
       waiting = still;

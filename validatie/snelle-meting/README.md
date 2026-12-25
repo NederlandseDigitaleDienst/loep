@@ -78,6 +78,42 @@ Geen andere proef en geen regelset gaf over de zeven metingen een verschil. Zeve
 
 Wat de samenvatting van die site liet zien: geen enkel criterium waar twee regelsets het eens zijn, op 19 tellingen na die een proef van loep gaf. Wat één regelset alleen afkeurt: QualWeb 1618 plekken onder tien criteria, Alfa 500 onder één, IBM 13. De proef voor volgorde meldt op elke pagina hetzelfde onderdeel van de kop. Of dat gebreken zijn, is niet nagelopen.
 
+## Een afgerond onderzoek als poort
+
+Soort: meting op de testsite, gedaan op 24 december 2026. `just gate-key <map> --quick` doet haar opnieuw en duurt ongeveer drie kwartier.
+
+`quick --from <onderzoek>` speelt de waarnemingen onder de oordelen van een onderzoek opnieuw af. Een onderzoek door agents staat niet in deze repository, dus het script bootst er een na op de schone tweeling: op 13 pagina's doet het volgens een vaste regel de metingen die een beoordelaar doet, 543 stuks, en zet ze als goedgekeurd onder het criterium waar ze iets over zeggen. Die regel kijkt niet in de sleutel. Daarna is het onderzoek twee keer afgespeeld, met vier sessies tegelijk.
+
+| Afgespeeld op | Metingen | Gelijk | Anders | Niet meer te meten | Houdt tegen | Duur |
+|---|---|---|---|---|---|---|
+| De schone tweeling zelf | 542 | 542 | 0 | 0 | 0 | 9 minuten |
+| De variant met gebreken | 542 | 295 | 122 | 125 | 211 | 15 minuten |
+
+De sleutel heeft 96 gebreken, waarvan 87 op een van de 13 pagina's. Geteld is zoals bij `just quick-key`: een gebrek is gevangen als zijn criterium op een van zijn pagina's gemeld is.
+
+| | Gevangen van de 87 |
+|---|---|
+| Poort, alleen wat slechter uitviel | 46 |
+| Poort, standaard | 48 |
+| Poort, met `--strict` | 53 |
+| Gewoon `quick` op dezelfde pagina's | 35 |
+| Gewoon `quick` en de poort samen | 54 |
+
+De poort ving 19 gebreken die gewoon `quick` niet ving. Dat zijn vooral gebreken die een handeling vragen of een blik op één element: een melding die een schermlezer niet hoort (4.1.3), een kaart of vinkje dat alleen met de muis werkt (2.1.1), een kop die een gewone alinea werd (1.3.1). Gewoon `quick` ving er 6 die de poort niet ving. De twee vullen elkaar dus aan, en daarom raden de documenten aan om ze allebei te draaien.
+
+Na deze meting is één regel toegevoegd: een pagina die niet meer zegt in welke taal ze is, is slechter. Toegepast op de bewaarde waarnemingen komt daar één gebrek bij (3.1.1), en op de schone tweeling geen melding. In de tabellen is dat niet verwerkt.
+
+Wat dit niet zegt:
+
+- **De ruis op een echte site is niet gemeten.** De testsite verandert niet tussen twee metingen. Een site met nieuws, een teller of een advertentie geeft verschillen waar niets stuk is. `--only` en `--baseline` zijn daarvoor bedoeld, maar hoe vaak ze nodig zijn is onbekend.
+- **De variant met gebreken is geen gewone release.** Op elke pagina is iets anders, en 112 van de 125 metingen die niet meer konden, misten hun element. Op een site die bij een release een nieuw ontwerp krijgt, gaat het net zo: dan zegt de poort vooral dat het onderzoek niet meer past.
+- **De telling is grof.** Een ander gebrek onder hetzelfde criterium op dezelfde pagina telt ook als vangst.
+- **De nagebootste metingen zijn niet die van een agent.** Een agent meet minder plekken en kiest ze door te kijken.
+
+In een eerdere ronde liep op de schone tweeling één van de 542 metingen vast. De tweede meting ter bevestiging gaf daar gelijk, dus ze hield niets tegen, maar ze kostte zes minuten. Een meting wordt sindsdien na drie minuten afgebroken.
+
 ## Wat de test bewaakt
 
 `toolbox/test/quick-testsite.test.ts` draait `quick` in de volledige controle met een echte browser op drie pagina's van beide tweelingen. Elke proef moet het gebrek vinden dat ervoor is ingebouwd, de proeven moeten op de schone tweeling zwijgen, en er mag niets verstuurd zijn. De telling op de sleutel zit daar niet in: die vraagt 15 pagina's van beide tweelingen en duurt acht minuten. Wie een proef wijzigt, draait `just quick-key` met de hand.
+
+`toolbox/test/quick-from.test.ts` doet hetzelfde voor de poort, met een klein verzegeld onderzoek: gelijk op dezelfde site, slechter op de variant met gebreken, niet meer te meten als een pagina of plek weg is, en het zegel van het onderzoek moet daarna nog kloppen.

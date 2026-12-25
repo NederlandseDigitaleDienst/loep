@@ -40,6 +40,8 @@ export interface Manifest {
   writes?: WritePermission;
   /** Set by `login` when a person logged in for this run: the role and what tells a logged-in page from the login screen. Never the session itself. */
   login?: LoginMark;
+  /** Only in a recheck of a run with a login: the origins a person declared a test environment for that run, each list declared together. No permission to send. */
+  testEnvironments?: string[][];
   /** Set with `--mailbox`: which kind, never its address or login. */
   mailbox?: MailboxMark;
   /** Set by `check-site` when the site model names read requests: the POST requests, such as a question to a search service, that were let through. */
@@ -236,6 +238,7 @@ export async function writeManifest(runDir: string, step: Omit<ManifestStep, "at
     ...(previous?.tools ? { tools: previous.tools } : {}),
     ...(previous?.writes ? { writes: previous.writes } : {}),
     ...(previous?.login ? { login: previous.login } : {}),
+    ...(previous?.testEnvironments ? { testEnvironments: previous.testEnvironments } : {}),
     ...(previous?.mailbox ? { mailbox: previous.mailbox } : {}),
     ...(previous?.reads ? { reads: previous.reads } : {}),
     ...(previous?.purpose ? { purpose: previous.purpose } : {}),

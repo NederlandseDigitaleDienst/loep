@@ -98,7 +98,7 @@ export async function picturesWithText(page: Page, dir: string, relative: string
         continue;
       }
       const handle = (await page.evaluateHandle((chain) => (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLElement | null } }).__loep.resolve(chain), picture.path)).asElement();
-      const shot = handle ? await handle.screenshot({ animations: "disabled", timeout: 3000 }).catch(() => null) : null;
+      const shot = handle ? await handle.screenshot({ animations: "disabled", timeout: 3000 }).catch(() => null) : null; // empty: `notReadNl` below says that it could not be cut out
       if (!shot) {
         pictures.push({ ...base, sha256: null, crop: null, ocr: { notReadNl: "de afbeelding was niet uit te snijden (niet in beeld te brengen of van de pagina verdwenen)" } });
         continue;

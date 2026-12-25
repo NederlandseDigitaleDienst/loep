@@ -21,20 +21,18 @@ interface Region {
   height: number;
 }
 
-/** The size of the whole page in CSS pixels, by the same measures Playwright takes, and the limit in CSS pixels. Null when the page does not answer. */
-async function measure(page: Page): Promise<{ width: number; height: number; limit: number } | null> {
-  const size = await page
-    .evaluate(() => {
-      const root = document.documentElement;
-      const body = document.body;
-      return {
-        width: Math.max(root.scrollWidth, root.offsetWidth, root.clientWidth, body?.scrollWidth ?? 0, body?.offsetWidth ?? 0),
-        height: Math.max(root.scrollHeight, root.offsetHeight, root.clientHeight, body?.scrollHeight ?? 0, body?.offsetHeight ?? 0),
-        ratio: window.devicePixelRatio || 1,
-      };
-    })
-    .catch(() => null);
-  return size ? { width: size.width, height: size.height, limit: Math.floor(MAX_SCREENSHOT_HEIGHT / size.ratio) } : null;
+/** The size of the whole page in CSS pixels, by the same measures Playwright takes, and the limit in CSS pixels. */
+async function measure(page: Page): Promise<{ width: number; height: number; limit: number }> {
+  const size = await page.evaluate(() => {
+    const root = document.documentElement;
+    const body = document.body;
+    return {
+      width: Math.max(root.scrollWidth, root.offsetWidth, root.clientWidth, body?.scrollWidth ?? 0, body?.offsetWidth ?? 0),
+      height: Math.max(root.scrollHeight, root.offsetHeight, root.clientHeight, body?.scrollHeight ?? 0, body?.offsetHeight ?? 0),
+      ratio: window.devicePixelRatio || 1,
+    };
+  });
+  return { width: size.width, height: size.height, limit: Math.floor(MAX_SCREENSHOT_HEIGHT / size.ratio) };
 }
 
 /**
@@ -70,7 +68,7 @@ async function regionInWindow(page: Page, viewport: { width: number; height: num
  */
 export async function wholePageScreenshot(page: Page, options: { path?: string } = {}): Promise<{ image: Buffer; clippedAt: ScreenshotClip | null }> {
   const size = await measure(page);
-  if (!size || size.height <= size.limit) return { image: await page.screenshot({ ...options, fullPage: true, animations: "disabled" }), clippedAt: null };
+  if (size.height <= size.limit) return { image: await page.screenshot({ ...options, fullPage: true, animations: "disabled" }), clippedAt: null };
   const region = { x: 0, y: 0, width: size.width, height: size.limit };
   const viewport = page.viewportSize();
   const image = viewport ? await regionInWindow(page, viewport, region, size.limit, options) : await page.screenshot({ ...options, fullPage: true, clip: region, animations: "disabled" });

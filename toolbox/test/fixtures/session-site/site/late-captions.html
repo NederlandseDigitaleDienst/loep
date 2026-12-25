@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="nl">
+<head><meta charset="utf-8"><title>Ondertitels bij het afspelen - Testsite sessie</title><link rel="stylesheet" href="/site.css"></head>
+<body>
+<main><h1>Ondertitels bij het afspelen</h1>
+<button type="button">Ondertiteling aanvragen</button>
+<!-- The button shows only while the video plays, and the file is fetched after it is used. -->
+<div class="speler"><video id="laat" src="/tone.wav" width="320" height="60"></video><div class="balk"></div></div>
+<!-- The button opens a menu of languages. -->
+<div class="speler"><video id="menu" src="/tone.wav" width="320" height="60"></video><div class="balk"></div></div>
+<!-- The file of the video itself is only set by the button of the player, and it offers no subtitles. -->
+<div class="speler"><video id="zonder" width="320" height="60"></video><button type="button" id="start">Video afspelen</button></div>
+</main>
+<script>
+const add = (bar, text, use) => {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = text;
+  button.addEventListener("click", use);
+  bar.append(button);
+};
+const load = () => fetch("/captions.vtt").then((response) => response.text());
+const bar = (id) => document.getElementById(id).nextElementSibling;
+document.getElementById("laat").addEventListener("playing", () => add(bar("laat"), "Zet ondertitels aan", load), { once: true });
+document.getElementById("menu").addEventListener("playing", () => add(bar("menu"), "Ondertiteling", () => { add(bar("menu"), "Uit", () => {}); add(bar("menu"), "Nederlands", load); }), { once: true });
+document.getElementById("start").addEventListener("click", () => { const video = document.getElementById("zonder"); video.src = "/tone.wav"; video.play(); });
+</script>
+</body>
+</html>

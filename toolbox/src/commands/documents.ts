@@ -2,14 +2,15 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { sweepAtOnce, withSpacing } from "../lib/atonce.ts";
 import { measurePdf, PREVIEW_PAGES, renderPage } from "../instruments/documents/pdf.ts";
 import { canonicalJson, readJson, sha256, sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
-import { DOCUMENT_STAMP, DOCUMENTS_STAMP_VERSION, readStamp } from "../lib/sweepstamp.ts";
+import { DOCUMENT_STAMP, DOCUMENTS_STAMP_VERSION, readStamp, standsUnder, type Fresh } from "../lib/sweepstamp.ts";
 import { DOCUMENT_FILES, RUN_FILES, writeEvidence } from "../lib/evidence-files.ts";
 import { BeyondLimit, BINARY_REASON_NL, charsetOf, documentDir, documentKind, emptyFacts, kindOfContent, NOT_READ_REASON_NL, originalPath, READ_KINDS, type DocumentFacts, type SampleDocument } from "../lib/documents.ts";
 import { stepStart, writeManifest } from "../lib/manifest.ts";
 import { refuseUnderSeal } from "../lib/seal.ts";
-import { LONGEST_FAILURE_PAUSE_SECONDS, runBlockade } from "../session/blockade.ts";
+import { runBlockade, throwIfSiteUnavailable } from "../session/blockade.ts";
 import { guardedDownload, scopeForRun, type Guard, type Scope } from "../session/safety.ts";
 import { listenToRunMedia } from "./listen-media.ts";
 import type { Sample } from "./sample.ts";
@@ -115,13 +116,15 @@ async function fetchAndMeasure(runDir: string, found: SampleDocument, scope: Sco
   const file = join(runDir, originalPath(document));
   // A pause is waited out first; an origin that refused the evaluation is not asked.
   const blockade = runBlockade()?.blockade;
-  await blockade?.pause(document.url, LONGEST_FAILURE_PAUSE_SECONDS);
+  await blockade?.pauseInSweep(document.url);
   // A document measured before is asked for on condition: a server that knows it did not change sends nothing.
   const validators = earlier && (earlier.stamp.etag || earlier.stamp.lastModified) ? { etag: earlier.stamp.etag, lastModified: earlier.stamp.lastModified } : undefined;
   const fetched = await guardedDownload(scope, guard, document.url, file, { resourceType: "document", maxBytes: MAX_DOCUMENT_BYTES + 1, timeoutMs: DOWNLOAD_MS, blockade, ...(validators ? { ifUnchanged: validators } : {}) });
   if (!fetched.ok && fetched.notModified && earlier && fetched.notModified.url === earlier.stamp.url) return { facts: earlier.facts, stamp: earlier.stamp, kept: true };
   // A 304 for another address than before says nothing about the file: ask again without condition.
   if (!fetched.ok && fetched.notModified) return fetchAndMeasure(runDir, found, scope, guard, null);
+  // The site went down: the command waits for it, and this document is not written down as one that is gone (#978).
+  if (!fetched.ok) throwIfSiteUnavailable();
   if (!fetched.ok) return unfetched(emptyFacts(document.label, document.url, document.kind, "failed", `niet op te halen: ${fetched.reason}`));
   if (fetched.truncated) {
     await rm(file, { force: true });
@@ -168,7 +171,7 @@ export async function documentTools(): Promise<{ implementation: string; version
  * Fetch and measure every document of the sample, without a language model, and listen to every
  * audio and video file the sweep found. A run without either writes nothing but its line in the manifest.
  */
-export async function documents(runDir: string, options: { fresh?: boolean | undefined } = {}): Promise<DocumentsResult> {
+export async function documents(runDir: string, options: { fresh?: Fresh } = {}): Promise<DocumentsResult> {
   const startedAt = stepStart();
   const sample = await readJson<Sample>(join(runDir, "sample.json"));
   const chosen = sample.documents ?? [];
@@ -180,7 +183,7 @@ export async function documents(runDir: string, options: { fresh?: boolean | und
     for (const [index, document] of chosen.entries()) {
       if (index > 0) await new Promise((resolve) => setTimeout(resolve, POLITE_MS));
       const key = documentKey(document, tools);
-      const earlier = options.fresh ? null : await earlierMeasurement(runDir, document, key);
+      const earlier = !standsUnder(join(runDir, documentDir(document), DOCUMENT_STAMP), options.fresh) ? null : await earlierMeasurement(runDir, document, key);
       const { facts, stamp, kept } = await fetchAndMeasure(runDir, document, scope, guard, earlier);
       const dir = join(runDir, documentDir(document));
       await writeEvidence(dir, DOCUMENT_FILES, "facts", facts);
@@ -194,7 +197,7 @@ export async function documents(runDir: string, options: { fresh?: boolean | und
     }
     if (guard.blocked.length > 0) await writeEvidence(runDir, RUN_FILES, "documentsBlocked", guard.blocked);
   }
-  const listened = await listenToRunMedia(runDir, { fresh: options.fresh === true, say: (line) => process.stderr.write(`${line}\n`) });
+  const listened = await withSpacing(sweepAtOnce(runDir), () => listenToRunMedia(runDir, { fresh: options.fresh, say: (line) => process.stderr.write(`${line}\n`) }));
   if (listened.files.length > 0) result.media = { files: listened.files.length, listened: listened.files.filter((row) => row.status === "listened").length, notRead: listened.files.filter((row) => row.status === "notRead").length, notExamined: listened.files.filter((row) => row.status === "notExamined").length };
   // Which programs measured, with their versions: a report must be able to say what ran.
   await writeManifest(runDir, { command: "documents", startedAt, ...result, ...(chosen.length > 0 ? { tools } : {}) });

@@ -1,3 +1,4 @@
+import type { NotMeasured } from "./not-measured.ts";
 import type { MessagesAfterSubmit } from "./statusmessages.ts";
 import type { PointAnswer } from "./evaluation.ts";
 
@@ -82,7 +83,7 @@ export interface AfterSubmit {
   /** The whole measurement after sending, as on any page. Null when nothing was sent. */
   probe: TimeLimitProbe | null;
   /** The messages that appeared on sending, with their region and the focus (4.1.3). Null when nothing was sent; absent in older runs. */
-  messages?: MessagesAfterSubmit | null;
+  messages?: MessagesAfterSubmit | null | NotMeasured;
 }
 
 /**
@@ -170,6 +171,7 @@ export interface WatchState {
   checks: { quietMinutes: number; alive: boolean }[];
   expired: { at: string; quietMinutes: number; minutesAfterLogin: number | null; reasonNl: string } | null;
   warning: { minutesAfterStart: number; textNl: string; screenshot: string | null } | null;
+  looksFailed?: number;
   beforeExpiry: string | null;
   mainSessionExpiredAt: string | null;
   startedAt: string | null;
@@ -182,10 +184,11 @@ const HONEST_NL = "Elk nakijken is een verzoek met de sessie, en veel sites verl
 /** The watch in words for the dossier: one sentence that says what was seen, and what that rests on. */
 export function watchNl(watch: WatchState | null): { status: string; conclusionNl: string; basisNl: string } {
   if (!watch) return { status: "notRunning", conclusionNl: "De sessieproef heeft niet gedraaid in deze run.", basisNl: "De duur van de sessie is daarom niet gemeten: een keuze van de eigenaar." };
-  const warning = watch.warning ? `met een waarschuwing vooraf ("${watch.warning.textNl}")` : "zonder dat er vooraf een waarschuwing of een knop om te verlengen verscheen";
+  const unseen = watch.looksFailed ? `. Of er vooraf een waarschuwing verscheen, is niet steeds gemeten: het tabblad antwoordde ${watch.looksFailed} keer niet` : ", zonder dat er vooraf een waarschuwing of een knop om te verlengen verscheen";
+  const warning = watch.warning ? `, met een waarschuwing vooraf ("${watch.warning.textNl}")` : unseen;
   switch (watch.status) {
     case "expired":
-      return { status: "expired", conclusionNl: `De sessie verliep na een stilte van hooguit ${watch.expired!.quietMinutes} minuten${watch.expired!.minutesAfterLogin !== null ? `, ${watch.expired!.minutesAfterLogin} minuten na het inloggen` : ""}, ${warning}.`, basisNl: `Een tweede inlog met het testaccount is met rust gelaten en met oplopende tussenpozen nagekeken; ${watch.checks.length} keer nagekeken. ${HONEST_NL}` };
+      return { status: "expired", conclusionNl: `De sessie verliep na een stilte van hooguit ${watch.expired!.quietMinutes} minuten${watch.expired!.minutesAfterLogin !== null ? `, ${watch.expired!.minutesAfterLogin} minuten na het inloggen` : ""}${warning}.`, basisNl: `Een tweede inlog met het testaccount is met rust gelaten en met oplopende tussenpozen nagekeken; ${watch.checks.length} keer nagekeken. ${HONEST_NL}` };
     case "stopped":
       return watch.longestQuietAliveMinutes === null
         ? { status: "stopped", conclusionNl: "De sessieproef stopte voordat de sessie één keer was nagekeken.", basisNl: watch.reasonNl ?? "" }

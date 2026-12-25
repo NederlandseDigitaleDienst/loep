@@ -4,11 +4,9 @@ import { join } from "node:path";
 import { addSite, readBacklog } from "./backlog.ts";
 import { readJson } from "../lib/canonical.ts";
 import type { Evaluation } from "../lib/evaluation.ts";
-import { FIXTURES, type Fixture } from "../lib/fixtures.ts";
+import { fixturesOf, type Fixture } from "../lib/fixtures.ts";
 import { keyCheckDeviates, keyCheckLinesNl } from "../lib/keycheck.ts";
 import { homeDir } from "./paths.ts";
-
-export { FIXTURES, type Fixture };
 
 /*
  * The measurement before a release: loep on its own test sites, one with built-in defects and one that
@@ -17,9 +15,28 @@ export { FIXTURES, type Fixture };
  * and a test site in one file would end up in one `loep run`, and the fixtures would turn up in the
  * overview of the sites under audit.
  *
+ * The hard pages are a second pair, for `--set lastig`: everything on them that looks wrong meets the norm, or
+ * really does not. They answer how many findings are unfounded, and are not part of the measurement before a release.
+ *
  * The testsite has to be running. loep checks that before an agent starts: a regie of hours against a
  * server nobody started fails on its first page and reads like a broken site.
  */
+
+/** What `--set` takes, with the test sites it stands for and the recipe that serves them. */
+export const METING_SETS: Record<string, { fixtures: Fixture[]; recipe: string }> = {
+  gebreken: { fixtures: fixturesOf("defects"), recipe: "testsite" },
+  lastig: { fixtures: fixturesOf("hard"), recipe: "testsite-lastig" },
+};
+
+/** The set a meting runs: the one that was named, else that of the site in `--only`, else the one before a release. */
+export function metingSet(set: string | undefined, only: string | undefined): { fixtures: Fixture[]; recipe: string } {
+  const holds = Object.values(METING_SETS).find(({ fixtures }) => fixtures.some((fixture) => fixture.slug === only));
+  if (set === undefined) return holds ?? METING_SETS["gebreken"]!;
+  const chosen = Object.hasOwn(METING_SETS, set) ? METING_SETS[set] : undefined;
+  if (chosen === undefined) throw new Error(`--set moet ${Object.keys(METING_SETS).join(" of ")} zijn`);
+  if (holds !== undefined && holds !== chosen) throw new Error(`${only} hoort niet bij --set ${set}`);
+  return chosen;
+}
 
 /** Where a meting keeps its backlog, runs and state: never next to the sites of real owners. */
 export function metingHome(): string {
@@ -37,19 +54,19 @@ export async function answering(url: string, timeoutMs = 5000): Promise<boolean>
 }
 
 /** The fixtures that do not answer, in the order of the list. */
-export async function silent(fixtures: Fixture[] = FIXTURES): Promise<Fixture[]> {
+export async function silent(fixtures: Fixture[]): Promise<Fixture[]> {
   const silence: Fixture[] = [];
   for (const fixture of fixtures) if (!(await answering(fixture.url))) silence.push(fixture);
   return silence;
 }
 
 /** Put the fixtures in the backlog of a meting; one that is already there keeps its settings. */
-export function prepareBacklog(path: string, choose: () => RawChoice | null): { added: Fixture[] } {
+export function prepareBacklog(path: string, choose: () => RawChoice | null, fixtures: Fixture[] = fixturesOf("defects")): { added: Fixture[] } {
   const known = new Set(readBacklog(path).sites.map((site) => site.slug));
   const added: Fixture[] = [];
-  for (const fixture of FIXTURES) {
+  for (const fixture of fixtures) {
     if (known.has(fixture.slug)) continue;
-    // Only now: whoever has both testwebsites already needs no settings.
+    // Only now: whoever has these testwebsites already needs no settings.
     const choice = choose();
     if (choice === null) throw new Error("loep weet nog niet met welke agent en welk model de meting draait; draai eerst loep setup");
     addSite(path, {

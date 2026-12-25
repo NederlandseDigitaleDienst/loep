@@ -1,0 +1,1 @@
+Een videospeler die zijn bestand pas laadt als je op de eigen knop drukt, gaat in de meting nu echt spelen. Eerder zette die knop de video juist stil, en dan ontbraken de ondertitels in het dossier van 1.2.2.

@@ -87,31 +87,24 @@ test("the scope names every embedded frame: what it is, whether it counts, why, 
 test("all 55 criteria of WCAG 2.2 are present, plus 4.1.1 for the WCAG 2.1 view", () => {
   const evaluation = exampleEvaluation();
   const markdown = renderMarkdown(evaluation);
-  const sections = [...markdown.matchAll(/^<a id="sc-([\d.]+)"><\/a>$/gm)].map((match) => match[1]!);
-  const rows = [...markdown.matchAll(/^\| <a id="sc-([\d.]+)"><\/a>/gm)].map((match) => match[1]!);
-  const { quiet } = deriveReport(evaluation);
+  const rows = [...markdown.matchAll(/^\| <a id="sc-([\d.]+)"><\/a>\[[^\]]+\]\(#bijlage-([\d.]+)\) \|/gm)];
   const in22 = evaluation.criteria.filter((criterion) => criterion.versions.includes("2.2"));
   const in21 = evaluation.criteria.filter((criterion) => criterion.versions.includes("2.1"));
   assert.equal(in22.length, 55);
   assert.equal(in21.length, 50);
-  // A criterion has a block of its own, or a row in the table of criteria with nothing to act on; never both.
-  assert.deepEqual(sections, evaluation.criteria.map((criterion) => criterion.id).filter((id) => !quiet.includes(id)));
-  assert.deepEqual(rows, quiet);
-  assert.equal(sections.length + rows.length, 56);
-  assert.ok(quiet.includes("4.1.1"));
-  // Such a criterion has its level, clause and version in the appendix.
+  // Every criterion has one row, which leads to its entry in appendix A.
+  assert.deepEqual(rows.map((row) => row[1]), evaluation.criteria.map((criterion) => criterion.id));
+  for (const row of rows) assert.equal(row[1], row[2]);
+  assert.equal(rows.length, 56);
+  // The level, the clause and the version are in the appendix.
   assert.match(markdown, /^### 4\.1\.1 .+\n\n\*\*Uitkomst:\*\* .*Niveau A · EN 301 549: .*Alleen in WCAG 2\.1/m);
-  for (const criterion of evaluation.criteria) {
-    // Once in the overview table, linking to its section.
-    assert.ok(markdown.includes(`](#sc-${criterion.id}) |`), `criterion ${criterion.id} is missing from the overview`);
-  }
 });
 
-test("the score tables count each outcome on its own", () => {
+test("the score table counts each outcome on its own, one row per version of WCAG", () => {
   const evaluation = exampleEvaluation();
   const markdown = renderMarkdown(evaluation);
-  assert.ok(markdown.includes("| **Totaal** | **31** | **5** | **15** | **4** | **0** | **55** |"));
-  assert.ok(markdown.includes("| **Totaal** | **29** | **5** | **12** | **4** | **0** | **50** |"));
+  assert.ok(markdown.includes("| WCAG 2.2 | 31 | 5 | 15 | 4 | 0 | 55 |"));
+  assert.ok(markdown.includes("| WCAG 2.1 | 29 | 5 | 12 | 4 | 0 | 50 |"));
 });
 
 test("every finding id appears exactly once as an anchor", () => {
@@ -155,64 +148,104 @@ test("a signature for an earlier version turns the report back into a concept", 
   assert.equal(derived.status["2.2"].status, "geen");
 });
 
-test("the main part is compact and the full reasoning is in appendix A", () => {
+const APPENDIX_A = "## Bijlage A: onderbouwing per criterium";
+/** The lines of one chapter, without its heading. */
+const chapterOf = (markdown: string, title: string): string => markdown.split(`## ${title}\n`)[1]!.split("\n## ")[0]!;
+/** One defect in the main part, from its anchor to the next. */
+const cardOf = (markdown: string, id: string): string => markdown.split(`<a id="${id}"></a>`)[1]!.split("\n<a id=")[0]!.split("\n### ")[0]!.split("\n## ")[0]!;
+/** One finding in appendix A. */
+const detailOf = (markdown: string, id: string): string => markdown.slice(markdown.indexOf(`**Bevinding ${id}: `)).split(/\n(?=\*\*(?:Bevinding |Hoe is dit vastgesteld)|<a id=)/)[0]!;
+
+test("the main part says what is wrong and what to do; how it was established is in appendix A", () => {
   const evaluation = exampleEvaluation();
   const markdown = renderMarkdown(evaluation);
-  const [main, appendix] = markdown.split("## Bijlage A: onderbouwing per criterium");
+  const [main, appendix] = markdown.split(APPENDIX_A);
   assert.ok(main && appendix);
-  assert.ok(appendix.includes("## Bijlage B: herleidbaarheid"));
+  assert.ok(appendix.includes("## Bijlage B: verantwoording van het onderzoek") && appendix.includes("## Bijlage C: gebreken per kerntaak, groep, onderdeel en pagina"));
   for (const criterion of evaluation.criteria) {
     assert.equal(markdown.split(`<a id="bijlage-${criterion.id}"></a>`).length - 1, 1, `appendix entry for ${criterion.id}`);
     assert.ok(main.includes(`(#bijlage-${criterion.id})`), `no link to the appendix for ${criterion.id}`);
-    assert.ok(appendix.includes(`[Terug naar het resultaat](#sc-${criterion.id})`), `no link back for ${criterion.id}`);
+    assert.ok(appendix.includes(`[Terug naar de uitkomst](#sc-${criterion.id})`), `no link back for ${criterion.id}`);
+    assert.ok(appendix.includes(criterion.summaryNl) && !main.includes(criterion.summaryNl), `${criterion.id}: the explanation stands in the appendix`);
   }
-  // How something was measured and what the verifier tried are reference material.
-  assert.ok(!main.includes("- Hoe: "));
-  assert.ok(!main.includes("Poging om het oordeel onderuit te halen: ") && appendix.includes("Poging om het oordeel onderuit te halen: "));
-  assert.ok(appendix.includes("- Hoe: "));
-  assert.ok(main.includes("Zekerheid: De eerste beoordeling en de controle komen op dezelfde uitkomst."));
-  // Finding cards stay in the main part.
-  assert.ok(main.includes("**Oplossing**") && !appendix.includes("**Oplossing**"));
+  for (const words of ["- Hoe: ", "Poging om het oordeel onderuit te halen: ", "Zekerheid: De eerste beoordeling en de controle komen op dezelfde uitkomst.", "Hash van de evaluatie", "Seed voor de willekeurige keuze", "De ernst van een gebrek"]) assert.ok(!main.includes(words), `the main part has "${words}"`);
+  for (const words of ["- Hoe: ", "Poging om het oordeel onderuit te halen: ", "Zekerheid: De eerste beoordeling en de controle komen op dezelfde uitkomst."]) assert.ok(appendix.includes(words), `the appendix has no "${words}"`);
 });
 
-test("a criterion with nothing to act on gets a row, and the lists per component and per page only point", () => {
+test("a finding has four parts in the main part and no text stands twice (#504)", () => {
   const evaluation = exampleEvaluation();
   const markdown = renderMarkdown(evaluation);
-  const { quiet } = deriveReport(evaluation);
-  const quietOutcomes = new Set(quiet.map((id) => evaluation.criteria.find((criterion) => criterion.id === id)!.outcome));
-  assert.deepEqual([...quietOutcomes].sort(), ["inapplicable", "passed"]);
-  for (const criterion of evaluation.criteria) {
-    const open = criterion.missingNl.length > 0 || criterion.findings.length > 0;
-    if (open) assert.ok(!quiet.includes(criterion.id), `${criterion.id} has something to read and keeps its block`);
+  const [main, appendix] = markdown.split(APPENDIX_A);
+  for (const finding of evaluation.criteria.flatMap((criterion) => criterion.findings)) {
+    const card = cardOf(main!, finding.id);
+    assert.deepEqual([...card.matchAll(/^\*\*(Wat er mis is|Wie er last van heeft|Oplossing|Waar)\b/gm)].map((match) => match[1]), ["Wat er mis is", "Wie er last van heeft", "Oplossing", "Waar"], finding.id);
+    // The appendix has the rest, not the same again.
+    const detail = detailOf(appendix!, finding.id);
+    assert.ok(detail.includes(`- Beschreven bij het gebrek: [${finding.id}](#${finding.id})`) && detail.includes(`- Pagina's: `), detail);
+    assert.ok(!/^(Wat er mis is|Wie er last van heeft|Oplossing): /m.test(detail), detail);
   }
-  const row = markdown.split("\n").find((line) => line.startsWith(`| <a id="sc-${quiet[0]}"></a>`))!;
-  const first = evaluation.criteria.find((criterion) => criterion.id === quiet[0])!;
-  assert.ok(row.includes(`](#bijlage-${first.id}) | ${first.level} | `) && row.includes(first.summaryNl.slice(0, 40)));
-  // The row is all the main part says about it.
-  assert.ok(!markdown.includes(`##### ${first.id} `));
+});
+
+test("a card names three places at most and says how many more there are; the appendix has them all (#504)", () => {
+  const evaluation = exampleEvaluation();
+  const finding = evaluation.criteria.flatMap((criterion) => criterion.findings)[0]!;
+  finding.locations = Array.from({ length: 5 }, (_unused, index) => ({ page: "P01", where: `main > a:nth-child(${index + 1})` }));
+  const [main, appendix] = renderMarkdown(evaluation).split(APPENDIX_A);
+  const card = cardOf(main!, finding.id);
+  assert.ok(card.includes("nth-child(3)") && !card.includes("nth-child(4)"), card);
+  assert.ok(card.includes("- En op nog 2 plekken, zie bijlage A."), card);
+  for (let index = 1; index <= 5; index++) assert.ok(detailOf(appendix!, finding.id).includes(`nth-child(${index})`));
+  finding.locations.length = 3;
+  const fits = renderMarkdown(evaluation);
+  assert.ok(!cardOf(fits, finding.id).includes("En op nog") && !detailOf(fits, finding.id).includes("nth-child"));
+});
+
+test("a page is named without the end most titles share, and with that end when it is all there is", () => {
+  const evaluation = exampleEvaluation();
+  const { items } = evaluation.sample;
+  items.forEach((item, index) => { item.title = `Pagina ${index + 1} - Afdeling Zorg - Gemeente Voorbeeld`; });
+  items[0]!.title = "Gemeente Voorbeeld";
+  const names = Object.values(deriveReport(evaluation).pageNames).map((page) => page.titleNl);
+  assert.equal(names[0], "Gemeente Voorbeeld");
+  assert.equal(names[1], "Pagina 2", "the longest shared end goes");
+});
+
+test("the outcome of a criterion is one row, with its defects and in one line what is still open (#504)", () => {
+  const evaluation = exampleEvaluation();
+  const passed = evaluation.criteria.find((criterion) => criterion.outcome === "passed")!;
+  passed.missingNl = ["mens nodig: wat NVDA voorleest bij het menu op P01."];
+  const second = evaluation.criteria.filter((criterion) => criterion.outcome === "passed")[1]!;
+  second.missingNl = ["proef werkte niet: de kaart op P02 laadde niet."];
+  const markdown = renderMarkdown(evaluation);
+  const row = (id: string): string => markdown.split("\n").find((line) => line.startsWith(`| <a id="sc-${id}"></a>`))!;
+  assert.ok(row(passed.id).endsWith(`| [Open: 1 punt (geen instrument kan dit vaststellen)](#open-${passed.id}) |`), row(passed.id));
+  assert.ok(row(second.id).endsWith("| Open: 1 punt (een proef werkte niet) |"), row(second.id));
+  const failed = evaluation.criteria.find((criterion) => criterion.findings.length > 0)!;
+  for (const finding of failed.findings) assert.ok(row(failed.id).includes(`[${finding.titleNl}](#${finding.id})`), row(failed.id));
 
   const finding = evaluation.criteria.flatMap((criterion) => criterion.findings).find((entry) => entry.component)!;
-  const component = markdown.split("## Bevindingen per onderdeel")[1]!.split("\n## ")[0]!;
+  const component = markdown.split("### Bevindingen per onderdeel")[1]!.split("\n### ")[0]!;
   assert.ok(component.includes(`[${finding.id}](#${finding.id})`) && !component.includes(finding.titleNl));
-  const perPage = markdown.split("## Bevindingen per pagina")[1]!.split("\n## ")[0]!;
+  const perPage = markdown.split("### Bevindingen per pagina")[1]!.split("\n## ")[0]!;
   assert.ok(perPage.includes(`](#${finding.id})`) && !perPage.includes("http"));
 });
 
-test("the work list names every finding to fix and every open criterion", () => {
+test("the main part names every finding to repair, the heaviest first, and every open criterion", () => {
   const evaluation = exampleEvaluation();
-  const { todo } = deriveReport(evaluation);
+  const { todo, cards, cardsNl } = deriveReport(evaluation);
   const ids = evaluation.criteria.flatMap((criterion) => criterion.findings.map((finding) => finding.id));
-  assert.deepEqual(todo.fix.flatMap((group) => group.findingIds).sort(), [...ids].sort());
-  assert.deepEqual(todo.fix.map((group) => group.owner), ["techniek", "content", "design"]);
+  assert.deepEqual(cards.map((card) => card.id).sort(), [...ids].sort());
+  assert.deepEqual(cards.map((card) => card.severity), cards.map((card) => card.severity).sort((a, b) => SEVERITIES.indexOf(a) - SEVERITIES.indexOf(b)));
+  assert.match(cardsNl, /^Het onderzoek vond 6 bevindingen: \d met ernst hoog/);
   // The open points of the example have no kind, as in an evaluation from before the kinds existed.
   assert.deepEqual(todo.investigate.unsorted.map((item) => item.criterion), ["1.4.11", "1.4.13", "2.1.1", "3.3.3"]);
-  assert.deepEqual([todo.investigate.owner, todo.investigate.toolbox], [[], []]);
-  const section = renderMarkdown(evaluation).split("## Wat nu")[1]!.split("\n## ")[0]!;
-  assert.ok(section.includes("### Oplossen") && section.includes("### Nog uitzoeken"));
-  for (const id of ids) assert.ok(section.includes(`](#${id})`), `${id} is missing from the work list`);
+  assert.deepEqual([todo.investigate.owner, todo.investigate.toolboxNl], [[], null]);
+  const chapter = chapterOf(renderMarkdown(evaluation), "Bevindingen");
+  // In the table at the start, and as a card.
+  for (const id of ids) assert.ok(chapter.includes(`](#${id}) |`) && chapter.includes(`<a id="${id}"></a>`), `${id} is missing`);
 });
 
-test("a place passed on to a failed criterion that nobody ruled on stands in the work list as a place to check (#629)", () => {
+test("a place passed on to a failed criterion that nobody ruled on stands in the report as a place to check (#629)", () => {
   const evaluation = exampleEvaluation();
   const failed = evaluation.criteria.find((entry) => entry.outcome === "failed")!;
   const point = passedOnPointNl({ fromNl: "de verifieerder van 1.4.10", page: "P02", where: "knop Zoeken (rechtsboven)", id: "XV1410-01", noteNl: "De knop heeft geen toegankelijke naam." });
@@ -224,8 +257,8 @@ test("a place passed on to a failed criterion that nobody ruled on stands in the
     [[failed.id, "voldoet niet", ["Op P02 (knop Zoeken (rechtsboven)), gezien bij criterium 1.4.10: De knop heeft geen toegankelijke naam."]]],
     "only the place that was passed on, not a limit of the criterion's own round",
   );
-  const worklist = renderMarkdown(evaluation).split("### Nog uitzoeken")[1]!.split("\n## ")[0]!;
-  assert.ok(worklist.includes("**Ook nakijken bij een criterium dat niet voldoet**"));
+  const worklist = renderMarkdown(evaluation).split("## Nog uitzoeken\n")[1]!.split("\n## ")[0]!;
+  assert.ok(worklist.includes("### Ook nakijken bij een criterium dat niet voldoet"));
   assert.ok(worklist.includes("De knop heeft geen toegankelijke naam."));
   assert.ok(renderHtml(evaluation).includes("Ook nakijken bij een criterium dat niet voldoet"));
   // The outcome stays as it was, and so do the limits in the appendix.
@@ -272,19 +305,18 @@ test("an open point is never shortened and never left out", () => {
   const long = `${"Een meting van dit gedrag na interactie. ".repeat(12)}Einde van de tekst.`;
   criterion.missingNl = [long, "Twee.", "Drie.", "Vier."];
   const [main, appendix] = renderMarkdown(evaluation).split("## Bijlage A: onderbouwing per criterium");
-  const worklist = main!.split("### Nog uitzoeken")[1]!.split("\n## ")[0]!;
+  const worklist = main!.split("## Nog uitzoeken\n")[1]!.split("\n## ")[0]!;
   assert.ok(worklist.includes("Einde van de tekst.") && worklist.includes("  - Vier."));
   // It stands once, in the work list; the criterion and the appendix point there.
-  const elsewhere = [main!.split("### Nog uitzoeken")[1]!.split("\n## ").slice(1).join(""), appendix!];
-  for (const part of elsewhere) {
-    assert.ok(!part.includes("Einde van de tekst.") && !part.includes("Vier."));
-    assert.ok(part.includes(`Open: 4 punten, zie [Nog uitzoeken](#open-${criterion.id}).`));
-  }
+  const elsewhere = [main!.split("## Nog uitzoeken\n")[1]!.split("\n## ").slice(1).join(""), appendix!];
+  for (const part of elsewhere) assert.ok(!part.includes("Einde van de tekst.") && !part.includes("Vier."));
+  assert.ok(elsewhere[0]!.includes(`[Open: 4 punten](#open-${criterion.id})`));
+  assert.ok(elsewhere[1]!.includes(`Open: 4 punten, zie [Nog uitzoeken](#open-${criterion.id}).`));
   assert.ok(worklist.includes(`- <a id="open-${criterion.id}"></a>[${criterion.id} `));
   // A point next to a verdict that did come is in the work list too, with the outcome behind the criterion.
   const passed = evaluation.criteria.find((entry) => entry.outcome === "passed")!;
   passed.missingNl = ["De tekst Work in Progress op P03 is niet nagekeken."];
-  const again = renderMarkdown(evaluation).split("### Nog uitzoeken")[1]!.split("\n## ")[0]!;
+  const again = renderMarkdown(evaluation).split("## Nog uitzoeken\n")[1]!.split("\n## ")[0]!;
   assert.ok(again.includes(`](#sc-${passed.id}) (voldoet)\n  - De tekst Work in Progress op P03 is niet nagekeken.`));
   // The criteria without a verdict come first.
   assert.equal(deriveReport(evaluation).todo.investigate.unsorted.at(-1)!.criterion, passed.id);
@@ -299,36 +331,34 @@ test("open points are split into work for the owner of the site and limits of th
   passed.missingNl = ["proef werkte niet: de kaart op P02 laadde niet."];
   const { todo, briefs } = deriveReport(evaluation);
   assert.deepEqual(todo.investigate.owner, [{ criterion: first!.id, outcomeNl: "kan niet bepalen", pointsNl: ["Wat een schermlezer voorleest na het versturen van het formulier op P03.", "Keuze: Is het label op P02 een logo?"], anchor: true }]);
-  assert.deepEqual(todo.investigate.toolbox.map((item) => [item.criterion, item.countNl, item.kindsNl, item.anchor]), [
-    [first!.id, "2 punten", "1 keer dekking ontbrak, 1 keer de tijd voor het meten was op", false],
-    [second!.id, "2 punten", "2 keer dekking ontbrak", true],
-    [passed.id, "1 punt", "1 keer een proef werkte niet", true],
-  ]);
-  assert.equal(briefs[first!.id]!.openNl, "4 punten");
+  assert.equal(briefs[first!.id]!.openWhyNl, "Open: 4 punten (geen instrument kan dit vaststellen; vraagt een keuze; dekking ontbrak; de tijd voor het meten was op)");
+  assert.equal(briefs[first!.id]!.openListedNl, "2 punten");
+  assert.equal(briefs[second!.id]!.openListedNl, null);
 
   const [main, appendix] = renderMarkdown(evaluation).split("## Bijlage A: onderbouwing per criterium");
-  const worklist = main!.split("### Nog uitzoeken")[1]!.split("\n## ")[0]!;
+  const worklist = main!.split("## Nog uitzoeken\n")[1]!.split("\n## ")[0]!;
   // The owner's part comes first and in full; the words of the toolbox are not in it.
-  assert.ok(worklist.indexOf("**Dit moet een mens nagaan**") < worklist.indexOf("**Dit meet de toolbox een volgende keer**"));
-  const ownerPart = worklist.split("**Dit meet de toolbox een volgende keer**")[0]!;
+  const [ownerPart, rest] = worklist.split(/\n(?=Bij 3 criteria staan )/) as [string, string];
+  assert.ok(ownerPart.includes("### Dit moet een mens nagaan"));
   assert.ok(ownerPart.includes("  - Wat een schermlezer voorleest na het versturen van het formulier op P03.") && ownerPart.includes("  - Keuze: Is het label op P02 een logo?"));
   assert.ok(!/veegronde|mens nodig|budget/i.test(ownerPart));
-  // The other part is one line per criterion, with the count and where the points are.
-  assert.ok(worklist.includes(`](#sc-${second!.id}) (kan niet bepalen): 2 punten (2 keer dekking ontbrak), zie [bijlage A](#bijlage-${second!.id})`));
+  // The points about the evaluation itself are one sentence, with the criteria.
+  assert.equal(rest.trim(), todo.investigate.toolboxNl);
+  for (const id of [first!.id, second!.id, passed.id]) assert.ok(rest.includes(id), rest);
   assert.ok(!main!.includes("de toetsenproef in de geopende vensters"));
   // Every point stands in full somewhere: those about the evaluation in the appendix.
   assert.ok(appendix!.includes("Open, voor een volgende meting:\n\n- Dekking ontbrak: De toetsenproef in de geopende vensters.\n- Dekking ontbrak: De toetsenproef op het smalle scherm."));
   assert.ok(appendix!.includes("- Een proef werkte niet: De kaart op P02 laadde niet."));
   assert.ok(appendix!.includes("- De tijd voor het meten was op: Het menu op P04 is niet geopend."));
   // Every anchor exists once, so no link to open points is dead.
-  for (const id of [first!.id, second!.id, passed.id]) assert.equal(main!.split(`<a id="open-${id}"></a>`).length - 1, 1);
+  assert.deepEqual([first!.id, second!.id, passed.id].map((id) => main!.split(`<a id="open-${id}"></a>`).length - 1), [1, 0, 0]);
 
-  // A limit of a failed criterion is no open point: it stands with the criterion in the appendix, not in the work list (#318).
+  // A limit of a failed criterion is no open point: it stands with the criterion in the appendix, not among the open points (#318).
   const failed = evaluation.criteria.find((entry) => entry.outcome === "failed")!;
   failed.limitsNl = ["proef werkte niet: de lijnen in het diagram op P05 gaven geen verhouding."];
   const withLimit = deriveReport(evaluation);
-  assert.equal(withLimit.briefs[failed.id]!.limitsCountNl, "1 beperking");
-  assert.ok(!withLimit.todo.investigate.toolbox.some((item) => item.criterion === failed.id));
+  assert.equal(withLimit.briefs[failed.id]!.openWhyNl, null);
+  assert.equal(withLimit.todo.investigate.toolboxNl, todo.investigate.toolboxNl);
   assert.ok(renderMarkdown(evaluation).includes("Beperking van dit onderzoek, de uitkomst hangt er niet van af:\n\n- Een proef werkte niet: De lijnen in het diagram op P05 gaven geen verhouding."));
 });
 
@@ -377,10 +407,12 @@ test("what stays open only because the run may not send stands apart, with the d
   assert.ok(statusLine.openNl.includes(`Van de criteria voor de eigenaar wacht er 1 alleen op toestemming om te versturen (${only}).`), statusLine.openNl);
   assert.ok(statusLine.openNl.endsWith("Bij de andere kan geen instrument verder: een persoon legt het antwoord vast, en daarna telt het mee in de uitkomst."), statusLine.openNl);
 
-  const worklist = renderMarkdown(evaluation).split("### Nog uitzoeken")[1]!.split("\n## ")[0]!;
-  assert.ok(worklist.indexOf("**Dit moet een mens nagaan**") < worklist.indexOf("**Pas te meten als het onderzoek mag versturen**"));
-  assert.ok(worklist.includes('Een nieuw onderzoek meet deze punten als bij inventory een testomgeving wordt verklaard, door iemand met naam en functie: `--test-environment https://chat.voorbeeld.nl --declared-by "<naam>, <functie>"`'));
-  const part = worklist.split("**Pas te meten als het onderzoek mag versturen**")[1]!;
+  const worklist = renderMarkdown(evaluation).split("## Nog uitzoeken\n")[1]!.split("\n## ")[0]!;
+  assert.ok(worklist.indexOf("### Dit moet een mens nagaan") < worklist.indexOf("### Pas te meten als het onderzoek mag versturen"));
+  // How to give that permission is for whoever runs the evaluation: it stands in appendix B.
+  assert.ok(!worklist.includes("--test-environment"));
+  assert.ok(renderMarkdown(evaluation).split("### Meten wat pas na versturen verschijnt")[1]!.split("\n### ")[0]!.includes('Een nieuw onderzoek meet deze punten als bij inventory een testomgeving wordt verklaard, door iemand met naam en functie: `--test-environment https://chat.voorbeeld.nl --declared-by "<naam>, <functie>"`'));
+  const part = worklist.split("### Pas te meten als het onderzoek mag versturen")[1]!;
   assert.ok(part.includes("  - Of de chat op P02 een nieuw bericht laat voorlezen."));
   assert.ok(!/mens nodig|versturen niet toegestaan:/.test(worklist));
 
@@ -414,8 +446,8 @@ test("a run that might send and ran out of its budget waits for more sends, not 
   assert.match(notSent.declarationNl, /^Dit onderzoek mocht versturen, maar het budget voor versturen was op/);
   assert.ok(notSent.originNl.includes(`tasks --run <run> --again ${[only, mixed].join(",")}`), notSent.originNl);
   assert.equal(notSent.headingNl, "Pas te meten met een hoger budget voor versturen");
-  const worklist = renderMarkdown(evaluation).split("### Nog uitzoeken")[1]!.split("\n## ")[0]!;
-  assert.ok(worklist.includes("**Pas te meten met een hoger budget voor versturen**"), worklist);
+  const worklist = renderMarkdown(evaluation).split("## Nog uitzoeken\n")[1]!.split("\n## ")[0]!;
+  assert.ok(worklist.includes("### Pas te meten met een hoger budget voor versturen"), worklist);
   assert.ok(!worklist.includes("dit onderzoek mocht daar niets versturen"), worklist);
   // On this machine nobody declared anything: whoever runs the evaluation raises the budget.
   evaluation.chain = { ...evaluation.chain!, writes: { ...evaluation.chain!.writes, local: true } };
@@ -451,12 +483,12 @@ test("a recommendation stands apart, after what is wrong and open, and changes n
   assert.deepEqual(derived.status, before.status, "the status does not change");
   assert.equal(derived.statusSentenceNl, before.statusSentenceNl);
   const markdown = renderMarkdown(evaluation);
-  const work = markdown.split("## Wat nu")[1]!.split("\n## ")[0]!;
-  assert.ok(work.indexOf("### Nog uitzoeken") < work.indexOf("### Aanbevelingen"), "after what is open");
-  assert.ok(work.includes("is geen eis van WCAG en telt niet mee voor de uitkomst of de status"));
+  assert.ok(markdown.indexOf("## Nog uitzoeken") < markdown.indexOf("## Aanbevelingen") && markdown.indexOf("## Aanbevelingen") < markdown.indexOf("## Uitkomst per criterium"), "after what is open");
+  const work = chapterOf(markdown, "Aanbevelingen");
+  assert.ok(work.includes("Geen eis van WCAG: deze punten maken de site beter en tellen niet mee voor de uitkomst of de status."));
   assert.ok(work.includes(`aanbeveling A1 van de procedure`));
   assert.ok(work.includes("  - Aanbeveling: Zet de datum in de code na de titel, of neem haar op in de kop."));
-  assert.ok(!renderMarkdown(exampleEvaluation()).includes("### Aanbevelingen"), "no part without a recommendation");
+  assert.ok(!renderMarkdown(exampleEvaluation()).includes("## Aanbevelingen"), "no part without a recommendation");
 });
 
 test("a report to account for says what is still missing for status B, per open criterion (#318)", async (context) => {
@@ -477,7 +509,7 @@ test("a report to account for says what is still missing for status B, per open 
   assert.match((await tool("pdftotext", [result.pdf, "-"])).stdout.replace(/\s+/g, " "), /Wat er nog ontbreekt voor status B Waarop de uitkomsten rusten:/);
 });
 
-test("the PDF shows a limit with its criterion and in the appendix (#318)", async (context) => {
+test("the PDF shows a limit in the appendix (#318)", async (context) => {
   const dir = tempDir("render-limit-");
   const evaluation = exampleEvaluation();
   const failed = evaluation.criteria.find((entry) => entry.outcome === "failed")!;
@@ -486,7 +518,6 @@ test("the PDF shows a limit with its criterion and in the appendix (#318)", asyn
   const result = await render(dir);
   if (result.pdf === null) return context.skip("Typst is not installed");
   const text = (await tool("pdftotext", [result.pdf, "-"])).stdout.replace(/\s+/g, " ");
-  assert.match(text, /1 beperking van dit onderzoek, de uitkomst hangt er niet van af; zie bijlage A/);
   assert.match(text, /Beperking van dit onderzoek, de uitkomst hangt er niet van af: Een proef werkte niet: De lijnen in het diagram op P05 gaven geen verhouding\./);
 });
 
@@ -875,11 +906,12 @@ test("the report has no em-dashes of its own", () => {
 test("a weighed report says per core task which groups are stopped, and counts the defects per task and per group", () => {
   const evaluation = weighed(withDefects());
   const markdown = renderMarkdown(evaluation);
-  const summary = markdown.slice(markdown.indexOf("### Wie loopt vast"), markdown.indexOf("### Wat betekent dit"));
+  const summary = chapterOf(markdown, "Samenvatting").split(/(?=### Wie loopt vast)/)[1]!;
+  const tables = chapterOf(markdown, "Bijlage C: gebreken per kerntaak, groep, onderdeel en pagina");
   const stopped = evaluation.defects!.filter((defect) => defect.severity === "blokkerend");
   assert.ok(stopped.length >= 2, "the example has defects that stop a group");
   // Who is stopped comes before the scores: it is what a reader with ten minutes needs.
-  assert.ok(markdown.indexOf("### Wie loopt vast") < markdown.indexOf("**WCAG 2.2 niveau A en AA"));
+  assert.ok(markdown.indexOf("### Wie loopt vast") < markdown.indexOf("| WCAG 2.2 |"));
   // The section gives the answer first, at how many of the core tasks a group is stopped, then what a core task is.
   assert.ok(summary.startsWith("### Wie loopt vast\n\nBij beide kerntaken loopt een groep bezoekers vast.\n\nEen kerntaak is iets waarvoor bezoekers naar de site komen. Het onderzoek heeft de kerntaken uit de site afgeleid. Vastlopen betekent dat een groep iets niet kan wat voor de taak nodig is.\n"), summary);
   // Under the task: who is stopped there and why the task can not be finished, then the defects, heaviest first.
@@ -892,8 +924,8 @@ test("a weighed report says per core task which groups are stopped, and counts t
   for (const id of together[0]!.findings) assert.notEqual(evaluation.criteria.flatMap((criterion) => criterion.findings).find((finding) => finding.id === id)!.severity, "blokkerend");
   // Something stops a group at every task, so no task is called free of it.
   assert.ok(!summary.includes("geen gebrek waardoor een groep vastloopt"));
-  // What the section can not show is said with it: findings are weighed one by one, and criteria without a verdict can hide more.
-  assert.ok(summary.includes("Deze lijst komt uit één weging door een taalmodel. Bij een tweede weging kan er een enkel gebrek bij komen of af vallen. Elke bevinding is apart gewogen. Dat meer gebreken op dezelfde weg een groep samen tegenhouden, staat hier alleen als het uit de bevindingen bleek. Over 4 criteria heeft het onderzoek nog geen oordeel; ook daar kan een groep vastlopen."));
+  // What the section can not show is said with the other limits: findings are weighed one by one, and criteria without a verdict can hide more.
+  assert.ok(markdown.split("### Betrouwbaarheid en beperkingen")[1]!.includes("Deze lijst komt uit één weging door een taalmodel. Bij een tweede weging kan er een enkel gebrek bij komen of af vallen. Elke bevinding is apart gewogen. Dat meer gebreken op dezelfde weg een groep samen tegenhouden, staat hier alleen als het uit de bevindingen bleek. Over 4 criteria heeft het onderzoek nog geen oordeel; ook daar kan een groep vastlopen."));
   // What stops a group at a core task alone is what the table calls blokkerend: the two lists are the same defects.
   const derived = deriveReport(evaluation);
   const alone = derived.weighing!.stopped.flatMap((task) => task.causes.filter((cause) => !cause.together));
@@ -901,33 +933,30 @@ test("a weighed report says per core task which groups are stopped, and counts t
   for (const cause of derived.weighing!.stopped.flatMap((task) => task.causes)) assert.ok((cause.whyNl.length > 0 || cause.defects.every((defect) => defect.whyNl.length > 0)) && /lopen hier vast( door gebreken die samenkomen)?\.$/.test(cause.whoNl), cause.whoNl);
 
   // Per core task the defects of each severity; what belongs to every task and to none has a row of its own.
-  assert.ok(summary.includes("| Kerntaak | Blokkerend | Midden | Laag |\n| --- | ---: | ---: | ---: |\n| Een vergunning aanvragen | 2 | 0 | 0 |\n| Contact opnemen | 0 | 0 | 0 |\n| Elke kerntaak | 0 | 2 | 0 |\n| Geen kerntaak | 0 | 0 | 2 |\n"), summary);
+  assert.ok(tables.includes("| Kerntaak | Blokkerend | Midden | Laag |\n| --- | ---: | ---: | ---: |\n| Een vergunning aanvragen | 2 | 0 | 0 |\n| Contact opnemen | 0 | 0 | 0 |\n| Elke kerntaak | 0 | 2 | 0 |\n| Geen kerntaak | 0 | 0 | 2 |\n"), summary);
   // "Hoog" has no column: such a defect belongs to no core task, and the sentence above the table says where those are.
   assert.equal(derived.weighing!.tasks.reduce((total, row) => total + row.counts.reduce((sum, value) => sum + value, 0), 0), evaluation.defects!.filter((defect) => defect.severity !== "hoog").length, "every other defect stands in one row");
   assert.ok(evaluation.defects!.every((defect) => defect.severity !== "hoog" || defect.weighing!.task === null));
   // Per group, a defect counts once, with the worst that happens to that group. Every group of the standard has a row,
   // also one no defect names, with the criteria that are essential for it and still open.
   // What each consequence means stands as a list under the first sentence, not as labels in a paragraph.
-  assert.ok(summary.includes("De tabel telt per groep bezoekers hoeveel gebreken haar hinderen, en met welk gevolg.\n\n- Kan het niet: langs de eigen manier van werken is er geen weg.\n- Alleen met een omweg: de bezoeker moet een andere weg zoeken, zoals een andere pagina.\n- Met extra moeite: de eigen weg werkt, maar kost meer tijd of zoeken.\n\nDe laatste kolom telt de criteria"), summary);
-  assert.ok(summary.includes("| Groep | Kan het niet | Alleen met een omweg | Met extra moeite | Criteria nog open |\n| --- | ---: | ---: | ---: | ---: |\n| Alle bezoekers | 0 | 0 | 1 |  |\n| Mensen die niet zien | 2 | 1 | 1 | "), summary);
+  assert.ok(tables.includes("De tabel telt per groep bezoekers hoeveel gebreken haar hinderen, en met welk gevolg.\n\n- Kan het niet: langs de eigen manier van werken is er geen weg.\n- Alleen met een omweg: de bezoeker moet een andere weg zoeken, zoals een andere pagina.\n- Met extra moeite: de eigen weg werkt, maar kost meer tijd of zoeken.\n\nDe laatste kolom telt de criteria"), summary);
+  assert.ok(tables.includes("| Groep | Kan het niet | Alleen met een omweg | Met extra moeite | Criteria nog open |\n| --- | ---: | ---: | ---: | ---: |\n| Alle bezoekers | 0 | 0 | 1 |  |\n| Mensen die niet zien | 2 | 1 | 1 | "), summary);
   assert.equal(derived.weighing!.groups.length, 11);
-  assert.match(summary, /\| Mensen die gevoelig zijn voor flitsen \| 0 \| 0 \| 0 \| \d+ \|/);
+  assert.match(tables, /\| Mensen die gevoelig zijn voor flitsen \| 0 \| 0 \| 0 \| \d+ \|/);
   for (const row of derived.weighing!.groups) assert.ok(row.cannot + row.detour + row.effort <= evaluation.defects!.length, row.groupNl);
   const openFor = (group: string): number => evaluation.criteria.filter((criterion) => criterion.outcome === "cantTell" && groupsFor(criterion.id)!.primary.includes(group as never)).length;
   assert.equal(derived.weighing!.groups.find((row) => row.groupNl === "Mensen die slecht zien")!.open, openFor("low-vision"));
   assert.ok(openFor("low-vision") > 0, "the example has an open criterion that is essential for a group");
 
-  // The work list says in a line who is hit hardest and how many other groups, and names the core task as a fact.
-  assert.match(markdown, /- <a id="VRB-G-\w+"><\/a>blokkerend: \*\*Statuspictogram zonder tekstalternatief\*\* \(VRB-G-\w+\)\n  - Hoofdcriterium 1\.1\.1\. Pagina's: P04\.\n  - Mensen die niet zien kunnen dit niet gebruiken\. Ook één andere groep heeft er last van\.\n  - Kerntaak: Een vergunning aanvragen\n/);
-  const who = (id: string): string => derived.weighing!.ofDefect[evaluation.defects!.find((defect) => defect.findingIds.includes(id))!.id]!.whoNl;
-  const findings = evaluation.criteria.flatMap((criterion) => criterion.findings);
-  assert.ok(findings.some((finding) => /^Mensen die [^.]+ kunnen dit alleen met een omweg gebruiken\. Ook één andere groep heeft er last van\.$/.test(who(finding.id))), findings.map((finding) => who(finding.id)).join("\n"));
-  assert.ok(findings.some((finding) => /^Mensen die [^.]+ en mensen die [^.]+ kunnen dit gebruiken, maar het kost extra moeite\.$/.test(who(finding.id))));
-  assert.ok(findings.some((finding) => who(finding.id) === "Uit de bevindingen blijkt geen gevolg voor een groep bezoekers."));
+  // The card says who is hit hardest and how, which other groups suffer, and names the core task as a fact.
+  const card = cardOf(markdown, stopped[0]!.id);
+  assert.ok(card.includes(" · Kerntaak: Een vergunning aanvragen · "), card);
+  assert.ok(card.includes("**Wie er last van heeft.** Mensen die niet zien kunnen dit niet gebruiken. Ze gaan met de schermlezer van kop naar kop door de pagina. Het onderdeel heeft geen naam, dus ze weten niet wat het is. Met extra moeite: alle bezoekers."), card);
+  assert.ok(evaluation.defects!.some((defect) => cardOf(markdown, defect.id).includes("**Wie er last van heeft.** Uit de bevinding")));
   // How the severity came about is said with the other notes on reliability, per finding as the step records it.
   assert.ok(markdown.includes("De ernst van een bevinding volgt uit wat per bevinding is vastgelegd"));
   assert.ok(markdown.includes("is afgeleid uit de bevinding en niet met hulpsoftware of met bezoekers waargenomen"));
-  assert.ok(!markdown.includes("Zwaarste gebreken"), "with a weighing the summary says who is stopped instead of listing the heaviest defects");
 });
 
 test("without a weighing the report says why: not run, made for other findings, or from before the step existed", () => {
@@ -944,7 +973,7 @@ test("without a weighing the report says why: not run, made for other findings, 
   assert.ok(old.includes("De ernst van een gebrek is de hoogste ernst die de beoordelaars aan zijn bevindingen gaven.") && !/De stap die per bevinding vastlegt/.test(old));
   for (const evaluation of [notRun, stale, withDefects()]) {
     const markdown = renderMarkdown(evaluation);
-    assert.ok(!markdown.includes("Wie loopt vast") && markdown.includes("### Zwaarste gebreken"), "without a weighing the summary lists the heaviest defects");
+    assert.ok(!markdown.includes("Wie loopt vast") && !markdown.includes("### Gebreken per kerntaak"), "without a weighing nothing is said about core tasks");
   }
 });
 
@@ -954,7 +983,7 @@ test("what stops a group at every core task leaves no task free, and a task alon
   evaluation.weighing!.together = [];
   const one = renderMarkdown(evaluation);
   assert.ok(one.includes("Bij 1 van de 2 kerntaken loopt een groep bezoekers vast.\n"));
-  assert.ok(one.includes("Bij de andere kerntaak, “Contact opnemen”, loopt op de onderzochte pagina's geen groep vast. Wat daar een omweg of extra moeite geeft, staat in de werklijst."));
+  assert.ok(one.includes("Bij de andere kerntaak, “Contact opnemen”, loopt op de onderzochte pagina's geen groep vast. Wat daar een omweg of extra moeite geeft, staat bij de gebreken."));
   // Without any defect that stops a group, the report says so of every task.
   const calm = weighed(withDefects());
   calm.weighing!.together = [];
@@ -962,7 +991,7 @@ test("what stops a group at every core task leaves no task free, and a task alon
   // The headline counts the tasks and the table per core task names them, so the sentence does not name them again.
   const quiet = renderMarkdown(calm);
   assert.ok(quiet.includes("### Wie loopt vast\n\nBij geen van de 2 kerntaken loopt een groep bezoekers vast.\n"));
-  assert.ok(quiet.includes("Het onderzoek vond op de onderzochte pagina's geen gebrek waardoor een groep vastloopt. Wat een omweg of extra moeite geeft, staat in de werklijst."));
+  assert.ok(quiet.includes("Het onderzoek vond op de onderzochte pagina's geen gebrek waardoor een groep vastloopt. Wat een omweg of extra moeite geeft, staat bij de gebreken."));
   assert.ok(quiet.includes("\n| Een vergunning aanvragen | ") && quiet.includes("\n| Contact opnemen | "));
   // A defect that stops a group at every task: no task is free, so the sentence about the other tasks is left out.
   const everywhere = weighed(withDefects());
@@ -1013,12 +1042,12 @@ test("two defects that stop the same group each keep their own reason, under the
     ),
     summary,
   );
-  // A group that can not use a part of the defect no task needs is not said to be stopped: not in the summary, and not in the work list.
+  // A group that can not use a part of the defect no task needs is not said to be stopped: not in the summary, and not on the card.
   assert.ok(!summary.includes("niet horen"));
-  assert.equal(deriveReport(evaluation).weighing!.ofDefect[second.id]!.whoNl, "Mensen die niet zien kunnen dit niet gebruiken. Ook 2 andere groepen hebben er last van.");
+  assert.equal(deriveReport(evaluation).weighing!.ofDefect[second.id]!.whoNl, "Mensen die niet zien kunnen dit niet gebruiken. Ze horen een veld zonder naam. Kunnen het ook niet gebruiken: mensen die niet horen. Met extra moeite: mensen die slecht zien.");
 });
 
-test("a group that can not use a part no core task needs stands beside the tasks, with how the tasks still work", () => {
+test("a group that can not use a part no core task needs is not said to be stopped, and the appendix says how the tasks still work", () => {
   const evaluation = weighed(withDefects());
   // The fixture's finding of this kind shares a defect with one that stops a group; here it stands alone.
   const findings = evaluation.criteria.flatMap((criterion) => criterion.findings);
@@ -1028,14 +1057,11 @@ test("a group that can not use a part no core task needs stands beside the tasks
   for (const id of defect.findingIds.filter((id) => id !== beside.id)) Object.assign(findings.find((finding) => finding.id === id)!, { severity: "laag", weighing: { task: null, affected: [{ group: "no-vision", consequence: "effort", textNl: "Ze horen het veld zonder naam." }] } });
   Object.assign(defect, { severity: "hoog", weighing: { task: null, affected: beside.weighing!.affected, withoutNl: beside.weighing!.withoutNl } });
   const markdown = renderMarkdown(evaluation);
-  const summary = markdown.slice(markdown.indexOf("### Wat een groep niet kan, buiten de kerntaken"), markdown.indexOf("### Gebreken per kerntaak"));
-  assert.ok(summary.includes(`| [${defect.titleNl}](#${defect.id}) | `), summary);
-  assert.ok(summary.includes("Dit gebrek heeft ernst hoog: een groep kan het deel niet gebruiken, maar de kerntaken lukken zonder. De gebreken met een lichtere ernst ("));
-  assert.ok(markdown.includes("Bij dezelfde ernst staat in de werklijst eerst wat bij een kerntaak hoort. Het ene gebrek met ernst hoog hoort bij geen kerntaak en staat onder “Wat een groep niet kan, buiten de kerntaken”."));
-  const card = markdown.slice(markdown.indexOf(`###### ${beside.id} `), markdown.indexOf("<a id=", markdown.indexOf(`###### ${beside.id} `)));
-  // The finding stands under another criterion than its defect, so its card is set close: the same facts in running text.
-  assert.ok(card.includes(" Kerntaak: geen."));
-  assert.ok(card.includes(" Zonder dit onderdeel is de aanvraag nog te versturen en is contact nog op te nemen. Daarom is de ernst hoog en niet blokkerend.\n"), card);
+  assert.ok(markdown.includes("Het ene gebrek met ernst hoog hoort bij geen kerntaak: een groep kan het deel niet gebruiken, maar de kerntaken lukken zonder."));
+  assert.ok(!cardOf(markdown, defect.id).includes("Kerntaak"));
+  const detail = detailOf(markdown, beside.id);
+  assert.ok(detail.includes("- Kerntaak: geen\n"), detail);
+  assert.ok(detail.includes(" Zonder dit onderdeel is de aanvraag nog te versturen en is contact nog op te nemen. Daarom is de ernst hoog en niet blokkerend.\n"), detail);
   // A weighing from before the sentence existed says it in general words.
   delete beside.weighing!.withoutNl;
   assert.ok(renderMarkdown(evaluation).includes(" De kerntaken van de site lukken ook zonder dit deel. Daarom is de ernst hoog en niet blokkerend.\n"));
@@ -1045,65 +1071,62 @@ test("a weighed finding says per group what happens and why that gives its sever
   const evaluation = weighed(withDefects());
   const markdown = renderMarkdown(evaluation);
   const findings = evaluation.criteria.flatMap((criterion) => criterion.findings);
-  const card = (id: string): string => markdown.slice(markdown.indexOf(`###### ${id} `), markdown.indexOf("<a id=", markdown.indexOf(`###### ${id} `)));
+  // The card is short; the whole account per group is with the finding in appendix A.
+  const card = (id: string): string => detailOf(markdown, id);
   const first = findings[0]!;
   assert.ok(
     card(first.id).includes(
-      "**Wie heeft er last van**\n\nMensen die niet zien kunnen dit niet gebruiken. Ze gaan met de schermlezer van kop naar kop door de pagina. Het onderdeel heeft geen naam, dus ze weten niet wat het is.\n\nAlle bezoekers kunnen dit gebruiken, maar het kost extra moeite. Ze klikken op het onderdeel om verder te gaan. Er gebeurt pas bij de tweede klik iets.\n",
+      "Wie er last van heeft: Mensen die niet zien kunnen dit niet gebruiken. Ze gaan met de schermlezer van kop naar kop door de pagina. Het onderdeel heeft geen naam, dus ze weten niet wat het is. Alle bezoekers kunnen dit gebruiken, maar het kost extra moeite. Ze klikken op het onderdeel om verder te gaan. Er gebeurt pas bij de tweede klik iets. ",
     ),
     card(first.id),
   );
   // The highest step: the core task as a fact, and in the reason why the task can not be finished.
   assert.ok(card(first.id).includes("- Kerntaak: Een vergunning aanvragen\n"));
-  assert.ok(card(first.id).includes("\nDit deel is nodig voor de kerntaak “Een vergunning aanvragen”. Zonder dit onderdeel is de aanvraag niet te versturen. Daarom is de ernst blokkerend.\n"));
+  assert.ok(card(first.id).includes(" Dit deel is nodig voor de kerntaak “Een vergunning aanvragen”. Zonder dit onderdeel is de aanvraag niet te versturen. Daarom is de ernst blokkerend.\n"));
   assert.ok(!card(first.id).includes(first.impactNl), "the weighing stands in the place of what the judge wrote");
   // A detour: the reason names the group that has to take another way, and says that no group is stopped.
   const detour = card(findings.find((finding) => finding.severity === "midden")!.id);
   assert.ok(detour.includes("- Kerntaak: elke kerntaak\n"));
   assert.match(detour, /kunnen dit alleen met een omweg gebruiken\. Ze gaan met de schermlezer van kop naar kop door de pagina\./);
-  assert.match(detour, /\nGeen groep loopt hier vast, maar mensen die [^.]+ moeten een andere weg nemen\. Daarom is de ernst midden\.\n/);
+  assert.match(detour, / Geen groep loopt hier vast, maar mensen die [^.]+ moeten een andere weg nemen\. Daarom is de ernst midden\.\n/);
   // More effort, with a fact that is missing: the report says what that means for the severity. An account without a full stop gets one.
   const effort = card(findings.find((finding) => finding.weighing!.unsureNl !== undefined)!.id);
-  assert.ok(effort.includes("kost tijd om te vinden.\n\nElke groep komt er langs de eigen weg, maar het kost meer moeite. Daarom is de ernst laag.\n\nDe ernst kan anders uitvallen. Of dezelfde tekst ook elders op de pagina staat, is niet bekend.\n"), effort);
+  assert.ok(effort.includes("kost tijd om te vinden. Elke groep komt er langs de eigen weg, maar het kost meer moeite. Daarom is de ernst laag. De ernst kan anders uitvallen. Of dezelfde tekst ook elders op de pagina staat, is niet bekend.\n"), effort);
   assert.ok(effort.includes("- Kerntaak: geen\n"));
   // No group hindered: a sentence per group the criterion is essential for, and why the finding stays.
   const none = card(findings.find((finding) => finding.weighing!.affected.length === 0)!.id);
-  assert.match(none, /Uit de bevinding blijkt geen gevolg voor een groep bezoekers\.\n\nMensen die [^.]+ krijgen hier hetzelfde als andere bezoekers\. Ze krijgen langs de eigen weg dezelfde tekst te horen of te zien\.\n/);
-  assert.ok(none.includes("\nHet blijft een afwijking van de norm, dus de ernst is laag.\n"));
+  assert.match(none, /Uit de bevinding blijkt geen gevolg voor een groep bezoekers\. Mensen die [^.]+ krijgen hier hetzelfde als andere bezoekers\. Ze krijgen langs de eigen weg dezelfde tekst te horen of te zien\. /);
+  assert.ok(none.includes(" Het blijft een afwijking van de norm, dus de ernst is laag.\n"));
   // One group: the reason goes on about "ze".
   const single = weighed(withDefects());
   const lone = single.criteria.flatMap((criterion) => criterion.findings).find((finding) => finding.severity === "midden")!;
   lone.weighing!.affected = lone.weighing!.affected.slice(0, 1);
-  assert.ok(renderMarkdown(single).includes("\nZe lopen hier niet vast, maar moeten een andere weg nemen. Daarom is de ernst midden.\n"));
+  assert.ok(renderMarkdown(single).includes(" Ze lopen hier niet vast, maar moeten een andere weg nemen. Daarom is de ernst midden.\n"));
   // The severity on a card is the one the report sorts on, for every finding.
   for (const finding of findings) assert.ok(card(finding.id).includes(`Ernst: ${finding.severity}`) && new RegExp(`(Daarom is de ernst|dus de ernst is) ${finding.severity}( en niet blokkerend)?\\.`).test(card(finding.id)), finding.id);
   // No label with a value in the account, and nothing that reads as a form.
   for (const finding of findings) assert.ok(!/Niet vastgesteld:|Dit hoort bij|van de drie gevolgen/.test(card(finding.id)), finding.id);
   // Without a weighing: the judge's own words.
   const plain = withDefects();
-  assert.ok(renderMarkdown(plain).includes(`**Wie heeft er last van**\n\n${plain.criteria.flatMap((criterion) => criterion.findings)[0]!.impactNl}`));
+  assert.ok(renderMarkdown(plain).includes(`**Wie er last van heeft.** ${plain.criteria.flatMap((criterion) => criterion.findings)[0]!.impactNl}`));
 });
 
-test("within one severity the work list puts what visitors need for a core task first", () => {
+test("within one severity the report puts what visitors need for a core task first", () => {
   const evaluation = weighed(withDefects());
   const derived = deriveReport(evaluation);
-  const order = derived.defects!.fix.flatMap((group) => group.defectIds).map((id) => evaluation.defects!.find((defect) => defect.id === id)!);
-  for (const owner of new Set(order.map((defect) => defect.owner))) {
-    const own = order.filter((defect) => defect.owner === owner);
-    for (const [index, defect] of own.entries()) {
-      const next = own[index + 1];
-      if (!next) continue;
-      const rank = (severity: string): number => (SEVERITIES as readonly string[]).indexOf(severity);
-      assert.ok(rank(defect.severity) <= rank(next.severity), "heaviest first");
-      if (defect.severity === next.severity) assert.ok(Number(defect.weighing!.task !== null) >= Number(next.weighing!.task !== null), `${defect.id} before ${next.id}: a core task first`);
-    }
+  const order = derived.cards.map((card) => evaluation.defects!.find((defect) => defect.id === card.id)!);
+  for (const [index, defect] of order.entries()) {
+    const next = order[index + 1];
+    if (!next) continue;
+    const rank = (severity: string): number => (SEVERITIES as readonly string[]).indexOf(severity);
+    assert.ok(rank(defect.severity) <= rank(next.severity), "heaviest first");
+    if (defect.severity === next.severity) assert.ok(Number(defect.weighing!.task !== null) >= Number(next.weighing!.task !== null), `${defect.id} before ${next.id}: a core task first`);
   }
   // Two defects of one severity: the one at a core task leads, also with fewer pages.
   const [beside, core] = [evaluation.defects![0]!, evaluation.defects![1]!];
   Object.assign(beside, { severity: "midden", pages: ["P01", "P02", "P03"], weighing: { task: null, affected: [] } });
   Object.assign(core, { severity: "midden", pages: ["P01"], weighing: { task: "aanvragen", affected: [] } });
-  Object.assign(core, { owner: beside.owner });
-  const sorted = deriveReport(evaluation).defects!.fix.flatMap((group) => group.defectIds);
+  const sorted = deriveReport(evaluation).cards.map((card) => card.id);
   assert.ok(sorted.indexOf(core.id) < sorted.indexOf(beside.id));
 });
 
@@ -1122,48 +1145,39 @@ function withDefects(): Evaluation {
   return evaluation;
 }
 
-test("an evaluation without defects has its findings in the worklist and no list of defects", () => {
+test("an evaluation without defects has a card per finding and says nothing about defects", () => {
   const markdown = renderMarkdown(exampleEvaluation());
   assert.equal(deriveReport(exampleEvaluation()).defects, null);
-  assert.ok(markdown.includes("### Zwaarste bevindingen") && markdown.includes("## Bevindingen per pagina"));
-  assert.ok(!markdown.includes("## Gebreken per pagina") && !markdown.includes("- Gebrek: ") && !markdown.includes("Samenvoegen"));
+  assert.ok(markdown.includes("\n## Bevindingen\n") && markdown.includes("### Bevindingen per pagina"));
+  assert.ok(!markdown.includes("Gebreken per pagina") && !markdown.includes("\n## Gebreken\n") && !markdown.includes("Samenvoegen"));
   assert.ok(!markdown.includes("Controle:") && !markdown.includes("Gemeten toestanden"));
 });
 
-test("with defects the report counts defects and findings apart and the worklist lists defects", () => {
+test("with defects the report has a card per defect, with the other findings of the defect in the appendix", () => {
   const evaluation = withDefects();
   const markdown = renderMarkdown(evaluation);
   const derived = deriveReport(evaluation).defects!;
   assert.equal(derived.countsNl, "6 gebreken, 7 bevindingen onder 6 criteria");
-  assert.ok(markdown.includes("Het onderzoek vond 6 gebreken, 7 bevindingen onder 6 criteria."));
-  assert.ok(markdown.includes("### Zwaarste gebreken") && !markdown.includes("### Zwaarste bevindingen"));
+  assert.ok(markdown.includes("Het onderzoek vond 6 gebreken: "));
 
   const joined = evaluation.defects!.find((defect) => defect.findingIds.length === 2)!;
   assert.equal(joined.mainCriterion, "3.3.2");
-  const worklist = markdown.split("## Wat nu")[1]!.split("\n## ")[0]!;
-  // Every defect once, most severe first within its owner, with its criteria, pages and findings.
-  for (const defect of evaluation.defects!) assert.equal(worklist.split(`<a id="${defect.id}"></a>`).length - 1, 1, `defect ${defect.id}`);
-  assert.deepEqual(derived.fix.map((group) => group.owner), ["techniek", "content", "design"]);
-  const severities = derived.fix[0]!.defectIds.map((id) => evaluation.defects!.find((defect) => defect.id === id)!.severity);
-  assert.deepEqual(severities, [...severities].sort((a, b) => SEVERITIES.indexOf(a) - SEVERITIES.indexOf(b)));
-  assert.ok(worklist.includes(`- <a id="${joined.id}"></a>hoog: **Zoekveld heeft alleen een voorbeeldtekst** (${joined.id})`));
-  assert.ok(worklist.includes("  - Hoofdcriterium 3.3.2, raakt ook 4.1.2. Pagina's: P01 e.a."));
-  assert.ok(worklist.includes(`  - Bevindingen: [VRB-3.3.2-zoek](#VRB-3.3.2-zoek), [${joined.findingIds[1]}](#${joined.findingIds[1]})`));
-  for (const finding of evaluation.criteria.flatMap((criterion) => criterion.findings)) assert.ok(worklist.includes(`](#${finding.id})`), `${finding.id} is missing from the work list`);
-
-  // Under its criterion every finding says which defect it belongs to, and where the defect is filed.
-  assert.ok(markdown.includes(`- Gebrek: [${joined.id}](#${joined.id}). Hoofdcriterium: dit criterium. Raakt ook: 4.1.2`));
-  assert.ok(markdown.includes(`- Gebrek: [${joined.id}](#${joined.id}). Hoofdcriterium: 3.3.2, zie [VRB-3.3.2-zoek](#VRB-3.3.2-zoek)`));
-  assert.equal((markdown.match(/^- Gebrek: /gm) ?? []).length, 7);
-  // The finding under the other criterion has a closer card with the same facts; the appendix does not repeat it.
   const other = joined.findingIds[1]!;
-  const [main, appendix] = markdown.split("## Bijlage A: onderbouwing per criterium");
-  const card = main!.split(`<a id="${other}"></a>`)[1]!.split("<a id=")[0]!;
-  assert.ok(card.includes("- Wat is er mis: Het zoekveld in de kop heeft alleen een placeholder") && card.includes("- Oplossing: Koppel een label aan het veld") && card.includes("- Waar: P01"));
-  assert.ok(!card.includes("**Oplossing**") && !card.includes("**Waar**"));
-  assert.equal((main!.match(/\*\*Oplossing\*\*/g) ?? []).length, 6, "every other finding keeps its full card");
-  assert.ok(!appendix!.includes("Oplossing: ") && !appendix!.includes("Koppel een label aan het veld"));
-  assert.ok(markdown.includes("## Gebreken per pagina"));
+  const chapter = chapterOf(markdown, "Gebreken");
+  for (const defect of evaluation.defects!) assert.equal(chapter.split(`<a id="${defect.id}"></a>`).length - 1, 1, `defect ${defect.id}`);
+  const card = cardOf(markdown, joined.id);
+  assert.ok(card.includes(`<a id="VRB-3.3.2-zoek"></a>\n\n#### Zoekveld heeft alleen een voorbeeldtekst\n\nErnst: hoog · Eigenaar: techniek · Criterium [3.3.2](#sc-3.3.2), raakt ook [4.1.2](#sc-4.1.2) · Pagina's: P01 e.a. · ${joined.id}\n`), card);
+  const otherFinding = evaluation.criteria.flatMap((criterion) => criterion.findings).find((finding) => finding.id === other)!;
+  assert.ok(card.includes(`Hetzelfde gebrek geeft ook een bevinding bij 4.1.2: [${otherFinding.titleNl}](#${other}).`), card);
+  // The other finding is in the appendix in full; the main one has there only what its card leaves out.
+  const [main, appendix] = markdown.split(APPENDIX_A);
+  assert.ok(!main!.includes(`<a id="${other}"></a>`));
+  const full = detailOf(appendix!, other);
+  assert.ok(full.includes(`- Beschreven bij het gebrek: [${joined.id}](#${joined.id})`) && full.includes("Wat er mis is: Het zoekveld in de kop heeft alleen een placeholder") && full.includes("Oplossing: Koppel een label aan het veld") && full.includes("Alle plekken:\n\n- P01 "), full);
+  assert.ok(!detailOf(appendix!, "VRB-3.3.2-zoek").includes("Wat er mis is: "));
+  // A criterion names the defect behind each of its findings once.
+  for (const id of ["3.3.2", "4.1.2"]) assert.ok(chapterOf(markdown, "Uitkomst per criterium").split("\n").find((line) => line.includes(`"sc-${id}"`))!.includes(`(#${joined.id})`));
+  assert.ok(markdown.includes("### Gebreken per pagina"));
   assert.ok(markdown.includes("De tweede stap, waarin een taalmodel voorstelt wat verder bij elkaar hoort, is niet uitgevoerd."));
   const anchors = [...markdown.matchAll(/<a id="([^"]+)"><\/a>/g)].map((match) => match[1]!);
   assert.equal(new Set(anchors).size, anchors.length);
@@ -1208,15 +1222,16 @@ test("the PDF is made for an evaluation with and without defects, passes its che
     if (text.found) {
       const pages = text.stdout.split("\f").filter((page) => page.trim() !== "");
       // Only a weighed evaluation says who is stopped at which core task, and why a finding has its severity.
-      const flat = text.stdout.replace(/\s+/g, " ");
+      // In reading order: with -layout the two columns of appendix A run through each other.
+      const flat = (await tool("pdftotext", [result.pdf, "-"])).stdout.replace(/\s+/g, " ");
       assert.equal(flat.includes("Wie loopt vast"), name === "weighed", `${name}: the part on who is stopped`);
       assert.equal(flat.includes("Gebreken per groep"), name === "weighed", name);
       if (name === "weighed") for (const expected of ["Een vergunning aanvragen", "Mensen die niet zien kunnen dit niet gebruiken.", "Dit deel is nodig voor de kerntaak", "Zonder dit onderdeel is de aanvraag niet te versturen.", "lopen hier vast door gebreken die samenkomen", "Elke bevinding is apart gewogen.", "Gebreken per kerntaak", "Bij beide kerntaken loopt een groep bezoekers vast.", "Met extra moeite: de eigen weg werkt", "De ernst kan anders uitvallen. Of dezelfde tekst ook elders", "krijgen hier hetzelfde als andere bezoekers", "Kerntaak"]) assert.ok(flat.includes(expected), `weighed: the PDF says "${expected}"`);
       assert.ok(pages[0]!.includes("Gemaakt met loep 0.0.1, commit 000000000000"), `${name}: the cover says what made the report`);
       assert.deepEqual(pages.slice(1).filter((page) => !page.includes("Gemaakt met loep 0.0.1")).length, 0, `${name}: every page says what made the report`);
     }
-    // The short report is the same report without appendix A. It compiles only when no link in it
-    // points at the appendix: Typst refuses a link to a label that does not exist.
+    // The short report is the same report without its appendices. It compiles only when no link in it
+    // points at an appendix: Typst refuses a link to a label that does not exist.
     assert.ok(result.shortPdf !== null && result.shortPdf.endsWith("rapport-kort.pdf"), name);
     assert.ok(readFileSync(result.shortPdf).length < made[name]!.length, `${name}: the short report is smaller`);
     await render(dir);
@@ -1278,7 +1293,6 @@ test("an unsigned report shows the status the outcomes lead to, marked as provis
   assert.equal(unsigned.status["2.2"].status, "geen");
   const markdown = renderMarkdown(exampleEvaluation());
   assert.match(markdown, /^> \*\*Concept, niet afgetekend\*\*$/m);
-  assert.match(markdown, /^> \*\*Voorlopige status: C \(eerste maatregelen genomen\)\*\*\. Deze status volgt uit de uitkomsten in dit rapport\./m);
   assert.ok(markdown.split("## Samenvatting")[1]!.split("\n## ")[0]!.includes("**Voorlopige status: C (eerste maatregelen genomen)**"));
 
   const withSignature = signed(exampleEvaluation());
@@ -1306,25 +1320,15 @@ test("the description of the website is a section of its own, and is left out wh
   const evaluation = exampleEvaluation();
   evaluation.site.descriptionNl = "Dit is de website van een gemeente. Inwoners vragen er een vergunning aan.";
   const markdown = renderMarkdown(evaluation);
-  const [before, after] = markdown.split("## Over deze website");
-  // It opens the account of the evaluation: after what is wrong and how each criterion came out, before the facts of the evaluation.
-  assert.ok(before!.includes("## Resultaten per criterium") && !before!.includes("## Onderzoeksgegevens"));
-  assert.ok(after!.startsWith("\n\nDit is de website van een gemeente. Inwoners vragen er een vergunning aan.\n\n## Onderzoeksgegevens"));
+  // It opens the account of the evaluation in appendix B.
+  assert.ok(markdown.includes("## Bijlage B: verantwoording van het onderzoek\n\n### Over deze website\n\nDit is de website van een gemeente. Inwoners vragen er een vergunning aan.\n\n### Onderzoeksgegevens"));
 });
 
 test("the report goes from what is wrong and what to do, to how each criterion came out, to how the evaluation was made", () => {
   const evaluation = exampleEvaluation();
   evaluation.site.descriptionNl = "Dit is de website van een gemeente.";
   const chapters = [...renderMarkdown(evaluation).matchAll(/^## (.+)$/gm)].map((match) => match[1]!);
-  const order = ["Samenvatting", "Overzicht van de gebreken", "Wat nu", "Bevindingen per onderdeel", "Resultaten per criterium", "Over deze website", "Onderzoeksgegevens", "Scope", "Basisniveau van ondersteuning", "Steekproef", "Gereedschap", "Betrouwbaarheid en beperkingen", "Bijlage A: onderbouwing per criterium", "Bijlage B: herleidbaarheid"];
-  assert.deepEqual(chapters.filter((chapter) => order.includes(chapter)), order);
-  // What points at another chapter points the right way: the overview says the work list comes after it.
-  const withDefects = renderMarkdown(weighed({ ...evaluation, defects: mergeFindings(evaluation) }));
-  for (const match of withDefects.matchAll(/werklijst hierna/g)) assert.ok(match.index! < withDefects.indexOf("## Wat nu"), "\"de werklijst hierna\" staat voor de werklijst");
-  // The scores per principle open the results; they are no longer in the summary.
-  const markdown = renderMarkdown(evaluation);
-  assert.ok(markdown.indexOf("**WCAG 2.2 niveau A en AA") > markdown.indexOf("## Resultaten per criterium"));
-  assert.ok(markdown.indexOf("**WCAG 2.2 niveau A en AA") < markdown.indexOf("### 1 Waarneembaar"));
+  assert.deepEqual(chapters, ["Samenvatting", "Bevindingen", "Nog uitzoeken", "Uitkomst per criterium", "Over dit onderzoek", "Bijlage A: onderbouwing per criterium", "Bijlage B: verantwoording van het onderzoek", "Bijlage C: gebreken per kerntaak, groep, onderdeel en pagina"]);
 });
 
 const AGENT_MODELS: NonNullable<Evaluation["judgment"]["models"]> = [
@@ -1511,11 +1515,11 @@ test("a finding that touches an element of the vendor keeps its owner and is lis
   const finding = evaluation.criteria.flatMap((criterion) => criterion.findings)[0]!;
   const owner = finding.owner;
   finding.vendorTags = ["nldd-title"];
-  const { todo } = deriveReport(evaluation);
+  const { todo, cards } = deriveReport(evaluation);
   assert.deepEqual(todo.vendor, { nameNl: "designsysteem", elements: [{ tag: "nldd-title", findingIds: [finding.id] }] });
-  assert.ok(todo.fix.find((group) => group.owner === owner)!.findingIds.includes(finding.id), "the owner the judge named stays");
+  assert.equal(cards.find((card) => card.id === finding.id)!.owner, owner, "the owner the judge named stays");
   const markdown = renderMarkdown(evaluation);
-  assert.ok(markdown.includes("### Raakt een component van designsysteem") && markdown.includes("Raakt een element van de leverancier: `nldd-title`"));
+  assert.ok(markdown.includes("### Raakt een component van designsysteem") && markdown.includes("Raakt een element van de leverancier: nldd-title"));
   assert.equal(deriveReport(exampleEvaluation()).todo.vendor, null);
 });
 
@@ -1565,16 +1569,12 @@ test("no deviation found but not fully measured is shown as an outcome of its ow
   assert.ok(derived.statusSentenceNl.includes("(bij 1 daarvan is geen afwijking gevonden, maar is niet alles gemeten)"));
 
   const markdown = renderMarkdown(evaluation);
-  assert.ok(markdown.includes("| Principe | ● Voldoet | ✕ Voldoet niet | − Niet van toepassing | ◐ Geen afwijking gevonden, niet volledig gemeten | ? Kan niet bepalen | ○ Niet beoordeeld | Totaal |"));
-  assert.ok(markdown.includes("| **Totaal** | **31** | **5** | **15** | **1** | **3** | **0** | **55** |"));
-  assert.ok(markdown.includes(`](#sc-${criterion.id}) | ${criterion.level} | ◐ Geen afwijking gevonden, niet volledig gemeten |`));
+  assert.ok(markdown.includes("| Niveau A en AA | ● Voldoet | ✕ Voldoet niet | − Niet van toepassing | ◐ Geen afwijking gevonden, niet volledig gemeten | ? Kan niet bepalen | ○ Niet beoordeeld | Totaal |"));
+  assert.ok(markdown.includes("| WCAG 2.2 | 31 | 5 | 15 | 1 | 3 | 0 | 55 |"));
+  assert.ok(markdown.includes(`](#bijlage-${criterion.id}) | ${criterion.level} | ◐ Geen afwijking gevonden, niet volledig gemeten | Open: 2 punten (dekking ontbrak; de tijd voor het meten was op) |`));
   assert.ok(markdown.includes("**Uitkomst:** ◐ Geen afwijking gevonden, niet volledig gemeten"));
   assert.ok(markdown.includes("Dekking: gemeten op 9 van 29 pagina's en in 4 van 12 toestanden; geen verschil gevonden"));
   assert.ok(markdown.includes("is ook open en telt niet mee als \"Voldoet\""));
-  // In the work list it stands with what the toolbox measures next time, with what was measured.
-  const worklist = markdown.split("### Nog uitzoeken")[1]!.split("\n## ")[0]!;
-  const toolboxPart = worklist.split("**Dit meet de toolbox een volgende keer**")[1]!;
-  assert.ok(toolboxPart.includes(`](#sc-${criterion.id}) (geen afwijking gevonden, niet volledig gemeten): 2 punten (1 keer dekking ontbrak, 1 keer de tijd voor het meten was op), zie [bijlage A](#bijlage-${criterion.id}). Dekking: gemeten op 9 van 29`));
   // An evaluation without the field reads as before.
   const before = renderMarkdown(plain);
   assert.ok(!before.includes("niet volledig gemeten") && !before.includes("◐"));
@@ -1589,35 +1589,13 @@ test("a function that works for nobody gets the highest severity and stands firs
   const blocking = findings.filter((finding) => finding.severity !== "hoog").at(-1)!;
   blocking.severity = "blokkerend";
   const derived = deriveReport(evaluation);
-  assert.equal(derived.topFindingIds[0], blocking.id);
-  assert.equal(derived.todo.fix.find((group) => group.owner === blocking.owner)!.findingIds[0], blocking.id);
-  assert.ok(renderMarkdown(evaluation).includes(`- blokkerend: [${blocking.id}](#${blocking.id})`));
+  assert.equal(derived.cards[0]!.id, blocking.id);
+  assert.ok(renderMarkdown(evaluation).includes(`### Ernst: blokkerend\n\n<a id="${blocking.id}"></a>`));
   // In a defect the highest severity among its findings counts.
   const grouped = exampleEvaluation();
   grouped.criteria.flatMap((criterion) => criterion.findings).at(-1)!.severity = "blokkerend";
   const merged = mergeFindings(grouped);
   assert.equal(merged.filter((defect) => defect.severity === "blokkerend").length, 1);
-});
-
-test("the summary shows a whole step of severity or none of it, and says what it leaves out", () => {
-  const evaluation = exampleEvaluation();
-  const findings = evaluation.criteria.flatMap((criterion) => criterion.findings);
-  // Few findings: the two highest steps that occur, all of them.
-  const few = deriveReport(evaluation);
-  const steps = [...new Set(few.topFindingIds.map((id) => findings.find((finding) => finding.id === id)!.severity))];
-  assert.deepEqual(steps, ["hoog", "midden"]);
-  assert.equal(few.topFindingIds.length, findings.filter((finding) => finding.severity !== "laag").length);
-  // Six of one step are six in the summary, not five: no silent limit.
-  const defects = withDefects();
-  const base = defects.defects![0]!;
-  defects.defects = [...Array.from({ length: 6 }, (_unused, index) => ({ ...base, id: `VRB-G-m${index}`, severity: "midden" as const })), ...Array.from({ length: 11 }, (_unused, index) => ({ ...base, id: `VRB-G-l${index}`, severity: "laag" as const }))];
-  const many = deriveReport(defects).defects!;
-  assert.deepEqual(many.topIds, defects.defects.slice(0, 6).map((defect) => defect.id));
-  assert.ok(many.topNoteNl.startsWith("Hier staan de 6 gebreken met ernst midden; een hogere ernst komt niet voor. De andere 11 gebreken (11 met ernst laag) staan in de werklijst hierna."));
-  assert.ok(renderMarkdown(defects).split("### Zwaarste gebreken")[1]!.split("### ")[0]!.includes(many.topNoteNl));
-  // Everything shown: the note says so.
-  defects.defects = defects.defects.slice(0, 6);
-  assert.ok(deriveReport(defects).defects!.topNoteNl.startsWith("Hier staan alle 6 gebreken."));
 });
 
 test("the report names the speech model with its sha256: short in the table, in full under traceability", () => {

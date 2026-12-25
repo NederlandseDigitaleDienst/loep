@@ -4,7 +4,7 @@ import { regionScreenshot } from "../browser/screenshot.ts";
 import { agreementLine, measuredBy, type Measured, type MethodFailure, type MethodResult } from "../instruments/methods.ts";
 import { chromiumBackgrounds, CONTRAST_RULES, computedContrast, contrastSummary, engineOpinions, focusStyles, ownMethod, styleChange, TARGET_RULES, verdictDifferences, withoutOpinion, type EngineOpinion, type Verdict } from "../instruments/methods/element.ts";
 import { detectLanguages, languageDifferences, languagePieces, languageVerdicts, markKnownLanguages, type LanguagePiece } from "../instruments/methods/lang.ts";
-import { apiMotion, changedBetween, pixelMotion } from "../instruments/methods/motion.ts";
+import { apiMotion, pixelMotion } from "../instruments/methods/motion.ts";
 import { overflowGeometryAtSize, textSpacing } from "../instruments/overflow.ts";
 import { groupAnswers, markKnownNames, nameDifferences, namesOf, sayName, type NameAnswer } from "../instruments/methods/names.ts";
 import { fileAsShown, imageTextContrast, pointedContrast, type ImageTextAnswer, type ImageTextLine, type PointedAnswer } from "../instruments/methods/imagetext.ts";
@@ -25,6 +25,7 @@ import type { StateRecord } from "./observations.ts";
 import { SecondBrowsers, type SecondBrowser } from "./second.ts";
 import { counterpart, pageFacts, remember, syncRefs, tgs, type Surface } from "./surface.ts";
 import { textDecoder } from "../lib/text-decoder.ts";
+import { isNotMeasured, measuredOr, orNotMeasured, type NotMeasured } from "../lib/not-measured.ts";
 
 /** What a command gets from the session it runs in, besides the page. Absent when a recorded step is replayed. */
 export interface Services {
@@ -60,11 +61,11 @@ async function liveState(surface: Surface): Promise<Live> {
 /** Put the pointer, focus and scroll position back where they were. A measurement may scroll or inject scripts; the state an agent built up must outlast it. */
 async function restoreLive(surface: Surface, held: Live): Promise<void> {
   const { page } = surface;
-  const now = await liveState(surface).catch(() => null);
+  const now = await liveState(surface).catch(() => null); // empty: on a page that does not answer nothing can be put back
   if (!now) return;
   if (now.scroll[0] !== held.scroll[0] || now.scroll[1] !== held.scroll[1]) await page.evaluate(([left, top]) => window.scrollTo({ left: left!, top: top!, behavior: "instant" }), held.scroll).catch(() => undefined);
   if (held.hover && now.hover !== held.hover) {
-    const handle = await page.evaluateHandle((place) => (window as unknown as { __loepm: { resolveWhere: (place: string) => Element | null } }).__loepm.resolveWhere(place), held.hover).catch(() => null);
+    const handle = await page.evaluateHandle((place) => (window as unknown as { __loepm: { resolveWhere: (place: string) => Element | null } }).__loepm.resolveWhere(place), held.hover).catch(() => null); // empty: as above
     await handle?.asElement()?.hover({ timeout: 2000 }).catch(() => undefined);
   }
   if (held.focus && now.focus !== held.focus) {
@@ -79,7 +80,7 @@ async function restoreLive(surface: Surface, held: Live): Promise<void> {
 function holding(handler: Handler): Handler {
   return async (context, args, options) => {
     if (!context.services) return handler(context, args, options);
-    const held = await liveState(context.surface).catch(() => null);
+    const held = await liveState(context.surface).catch(() => null); // empty: nothing to put back; the command itself meets the page that does not answer
     try {
       return await handler(context, args, options);
     } finally {
@@ -92,8 +93,9 @@ async function pageKey(surface: Surface): Promise<string> {
   const facts = await pageFacts(surface);
   if (!facts) return `unknown-${Date.now()}`;
   // Hover and focus change what is measured without changing the DOM; they are part of the state a measurement belongs to.
-  const live = await liveState(surface).catch(() => null);
-  return `${facts.url}|${facts.domSha256}|${facts.viewport.width}x${facts.viewport.height}|${facts.scheme}|${live?.hover ?? ""}|${live?.focus ?? ""}`;
+  const live = await liveState(surface).catch(() => null); // empty: a key of its own on the next line, so no answer of another state is taken
+  if (!live) return `unknown-${Date.now()}`;
+  return `${facts.url}|${facts.domSha256}|${facts.viewport.width}x${facts.viewport.height}|${facts.scheme}|${live.hover ?? ""}|${live.focus ?? ""}`;
 }
 
 /** Compute something once per state of the page. The key of the page is its address, the hash of its DOM, the window and the colour scheme. */
@@ -115,7 +117,7 @@ const alfaShare = (surface: Surface): Promise<{ alfaPage?: AlfaPage }> => memo(s
 
 async function rulesRun(context: Context): Promise<{ run: RulesRun; cached: boolean }> {
   const share = await alfaShare(context.surface);
-  const held = await liveState(context.surface).catch(() => null);
+  const held = await liveState(context.surface).catch(() => null); // empty: nothing to put back; the engines themselves meet the page that does not answer
   const found = await memo(context.surface, "rules", () => runRuleEngines(context.surface.page, browsersOf(context), share, async () => void (held && (await restoreLive(context.surface, held)))));
   return { run: found.value, cached: found.cached };
 }
@@ -382,7 +384,7 @@ export const rules: Handler = holding(async (context, _args, options) => {
   // IBM glues the parts of aria-labelledby together without a space: its answer about such a name is marked.
   const named = grouped.elements.filter((element) => NAME_CRITERIA.has(element.criterion) && element.verdicts.ibm !== undefined && element.verdicts.ibm !== "silent");
   if (named.length > 0) {
-    const glued = await surface.page.evaluate((list) => list.map((place) => ((window as unknown as { __loepm: { resolveWhere: (place: string) => Element | null } }).__loepm.resolveWhere(place)?.getAttribute("aria-labelledby") ?? "").trim().split(/\s+/).filter(Boolean).length > 1), named.map((element) => element.where)).catch(() => [] as boolean[]);
+    const glued = await surface.page.evaluate((list) => list.map((place) => ((window as unknown as { __loepm: { resolveWhere: (place: string) => Element | null } }).__loepm.resolveWhere(place)?.getAttribute("aria-labelledby") ?? "").trim().split(/\s+/).filter(Boolean).length > 1), named.map((element) => element.where));
     for (const [index, element] of named.entries()) if (glued[index]) element.knownUnreliable = [...(element.knownUnreliable ?? []), { engine: "ibm", reason: knownError("ibm", "labelledby-concatenation")! }];
   }
   const resting = (element: ElementGroup): string[] => {
@@ -418,7 +420,7 @@ export const rules: Handler = holding(async (context, _args, options) => {
       elements: lines.slice(0, MAX_ELEMENT_LINES).map(elementLine),
       ...(lines.length > MAX_ELEMENT_LINES ? { moreElements: `${lines.length - MAX_ELEMENT_LINES} (vraag door met --criterion of een ref)` } : {}),
       ...(Object.keys(grouped.unlocated).length > 0 ? { notLocated: grouped.unlocated } : {}),
-      ...(run.domUnchanged ? {} : { warning: "de pagina was na de engines niet meer dezelfde als ervoor" }),
+      ...(isNotMeasured(run.domUnchanged) ? { warning: run.domUnchanged.reasonNl } : run.domUnchanged ? {} : { warning: "de pagina was na de engines niet meer dezelfde als ervoor" }),
     },
   };
 });
@@ -525,7 +527,7 @@ async function pictureToMeasure(context: Context, shownPath: string): Promise<{ 
   type Found = { width?: number; height?: number; png?: string; reasonNl?: string } | null;
   const found = await page
     .evaluate(([place, max]) => (window as unknown as { __loepm: { imageFile: (place: string, max: number) => Promise<Found> } }).__loepm.imageFile(place, max), [where(context.target!.path), MAX_FILE_PIXELS] as const)
-    .catch((): Found => null);
+    .catch((error: Error): Found => ({ reasonNl: `het bestand van de afbeelding was niet te lezen: ${error.message.split("\n")[0]!.slice(0, 120)}` }));
   if (!found || (!found.png && !found.reasonNl)) return { path: shownPath, imageFile: null };
   const shownPicture = PNG.sync.read(await readFile(shownPath));
   const shown = { width: shownPicture.width, height: shownPicture.height };
@@ -573,19 +575,20 @@ async function contrastBetween(context: Context, options: Options): Promise<Outc
   const path = context.images.image();
   const { page } = context.surface;
   const ran = await runMethod<PointsAnswer>("point-pair", browsersOf(context), () => pointsContrast(context.surface.top.page, page, context.target!.path, points, path, Math.round(margin)));
-  const state = await elementState(context).catch(() => null);
+  const read = await orNotMeasured("of de aanwijzer of de focus op het element stond", elementState(context));
+  const state = measuredOr(read, null);
   const live = state?.hover ? "hover" : state?.focus ? "focus" : null;
   const answer = ran.ok ? ran.value.result : null;
   // A refusal is a measurement that did not answer, with its reason: no colours, no ratio.
   const refused = ran.ok && ran.value.result.ratio === null ? ran.value.result.refused : null;
   const measured = !ran.ok ? measuredBy([], [], { failed: [ran.failure] }) : refused !== null ? measuredBy([], [], { failed: [{ method: ran.value.method, implementation: ran.value.implementation, version: ran.value.version, kind: "failed", reason: refused, ms: ran.value.ms }] }) : measuredBy([ran.value]);
   return {
-    result: { ...measured, between: points, margin: Math.round(margin), pointedBy: "agent", ...(answer ? { points: answer.points } : {}), ...(answer && answer.ratio !== null && answer.gradient ? { gradient: true } : {}), ...(answer && answer.ratio !== null && answer.softEdge ? { softEdge: true } : {}), ...(live ? { liveState: live } : {}) },
+    result: { ...measured, between: points, margin: Math.round(margin), pointedBy: "agent", ...(answer ? { points: answer.points } : {}), ...(answer && answer.ratio !== null && answer.gradient ? { gradient: true } : {}), ...(answer && answer.ratio !== null && answer.softEdge ? { softEdge: true } : {}), ...(live ? { liveState: live } : isNotMeasured(read) ? { liveState: read } : {}) },
     print: {
       image: context.images.relative(path),
       ...(answer && answer.ratio !== null ? { colours: `${answer.foreground} en ${answer.background}`, colourPair: "de twee kleuren die elkaar op de grens tussen de punten raken; een lijn van een pixel op die grens hoort bij de kant die het dichtst bij haar helderheid ligt, zoals WCAG zegt. Op een verloop het minst contrasterende paar, ook met de kleuren bij de punten", ratio: answer.ratio, ...(answer.softEdge ? { gradient: "een knop zonder harde rand: de kleur in het midden van de knop tegen de kleur net buiten de knop (\"take the central color of that area\", WCAG). Alle verandering van kleur tussen de punten ligt binnen de knop" } : answer.gradient ? { gradient: "op een verloop: de minst contrasterende kleuren, zoals WCAG vraagt" } : {}) } : { notMeasured: refused ?? (ran.ok ? "" : ran.failure.reason) }),
       ...(answer ? { points: answer.points.map((point, index) => `${index + 1}: ${point.at.join(",")} ${point.colour ?? "niet gelezen"}${point.gradient ? ` (verloop van ${point.gradient.join(" tot ")})` : ""} op ${point.on || "niets"}`) } : {}),
-      ...(live ? { state: live } : {}),
+      ...(live ? { state: live } : isNotMeasured(read) ? { state: read.reasonNl } : {}),
       note: "de twee punten zijn door de agent aangewezen; de kleuren zijn gelezen op wat de browser daar nu tekent, opnieuw getekend op acht keer de schaal, en de verhouding is naar beneden afgerond. Welke grens dit is en of zij de knop of het element laat zien, stel je zelf vast op image, waar de punten genummerd staan",
     },
   };
@@ -732,10 +735,10 @@ export const focusWith = (raw: Handler, single: Handler): Handler => async (cont
   const { page } = context.surface;
   // The instrument takes focus away before it measures; the styles without focus are read in that same state.
   await page.evaluate(() => (window as unknown as { __loep: { deepActiveElement: () => HTMLElement | null } }).__loep.deepActiveElement()?.blur());
-  const before = await focusStyles(page, place).catch(() => null);
+  const before = await orNotMeasured("de stijl zonder focus", focusStyles(page, place));
   const started = Date.now();
   const pixels = await raw(context, args, options);
-  const measuredPixels = pixels.result as { focusable: boolean; focusPixelShare: number | null };
+  const measuredPixels = pixels.result as { focusable: boolean; focusPixelShare: number | null; appearsOnFocus?: true };
   const methods: MethodResult[] = [await ownMethod("pixel-diff", browsers, pixels.result, Date.now() - started)];
   const failed: MethodFailure[] = [];
   if (!measuredPixels.focusable) {
@@ -749,6 +752,7 @@ export const focusWith = (raw: Handler, single: Handler): Handler => async (cont
     return { result: { ...measuredBy(methods), shown }, print: { ...pixels.print, ...(shown ? {} : { notMeasured: "het element is niet (meer) zichtbaar op de pagina en krijgt daardoor geen focus; kijk opnieuw met look of find" }), methods: agreementLine(measuredBy(methods)) } };
   }
   const styles = await runMethod("style-change", browsers, async () => {
+    if (isNotMeasured(before)) throw new Error(before.reasonNl);
     const after = await focusStyles(page, place);
     if (!before || !after) throw new Error("het element is van de pagina verdwenen");
     return styleChange(before, after);
@@ -762,21 +766,10 @@ export const focusWith = (raw: Handler, single: Handler): Handler => async (cont
     const changed = [...Object.keys(change.changed), ...change.ancestors.map((ancestor) => `${short(ancestor.where, 40)}: ${ancestor.changed.join(", ")}`), ...change.generated];
     if (seen !== change.visibleChange) differences.push(seen ? `pixel-diff ziet verandering (${Math.round(measuredPixels.focusPixelShare * 10000) / 10000}); style-change vindt geen gewijzigde stijl` : `pixel-diff ziet geen verandering; style-change vindt gewijzigde stijl: ${short(changed.join(", "), 160)}`);
   }
-  // An element that only shows when it has focus, such as a skip link, has no place to compare without focus. It is measured as what appears.
-  const appearing: Record<string, unknown> = {};
-  if (measuredPixels.focusPixelShare === null) {
-    const stop = { ref: context.target!.ref, path: context.target!.path, tag: context.target!.tag, text: context.target!.text, inViewport: true, coveredBy: null, focusPixelShare: null, indicatorRatio: null, focusNotMeasured: "x" } as WalkStop;
-    await measureAppearing(context, stop).catch(() => undefined);
-    if (stop.appearsOnFocus) {
-      // The instrument leaves focus on the element; so does this.
-      await page.evaluate((chain) => (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLElement | null } }).__loep.resolve(chain)?.focus(), context.target!.path).catch(() => undefined);
-      Object.assign(appearing, { pixelShare: stop.focusPixelShare, appearsOnFocus: true, notMeasured: undefined, note: "het element is alleen te zien als het focus heeft; gemeten is wat er dan verschijnt, zonder contrast van een indicator" });
-      (pixels.result as { appearsOnFocus?: boolean; appearingPixelShare?: number | null }).appearsOnFocus = true;
-      (pixels.result as { appearingPixelShare?: number | null }).appearingPixelShare = stop.focusPixelShare;
-    }
-  }
+  // An element that only shows when it has focus, such as a skip link: what is compared is what appeared.
+  const appearing = measuredPixels.appearsOnFocus ? { appearsOnFocus: true, note: "het element is alleen te zien als het focus heeft; gemeten is wat er dan verschijnt, zonder contrast van een indicator" } : {};
   // Pixels that could not be compared (the element moved, or is covered) are no opinion about the indicator.
-  const noOpinion = measuredPixels.focusPixelShare === null && !appearing.appearsOnFocus ? ["pixel-diff: kon de beelden niet vergelijken"] : [];
+  const noOpinion = measuredPixels.focusPixelShare === null ? ["pixel-diff: kon de beelden niet vergelijken"] : [];
   const measured = measuredBy(methods, differences, { failed, noOpinion });
   return { result: measured, print: { ...pixels.print, ...appearing, ...methodLines(measured), ...(differences.length > 0 ? { disagree: differences } : {}), ...(noOpinion.length > 0 ? { noOpinion } : {}) } };
 };
@@ -813,10 +806,10 @@ interface Before {
   style: Shown;
 }
 
-async function beforeAndAfter(context: Context): Promise<Before | null> {
+async function beforeAndAfter(context: Context): Promise<Before | NotMeasured> {
   const place = context.target ? where(context.target.path) : null;
   // The same reading as the key and pointer probes of the sweep take: one implementation for both.
-  return readChangeState(context.surface.page, place).catch(() => null);
+  return orNotMeasured("welke toestand, scrollpositie en stijl veranderden", readChangeState(context.surface.page, place));
 }
 
 const MAX_STATE_CHANGES = 8;
@@ -835,7 +828,9 @@ export const actWith = (raw: Handler): Handler => async (context, args, options)
   const after = navigated ? null : await beforeAndAfter(context);
   const extra: Record<string, unknown> = {};
   const record: Record<string, unknown> = {};
-  if (before && after) {
+  const notRead = navigated ? null : [before, after].find((entry) => isNotMeasured(entry));
+  if (isNotMeasured(notRead)) Object.assign(record, { stateChanges: notRead, styleChanges: notRead });
+  else if (after && !isNotMeasured(before) && !isNotMeasured(after)) {
     const states = stateChanges(before.states, after.states, (place) => short(place, 60));
     if (states.length > 0) extra.states = [...states.slice(0, MAX_STATE_CHANGES), ...(states.length > MAX_STATE_CHANGES ? [`(+${states.length - MAX_STATE_CHANGES})`] : [])];
     const scrolled = scrollChange(before.scroll, after.scroll);
@@ -851,7 +846,7 @@ export const actWith = (raw: Handler): Handler => async (context, args, options)
     result: { ...(outcome.result as object), ...record },
     print: changed
       ? { ...print, ...extra }
-      : { ...print, ...(nothing === false ? { changed: false, note: "niets verschenen of verdwenen; ook geen andere toestand (aangevinkt, waarde, uitgeklapt, ingedrukt), scrollpositie of stijl van het element zelf" } : {}) },
+      : { ...print, ...(isNotMeasured(notRead) ? { ...(nothing === false ? { note: "niets verschenen of verdwenen" } : {}), notMeasured: notRead.reasonNl } : nothing === false ? { changed: false, note: "niets verschenen of verdwenen; ook geen andere toestand (aangevinkt, waarde, uitgeklapt, ingedrukt), scrollpositie of stijl van het element zelf" } : {}) },
   };
 };
 
@@ -871,39 +866,15 @@ interface WalkStop {
   focusNotMeasured?: string;
   focusScreenshot?: string;
   scroll?: [number, number];
-  /** Set by the checks after the walk. */
+  appearsOnFocus?: true;
+  indicatorOn?: string;
+  /** Set by the check after the walk. */
   coveredWhere?: string;
-  appearsOnFocus?: boolean;
+  /** Set by that check when it could not say whether something lies over the stop. */
+  coverNotRead?: NotMeasured;
 }
 
-/**
- * A stop that only shows when it has focus, such as a skip link, has no place to compare
- * without focus. It is measured the other way round: a picture of where it is with focus,
- * and of the same spot once focus is gone.
- */
-async function measureAppearing(context: Context, stop: WalkStop): Promise<void> {
-  const { page } = context.surface;
-  await page.keyboard.press("Shift");
-  const box = await page.evaluate((chain) => {
-    const element = (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLElement | null } }).__loep.resolve(chain);
-    if (!element) return null;
-    element.focus();
-    const rect = element.getBoundingClientRect();
-    return rect.width > 0 && rect.height > 0 && rect.top >= 0 && rect.left >= 0 && rect.bottom <= innerHeight && rect.right <= innerWidth ? { x: Math.max(0, Math.floor(rect.x) - 4), y: Math.max(0, Math.floor(rect.y) - 4), width: Math.ceil(rect.width) + 8, height: Math.ceil(rect.height) + 8 } : null;
-  }, stop.path);
-  if (!box) return;
-  const withFocus = PNG.sync.read(await page.screenshot({ clip: box, animations: "disabled" }));
-  await page.evaluate(() => (window as unknown as { __loep: { deepActiveElement: () => HTMLElement | null } }).__loep.deepActiveElement()?.blur());
-  const without = PNG.sync.read(await page.screenshot({ clip: box, animations: "disabled" }));
-  const { changed } = changedBetween(without, withFocus);
-  // Nothing appears: then this is not an element that shows on focus, and what the walk said about it stands.
-  if (changed === 0) return;
-  stop.focusPixelShare = Math.round((changed / (withFocus.width * withFocus.height)) * 10000) / 10000;
-  stop.appearsOnFocus = true;
-  delete stop.focusNotMeasured;
-}
-
-/** After the walk: say for every stop without a visible change whether something lies over it, and measure the stops that only appear on focus. */
+/** After the walk: say for every stop without a visible change whether something lies over it. */
 async function completeWalk(context: Context, stops: WalkStop[]): Promise<void> {
   const { page } = context.surface;
   await ensureHelpers(page);
@@ -912,21 +883,21 @@ async function completeWalk(context: Context, stops: WalkStop[]): Promise<void> 
       stop.coveredWhere = stop.coveredBy.join(" >>> ");
       continue;
     }
-    if (stop.focusNotMeasured && stop.path.length > 0) await measureAppearing(context, stop).catch(() => undefined);
     if (stop.focusPixelShare !== null && stop.focusPixelShare > 0) continue;
-    const cover = await page
-      .evaluate(([place, scroll]) => (window as unknown as { __loepm: { coverOf: (place: string, scroll: [number, number] | null) => string | null } }).__loepm.coverOf(place as string, scroll as [number, number] | null), [where(stop.path), stop.scroll ?? null] as const)
-      .catch(() => null);
-    if (cover) stop.coveredWhere = cover;
+    const reading = page
+      .evaluate(([place, scroll]) => (window as unknown as { __loepm: { coverOf: (place: string, scroll: [number, number] | null) => string | null } }).__loepm.coverOf(place as string, scroll as [number, number] | null), [where(stop.path), stop.scroll ?? null] as const);
+    const cover = await orNotMeasured("of er iets over de stop ligt", reading);
+    if (isNotMeasured(cover)) stop.coverNotRead = cover;
+    else if (cover) stop.coveredWhere = cover;
   }
 }
 
 function stopLine(stop: WalkStop): string {
-  const share = stop.coveredWhere && !(stop.focusPixelShare !== null && stop.focusPixelShare > 0)
-    ? "niet te beoordelen"
+  const share = (stop.coveredWhere || stop.coverNotRead) && !(stop.focusPixelShare !== null && stop.focusPixelShare > 0)
+    ? `niet te beoordelen${stop.coverNotRead ? ` (${stop.coverNotRead.reasonNl})` : ""}`
     : stop.focusPixelShare === null
       ? `niet gemeten${stop.focusNotMeasured ? ` (${short(stop.focusNotMeasured, 50)})` : ""}`
-      : `${Math.round(stop.focusPixelShare * 10000) / 10000}${stop.indicatorRatio !== null ? ` ${stop.indicatorRatio}:1` : ""}${stop.appearsOnFocus ? " (verschijnt bij focus)" : ""}`;
+      : `${Math.round(stop.focusPixelShare * 10000) / 10000}${stop.indicatorRatio !== null ? ` ${stop.indicatorRatio}:1` : ""}${stop.appearsOnFocus ? " (verschijnt bij focus)" : ""}${stop.indicatorOn ? ` (te zien op ${short(stop.indicatorOn, 50)})` : ""}`;
   // A field has no text of its own; its place in the page says which one it is.
   const label = stop.text.trim() ? stop.text.slice(0, 40) : stop.ariaLabel?.trim() ? `(aria-label: ${stop.ariaLabel.trim().slice(0, 40)})` : `(${short(stop.path.at(-1)?.split(" > ").slice(-2).join(" > ") ?? "geen tekst", 50)})`;
   // The number of the picture of this stop in the directory of the walk; `sheet` uses the same numbers.
@@ -981,7 +952,7 @@ export const taborderWith = (raw: Handler, single: Handler, command: string): Ha
   await ensureHelpers(page);
   // The prediction is made on the page as it is before any key is pressed.
   let firstOfPage: string | null = null;
-  const predicted = await runMethod("tabbable", browsers, async () => {
+  const predict = async (): Promise<TabOrder> => {
     const order = await predictedOrder(page);
     firstOfPage = order.stops[0]?.where ?? null;
     if (!from) return order;
@@ -998,16 +969,19 @@ export const taborderWith = (raw: Handler, single: Handler, command: string): Ha
       });
     }, [from, order.stops.map((stop) => stop.where)] as const);
     return { ...order, stops: after < 0 ? [] : order.stops.slice(after) };
-  });
-  // What keeps a user from a predicted stop: such a stop is in the DOM and is no stop of the page as it is now.
+  };
+  // What keeps a user from a predicted stop: such a stop is in the DOM and is no stop of the page as it is now. Part
+  // of the prediction: without it every blocked stop would look like one that Tab skips.
   const blocked = new Map<string, string>();
-  if (predicted.ok) {
-    const places = predicted.value.result.stops.map((stop) => stop.where);
-    const reasons = await page.evaluate((list) => (window as unknown as { __loepm: { blockedPlaces: (places: string[]) => (string | null)[] } }).__loepm.blockedPlaces(list), places).catch(() => [] as (string | null)[]);
+  const predicted = await runMethod("tabbable", browsers, async () => {
+    const order = await predict();
+    const places = order.stops.map((stop) => stop.where);
+    const reasons = await page.evaluate((list) => (window as unknown as { __loepm: { blockedPlaces: (places: string[]) => (string | null)[] } }).__loepm.blockedPlaces(list), places);
     places.forEach((place, index) => {
       if (reasons[index]) blocked.set(place, reasons[index]!);
     });
-  }
+    return order;
+  });
   // What can take focus and is shown, before the walk and after it: a block that swaps its content shows other elements at the two moments.
   const shownNow = async (): Promise<Set<string | null> | null> =>
     page
@@ -1018,7 +992,7 @@ export const taborderWith = (raw: Handler, single: Handler, command: string): Ha
             .filter((element) => element.ownerDocument === document && element.matches("a,button,input,select,textarea,summary,iframe,audio,video,[tabindex],[contenteditable]") && (typeof element.checkVisibility !== "function" || element.checkVisibility({ visibilityProperty: true })))
             .map((element) => helpers.where(element));
         })
-        .then((places) => new Set(places), () => null);
+        .then((places) => new Set(places), () => null); // empty: nothing is concluded from it below, and `swapNotRead` says so
   const existedBefore = await shownNow();
   const walk = (surface: Surface, key: string): Promise<TabOrder> => lightWalk(surface.page, { key, max, from });
   const slows = [
@@ -1049,12 +1023,14 @@ export const taborderWith = (raw: Handler, single: Handler, command: string): Ha
   await completeWalk(context, result.stops);
   const reached = new Set(result.stops.map((stop) => where(stop.path)));
   const kindList = [...new Set([...reached, ...(predicted.ok ? predicted.value.result.stops.map((stop) => stop.where.split(" | ")[0]!) : [])])];
-  const kindsFound = await page.evaluate((list) => (window as unknown as { __loepm: { stopKinds: (places: string[]) => (string | null)[] } }).__loepm.stopKinds(list), kindList).catch(() => [] as (string | null)[]);
-  const kinds = new Map(kindList.flatMap((place, index) => (kindsFound[index] ? [[place, kindsFound[index]!] as [string, string]] : [])));
+  const kindsFound = await page.evaluate((list) => (window as unknown as { __loepm: { stopKinds: (places: string[]) => (string | null)[] } }).__loepm.stopKinds(list), kindList).catch(() => null); // empty: `swapNotRead` says so
+  // Set when the page did not say what kind of stop each is, or what it showed before and after the walk.
+  let swapNotRead = kindsFound === null || existedBefore === null;
+  const kinds = new Map(kindList.flatMap((place, index) => (kindsFound?.[index] ? [[place, kindsFound[index]!] as [string, string]] : [])));
   // A block that swaps its own content puts other elements on the page between the prediction and the walk.
   // What the DOM predicts now and did not predict then, or the other way round, changed by itself: no method is wrong about it.
   if (predicted.ok) {
-    const again = await predictedOrder(page).catch(() => null);
+    const again = await predictedOrder(page).catch(() => null); // empty: as above
     if (again) {
       const [then, now] = [new Set(predicted.value.result.stops.map((stop) => stop.where)), new Set(again.stops.map((stop) => stop.where))];
       for (const place of [...then].filter((entry) => !now.has(entry) && !reached.has(entry))) kinds.set(place, "changed");
@@ -1065,6 +1041,7 @@ export const taborderWith = (raw: Handler, single: Handler, command: string): Ha
     if (existedBefore) for (const place of reached) if (!existedBefore.has(place) && !kinds.has(place)) kinds.set(place, "changed");
     // And a predicted stop that is no longer shown went with one.
     const shownAfter = await shownNow();
+    if (!again || !shownAfter) swapNotRead = true;
     if (shownAfter) for (const stop of predicted.value.result.stops) if (!reached.has(stop.where) && !shownAfter.has(stop.where) && !kinds.has(stop.where)) kinds.set(stop.where, "changed");
   }
 
@@ -1077,7 +1054,7 @@ export const taborderWith = (raw: Handler, single: Handler, command: string): Ha
     const remaining = lastAt >= 0 ? open.slice(lastAt + 1).filter((stop) => !reached.has(stop.where)) : [];
     if (remaining.length > 0) {
       const next = remaining[0]!;
-      const throwsAway = await page.evaluate((place) => (window as unknown as { __loepm: { keepsFocus: (place: string) => boolean | null } }).__loepm.keepsFocus(place), next.where).then((kept) => (kept === null ? null : !kept), () => null);
+      const throwsAway = await page.evaluate((place) => (window as unknown as { __loepm: { keepsFocus: (place: string) => boolean | null } }).__loepm.keepsFocus(place), next.where).then((kept) => (kept === null ? null : !kept), () => null); // empty: null is not established, and nothing is said about it
       const doc = await syncRefs(context.surface);
       const nextRef = (await tgs<(number | null)[]>(context.surface, "refsForPaths", [next.where.split(" >>> ")]).catch(() => [null]))[0] ?? null;
       if (doc && nextRef !== null) remember(context.surface, doc, [{ ref: nextRef, path: next.where.split(" >>> "), tag: next.tag }]);
@@ -1111,6 +1088,7 @@ export const taborderWith = (raw: Handler, single: Handler, command: string): Ha
     }
     const notReached = [...byReason.entries()].map(([reason, stops]) => `${reason}: ${stops.slice(0, MAX_NOT_REACHED).join(", ")}${stops.length > MAX_NOT_REACHED ? ` (+${stops.length - MAX_NOT_REACHED})` : ""}`);
     const notes = [
+      ...(swapNotRead ? ["niet gemeten: of een deel van de pagina tijdens de wandeling van inhoud wisselde, en van welke soort elke stop is; een verschil tussen de methoden kan daarvandaan komen"] : []),
       ...(slow.methods.some((method) => idOf(method) === "webkit-tab") ? [`webkit-tab: ${knownError("webkit-tab", "alt-tab")}`] : []),
       ...(result.initialFocus && !reached.has(where(result.initialFocus.path)) ? [`focus stond al op ${short(where(result.initialFocus.path), 60)} voordat Tab werd ingedrukt en kwam er niet op terug; het telt mee als stop`] : []),
       ...(leftOut.length > 0 ? [`tabbable: ${leftOut.length} voorspelde stops niet meegeteld, want ${[...new Set(leftOut.map((stop) => blocked.get(stop.where)))].slice(0, 3).join("; ")}`] : []),
@@ -1345,7 +1323,7 @@ export const source: Handler = async (context, _args, options) => {
   const { surface, images } = context;
   const received = surface.received;
   if (!received) throw new Error("van deze pagina is geen antwoord van de server bewaard; open de pagina opnieuw");
-  const body = await received.body().catch(() => null);
+  const body = await received.body().catch(() => null); // empty: refused on the next line
   if (!body) throw new Error("de browser heeft het antwoord van de server niet meer; open de pagina opnieuw");
   const charset = /charset=([\w-]+)/i.exec(received.headers()["content-type"] ?? "")?.[1] ?? "utf-8";
   let text: string;
@@ -1421,7 +1399,7 @@ export const ocrCommand: Handler = async (context, _args, options) => {
         image: images.relative(path),
         alt,
         ...(name !== (alt ?? "") ? { name } : {}),
-        ...(found ? { read: short(found.text, 160), words: found.words, confidence: found.confidence, hasText: found.hasText, ...(found.sparseWords ? { sparseWords: found.sparseWords } : {}), ...(share !== null ? { overlap: share } : {}) } : {}),
+        ...(found ? { read: short(found.text, 160), words: found.words, confidence: found.confidence, hasText: found.hasText, ...(found.sparseWords ? { sparseWords: found.sparseWords } : {}), ...(share !== null ? { overlap: share } : {}), ...(found.hasText ? {} : { note: "geen tekst herkend is geen bewijs dat er geen tekst staat: bekijk het beeld zelf" }) } : {}),
         ...methodLines(measured),
         ...(differences.length > 0 ? { disagree: differences } : {}),
       },

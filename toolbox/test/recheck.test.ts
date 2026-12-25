@@ -11,12 +11,15 @@ import { writeEvaluation } from "../src/commands/sign.ts";
 import { instrumentTasks, recordAttempts } from "../src/commands/instrument-tasks.ts";
 import { checkSeal, openSeal, seal, sealHash, verify } from "../src/commands/verify.ts";
 import { canonicalJson } from "../src/lib/canonical.ts";
+import { runLoginState, setRunLogin, storeLoginSession, type LoginSession } from "../src/lib/login.ts";
 import { EXTRA_FIXED_READS_FILE } from "../src/lib/reads.ts";
 import { otherToolboxNl, writeManifest, writeManifestTools } from "../src/lib/manifest.ts";
 import { underSeal } from "../src/lib/seal.ts";
 import { Daemon } from "../src/session/daemon.ts";
-import { scopeForRun } from "../src/session/safety.ts";
+import { guardContext, scopeForRun } from "../src/session/safety.ts";
+import { launchBrowser, newContext, setTestEnvironment, testEnvironmentOf } from "../src/browser/session.ts";
 import { exampleEvaluation } from "./fixtures/example-evaluation.ts";
+import { writesForRun } from "../src/lib/writes.ts";
 import { tempDir } from "./temp-dir.ts";
 
 // A finding of the test site, measured again after the evaluation. Lindewaard still has the
@@ -120,6 +123,40 @@ test("a finding that is still there: the recheck measures in its own folder, the
   assert.match(text, /zegt niet dat het criterium nu voldoet/);
   assert.equal(await verify(run), true, "the appendix leaves the seal whole too");
   rmSync(run, { recursive: true, force: true });
+});
+
+test("a site behind a login that was declared a test environment opens in a recheck too, without the name and without permission to send (#988)", async () => {
+  const site = "https://acc.example.nl";
+  const run = await sealedRun(site, false);
+  const session: LoginSession = { schema: "loep/login-session/1", origin: site, loginUrl: `${site}/login`, landingUrl: `${site}/mijn`, role: null, loggedInAt: "2026-01-01T00:00:00.000Z", storageState: { cookies: [{ name: "sid", value: "abc", domain: "acc.example.nl", path: "/", expires: -1, httpOnly: true, secure: true, sameSite: "Lax" }], origins: [] } };
+  await storeLoginSession(run, session);
+  const manifestOf = (dir: string): Record<string, unknown> => JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8")) as Record<string, unknown>;
+  const undeclared = join(run, (await recheck(run, { finding: FINDING }, new Date("2026-12-01T10:00:00Z"))).dir);
+  writeFileSync(join(run, "manifest.json"), JSON.stringify({ ...manifestOf(run), writes: { origin: site, alsoOrigins: ["https://api.example.nl"], local: false, declaredBy: { name: "Een Naam", role: "producteigenaar" }, declaredAt: "2026-01-01T00:00:00.000Z", recordedVia: "terminal", maxWrites: 5 } }));
+  const workspace = join(run, (await recheck(run, { finding: FINDING }, new Date("2026-12-01T11:00:00Z"))).dir);
+  try {
+    setRunLogin(workspace);
+    assert.equal(runLoginState()?.cookies[0]?.name, "sid", "the session of the person opens the site");
+    assert.equal(writesForRun(workspace), null, "a recheck may send nothing");
+    // The app behind the login reads its data and renews its session with a POST; those reads hold here as in the evaluation.
+    const browser = await launchBrowser();
+    try {
+      const context = await newContext(browser, { writes: null, runDir: workspace });
+      const declared = { origins: [site, "https://api.example.nl"], loggedIn: true };
+      assert.deepEqual(testEnvironmentOf(context), declared);
+      setTestEnvironment(context, null);
+      await guardContext(context, await scopeForRun(workspace, {}), { blocked: [], outsideScopeLoaded: {} });
+      assert.deepEqual(testEnvironmentOf(context), declared, "a session of the recheck too");
+    } finally {
+      await browser.close();
+    }
+    assert.ok(!readFileSync(join(workspace, "manifest.json"), "utf8").includes("Een Naam"));
+    setRunLogin(undeclared);
+    assert.throws(() => runLoginState(), /verklaarde testomgeving/, "a run without a declaration has none to hand on");
+  } finally {
+    setRunLogin(null);
+    rmSync(run, { recursive: true, force: true });
+  }
 });
 
 test("a finding that is solved on the clean twin: opgelost needs a measurement at the same place, and the seal stays valid", async () => {

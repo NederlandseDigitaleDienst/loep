@@ -4,6 +4,8 @@ Voor de vergelijking met een bestaand onderzoek van een onafhankelijke onderzoek
 
 De map `ijkset/` is van een andere soort: daar staat hoe vaak de regelsets en de eigen metingen gelijk hebben op de testgevallen van de ACT-regels van W3C. Zie [ijkset/README.md](ijkset/README.md). In `regelregister/` staat per regel van elke regelset wat de ijkset en afgeronde onderzoeken erover zeggen. Zie [regelregister/README.md](regelregister/README.md). In `snelle-meting/` staat hoe goed `quick`, de meting zonder taalmodel voor een pipeline, de uitkomst van een onderzoek voorspelt. Zie [snelle-meting/README.md](snelle-meting/README.md).
 
+In `deskundigen/` staat wat er klaarligt voor de vergelijking met onderzoeken van deskundigen: het protocol als concept, de drempels als voorstel en het rekenwerk. Er is nog niet mee gemeten. Zie [deskundigen/README.md](deskundigen/README.md).
+
 De map `weging/` zegt hoe de stap is gemeten die per bevinding vastlegt wie ze hindert en waar de ernst uit volgt: hoe vaak de ernst gelijk uitkomt bij herhaling, en wat daarbij niet is getoetst. Zie [weging/README.md](weging/README.md). In `herstelproef/` staat hoe goed `dev try` een oplossing van een schijnoplossing onderscheidt. Zie [herstelproef/README.md](herstelproef/README.md).
 
 De map `versies/` zegt per versie van loep wanneer die het laatst als geheel is gemeten, waartegen en wat daar uitkwam, in een bestand `<versie>.json`:

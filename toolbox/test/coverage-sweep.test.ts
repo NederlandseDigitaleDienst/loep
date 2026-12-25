@@ -17,6 +17,7 @@ import type { SiteModel } from "../src/lib/sitemodel.ts";
 import type { Recipe } from "../src/session/daemon.ts";
 import { startServer, type FixtureServer } from "./fixtures/session-site/server.ts";
 import { tempDir } from "./temp-dir.ts";
+import { measured } from "./measured.ts";
 
 /**
  * The measurements of the sweep that close what the judges of a full audit still had to measure
@@ -131,9 +132,9 @@ test("every link and button is measured under the pointer and with focus, in the
   const report = await hoverFocusContrast(page, seen);
   assert.equal(report.measured, report.controls, "every link and button on the first page");
   const hovered = report.rows.find((row) => row.control.includes("Eerste onderwerp") && row.trigger === "hover")!;
-  assert.equal(hovered.texts[0]!.outcome, "failed", "under the pointer the link is almost as dark as the page");
+  assert.equal(measured(hovered.texts)[0]!.outcome, "failed", "under the pointer the link is almost as dark as the page");
   const focused = report.rows.find((row) => row.control.includes("Eerste onderwerp") && row.trigger === "focus")!;
-  assert.equal(focused.texts[0]!.outcome, "passed");
+  assert.equal(measured(focused.texts)[0]!.outcome, "passed");
   const again = await hoverFocusContrast(page, seen);
   assert.deepEqual([again.controls, again.measured, again.rows.length], [report.controls, 0, 0], "on a second page the same links are not measured again");
   await page.context().close();

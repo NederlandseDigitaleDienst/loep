@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { canonicalJson, readJson, sha256, writeJson } from "./canonical.ts";
 import type { Step } from "../session/observations.ts";
@@ -54,8 +54,20 @@ import type { Blocker, Postcondition } from "./sitemodel.ts";
  * (`screenshotRegion`, `picture.regionClip`), and says whether the state still held right after the picture of the window
  * and after that of the whole page (`picture.heldAfterPicture`, `picture.heldAfterWholePage`). A state the picture closed is
  * opened once more for its measurements, and its picture of the whole page is left out when the state was gone in it.
+ * 23: a part of the interaction probe that did not work says so (`NotMeasured`, with why) instead of an empty list, `false` or null,
+ * which an earlier sweep left behind and which can not be told from a real answer (#180).
+ * 24: focus is also measured on what shows it around an element (`indicatorOn`, `appearsOnFocus`), a Tab loop says which key
+ * gets out (`wayOut`), a target says that something lies over it (`covered`), a field says which box around it draws its
+ * boundary (`enclosedBy`), and a page that scrolls sideways says to what (`pastEdge`, `scrollsToNothing`).
+ * 25: a page says which text of another party is there only because a request failed in this run (`notloaded.json`), and a
+ * change at a single key counts as a reaction only when it comes back with that key (`singleKeys.unattributed`).
+ * 26: a press, a paste, the second look at audio and video, an embedded window and a language detector that did not work say so
+ * too (`NotMeasured`), where they said "no reaction", "not there" or "does not play" before (#180).
+ * 27: a walk from the top follows a positive tabindex, a page is walked back with Shift+Tab (`tabwalk.back`), the facts have the item
+ * above a nested list, the caption of a figure, the columns of a table and a block styled as a heading, a page says where all
+ * the skip links it starts with point, a state which text came up outside a live region, and a player is no longer stopped before its button is tried.
  */
-export const SWEEP_STAMP_VERSION = 22;
+export const SWEEP_STAMP_VERSION = 27;
 
 /**
  * How the content of a page is read for its stamp. Raise when that changes: an older hash can then never match,
@@ -103,7 +115,7 @@ export const DOCUMENT_STAMP = "document.stamp.json";
  * Raise when what `measureDocument` reads from a file changes, so that a document measured before is read again.
  * The versions of the programs it calls are in the stamp as well.
  */
-export const DOCUMENTS_STAMP_VERSION = 1;
+export const DOCUMENTS_STAMP_VERSION = 2;
 
 export const PAGE_STAMP = "sweep.stamp.json";
 export const STATE_STAMP = "sweep.stamp.json";
@@ -118,6 +130,8 @@ export interface PageStamp {
   blockers?: string;
   /** Hash of the text and structure of the page as it was measured, with the blockers closed. */
   contentSha256: string;
+  /** What on the page was not measured, each with why (`NotMeasured`): a later sweep measures the page again. Absent when everything was. */
+  notMeasured?: string[];
   /** What this page added to the files that are about every page: its line in collect.json, and the blockers closed and write requests refused on it. */
   summary: Record<string, unknown>;
   dismissals: unknown[];
@@ -132,6 +146,19 @@ export async function readStamp<T>(path: string): Promise<T | null> {
   } catch {
     return null;
   }
+}
+
+/**
+ * Whether a command measures again what a sweep before it measured: `true` everything, a time (in milliseconds)
+ * everything from before it. The time is for a command with --fresh that waited for the site and goes on: what it
+ * measured itself before the site went down stands (#978).
+ */
+export type Fresh = boolean | number | undefined;
+
+/** Whether what this file says still stands under `fresh`. */
+export function standsUnder(path: string, fresh: Fresh): boolean {
+  if (typeof fresh !== "number") return !fresh;
+  return (statSync(path, { throwIfNoEntry: false })?.mtimeMs ?? 0) >= fresh;
 }
 
 export const pageStampPath = (runDir: string, slug: string): string => join(runDir, "pages", slug, PAGE_STAMP);
@@ -295,6 +322,8 @@ export async function remeasureReason(
   // A page measured while a stylesheet or script of the site did not arrive is measured again once, also with the same content.
   const missed = missedToRetry(stamp);
   if (missed.length > 0) return `bij de vorige meting ${missedNl(missed)}`;
+  // Something on the page could not be read then: the mark says that nobody saw it (#180).
+  if (stamp.notMeasured?.length) return `bij de vorige meting niet gemeten: ${stamp.notMeasured[0]}${stamp.notMeasured.length > 1 ? ` (en nog ${stamp.notMeasured.length - 1})` : ""}`;
   const retry = engineRetryReason(timedOut);
   if (retry) return retry;
   const current = await now();

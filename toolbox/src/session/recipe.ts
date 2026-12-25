@@ -42,7 +42,7 @@ const sameStep = (first: Step, second: Step): boolean => first.command === secon
 async function markBlockerSteps(runDir: string, recipes: Record<string, Recipe>): Promise<void> {
   const path = join(runDir, "site.json");
   if (!existsSync(path)) return;
-  const model = await readJson<{ blockers?: { recipe?: string | null }[] }>(path).catch(() => null);
+  const model = await readJson<{ blockers?: { recipe?: string | null }[] }>(path).catch(() => null); // empty: `loadSiteModel` and check-site refuse this model; without it no step counts as closing a blocker
   const names = new Set((model?.blockers ?? []).map((blocker) => blocker.recipe).filter((name): name is string => typeof name === "string"));
   const closers = [...names].map((name) => recipes[name]?.steps.slice(0, Math.max(0, recipes[name]!.steps.findIndex((step) => step.command === "goto")) || recipes[name]!.steps.length) ?? []).filter((steps) => steps.length > 0);
   for (const [name, recipe] of Object.entries(recipes)) {
@@ -83,6 +83,8 @@ export function adoptPage(context: BrowserContext, page: Page, scheme: StartStat
 
 export interface Held {
   holds: boolean;
+  /** Set when the page could not be asked: `holds` is then false because nobody looked. */
+  unchecked?: true;
   /** What was found, in Dutch: it is shown to the explorer when a recipe is refused. */
   detail: string;
 }
@@ -171,7 +173,7 @@ async function holdsNow(page: Page, post: Postcondition): Promise<Held> {
     );
   } catch (error) {
     const message = (error as Error).message.split("\n")[0]!;
-    return { holds: false, detail: /selector/i.test(message) ? `ongeldige selector "${post.selector}"` : `niet te controleren: ${message}` };
+    return /selector/i.test(message) ? { holds: false, detail: `ongeldige selector "${post.selector}"` } : { holds: false, detail: `niet te controleren: ${message}`, unchecked: true };
   }
 }
 

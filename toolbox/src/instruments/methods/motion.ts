@@ -31,7 +31,7 @@ interface MotionReport {
 export async function apiMotion(page: Page): Promise<ApiMotion> {
   const report = await call<MotionReport>(page, "motionReport");
   // Sound that plays by itself is no movement; only a picture that plays is.
-  const playingVideo = await page.evaluate(() => [...document.querySelectorAll("video")].filter((video) => !video.paused && !video.ended).length).catch(() => 0);
+  const playingVideo = await page.evaluate(() => [...document.querySelectorAll("video")].filter((video) => !video.paused && !video.ended).length);
   return { moves: report.runningAnimations > 0 || playingVideo > 0, playingVideo, runningAnimations: report.runningAnimations, autoplayMedia: report.autoplayMedia, marqueeBlink: report.marqueeBlink, gifImages: report.gifImages, longOrInfinite: report.longOrInfinite.slice(0, 5), intervals: report.intervals };
 }
 

@@ -6,7 +6,7 @@ import { after, test } from "node:test";
 import { judgeTrial, observationsOn, prepareJudge } from "../src/commands/judge-change.ts";
 import { trialRun } from "../src/commands/try.ts";
 import type { Choice } from "../src/harness/backend.ts";
-import { CHANGE_FILE, CHANGE_LOG, CHANGE_SCHEMA, type Change } from "../src/lib/change.ts";
+import { CHANGE_LOG, CHANGE_SCHEMA, changeOfRun, type Change } from "../src/lib/change.ts";
 import { answerProblems, judgementOf, judgeTask, VERSIONS, type JudgeAnswer, type Version } from "../src/lib/judgement.ts";
 import { tempDir } from "./temp-dir.ts";
 
@@ -43,13 +43,13 @@ async function measured(outcome = "geen schade gezien"): Promise<string> {
 
 /** What an agent leaves: an observation on each version, the change made in one of them, and its answer. */
 function work(dir: string, after: "ja" | "nee", matches = 1): void {
-  const changed = VERSIONS.find((version) => existsSync(join(dir, version, CHANGE_FILE)))!;
+  const changed = VERSIONS.find((version) => changeOfRun(join(dir, version)) !== null)!;
   for (const version of VERSIONS) {
     mkdirSync(join(dir, version, "observations", "main"), { recursive: true });
     writeFileSync(join(dir, version, "observations", "main", "0001.json"), JSON.stringify({ id: "main-0001", error: null, page: { url: `${PAGE}#zoek` } }));
   }
   writeFileSync(join(dir, changed, CHANGE_LOG), `${JSON.stringify({ url: PAGE, edit: 0, matches })}\n`);
-  writeFileSync(join(dir, "antwoord.json"), JSON.stringify(answer(changed, "ja", after)));
+  writeFileSync(join(dir, "werk", "antwoord.json"), JSON.stringify(answer(changed, "ja", after)));
 }
 
 test("the outcome follows from both versions, whichever had the change", () => {
@@ -90,8 +90,9 @@ test("nothing the agent is given says what the change is, which version has it, 
   assert.equal(first, judgeTask({ dir: "MAP", cli: /node (\S+cli\.ts)/.exec(first!)![1]!, findingNl: FINDING, urls: [PAGE] }));
   for (const word of [CHANGE.titleNl, "aria-label", "verdwenen", out, source, "oplossing", "wijziging"]) assert.ok(!first!.includes(word), word);
   for (const { dir, changed } of made) {
+    assert.deepEqual(...(VERSIONS.map((version) => readdirSync(join(dir, version)).sort()) as [string[], string[]]));
     for (const version of VERSIONS) {
-      assert.equal(existsSync(join(dir, version, CHANGE_FILE)), version === changed);
+      assert.equal(changeOfRun(join(dir, version)) !== null, version === changed);
       const files = readdirSync(join(dir, version)).map((name) => readFileSync(join(dir, version, name), "utf8")).join();
       for (const word of [CHANGE.titleNl, source, out, '"changed"']) assert.ok(!files.includes(word), word);
     }
@@ -107,7 +108,7 @@ test("without an agent the task waits, and the answer somebody else's agent leav
   const judged = await judgeTrial({ out, choice: null });
   assert.equal(judged.state === "beoordeeld" && judged.judgement.outcome, "opgelost");
   assert.ok(!existsSync((waiting as { task: string }).task));
-  assert.ok(existsSync(join(out, "beoordeling-1", "antwoord.json")));
+  assert.ok(existsSync(join(out, "beoordeling-1", "werk", "antwoord.json")));
   const text = readFileSync(join(out, "voorstel.md"), "utf8");
   const at = ["> De zoekknop heeft geen naam.", "## Wat loep heeft gemeten", "## Wat een agent heeft beoordeeld", "**opgelost.**", "## Wat een mens nog moet nagaan", "Kon de agent niet nagaan: Wat de server met de zoekvraag doet.", "## De wijziging"].map((part) => text.indexOf(part));
   assert.ok(at.every((position, index) => position > (at[index - 1] ?? -1)), at.join());
@@ -120,7 +121,7 @@ test("without an agent the task waits, and the answer somebody else's agent leav
 test("an answer that is not whole stays with the agent that writes it", async () => {
   const out = await measured();
   const { task } = (await judgeTrial({ out, choice: null })) as { task: string };
-  writeFileSync(join(task, "..", "antwoord.json"), '{ "versies": [');
+  writeFileSync(join(task, "..", "werk", "antwoord.json"), '{ "versies": [');
   await assert.rejects(judgeTrial({ out, choice: null }), /geen geldige JSON/);
   work(join(task, ".."), "nee");
   assert.equal((await judgeTrial({ out, choice: null })).state, "beoordeeld");

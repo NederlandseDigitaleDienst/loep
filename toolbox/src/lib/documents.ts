@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { readJsonSync } from "./canonical.ts";
 import { isInScope, originsNl, scopePrefix, siteOrigins, type OriginSource } from "./origins.ts";
+import type { RecordedVia } from "./recorded.ts";
 import { decodeWindows1252, textDecoder } from "./text-decoder.ts";
 
 /**
@@ -200,7 +201,7 @@ export interface InventoryDocument {
   linkedFrom: { page: string; text: string; download?: string }[];
   /** What the server said to one HEAD request; null when it was not asked or did not answer. */
   bytes: number | null;
-  /** `Last-Modified` as an ISO date. Office files from before 23 September 2018 can be exempt; this only records the date. */
+  /** `Last-Modified` as an ISO date. Office files from before 23 September 2018 are exempt (`exemptByDate`). */
   lastModified: string | null;
   contentType: string | null;
   status: number | null;
@@ -344,7 +345,7 @@ export interface PdfFacts {
   tagTextRead: boolean;
   encryption: { encrypted: boolean; /** False when the file forbids assistive technology to read the text. */ accessibilityAllowed: boolean };
   /** Per page: how many characters of text it has, and whether it is a picture of text only. */
-  pageText: { page: number; characters: number; /** Words that text recognition found in the picture of the page; null when not tried. */ recognisedWords: number | null; scanOnly: boolean | null; /** How the order of the tags compares with the order in the content: "gelijk", "andere volgorde", "andere inhoud", or null when it cannot be told. */ order: string | null }[];
+  pageText: { page: number; characters: number; /** Words that text recognition found in the picture of the page; null when not tried. */ recognisedWords: number | null; /** The first words of those that the text layer of the page does not have; null when not tried, absent in an older measurement. */ notInTextLayer?: string[] | null; scanOnly: boolean | null; /** How the order of the tags compares with the order in the content: "gelijk", "andere volgorde", "andere inhoud", or null when it cannot be told. */ order: string | null }[];
   scanPages: number[];
   /** Why text recognition was not tried on pages without text, when it was not. */
   scanNotCheckedNl: string | null;
@@ -507,19 +508,46 @@ export interface EvaluationDocuments {
   notChosenByKind: Partial<Record<DocumentKind, number>>;
   /** The criteria whose procedure takes the documents into account. */
   criteria: string[];
-  items: { label: string; url: string; kind: DocumentKind; title: string | null; pages: number | null; status: DocumentFacts["status"] | "notMeasured"; reasonNl: string | null; reason: string; lastModified: string | null; /** The limit of loep that kept the document from being read; absent otherwise. */ limit?: "size" | "time"; /** A tagged pdf whose tag text could not be read; absent otherwise. */ tagTextNotRead?: true }[];
+  items: { label: string; url: string; kind: DocumentKind; title: string | null; pages: number | null; status: DocumentFacts["status"] | "notMeasured"; reasonNl: string | null; reason: string; lastModified: string | null; /** The limit of loep that kept the document from being read; absent otherwise. */ limit?: "size" | "time"; /** A tagged pdf whose tag text could not be read; absent otherwise. */ tagTextNotRead?: true; /** Under the exemption for old office files: a finding on this document alone does not count (#964). Absent otherwise, and in an evaluation from before this was decided. */ exempt?: true; /** An old document a person said is needed for a running process: it counts like any other. Absent otherwise. */ needed?: NeededDocument }[];
 }
 
-/** The date before which an office file can fall under the exemption of the law, when it is not needed for a running process. */
+/** The date before which an office file falls under the exemption of the law, when it is not needed for a running process. */
 export const EXEMPTION_DATE = "2018-09-23";
+export const EXEMPTION_DATE_NL = "23 september 2018";
+
+/** The exemption is for office file formats, pdf among them: not for a picture or plain text, which a browser shows itself. */
+const OFFICE_KINDS: readonly DocumentKind[] = ["pdf", "docx", "odt", "rtf", "pptx", "odp", "xlsx", "ods", "doc", "xls", "ppt"];
+
+/** A date before there were documents on the web is a placeholder of the server, such as 1 January 1970: no date. */
+const FIRST_PLAUSIBLE_DATE = "1995-01-01";
+
+/** Whether the server dates this document before the date of the exemption. Without a date it is never exempt: then nobody knows. */
+export const exemptByDate = (document: { kind: DocumentKind; lastModified: string | null }): boolean =>
+  document.lastModified !== null && document.lastModified.slice(0, 10) >= FIRST_PLAUSIBLE_DATE && document.lastModified.slice(0, 10) < EXEMPTION_DATE && OFFICE_KINDS.includes(document.kind);
+
+/** That an old document is needed for a running process, as a person recorded it with `audit answer --document`. The name stays in the run. */
+export interface NeededDocument {
+  /** What the person said it is needed for. */
+  didNl: string;
+  role: string;
+  answeredAt: string;
+  recordedVia?: RecordedVia;
+}
 
 const plural = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
 const listNl = (items: string[]): string => (items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} en ${items.at(-1)}`);
 
+/** What the exemption makes of one document: exempt, or needed after all, or neither because it is not old. */
+function exemptionOf(item: SampleDocument, needed: ReadonlyMap<string, NeededDocument>): { exempt?: true; needed?: NeededDocument } {
+  if (!exemptByDate(item)) return {};
+  const said = needed.get(item.url);
+  return said ? { needed: said } : { exempt: true };
+}
+
 /** Said of a document that ran into a limit of loep, with the reason that was recorded. */
 export const notReadByLimitNl = (reasonNl: string | null): string => `niet ingelezen door een grens van loep${reasonNl ? `, want ${reasonNl}` : ""}`;
 
-export function evaluationDocuments(documents: DocumentData[], population: { onSite: number; byKind: Partial<Record<DocumentKind, number>>; elsewhere: number; notChosen: number; notChosenByKind: Partial<Record<DocumentKind, number>> }, criteria: string[]): EvaluationDocuments {
+export function evaluationDocuments(documents: DocumentData[], population: { onSite: number; byKind: Partial<Record<DocumentKind, number>>; elsewhere: number; notChosen: number; notChosenByKind: Partial<Record<DocumentKind, number>> }, criteria: string[], needed: ReadonlyMap<string, NeededDocument> = new Map()): EvaluationDocuments {
   return {
     onSite: population.onSite,
     byKind: population.byKind,
@@ -527,7 +555,7 @@ export function evaluationDocuments(documents: DocumentData[], population: { onS
     notChosen: population.notChosen,
     notChosenByKind: population.notChosenByKind,
     criteria,
-    items: documents.map((document) => ({ label: document.label, url: document.item.url, kind: document.item.kind, title: document.facts?.title ?? null, pages: document.facts?.pages ?? null, status: document.facts?.status ?? "notMeasured", reasonNl: document.facts ? document.facts.reasonNl : "het document is niet gemeten: het commando documents is niet gedraaid", reason: document.item.reason, lastModified: document.item.lastModified, ...(document.facts?.limit ? { limit: document.facts.limit } : {}), ...(document.facts?.pdf?.tagged && !document.facts.pdf.tagTextRead ? { tagTextNotRead: true as const } : {}) })),
+    items: documents.map((document) => ({ label: document.label, url: document.item.url, kind: document.item.kind, title: document.facts?.title ?? null, pages: document.facts?.pages ?? null, status: document.facts?.status ?? "notMeasured", reasonNl: document.facts ? document.facts.reasonNl : "het document is niet gemeten: het commando documents is niet gedraaid", reason: document.item.reason, lastModified: document.item.lastModified, ...(document.facts?.limit ? { limit: document.facts.limit } : {}), ...(document.facts?.pdf?.tagged && !document.facts.pdf.tagTextRead ? { tagTextNotRead: true as const } : {}), ...exemptionOf(document.item, needed) })),
   };
 }
 
@@ -562,7 +590,8 @@ export function documentScopeNl(documents: EvaluationDocuments | null, origins: 
   const limited = documents.items.filter((item) => item.limit !== undefined);
   const failed = documents.items.filter((item) => (item.status === "failed" || item.status === "notMeasured") && item.limit === undefined);
   const tagText = documents.items.filter((item) => item.tagTextNotRead);
-  const old = documents.items.filter((item) => item.lastModified !== null && item.lastModified.slice(0, 10) < EXEMPTION_DATE);
+  const exempt = documents.items.filter((item) => item.exempt);
+  const needed = documents.items.filter((item) => item.needed);
   const limitations = [
     `Documenten: op de site staan ${plural(documents.onSite, "document", "documenten")} (${kindsNl(documents.byKind)}). De toolbox leest de soorten ${readKinds} in. ${plural(read.length, "document is", "documenten zijn")} ingelezen en beoordeeld${read.length > 0 ? ` (${read.map((item) => item.label).join(", ")})` : ""}. Gelezen is wat in het bestand staat: tags, titel, taal, koppen, tekstalternatieven, tabellen, lijsten, links en formuliervelden, en bij een pdf de uitkomst van veraPDF (PDF/UA-1). Er is geen kantoorpakket en geen schermlezer gebruikt, en van een kantoorbestand is er geen beeld.`,
     `Documenten zijn beoordeeld op de criteria ${listNl(documents.criteria)}. Op de andere criteria zijn ze niet beoordeeld, bijvoorbeeld contrast, bediening met het toetsenbord en foutmeldingen in formulieren.`,
@@ -572,7 +601,8 @@ export function documentScopeNl(documents: EvaluationDocuments | null, origins: 
     ...(failed.length > 0 ? [`${plural(failed.length, "document was", "documenten waren")} niet op te halen of niet te openen en ${failed.length === 1 ? "is" : "zijn"} niet onderzocht: ${failed.map((item) => `${item.label} (${item.reasonNl ?? "reden onbekend"})`).join("; ")}.`] : []),
     ...(documents.notChosen > 0 ? [`${plural(documents.notChosen, "document is", "documenten zijn")} niet voor de steekproef gekozen (${kindsNl(documents.notChosenByKind)}) en ${documents.notChosen === 1 ? "is" : "zijn"} niet onderzocht.`] : []),
     ...(documents.elsewhere > 0 ? [`${plural(documents.elsewhere, "document staat", "documenten staan")} op een ander domein en ${documents.elsewhere === 1 ? "is" : "zijn"} niet onderzocht.`] : []),
-    ...(old.length > 0 ? [`Van ${plural(old.length, "document", "documenten")} in de steekproef is de datum volgens de server van voor 23 september 2018 (${old.map((item) => item.label).join(", ")}). Kantoorbestanden van voor die datum kunnen onder een wettelijke uitzondering vallen als ze niet nodig zijn voor een lopend proces. Dat is hier niet beoordeeld: ze zijn onderzocht als de andere.`] : []),
+    ...(exempt.length > 0 ? [`Van ${plural(exempt.length, "document", "documenten")} in de steekproef is de datum volgens de server van voor ${EXEMPTION_DATE_NL} (${exempt.map((item) => item.label).join(", ")}). De wet zondert kantoorbestanden van voor die datum uit, tenzij ze nodig zijn voor een lopend proces. ${exempt.length === 1 ? "Het document is" : "De documenten zijn"} wel onderzocht, maar een bevinding die alleen daarop staat, telt niet mee voor de uitkomst; ze staat apart bij het criterium. Is een document toch nodig voor een lopend proces, dan legt de eigenaar dat vast met audit answer --document, en telt het mee.`] : []),
+    ...(needed.length > 0 ? [`${needed.map((item) => `Document ${item.label} is volgens de server van voor ${EXEMPTION_DATE_NL}, maar telt mee: een persoon (functie: ${item.needed!.role}) legde vast dat het nodig is voor een lopend proces. ${item.needed!.didNl.replace(/\.?$/, ".")}`).join(" ")}`] : []),
     "Gezocht is naar documenten via links op de pagina's en in de sitemap. Een document dat alleen via een script of na het versturen van een formulier te bereiken is, is niet gevonden.",
   ];
   return {

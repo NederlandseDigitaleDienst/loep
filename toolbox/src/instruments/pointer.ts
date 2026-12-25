@@ -1,8 +1,9 @@
-import type { Page } from "playwright";
+import type { ElementHandle, Page } from "playwright";
 import { call } from "../browser/call.ts";
 import type { States } from "../lib/rundata.ts";
 import type { Described } from "./activate.ts";
 import { changeNl, compareChange, hasChange, readChangeState, type Change, type ChangeAspect, type ChangeState } from "./change.ts";
+import { isNotMeasured, notMeasuredBecause, orDocumentGone, type NotMeasured } from "../lib/not-measured.ts";
 
 export const DOWN_EVENTS = ["mousedown", "pointerdown", "touchstart"];
 
@@ -89,6 +90,32 @@ const ACTED: ChangeAspect[] = ["url", "dialogs", "text", "states", "scroll", "fu
 const PAUSE_MS = 350;
 
 /**
+ * Take the focus out of a field before a control is pressed, and wait. The press would do that too, and
+ * the message a field shows when it is left is not what the control does. Where the control goes away
+ * with the focus, as a suggestion under a search field, the field gets its focus back.
+ */
+export async function leaveFieldFirst(page: Page, control: ElementHandle<Node> | null): Promise<void> {
+  if (!control) return;
+  type Library = { __loep: { leaveField: (element: Element) => HTMLElement | null; isVisible: (element: Element) => boolean } };
+  const field = await control.evaluateHandle((element) => (window as unknown as Library).__loep.leaveField(element as Element));
+  if (!field.asElement()) return;
+  await page.waitForTimeout(PAUSE_MS);
+  const kept = await control.evaluate((element) => element.isConnected && (window as unknown as Library).__loep.isVisible(element as Element)).catch(() => true); // empty: the page went elsewhere, and the reading of the press says so
+  if (kept) return;
+  // A list that comes with what is typed only comes back when the field says that it was typed in.
+  await field
+    .evaluate((element) => {
+      element!.focus({ preventScroll: true });
+      element!.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true }));
+    })
+    .catch(() => undefined);
+  await page.waitForTimeout(PAUSE_MS);
+}
+
+const GONE_BEFORE_PRESS = notMeasuredBecause("wat het bedieningselement bij het indrukken doet, is niet gemeten: de pagina ging weg voordat de aanwijzer werd ingedrukt");
+const isRead = (state: ChangeState | null | NotMeasured): state is ChangeState => state !== null && !isNotMeasured(state);
+
+/**
  * Press the pointer down on a control that listens for a down-event, look, then move away
  * and release, and look again. A control that already acts on the press, in a way that is
  * still there after the pointer was released elsewhere, gives the user no way to back out
@@ -96,6 +123,7 @@ const PAUSE_MS = 350;
  * dialogs, scrolling and the address. Null when the control is gone.
  */
 export async function probeDownEvent(page: Page, target: Described & Partial<Pick<DownTarget, "kind" | "via">>, options: { label: string; listening: Set<string> }): Promise<NonNullable<States["downEvents"]>[number] | null> {
+  await leaveFieldFirst(page, (await page.evaluateHandle((chain) => (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLElement | null } }).__loep.resolve(chain), target.path)).asElement());
   const box = await page.evaluate((chain) => {
     const element = (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLElement | null } }).__loep.resolve(chain);
     if (!element) return null;
@@ -105,7 +133,12 @@ export async function probeDownEvent(page: Page, target: Described & Partial<Pic
   }, target.path);
   if (!box) return null;
   const place = target.path.join(" >>> ");
-  const read = (): Promise<ChangeState | null> => readChangeState(page, place).catch(() => null);
+  const address = page.url();
+  // A page that went away while it was read gives null: that is a reaction. One that does not answer says nothing about the control.
+  const read = async (): Promise<ChangeState | null | NotMeasured> => {
+    const state = await orDocumentGone("wat het bedieningselement bij het indrukken doet", readChangeState(page, place));
+    return isNotMeasured(state) && page.url() !== address ? null : state;
+  };
   const away = await read();
   // Pointing at a control can show something by itself (a tooltip); that is not the press.
   await page.mouse.move(box.x, box.y);
@@ -120,20 +153,22 @@ export async function probeDownEvent(page: Page, target: Described & Partial<Pic
   const released = await read();
   const base = { page: options.label, control: `${target.tag} "${target.text.slice(0, 40)}" [${target.region ?? "-"}]`, ...(target.kind ? { kind: target.kind } : {}), ...(target.via ? { via: target.via } : {}), listenerOn: [...options.listening].sort().join(", ") };
   // A page that could not be read any more went somewhere else: that is a reaction too.
-  if (!away || !pointing || !down) return { ...base, changeOnDown: down ? null : `de pagina was na het indrukken niet meer te lezen (adres ${page.url()})`, changeAfterReleaseElsewhere: null };
+  const unread = [away, pointing, down].find(isNotMeasured) ?? (away && pointing ? null : GONE_BEFORE_PRESS);
+  if (unread) return { ...base, changeOnDown: unread, changeAfterReleaseElsewhere: unread };
+  if (!isRead(away) || !isRead(pointing) || !isRead(down)) return { ...base, changeOnDown: `de pagina was na het indrukken niet meer te lezen (adres ${page.url()})`, changeAfterReleaseElsewhere: null };
   const onDown = compareChange(pointing, down);
   const hover = compareChange(away, pointing);
   // What pointing brought goes again when the pointer leaves; taking that back is not the control acting.
   const fromPointing = new Set([...hover.appeared, ...hover.disappeared, ...hover.live].map((chunk) => chunk.replace(/\d+/g, "#")));
-  const afterRelease = released ? compareChange(down, released, fromPointing) : null;
+  const afterRelease = isRead(released) ? compareChange(down, released, fromPointing) : null;
   const acted = hasChange(onDown, ACTED);
   // Is what the press did still there once the pointer was released somewhere else?
-  const undone = acted && released !== null && !hasChange(compareChange(pointing, released, fromPointing), ACTED);
+  const undone = acted && isRead(released) && !hasChange(compareChange(pointing, released, fromPointing), ACTED);
   return {
     ...base,
     changeOnDown: changeNl(onDown, ACTED),
-    changeAfterReleaseElsewhere: released === null ? `de pagina was na het loslaten niet meer te lezen (adres ${page.url()})` : changeNl(afterRelease!, ACTED),
-    ...(acted ? { undoneByReleasingElsewhere: undone, effectOnDown: effects(onDown) } : {}),
+    changeAfterReleaseElsewhere: isNotMeasured(released) ? released : released === null ? `de pagina was na het loslaten niet meer te lezen (adres ${page.url()})` : changeNl(afterRelease!, ACTED),
+    ...(acted ? { ...(isNotMeasured(released) ? {} : { undoneByReleasingElsewhere: undone }), effectOnDown: effects(onDown) } : {}),
     details: { onDown, afterRelease },
   };
 }

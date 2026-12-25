@@ -13,6 +13,7 @@ import { holds } from "../src/session/recipe.ts";
 import type { Surface } from "../src/session/surface.ts";
 import { startServer, type FixtureServer } from "./fixtures/session-site/server.ts";
 import { tempDir } from "./temp-dir.ts";
+import { measured } from "./measured.ts";
 
 /**
  * The measurements that close what a full audit of a real site left open: the pointer probes by
@@ -109,7 +110,7 @@ test("controls that look and behave alike are one kind, whatever their classes a
   assert.equal(coverage.examined, 8);
   const pointedAt = new Set(run.contrast.map((entry) => entry.control));
   assert.ok([...pointedAt].some((control) => control.includes("Uitgelicht")), "the link with its own style under the pointer is a kind of its own, and is pointed at");
-  assert.ok(run.contrast.some((entry) => entry.control.includes("Uitgelicht") && entry.trigger === "hover" && entry.texts.some((text) => text.ratio !== null && text.ratio < text.required)), "its pale text under the pointer is measured");
+  assert.ok(run.contrast.some((entry) => entry.control.includes("Uitgelicht") && entry.trigger === "hover" && measured(entry.texts).some((text) => text.ratio !== null && text.ratio < text.required)), "its pale text under the pointer is measured");
   assert.ok([...pointedAt].some((control) => control.includes("Meer")), "a button of another size is a kind of its own");
 
   // The press probe: three answers with the same code on the press are one kind, the button with other code another.
@@ -168,7 +169,7 @@ test("in an opened state the probes take what is new there, and open the state a
   const pressed = await inState(panelState(counter), (source, narrow) => pressing.on({ label: "component-paneel", narrow, state: "component-paneel", shot: "state-paneel" }, source, new Set(), false));
   assert.deepEqual([pressed.found!.kindsFound, pressed.found!.pressed], [1, 1]);
   assert.equal(pressing.results[0]!.state, "component-paneel");
-  assert.match(pressing.results[0]!.changeOnDown!, /Gekozen\./);
+  assert.match(String(pressing.results[0]!.changeOnDown), /Gekozen\./);
 });
 
 test("the press probe tries the elements that listen, not every element of a tag that listens, and keeps a page while a press changed nothing", async () => {

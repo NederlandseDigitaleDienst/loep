@@ -593,7 +593,7 @@
       if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue;
       let top = document.elementFromPoint(x, y);
       for (let inner = top?.shadowRoot?.elementFromPoint(x, y); inner && inner !== top; inner = top.shadowRoot?.elementFromPoint(x, y)) top = inner;
-      if (!top || top === element) continue;
+      if (!top || top === element || window.__loep?.cutOffAt(element, x, y)) continue;
       let related = false;
       for (let current = top; current; current = composedParent(current)) if (current === element) related = true;
       for (let current = element; current; current = composedParent(current)) if (current === top) related = true;

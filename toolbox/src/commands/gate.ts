@@ -6,7 +6,8 @@ import { readJson, sha256, sha256File, writeFileAtomic, writeJson } from "../lib
 import { imagesNotSeen, imagesNotSeenIn, imagesNotSeenNl, IMAGES_NOT_SEEN_PROBLEM_NL } from "../lib/images-not-seen.ts";
 import { startedDownload } from "../lib/documents.ts";
 import { enginesToRetry, enginesWithoutResult, type EngineRun } from "../lib/engines.ts";
-import { expectedFocusable, reachedByKeyboard, representativePages } from "../lib/extractors.ts";
+import { partNotLoadedNl, expectedFocusable, reachedByKeyboard, representativePages } from "../lib/extractors.ts";
+import { isNotMeasured } from "../lib/not-measured.ts";
 import { type Manifest, type ManifestStep, stepStart, writeManifest } from "../lib/manifest.ts";
 import { fill, readTemplate } from "../lib/templates.ts";
 import { exploreRoundBudget, exploreTime as exploreTimeOf, exploreTotalMinutes, sweepMinutes, type Outage } from "../lib/explore-budget.ts";
@@ -324,11 +325,11 @@ export function gateChecks(run: RunData): { checks: Check[]; gaps: Gap[]; warnin
   }
   add("coverage", coverageGaps, "elke pagina en elke toestand heeft de metingen die de veegronde moet leveren");
 
-  // 4. Walks that ended in a trap.
-  const trapped = run.pages.filter((page) => page.tabwalk.outcome === "trapped");
+  // 4. Walks that ended in a trap, or in a loop only another key than Tab gets out of.
+  const trapped = run.pages.filter((page) => page.tabwalk.outcome === "trapped" || page.tabwalk.outcome === "tab-loop");
   add(
     "tab-trapped",
-    trapped.map((page) => ({ check: "tab-trapped", ...on(page), state: "default", missingNl: `De Tab-proef kwam drie keer op dezelfde plek uit en stopte: ${where(page.tabwalk.stops.at(-1)!).slice(0, 120)}. Wat daarna in de Tab-volgorde komt, is niet onderzocht. Ga na of dit een echte toetsenbordval is.`, measured: { stops: page.tabwalk.stopCount } })),
+    trapped.map((page) => ({ check: "tab-trapped", ...on(page), state: "default", missingNl: `De Tab-proef kwam drie keer op dezelfde plek uit en stopte: ${where(page.tabwalk.stops.at(-1)!).slice(0, 120)}. Wat daarna in de Tab-volgorde komt, is niet onderzocht. ${page.tabwalk.wayOut ? `Met ${page.tabwalk.wayOut.key} komt de focus er wel uit, dus het is geen toetsenbordval; ga na of Tab de rest van de pagina bereikt.` : "Ga na of dit een echte toetsenbordval is."}`, measured: { stops: page.tabwalk.stopCount } })),
     "geen enkele Tab-proef liep vast",
   );
   for (const page of run.pages.filter((entry) => entry.tabwalk.outcome === "limit-reached" || entry.tabwalk.outcome === "navigated-on-focus" || entry.tabwalk.outcome === "focus-lost")) {
@@ -423,6 +424,15 @@ export function gateChecks(run: RunData): { checks: Check[]; gaps: Gap[]; warnin
       });
   }
   add("page-resource-not-loaded", pageNotLoadedGaps, "elke pagina is gemeten met de stylesheets en scripts van de site zelf");
+
+  // A part of another party that shows an error only because its request did not get through in this run: not measured, and no content of the site (#973).
+  for (const page of run.pages) {
+    const found = page.partsNotLoaded;
+    if (!found) continue;
+    const place = { check: "outside-part-not-loaded", ...on(page), state: "default" };
+    if (isNotMeasured(found)) limitations.push({ ...place, missingNl: `Verzoeken van een andere partij kwamen er in deze run niet door, en ${found.reasonNl}.` });
+    else for (const part of found.parts.filter((entry) => entry.texts.length > 0)) limitations.push({ ...place, missingNl: `Niet geladen: het onderdeel van ${part.party} op deze pagina. ${partNotLoadedNl(part)} Wat het onderdeel een bezoeker toont, is niet onderzocht.` });
+  }
 
   // 5. The sweep itself must be complete, from the same definition `tasks` refuses on (#765).
   add("sweep-complete", sweepRun.sweepComplete, "collect, contrast en states hebben gedraaid");
@@ -944,7 +954,7 @@ export function nothingToOperate(page: Pick<PageData, "tabwalk" | "facts" | "ope
 const countsFor = (sheet: Pick<Sheet, "nothingToOperate">, question: { id: string }): boolean => !(question.id === "taborder" && sheet.nothingToOperate);
 
 /** Outcomes of a Tab walk that stopped before the end of the Tab order: what comes after its last stop was not examined. */
-const ENDED_EARLY = new Set(["trapped", "limit-reached", "navigated-on-focus", "focus-lost"]);
+const ENDED_EARLY = new Set(["trapped", "tab-loop", "limit-reached", "navigated-on-focus", "focus-lost"]);
 
 /** What tile 3 does not show by itself: how many stops there are, so that "not in view" is not taken for "not reachable". */
 function tabStopsText(stops: NonNullable<Sheet["tabStops"]>): string {

@@ -222,7 +222,7 @@ test("the same colour measured on the same element is one defect, whatever each 
   assert.equal(mergeFindings(evaluationWith({ "1.4.1": [{ ...wideProse, where: "#menu app-list-item, item van de huidige pagina", page: "P02", pagesAffected: "P02" }], "1.4.11": [{ ...narrowProse, where: "#crumbs app-crumb, huidige pagina" }] })).length, 2);
 });
 
-test("three findings with the same measured pair of colours at one element are one line in the work list, with the criteria", () => {
+test("three findings with the same measured pair of colours at one element are one defect in the report, with the criteria", () => {
   const item = (nth: number): string[] => [`#menu > app-list > app-list-item:nth-of-type(${nth})`, "div > a"];
   // Each judge cites the item that is current on the page it looked at: another item of the same menu on every page.
   const draft = (page: string, nth: number, extra: Partial<Draft> = {}): Draft => ({ where: "item van de huidige pagina in het zijmenu", page, pagesAffected: `${page} en P02`, observedNl: "Het vlak is #D9DEE5 op #f5f7f9 (1,2:1).", targets: [{ page, path: item(nth), state: null }], ...extra });
@@ -231,12 +231,12 @@ test("three findings with the same measured pair of colours at one element are o
   const defects = mergeFindings(evaluation);
   assert.equal(defects.length, 1);
   assert.deepEqual([defects[0]!.findingIds, defects[0]!.mergedBy, defects[0]!.mainCriterion, defects[0]!.alsoCriteria], [["T-1.4.1-1", "T-1.4.3-1", "T-1.4.11-1"], ["cause"], "1.4.1", ["1.4.3", "1.4.11"]]);
-  // The outcome per criterion and the findings stay as they were; the work list has one line.
+  // The outcome per criterion and the findings stay as they were; the report has one defect.
   assert.deepEqual(evaluation.criteria.filter((criterion) => criterion.findings.length > 0).map((criterion) => [criterion.id, criterion.outcome, criterion.findings.length]), [["1.4.1", "failed", 1], ["1.4.3", "failed", 1], ["1.4.11", "failed", 1]]);
   evaluation.defects = defects;
-  const worklist = renderMarkdown(evaluation).split("## Wat nu")[1]!.split("\n## ")[0]!;
-  assert.equal(worklist.split(`<a id="${defects[0]!.id}"></a>`).length - 1, 1);
-  assert.ok(worklist.includes("Hoofdcriterium 1.4.1, raakt ook 1.4.3, 1.4.11."));
+  const chapter = renderMarkdown(evaluation).split("## Gebreken\n")[1]!.split("\n## ")[0]!;
+  assert.equal(chapter.split(`<a id="${defects[0]!.id}"></a>`).length - 1, 1);
+  assert.ok(chapter.includes("Criterium [1.4.1](#sc-1.4.1), raakt ook [1.4.3](#sc-1.4.3), [1.4.11](#sc-1.4.11) · "));
 
   // The same component in the same words, without observations, is the same element too.
   const named = (page: string, criterion: string): Draft => ({ where: "het zoekveld", page, component: "Zoekveld", observedNl: `Rand ${criterion}: #949494 op #ffffff.` });

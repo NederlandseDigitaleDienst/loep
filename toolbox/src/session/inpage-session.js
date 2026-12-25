@@ -206,10 +206,16 @@
     if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return null;
     let top = document.elementFromPoint(x, y);
     for (let inner = top?.shadowRoot?.elementFromPoint(x, y); inner && inner !== top; inner = top.shadowRoot?.elementFromPoint(x, y)) top = inner;
-    if (!top || top === element || within(element, top) || within(top, element)) return null;
+    if (!top || top === element || within(element, top) || within(top, element) || loep().cutOffAt(element, x, y)) return null;
     // A label paints over the input it belongs to; that is the control itself, not a cover.
     if (element.labels && [...element.labels].some((label) => within(label, top))) return null;
     return top;
+  }
+
+  /** Whether the centre of the element is scrolled out of ("scrolls") or cut off by ("cuts") a box around it, such as a menu that scrolls (#981). */
+  function outOfBox(element) {
+    const rect = element.getBoundingClientRect();
+    return loep().cutOffAt(element, rect.x + rect.width / 2, rect.y + rect.height / 2);
   }
 
   /**
@@ -276,6 +282,7 @@
         type: element.localName === "input" ? element.type : undefined,
         value: element.matches("input:not([type=password]),textarea,select") && element.value ? String(element.value).slice(0, 40) : undefined,
         coveredBy: cover ? `${cover.localName}${cover.id ? `#${cover.id}` : ""}` : undefined,
+        outOfBox: outOfBox(element) ?? undefined,
         inset: kind === "frame" ? ["Left", "Top"].map((side) => (parseFloat(getComputedStyle(element)[`border${side}Width`]) || 0) + (parseFloat(getComputedStyle(element)[`padding${side}`]) || 0)) : undefined,
         scale: kind === "frame" ? [element.offsetWidth > 0 ? element.getBoundingClientRect().width / element.offsetWidth : 1, element.offsetHeight > 0 ? element.getBoundingClientRect().height / element.offsetHeight : 1] : undefined,
       });

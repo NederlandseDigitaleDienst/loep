@@ -1,17 +1,16 @@
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { pageLabels, readJson, sha256, sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
 import type { Evaluation, ReportFinding } from "../lib/evaluation.ts";
-import { agentLoginNl, LOGIN_SESSION_FILE, loginForRun, RUN_SECRETS_FILE } from "../lib/login.ts";
+import { agentLoginNl } from "../lib/login.ts";
 import { stepStart, toolboxVersion, writeManifest } from "../lib/manifest.ts";
 import { loadAllProcedures } from "../lib/procedures.ts";
-import { EXTRA_FIXED_READS_FILE, readsForRun } from "../lib/reads.ts";
 import { dateNl, deriveRechecks, rechecksMarkdownLines, REPORT_TEXT } from "../lib/report-markdown.ts";
-import { SITE_CHECK_FILE, SITE_MODEL_FILE } from "../lib/sitemodel.ts";
+import { prepareSideRun } from "../lib/side-run.ts";
 import { readTemplate } from "../lib/templates.ts";
 import { canonicalCommand, LOOK_COMMANDS, MEASURE_COMMANDS, OBSERVATION_ID, sessionOfObservation } from "../lib/verdict.ts";
 import { criterionById } from "../lib/wcag.ts";
-import { makeWorkDir } from "../lib/workdir.ts";
+import { draftOf, makeWorkDir, takeDraft } from "../lib/workdir.ts";
 import { cliCall } from "../lib/commands.ts";
 import { loadObservations } from "./instrument-tasks.ts";
 import { fill } from "../lib/templates.ts";
@@ -23,8 +22,8 @@ import { RECHECKS_DIR } from "./verify.ts";
  * evaluation. Everything it writes stands in `rechecks/<finding or criterion>/<moment>/`, which
  * the seal does not cover, so a sealed and signed run stays valid. That folder is a small run of
  * its own for the session of the agent: copies of what a session needs to find the site and its
- * states (inventory, sample, site model, recipes), a manifest with the toolbox of today, and no
- * permission to send. The agent's observations land there, never among those of the evaluation.
+ * states (inventory, sample, site model, recipes), a manifest with the toolbox of today, for a site
+ * behind a login the origins that were declared a test environment, and no permission to send. The agent's observations land there, never among those of the evaluation.
  */
 
 export { RECHECKS_DIR };
@@ -37,8 +36,6 @@ const ORDER = "opdracht.json";
 const TASK = "opdracht.md";
 const OUTPUT = "uitkomst.json";
 const STAMP = "uitkomst.stamp.json";
-/** What a session needs of the run to find the site, its pages by label and its saved states, and the extra fixed read rules of a test server on this machine. */
-const COPIED_FILES = ["inventory.json", "sample.json", SITE_MODEL_FILE, SITE_CHECK_FILE, EXTRA_FIXED_READS_FILE];
 const SHOWING = new Set<string>([...LOOK_COMMANDS, ...MEASURE_COMMANDS]);
 
 /** Where the defect was seen during the evaluation: the page, the window and whether a state had to be made first. */
@@ -168,15 +165,7 @@ export async function recheck(runDir: string, what: { finding?: string | undefin
   const workspace = resolve(runDir, dir);
   if (existsSync(workspace)) throw new Error(`${dir} bestaat al; wacht een seconde en probeer het opnieuw`);
   mkdirSync(workspace, { recursive: true });
-  for (const name of COPIED_FILES) if (existsSync(join(runDir, name))) copyFileSync(join(runDir, name), join(workspace, name));
-  if (existsSync(join(runDir, "recipes"))) cpSync(join(runDir, "recipes"), join(workspace, "recipes"), { recursive: true });
-  // The session of a person who logged in is used where it lies, never copied: it is a secret.
-  // The secrets of the run hold here too: the same register, not a copy of it.
-  for (const name of [LOGIN_SESSION_FILE, RUN_SECRETS_FILE]) if (existsSync(join(runDir, name))) symlinkSync(relative(workspace, resolve(runDir, name)), join(workspace, name));
-  const login = loginForRun(runDir);
-  const reads = readsForRun(runDir);
-  // Its own manifest: the toolbox of today, the login and the read requests of the run, and no permission to send.
-  await writeJson(join(workspace, "manifest.json"), { steps: [], ...(login ? { login } : {}), ...(reads.length > 0 ? { reads } : {}) });
+  const { login } = await prepareSideRun(runDir, workspace);
   await writeManifest(workspace, { command: "recheck", startedAt, target, findings: findings.map((finding) => finding.id) });
 
   const records = loadObservations(runDir).records as unknown as Map<string, RecordLike>;
@@ -216,7 +205,7 @@ export async function recheck(runDir: string, what: { finding?: string | undefin
       workName: session,
       maxCommands: String(maxCommands),
       maxMinutes: String(maxMinutes),
-      output: join(workspace, OUTPUT),
+      output: draftOf(workspace, OUTPUT),
       check: cliCall(cli, "check-recheck", "--run", resolve(runDir), `--${what.finding !== undefined ? "finding" : "criterion"}`, target, "--at", momentOf(now)),
       procedure: procedure.body,
     }),
@@ -286,6 +275,7 @@ export function validateRecheck(input: unknown, order: RecheckOrder, records: Re
 export async function checkRecheck(runDir: string, target: string, at?: string): Promise<{ dir: string; problems: string[] }> {
   const dir = recheckDir(runDir, target, at);
   const order = await readJson<RecheckOrder>(join(dir, ORDER));
+  await takeDraft(dir, OUTPUT);
   if (!existsSync(join(dir, OUTPUT))) return { dir, problems: [`${relative(runDir, join(dir, OUTPUT))} is not there yet`] };
   const text = readFileSync(join(dir, OUTPUT), "utf8");
   let input: unknown;
@@ -321,7 +311,7 @@ export interface CheckedRecheck {
   evaluationToolboxVersion: string;
 }
 
-/** Every recheck of the run whose outcome passed its check and is unchanged since, and how many did not. */
+/** Every recheck of the run whose outcome passed its check, is unchanged since and passes that check now, and how many did not. */
 export function loadRechecks(runDir: string): { checked: CheckedRecheck[]; unchecked: number } {
   const root = join(runDir, RECHECKS_DIR);
   const checked: CheckedRecheck[] = [];
@@ -336,7 +326,7 @@ export function loadRechecks(runDir: string): { checked: CheckedRecheck[]; unche
       const stamp = existsSync(join(dir, STAMP)) ? (JSON.parse(readFileSync(join(dir, STAMP), "utf8")) as { outputSha256: string; observations: Record<string, string | null> }) : null;
       const text = existsSync(join(dir, OUTPUT)) ? readFileSync(join(dir, OUTPUT), "utf8") : null;
       const observations = loadObservations(dir);
-      const holds = stamp !== null && text !== null && stamp.outputSha256 === sha256(text) && Object.entries(stamp.observations).every(([id, hash]) => observations.sha(id) === hash);
+      const holds = stamp !== null && text !== null && stamp.outputSha256 === sha256(text) && Object.entries(stamp.observations).every(([id, hash]) => hash !== null && observations.sha(id) === hash) && validateRecheck(JSON.parse(text), order, observations.records as unknown as Map<string, RecordLike>).length === 0;
       if (!holds) {
         unchecked++;
         continue;
@@ -382,7 +372,7 @@ export function rechecksMarkdown(evaluation: Evaluation, loaded: { checked: Chec
     "",
     REPORT_TEXT.rechecks.intro,
     "",
-    "Dit is een werkbestand in de map van de run. Is het onderzoek afgetekend, dan zet render dezelfde nametingen in bijlage C van het afgetekende rapport.",
+    "Dit is een werkbestand in de map van de run. Is het onderzoek afgetekend, dan zet render dezelfde nametingen in bijlage D van het afgetekende rapport.",
     "",
     ...(derived ? rechecksMarkdownLines(derived, false) : ["Er zijn nog geen nametingen die de controle haalden."]),
   ];

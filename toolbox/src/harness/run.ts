@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { AGENT_LOGS_DIR } from "./agent-log.ts";
+import { isFenceNote } from "./fence/relay.ts";
 import { signalGroup } from "./process.ts";
 import { programOf, backendOfLine, keepInTranscript, stepOf, transcriptText, type Choice } from "./backend.ts";
 import { cliArgs, toolboxCli } from "./paths.ts";
@@ -195,6 +196,16 @@ function manifestWithoutSteps(path: string): string {
 /** Shown as the last resort of `status`: the last lines of the transcript, without the JSON around them. */
 export function lastWords(transcript: string, lines: number = 8): string[] {
   return readTranscript(transcript).slice(-lines);
+}
+
+/**
+ * The last thing an agent said on its error stream, from this place in the transcript on, or null. A regie that
+ * stopped before its first step left nothing else to say why, such as a locked database (#962).
+ */
+export function lastErrorLine(transcript: string, from: number): string | null {
+  if (!existsSync(transcript)) return null;
+  const line = readFileSync(transcript).subarray(from).toString("utf8").split("\n").findLast((entry) => entry.startsWith("# ") && entry.slice(2).trim() !== "" && !isFenceNote(entry));
+  return line === undefined ? null : line.slice(2).trim().slice(0, 160);
 }
 
 /**

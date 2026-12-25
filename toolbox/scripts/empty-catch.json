@@ -1,0 +1,7 @@
+{
+  "src/commands/instrument-tasks.ts": 3,
+  "src/commands/verify.ts": 4,
+  "src/instruments/keyboard.ts": 3,
+  "src/session/daemon.ts": 4,
+  "src/session/observations.ts": 2
+}

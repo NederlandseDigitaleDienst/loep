@@ -8,6 +8,7 @@ import { isWriteOrigin, runWrites, type WriteAccess } from "../lib/writes.ts";
 import { sha256, slugForUrl } from "../lib/canonical.ts";
 import { isLogout } from "../lib/login.ts";
 import { fittingTestValue, readConstraints } from "../lib/fitting-value.ts";
+import { isNotMeasured, measuredOr, orNotMeasured, type NotMeasured } from "../lib/not-measured.ts";
 import { REGULAR_PATH, type ConfirmationStep, type FormErrorState } from "../lib/rundata.ts";
 import { TEST_VALUES } from "../session/safety.ts";
 import { contextState, SETTLE_MS, where, type Described } from "./activate.ts";
@@ -66,9 +67,9 @@ export function lookOnlyChanges(pristine: FieldLook[], after: FieldLook[], inval
 }
 
 /** How the fields of a form look with the pointer away from them, read without focus (see `fieldLooks`). */
-async function readLooks(page: Page, formRef: number, blur = true): Promise<FieldLook[] | null> {
+async function readLooks(page: Page, formRef: number, blur = true): Promise<FieldLook[] | null | NotMeasured> {
   await page.mouse.move(0, 0).catch(() => undefined);
-  return call<FieldLook[] | null>(page, "fieldLooks", formRef, blur).catch(() => null);
+  return orNotMeasured("hoe de velden van het formulier eruitzien", call<FieldLook[] | null>(page, "fieldLooks", formRef, blur));
 }
 
 interface FormReport extends Described {
@@ -225,7 +226,7 @@ async function fillRegularPath(page: Page, fields: Field[]): Promise<string[]> {
  * (any more). The page may be another page afterwards: `navigated` says so, and what is
  * recorded then is what that page shows.
  */
-async function attemptSubmit(page: Page, input: Input, state: FormErrorState, real: boolean, options: FormProbeOptions, pristine: FieldLook[] = []): Promise<Attempt | string> {
+async function attemptSubmit(page: Page, input: Input, state: FormErrorState, real: boolean, options: FormProbeOptions, pristine: FieldLook[] | NotMeasured = []): Promise<Attempt | string> {
   const { url, outDir, openedVia, socketMessagesBlocked } = options;
   // Look the form up again: every call re-registers elements. Forms come and go between attempts (a notice, a menu),
   // so it is looked up by where it is and where it sends to, never by its place in the list. A form without fields is never
@@ -319,9 +320,9 @@ async function attemptSubmit(page: Page, input: Input, state: FormErrorState, re
     .filter((value) => value.length >= 3);
   const dialogsBefore = (await call<unknown[]>(page, "visibleDialogs")).length;
   const editBefore = new Set((await call<{ editControls: string[] }>(page, "reviewSignals", [], formRef)).editControls);
-  const boxChecked = await call<boolean | null>(page, "confirmationBoxChecked", formRef).catch(() => null);
+  const boxChecked = await call<boolean | null>(page, "confirmationBoxChecked", formRef);
   // The control that is actually clicked: whether it submits the form, and whether it or a script of its own decides where the form goes.
-  const clicked = await call<{ submits: boolean; ownRoute: boolean; listens: boolean } | null>(page, "clickedControlFacts", current.submit.ref, formRef).catch(() => null);
+  const clicked = await call<{ submits: boolean; ownRoute: boolean; listens: boolean } | null>(page, "clickedControlFacts", current.submit.ref, formRef);
   const nativeDialogs: string[] = [];
   // A window of the browser itself is dismissed, never accepted: accepting a confirm() could send.
   const onDialog = (dialog: Dialog): void => {
@@ -351,7 +352,7 @@ async function attemptSubmit(page: Page, input: Input, state: FormErrorState, re
     if (pending && navigations === 0) {
       // A server that never answers must not hold the probe: the wait is limited. A page with a navigation
       // still under way cannot be read, so that navigation is then called off.
-      const response = await Promise.race([pending.response().catch(() => null), new Promise<"late">((resolve) => setTimeout(() => resolve("late"), NAVIGATION_WAIT_MS))]);
+      const response = await Promise.race([pending.response().catch(() => null) /* empty: the request failed, so no page is on its way */, new Promise<"late">((resolve) => setTimeout(() => resolve("late"), NAVIGATION_WAIT_MS))]);
       if (response === "late") {
         unanswered = true;
         const cdp = await page.context().newCDPSession(page);
@@ -393,11 +394,16 @@ async function attemptSubmit(page: Page, input: Input, state: FormErrorState, re
   const newVisibleMessages = chunksAfter.filter((chunk) => !chunksBefore.has(chunk)).slice(0, 20);
   const liveRegionMessages = (await call<string[]>(page, "liveRegionTexts")).filter((chunk) => !liveBefore.has(chunk)).slice(0, 20);
   // Last, because reading the look takes focus away: compared with how the fields looked before the first attempt, after an empty or invalid submission on the same page only.
-  const looksAfter = !navigated && pristine.length > 0 && LOOK_COMPARED.has(input) ? await readLooks(page, formRef) : null;
-  const styleChangedOnly: NonNullable<Attempt["styleChangedOnly"]> = [];
-  for (const { index, changes } of looksAfter ? lookOnlyChanges(pristine, looksAfter, fieldsAfter.map((field) => field.ariaInvalid || field.nativeInvalid)) : []) {
-    const info = fieldsAfter[index] ? await axInfo(cdpAfter, fieldsAfter[index].ref) : null;
-    styleChangedOnly.push({ name: info?.name ?? null, changes });
+  const compareLooks = !navigated && LOOK_COMPARED.has(input) && (isNotMeasured(pristine) || pristine.length > 0);
+  const looksAfter = !compareLooks ? null : isNotMeasured(pristine) ? pristine : await readLooks(page, formRef);
+  let styleChangedOnly: Attempt["styleChangedOnly"];
+  if (isNotMeasured(looksAfter)) styleChangedOnly = looksAfter;
+  else if (looksAfter && !isNotMeasured(pristine)) {
+    styleChangedOnly = [];
+    for (const { index, changes } of lookOnlyChanges(pristine, looksAfter, fieldsAfter.map((field) => field.ariaInvalid || field.nativeInvalid))) {
+      const info = fieldsAfter[index] ? await axInfo(cdpAfter, fieldsAfter[index].ref) : null;
+      styleChangedOnly.push({ name: info?.name ?? null, changes });
+    }
   }
   await cdpAfter.detach();
   // Without a test environment every request that can change something is refused, whatever the page was told.
@@ -438,11 +444,11 @@ async function attemptSubmit(page: Page, input: Input, state: FormErrorState, re
     ...(unanswered ? { failed: `de server gaf binnen ${NAVIGATION_WAIT_MS / 1000} seconden geen antwoord op het versturen` } : {}),
     ...(navigated ? { urlAfterSubmit: page.url(), titleAfterSubmit: await page.title() } : {}),
     invalidFields,
-    ...(looksAfter ? { styleChangedOnly } : {}),
+    ...(styleChangedOnly ? { styleChangedOnly } : {}),
     newVisibleMessages,
     liveRegionMessages,
     ...(confirmation ? { confirmation: { ...confirmation, control } } : {}),
-    ...(heard ? { spokenByItself: spokenByItself([heard]) } : {}),
+    ...(isNotMeasured(heard) ? { spokenByItself: heard } : heard ? { spokenByItself: spokenByItself([heard]) } : {}),
     focusAfterSubmit: focus ? `${focus.tag} "${focus.text.slice(0, 40)}" [${focus.region ?? "-"}]` : null,
     screenshot: shot,
     outcome: outcomeOf({
@@ -606,8 +612,11 @@ export async function probeForms(page: Page, options: FormProbeOptions): Promise
   const { label, url, openedVia } = options;
   const restore = options.restore ?? (async (left: Page): Promise<void> => void (await loadPage(left, url)));
   const results: FormErrorState[] = [];
-  const keep = (form: FormErrorState, facts: ConfirmationFacts | null): void => {
-    Object.assign(form, decideConfirmation(facts, form.attempts, url, form.fields.length === 0));
+  const keep = (form: FormErrorState, facts: ConfirmationFacts | null | NotMeasured): void => {
+    const decided = decideConfirmation(measuredOr(facts, null), form.attempts, url, form.fields.length === 0);
+    // Without the markup, a step that an attempt showed still counts; that there is no step can not be said.
+    const seenStep = decided.confirmation!.seenBy === "proef" && decided.confirmationStep !== "none";
+    Object.assign(form, decided, isNotMeasured(facts) && !seenStep ? { confirmationStep: "cannotTell", confirmation: { ...decided.confirmation, seenBy: null, writeHeldBack: null, nl: facts.reasonNl }, markupNotRead: facts } : {});
     results.push(form);
     options.onDone?.(form);
   };
@@ -619,13 +628,13 @@ export async function probeForms(page: Page, options: FormProbeOptions): Promise
   const cdp = await page.context().newCDPSession(page);
   const fieldsPerForm: FormErrorState["fields"][] = [];
   // How the fields look before any attempt: a field that only loses the red of the attempt before has not changed look.
-  const pristinePerForm: FieldLook[][] = [];
+  const pristinePerForm: (FieldLook[] | NotMeasured)[] = [];
   // The markup of every form is read before the first attempt too, for the step before sending (WCAG 3.3.4).
-  const factsPerForm: (ConfirmationFacts | null)[] = [];
+  const factsPerForm: (ConfirmationFacts | null | NotMeasured)[] = [];
   for (const report of reports) {
     // Without taking focus away: a field with autofocus that checks itself when it is left keeps its focus, and is not compared.
     pristinePerForm.push((await readLooks(page, report.ref, false)) ?? []);
-    factsPerForm.push(await call<ConfirmationFacts | null>(page, "confirmationFacts", report.ref).catch(() => null));
+    factsPerForm.push(await orNotMeasured("of de opmaak van het formulier een stap voor het versturen heeft", call<ConfirmationFacts | null>(page, "confirmationFacts", report.ref)));
     const fields: FormErrorState["fields"] = [];
     for (const field of report.fields) {
       const info = await axInfo(cdp, field.ref);
@@ -638,10 +647,10 @@ export async function probeForms(page: Page, options: FormProbeOptions): Promise
     const fields = fieldsPerForm[formIndex]!;
     const facts = factsPerForm[formIndex] ?? null;
     const fieldless = initial.fields.length === 0;
-    const real = realFor(facts);
+    const real = realFor(measuredOr(facts, null));
     const allInputs = ["leeg verstuurd", "ongeldige invoer", REGULAR_PATH, ...(real ? ["geldige testwaarden"] : [])] as Input[];
     // A form without fields is only taken on when it is a transaction (WCAG 3.3.4), and never when its button or address logs out.
-    if (fieldless && (openedVia !== null || !facts || transactionWords(facts, { fieldless: true }).length === 0 || facts.submitNames.some((name) => isLogout({ text: name })) || isLogout({ text: initial.submit?.text ?? null, href: facts.actionUrl ?? initial.action?.split(" ")[1] ?? null }))) continue;
+    if (fieldless && !isNotMeasured(facts) && (openedVia !== null || !facts || transactionWords(facts, { fieldless: true }).length === 0 || facts.submitNames.some((name) => isLogout({ text: name })) || isLogout({ text: initial.submit?.text ?? null, href: facts.actionUrl ?? initial.action?.split(" ")[1] ?? null }))) continue;
     const state: FormErrorState = {
       page: label,
       form: where(initial),
