@@ -12,7 +12,6 @@ import { BeyondLimit, BINARY_REASON_NL, charsetOf, documentDir, documentKind, em
 import { stepStart, writeManifest } from "../lib/manifest.ts";
 import { refuseUnderSeal } from "../lib/seal.ts";
 import { runBlockade, throwIfSiteUnavailable } from "../session/blockade.ts";
-import { shieldOf } from "../browser/boundary.ts";
 import { guardedDownload, scopeForRun, type Guard, type Scope } from "../session/safety.ts";
 import { listenToRunMedia } from "./listen-media.ts";
 import type { Sample } from "./sample.ts";
@@ -20,18 +19,14 @@ import type { Sample } from "./sample.ts";
 const MB = 1024 * 1024;
 /** A document larger than this is not fetched; the reason is recorded. The file goes to disk and is read from there in parts, so its size says little about the memory it takes: this holds back a file nobody meant as a document. */
 export const MAX_DOCUMENT_BYTES = 1024 * MB;
-/** In a run with secrets a file is searched for them in memory before it is written. */
-export const MAX_DOCUMENT_BYTES_WITH_SECRETS = 250 * MB;
 /** The time a download gets: five minutes, and for a larger file a second per MB. */
 const downloadMs = (bytes: number | null): number => Math.max(300_000, Math.ceil((bytes ?? 0) / MB) * 1000);
 
 /** How large a document may be here and now, and what sets that limit. */
-function roomFor(runDir: string, url: string): { bytes: number; limit: "size" | "space"; reasonNl: string } {
-  const secrets = shieldOf(runDir, url) !== null;
-  const most = secrets ? MAX_DOCUMENT_BYTES_WITH_SECRETS : MAX_DOCUMENT_BYTES;
+function roomFor(runDir: string): { bytes: number; limit: "size" | "space"; reasonNl: string } {
   const free = Math.floor(Math.max(0, freeMb(runDir) - KEEP_FREE_MB)) * MB;
-  if (free < most) return { bytes: free, limit: "space", reasonNl: `er is op deze computer te weinig schijfruimte voor: loep houdt ${KEEP_FREE_MB / 1024} GB vrij, en daarboven is er ${free / MB} MB` };
-  return { bytes: most, limit: "size", reasonNl: `het bestand is groter dan de ${most / MB} MB die loep inleest${secrets ? " in een run met geheimen" : ""}` };
+  if (free < MAX_DOCUMENT_BYTES) return { bytes: free, limit: "space", reasonNl: `er is op deze computer te weinig schijfruimte voor: loep houdt ${KEEP_FREE_MB / 1024} GB vrij, en daarboven is er ${free / MB} MB` };
+  return { bytes: MAX_DOCUMENT_BYTES, limit: "size", reasonNl: `het bestand is groter dan de ${MAX_DOCUMENT_BYTES / MB} MB die loep inleest` };
 }
 /** Pause between two downloads from the same site. */
 const POLITE_MS = 500;
@@ -128,7 +123,7 @@ async function fetchAndMeasure(runDir: string, found: SampleDocument, scope: Sco
   const unfetched = (facts: DocumentFacts) => ({ facts, stamp: null, kept: false });
   if (!READ_KINDS.includes(document.kind) && document.kind !== "other") return unfetched(emptyFacts(document.label, document.url, document.kind, "notRead", reason ?? "deze soort wordt niet ingelezen"));
   await mkdir(join(runDir, documentDir(document)), { recursive: true });
-  const room = roomFor(runDir, document.url);
+  const room = roomFor(runDir);
   if (document.bytes !== null && document.bytes > room.bytes) return unfetched({ ...emptyFacts(document.label, document.url, document.kind, "failed", room.limit === "size" ? room.reasonNl.replace("is groter", `is met ${Math.ceil(document.bytes / MB)} MB groter`) : room.reasonNl), limit: room.limit });
   const file = join(runDir, originalPath(document));
   // A pause is waited out first; an origin that refused the evaluation is not asked.
