@@ -258,6 +258,32 @@ async function replayStepsUntimed(env: Env, surface: Surface, steps: Step[], pos
   }
 }
 
+/**
+ * The steps of a blocker's recipe on its own page, in two parts: those that call the notice up (`triggerSteps` in the
+ * model) and those that close it. Whatever comes after a `goto` belongs to another page.
+ */
+export function blockerParts(steps: Step[], triggerSteps = 0): { trigger: Step[]; closing: Step[] } {
+  const away = steps.findIndex((step) => step.command === "goto");
+  const own = away === -1 ? steps : steps.slice(0, away);
+  return triggerSteps === 0 ? { trigger: [], closing: own } : { trigger: own.slice(0, triggerSteps), closing: own.slice(triggerSteps) };
+}
+
+/**
+ * Do what makes a notice come up, and wait for it: a script may show it a moment after the click or the key. Null when it
+ * is there, else why not, in Dutch.
+ */
+export async function callUpBlocker(env: Env, surface: Surface, trigger: Step[], post: Postcondition): Promise<string | null> {
+  const played = await replaySteps(env, surface, trigger, null);
+  if (!played.ok) return played.reasonNl;
+  const until = Date.now() + STEP_APPEAR_MS;
+  for (;;) {
+    const held = await holds(surface.page, post);
+    if (!held.holds) return null;
+    if (Date.now() >= until) return `na ${trigger.length === 1 ? "de eerste stap" : `de eerste ${trigger.length} stappen`} van het recept kwam de melding niet (${held.detail})`;
+    await surface.page.waitForTimeout(250);
+  }
+}
+
 export interface CleanReplay extends Replayed {
   before: Held | null;
   surface: Surface | null;
@@ -273,13 +299,15 @@ export const HELD_BEFORE_NL = "de postconditie geldt al op de verse pagina";
  * the page gets a moment first, for a notice that a script adds or shows just after the load. The caller closes the surface's context.
  * With `stepsWhenHeld`, a postcondition that holds before the steps still fails the replay, but the
  * steps run, so the caller learns what they change and can say everything wrong with the recipe at once.
+ * With `triggerSteps` the recipe is of a notice that only comes up after its first steps: those are played first, and the
+ * postcondition has to stop holding by them before the steps that close the notice count.
  */
-export async function replayFromClean(env: Env, recipe: Recipe, post: Postcondition | null, start: Partial<StartState> = {}, onContext?: (context: BrowserContext) => void, speech?: LastStepSpeech, options: { stepsWhenHeld?: boolean } = {}): Promise<CleanReplay> {
+export async function replayFromClean(env: Env, recipe: Recipe, post: Postcondition | null, start: Partial<StartState> = {}, onContext?: (context: BrowserContext) => void, speech?: LastStepSpeech, options: { stepsWhenHeld?: boolean; triggerSteps?: number | undefined } = {}): Promise<CleanReplay> {
   const name = recipeNames.get(recipe.steps) ?? recipe.name;
-  return timedReplay(openTimelineFrame("replay", `recept ${name ?? "(zonder naam)"}`, name ? { recipe: name } : {}), () => replayFromCleanUntimed(env, recipe, post, start, onContext, speech, options.stepsWhenHeld === true));
+  return timedReplay(openTimelineFrame("replay", `recept ${name ?? "(zonder naam)"}`, name ? { recipe: name } : {}), () => replayFromCleanUntimed(env, recipe, post, start, onContext, speech, options.stepsWhenHeld === true, options.triggerSteps));
 }
 
-async function replayFromCleanUntimed(env: Env, recipe: Recipe, post: Postcondition | null, start: Partial<StartState>, onContext: ((context: BrowserContext) => void) | undefined, speech: LastStepSpeech | undefined, stepsWhenHeld: boolean): Promise<CleanReplay> {
+async function replayFromCleanUntimed(env: Env, recipe: Recipe, post: Postcondition | null, start: Partial<StartState>, onContext: ((context: BrowserContext) => void) | undefined, speech: LastStepSpeech | undefined, stepsWhenHeld: boolean, triggerSteps: number | undefined): Promise<CleanReplay> {
   if (!recipe.start) return { ok: false, reasonNl: "de toestand heeft geen beginpagina", before: null, after: null, surface: null };
   const name = recipeNames.get(recipe.steps) ?? recipe.name;
   let surface: Surface;
@@ -287,6 +315,14 @@ async function replayFromCleanUntimed(env: Env, recipe: Recipe, post: Postcondit
     ({ surface } = await timedPart("beginpagina", name, () => openSurface(env, { ...recipe.start!, ...start }, onContext)));
   } catch (error) {
     return { ok: false, reasonNl: `de beginpagina laadt niet: ${(error as Error).message.split("\n")[0]}`, before: null, after: null, surface: null };
+  }
+  if (post && triggerSteps !== undefined) {
+    const before = await timedPart("voorwaarde vooraf", name, () => holds(surface.page, post));
+    if (!before.holds) return { ok: false, reasonNl: `de melding staat er al voordat een stap is gedaan (${before.detail}); laat triggerSteps dan weg en bewaar een recept dat haar alleen sluit`, before, after: null, surface };
+    const { trigger, closing } = blockerParts(recipe.steps, triggerSteps);
+    const missing = await callUpBlocker(env, surface, trigger, post);
+    if (missing !== null) return { ok: false, reasonNl: `de melding is niet op te roepen: ${missing}`, before, after: null, surface };
+    return { ...(await replaySteps(env, surface, closing, post, speech)), before, surface };
   }
   const before = post ? await timedPart("voorwaarde vooraf", name, () => notYetHeld(surface, recipe, post), (held) => ({ ok: !held.holds, reason: held.holds ? held.detail : null })) : null;
   if (before?.holds) {

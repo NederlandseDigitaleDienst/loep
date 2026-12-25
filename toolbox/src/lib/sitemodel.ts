@@ -57,6 +57,11 @@ export interface Blocker {
   descriptionNl: string;
   /** Name of the saved state that dismisses it: only the steps needed for that, from a clean page. */
   recipe: string;
+  /**
+   * For a notice that only comes up once the visitor did something, such as a first click or key: how many steps at the
+   * start of the recipe call it up. The steps after those close it. Absent when it is there on a fresh page.
+   */
+  triggerSteps?: number;
   postcondition: Postcondition;
 }
 
@@ -622,7 +627,11 @@ export function validateSiteModel(value: unknown, context: ModelContext): string
     checkId(blocker.id, where);
     if (!BLOCKER_KINDS.includes(blocker.kind as never)) problems.push(`${where}: kind moet een van ${BLOCKER_KINDS.join(", ")} zijn`);
     if (!isText(blocker.descriptionNl)) problems.push(`${where}: descriptionNl ontbreekt`);
-    checkRecipe(blocker.recipe, where);
+    const recipe = checkRecipe(blocker.recipe, where);
+    if (blocker.triggerSteps !== undefined) {
+      if (!Number.isInteger(blocker.triggerSteps) || (blocker.triggerSteps as number) < 1) problems.push(`${where}: triggerSteps is het aantal stappen aan het begin van het recept dat de melding oproept, een geheel getal vanaf 1; staat de melding er al op een verse pagina, laat het veld dan weg`);
+      else if (recipe && recipe.steps > 0 && (blocker.triggerSteps as number) >= recipe.steps) problems.push(`${where}: triggerSteps is ${blocker.triggerSteps} en het recept heeft ${recipe.steps} ${recipe.steps === 1 ? "stap" : "stappen"}; na het oproepen blijft er dan geen stap over om de melding te sluiten`);
+    }
     checkPostcondition(blocker.postcondition, where, problems);
   }
 
