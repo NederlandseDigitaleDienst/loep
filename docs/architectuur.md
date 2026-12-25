@@ -326,7 +326,7 @@ Alles van één onderzoek staat in één map. Elk JSON-bestand wordt geschreven 
   site-check.json          uitkomst van check-site
   recipes/<naam>.json      een toestand als reeks stappen vanaf een verse pagina
   explore/                 opdracht en context van de verkenner, de eigen telling
-  pages/<slug>/            kopie van de pagina, feiten, engines, schermafbeeldingen, probes/, stempel
+  pages/<slug>/            kopie van de pagina, feiten, engines, schermafbeeldingen, probes/, stempel; bestanden met dezelfde inhoud hier, in site-states/ en in states/ delen hun ruimte (harde links)
   site-states/<toestand>/  dezelfde metingen in een toestand uit het sitemodel, met screenshot-region.png als wat het recept veranderde hoger is dan het venster
   site-states.json         welke toestanden zijn bereikt
   collect.json             samenvatting per pagina

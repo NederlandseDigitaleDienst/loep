@@ -9,6 +9,7 @@ import { firstLineOf, launchBrowser, loadPage, loadSampled, markRefused, PageBus
 import { isLogout, LoginExpired, runLoginMark, throwIfLoginExpired } from "../lib/login.ts";
 import { canonicalJson, sha256, sha256File, slugForUrl, writeJson } from "../lib/canonical.ts";
 import { RUN_FILES, writeEvidence } from "../lib/evidence-files.ts";
+import { EvidenceRoom, sayRoom } from "../lib/evidence-room.ts";
 import { measuredPages, pageKey, pageStampPath, readStamp, standsUnder, STATE_STAMP, STATES_UNITS, SWEEP_STAMP_VERSION, UNITS_VERSION, type Fresh } from "../lib/sweepstamp.ts";
 import { inOrder, Slots, sweepAtOnce, Turns, withSpacing } from "../lib/atonce.ts";
 import { stepStart, writeManifest } from "../lib/manifest.ts";
@@ -1922,6 +1923,9 @@ async function statesRecorded(runDir: string, options: { fresh?: Fresh; atOnce?:
     progress = null;
     memo = { units: new Units(null), page: () => null, state: () => null };
     await browser.close();
+    const room = new EvidenceRoom(runDir);
+    room.later(join(runDir, "states"));
+    await sayRoom(room, "states");
   }
   return result;
 }

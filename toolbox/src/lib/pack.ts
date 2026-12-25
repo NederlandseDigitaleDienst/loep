@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statfsSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statfsSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { sha256, writeJson } from "./canonical.ts";
+import { mayShare } from "./evidence-room.ts";
 
 /*
  * A finished run in one file. A run of hours leaves hundreds of megabytes behind: screenshots,
@@ -218,16 +219,19 @@ export async function packRun(run: string, now: Date = new Date()): Promise<Pack
   const blobs = new Map<string, PackEntry>();
   let offset = HEADER_BYTES;
   let rawBytes = 0;
+  const counted = new Set<string>();
   try {
     const fd = openSync(temporary, "wx", 0o600);
     try {
       writeAll(fd, Buffer.alloc(HEADER_BYTES));
       for (const name of names) {
         const hash = files[name]!;
-        // What the file takes now, also when another file already took its bytes: the report of the pack says what it saved.
-        rawBytes += statSync(join(runDir, name)).size;
+        // What the file takes now: the report of the pack says what it saved. A file with two names takes its room once.
+        const now = statSync(join(runDir, name));
+        if (!counted.has(`${now.dev}:${now.ino}`)) rawBytes += now.size;
+        counted.add(`${now.dev}:${now.ino}`);
         const known = blobs.get(hash);
-        // The same bytes under two names are one blob: half of the screenshots of a run are copies.
+        // The same bytes under two names are one blob, whether the sweep made them one file or not.
         if (known) {
           entries[name] = known;
           continue;
@@ -310,6 +314,21 @@ function freeBytes(path: string): number | null {
     return Number(stats.bavail) * Number(stats.bsize);
   } catch {
     return null;
+  }
+}
+
+/** Make `path` a second name of `first`; false when this file system does not do that, and the caller writes the bytes. */
+function linked(first: string, temporary: string, path: string): boolean {
+  try {
+    rmSync(temporary, { force: true });
+    linkSync(first, temporary);
+    renameSync(temporary, path);
+    // A second try finds `path` as a name of the same file already; the rename then leaves the temporary name.
+    rmSync(temporary, { force: true });
+    return true;
+  } catch {
+    rmSync(temporary, { force: true });
+    return false;
   }
 }
 
@@ -397,7 +416,15 @@ export function unpackRun(run: string, freeRoom: (path: string) => number | null
   // that fills up halfway through is worse than a refusal: the unpacked files would be there while
   // the archive, the only complete copy, is gone. A second try rewrites the files that are there
   // already, so its peak can be a largest-file higher; that ends in a write error, never in loss.
-  const needed = reader.names().reduce((sum, name) => sum + (reader.index.files[name]?.[3] ?? 0), 0);
+  // What may share its bytes on the disk does so again (see evidence-room.ts): those bytes count once.
+  const shared = new Map<number, string>();
+  let needed = 0;
+  for (const name of reader.names()) {
+    const [, offset, , raw] = reader.index.files[name]!;
+    if (mayShare(name) && shared.has(offset)) continue;
+    if (mayShare(name)) shared.set(offset, name);
+    needed += raw;
+  }
   const free = freeRoom(runDir);
   if (free !== null && free < needed) {
     reader.close();
@@ -407,10 +434,18 @@ export function unpackRun(run: string, freeRoom: (path: string) => number | null
   let bytes = 0;
   try {
     for (const name of reader.names()) {
-      const data = reader.read(name);
       const path = join(runDir, name);
       mkdirSync(dirname(path), { recursive: true });
       const temporary = `${path}.tmp`;
+      const [, offset, , raw] = reader.index.files[name]!;
+      const first = mayShare(name) ? shared.get(offset)! : name;
+      // The first name was written, checked and put on the disk earlier in this loop.
+      if (first !== name && linked(join(runDir, first), temporary, path)) {
+        files += 1;
+        bytes += raw;
+        continue;
+      }
+      const data = reader.read(name);
       try {
         // Each file goes to the disk before the archive, the only other copy, is allowed to go.
         const out = openSync(temporary, "w");
