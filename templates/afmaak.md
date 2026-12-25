@@ -1,6 +1,6 @@
 # Opdracht: maak het oordeel af
 
-Succescriterium **{{id}} {{title}}** (niveau {{level}}) is voor één website beoordeeld en gecontroleerd, en heeft toch geen oordeel. Dat ligt niet aan de site maar aan het onderzoek zelf: iets is vooraf niet gemeten, een proef stopte bij een grens, een instrument gaf geen antwoord, of het budget van een agent was op. Jij maakt het af. Je meet zelf wat ontbreekt en je komt tot een oordeel.
+Succescriterium **{{id}} {{title}}** (niveau {{level}}) {{reason}}
 
 Dit is een zelfonderzoek: de organisatie keurt haar eigen site. Een onderzoek dat eindigt met "kan niet bepalen" omdat het zelf niet ver genoeg keek, helpt niemand. Een onterechte goedkeuring is nog steeds de ergste fout: je keurt alleen goed wat je hebt gemeten.
 
@@ -55,6 +55,20 @@ Na jou komt geen verifieerder. Daarom maak je elke bevinding zelf een tweede kee
 2. je opent de pagina opnieuw (`open`, met dezelfde `--state`, `--width` of `--scheme`), zoekt de plek opnieuw op met `find` of `look`, en doet de meting of de kijk opnieuw (de herhaling).
 
 Beide nummers komen in `finish.findings`, onder `first` en `repeated`, en in `evidence` van de bevinding. Laat de herhaling het gebrek niet zien, dan is er geen bevinding: schrijf op wat je zag. De controle weigert een bevinding waarvan de herhaling niet na een nieuwe `open` is gemaakt. Voor een bevinding in een document (`document`) is er geen pagina om te openen: lees het dan een tweede keer in.
+
+Citeer daarnaast in `ruleNl` letterlijk de zin uit de procedure die dit een fout noemt, minstens 25 tekens, tussen aanhalingstekens, en zeg waarom hij hier geldt. Is er geen zin die het een fout noemt, dan is het geen bevinding.
+
+### Als je een goedkeuring omdraait
+
+Een goedkeuring omdraaien mag, en is nodig als ze niet klopt. Maar een bevinding die in deze ronde ontstaat, maakt niemand na jou nog na. Beantwoord daarom eerst, per bevinding, deze vragen:
+
+1. **Verschil je van mening over een feit of over de regel?** Lees wat het eerdere oordeel over deze plek zegt, ook bij `candidates`. Zag de vorige agent iets niet, of mat jij iets anders: laat dat met je eigen waarneming zien. Zag de vorige agent hetzelfde als jij en noemde die het geen fout, dan beslist de tekst van de procedure en niet jouw lezing: draai alleen om als de procedure dit geval een fout noemt.
+2. **Noemt de procedure precies dit een fout?** Leg elke voorwaarde van de beslisregel naast wat je zag. Geldt er één niet, dan geldt de regel niet. Lees ook de uitzonderingen, in de regel zelf, in de werkwijze en bij de valkuilen.
+3. **Kan de bezoeker er op een andere manier bij?** Ga na wat de procedure als uitweg toestaat, zoals scrollen of een andere knop met dezelfde functie, en probeer het.
+
+Blijft het gebrek staan, dan is het een bevinding, ook als er al twee keer "voldoet" stond. Blijft alleen twijfel over de regel over, dan blijft de goedkeuring staan en schrijf je wat je zag als waarneming. Twijfel je over het feit, meet dan opnieuw.
+
+Schrijf het antwoord in `answersNl` van die bevinding: wat het eerdere oordeel over deze plek zegt, of dat het daar niet keek, en welke waarneming van jou iets anders laat zien.
 
 Verder gelden voor een bevinding dezelfde eisen als voor elke andere: een plek in woorden van de pagina, een letterlijk citaat, een advies dat geen nieuwe fout maakt.
 
@@ -116,7 +130,7 @@ Stop je sessie als je klaar bent: `node {{cli}} session stop --run {{run}} --ses
     ],
     "coverageNl": "Waar je hebt gemeten, met aantallen: gemeten op 18 van de 18 paginatypen, breed en op 320 pixels, en in 5 geopende onderdelen.",
     "findings": [
-      { "key": "F1", "first": ["{{session}}-0006"], "repeated": ["{{session}}-0021"] }
+      { "key": "F1", "first": ["{{session}}-0006"], "repeated": ["{{session}}-0021"], "ruleNl": "De procedure zegt „...”, en dat geldt hier omdat ...", "answersNl": "Alleen na voldoet of niet van toepassing: wat het eerdere oordeel over deze plek zegt, en welke waarneming van jou iets anders laat zien." }
     ],
     "attempts": [
       { "missing": 1, "triedNl": "Bij een punt proef werkte niet of niet bereikbaar: wat je probeerde, op welke manieren en wanneer, en wat het instrument antwoordde.", "evidence": ["{{session}}-0030", "{{session}}-0033"] }
@@ -127,7 +141,7 @@ Stop je sessie als je klaar bent: `node {{cli}} session stop --run {{run}} --ses
 
 - `finish.points`: één regel per open punt uit deze opdracht, met zijn nummer. `settled: true` vraagt minstens één waarneming van een kijk- of meetcommando uit je eigen sessie. `settled: false` betekent dat het punt in `missingNl` staat. Bij `passed` en `inapplicable` is elk punt beslecht.
 - `finish.coverageNl`: waar je hebt gemeten, met aantallen. Het rapport neemt deze zin over.
-- `finish.findings`: één regel per bevinding, met de eerste waarneming en de herhaling na een nieuwe `open`.
+- `finish.findings`: één regel per bevinding, met de eerste waarneming, de herhaling na een nieuwe `open`, en in `ruleNl` de zin uit de procedure. `answersNl` is verplicht als het oordeel hiervoor `passed` of `inapplicable` was.
 - `missingNl`: alleen wat na jouw werk nog open is, elk punt met de soort ervoor: mens nodig, keuze nodig, versturen niet toegestaan, buiten de afbakening, proef werkte niet of niet bereikbaar. Een punt `buiten de afbakening:` mag erbij staan, maar houdt niets open.
 - `finish.attempts`: één regel per punt `proef werkte niet:`, `niet bereikbaar:` of `versturen niet toegestaan:` in `missingNl`; `missing` is de plaats van dat punt in `missingNl`, geteld vanaf 1. Bij `versturen niet toegestaan:` zegt `triedNl` wat je indrukte en welk verzoek het antwoord onder `blocked` noemde, en staat die ene waarneming in `evidence`. Laat het veld weg als er geen zo'n punt is.
 - `observations`: wat nu vaststaat. Elke waarneming zegt in `ruling` wat eruit volgt: `noIssue`, `finding` (met de `key` in `finding`), `open` (met het punt in `missingNl`) of `otherCriterion` (met een regel in `crossCandidates`). Bij `passed` gelden de eisen van de procedure onder "Bewijs bij goedkeuring", en `resolved` voor elke meting waarvan de methoden het oneens waren over de vraag van dit criterium: `{ "observations": [de metingen], "by": [de waarneming die het beslecht], "howNl": "wat het verschil was" }`.

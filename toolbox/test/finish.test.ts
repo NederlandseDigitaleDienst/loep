@@ -14,7 +14,7 @@ import { type CriterionResult, type Evaluation, openCriteria, openPointsInFailed
 import { writeManifest } from "../src/lib/manifest.ts";
 import { deriveReport, renderMarkdown } from "../src/lib/report-markdown.ts";
 import type { RunData } from "../src/lib/rundata.ts";
-import { FINISH_FACTOR, openPoint, type Verdict } from "../src/lib/verdict.ts";
+import { FINISH_FACTOR, openPoint, type UncheckedFinding, type Verdict } from "../src/lib/verdict.ts";
 import { criterionById } from "../src/lib/wcag.ts";
 import { coveredPage, coveredRun } from "./fixtures/covered-run.ts";
 import { exampleEvaluation } from "./fixtures/example-evaluation.ts";
@@ -203,7 +203,12 @@ test("a finding of the finishing round is shown twice, the second time from a fr
   assert.match((await checkInstrumentVerdict(dir, CRITERIA.budget, "finish")).join("\n"), /has to be seen again from a fresh page/);
   flow.observe(session, "open");
   const again = flow.observe(session, "zoom");
-  flow.write(out, { ...verdict({ points, coverageNl, findings: [{ key: "F1", first: [first], repeated: [again] }] }), findings: [finding([first, again])] });
+  const finished = (entry: Partial<UncheckedFinding>): Verdict => ({ ...verdict({ points, coverageNl, findings: [{ key: "F1", first: [first], repeated: [again], ...entry }] }), findings: [finding([first, again])] });
+  // Nobody reads this finding after the round, so it rests on a passage of the procedure, not on the reading of its agent.
+  flow.write(out, finished({}));
+  assert.match((await checkInstrumentVerdict(dir, CRITERIA.budget, "finish")).join("\n"), /finish\.findings "F1": ruleNl quotes/);
+  // The verdict before it was open, not a pass: there is nothing to answer.
+  flow.write(out, finished({ ruleNl: "De procedure zegt \u201ewordt tekst afgekapt of bedekt zonder dat de gebruiker de rest kan bereiken\u201d, en de rest is hier niet te bereiken." }));
   assert.deepEqual(await checkInstrumentVerdict(dir, CRITERIA.budget, "finish"), []);
 });
 
@@ -561,6 +566,18 @@ test("what a verifier passes on reaches the finishing round of that criterion, a
   assert.deepEqual((await instrumentPending(cross.dir)).finishers.map((entry) => entry.criterion), [CRITERIA.passed]);
   assert.deepEqual((JSON.parse(readFileSync(join(cross.dir, finish.candidates), "utf8")) as { id: string }[]).map((candidate) => candidate.id), ["XV145-01"]);
   assert.ok(!(await cross.task(CRITERIA.person)).finish);
+  // The task says that the criterion had passed and that the point is a question of another agent, not that nobody judged it.
+  const text = readFileSync(join(cross.dir, finish.prompt), "utf8");
+  assert.ok(text.includes('met als uitkomst "voldoet"') && text.includes("is een vraag, geen gebrek") && !text.includes("heeft toch geen oordeel"));
+
+  // To turn the pass, the round quotes the procedure and answers what the verdict before it said of the place.
+  const seenFirst = (await cross.passEvidence(CRITERIA.passed, "a-1411"))[0]!;
+  cross.observe("a-1411", "open");
+  const seenAgain = (await cross.passEvidence(CRITERIA.passed, "a-1411"))[0]!;
+  cross.write(join("verdicts", CRITERIA.passed, "afmaak.json"), { criterion: CRITERIA.passed, outcome: "failed", rule: "R1", summaryNl: "De rand van het zoekveld steekt te weinig af.", observations: [cross.seen([seenFirst], "finding", "F1")], findings: [finding([seenFirst, seenAgain])], candidates: [{ id: "XV145-01", ruling: "finding", finding: "F1", reasonNl: "Gemeten: de rand is 1,6 op 1.", evidence: [seenFirst] }], finish: { points: [{ point: 1, settled: true, howNl: "De rand van het zoekveld gemeten op de startpagina.", evidence: [seenFirst] }], coverageNl: "Gemeten op 2 van de 2 pagina's.", findings: [{ key: "F1", first: [seenFirst], repeated: [seenAgain] }] } } satisfies Verdict);
+  const turned = (await checkInstrumentVerdict(cross.dir, CRITERIA.passed, "finish")).join("\n");
+  assert.match(turned, /finish\.findings "F1": ruleNl quotes/);
+  assert.match(turned, /finish\.findings "F1": the verdict before yours was "passed"\. answersNl says/);
 
   // The finishing round of 1.4.11 rules on it, and passes something on to 1.4.5 in turn.
   const evidence = await cross.passEvidence(CRITERIA.passed, "a-1411");

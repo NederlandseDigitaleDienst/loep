@@ -282,7 +282,7 @@ export interface ChainText {
   readsNl: string | null;
   challengeLabel: string;
   droppedLabel: string;
-  verification: { reproduced: string; unverified: string; repeated: string };
+  verification: { reproduced: string; added: string; unverified: string; repeated: string };
 }
 
 export interface CriterionBrief {
@@ -738,7 +738,7 @@ function certainty(criterion: CriterionResult): string {
   }
   if (final === null) return "Er is geen eindoordeel.";
   const reproduced = criterion.findings.filter((finding) => finding.verification?.status === "reproduced").length;
-  const added = criterion.findings.filter((finding) => finding.verification?.status === "unverified").length;
+  const added = criterion.findings.filter(addedByVerifier).length;
   const dropped = criterion.dropped?.length ?? criterion.droppedNl.length;
   const verdict = a === null ? `Alleen de controle heeft geoordeeld: ${roundLabel(final)}.` : a === final ? "De eerste beoordeling en de controle komen op dezelfde uitkomst." : `De eerste beoordeling kwam op ${roundLabel(a)}, de controle op ${roundLabel(final)}.`;
   const parts = [
@@ -845,10 +845,14 @@ function openCount(evaluation: Evaluation): { openNl: string; unfinished: boolea
   };
 }
 
+/** Found in the second round, by the verifier. */
+const addedByVerifier = (finding: ReportFinding): boolean => finding.verification?.status === "added" || finding.verification?.status === "unverified";
+
 function chainText(evaluation: Evaluation): ChainText {
   const findings = allFindings(evaluation);
   const reproduced = findings.filter((finding) => finding.verification?.status === "reproduced").length;
-  const added = findings.filter((finding) => finding.verification?.status === "unverified").length;
+  const added = findings.filter(addedByVerifier).length;
+  const seenOnce = findings.filter((finding) => finding.verification?.status === "unverified").length;
   const repeated = findings.filter((finding) => finding.verification?.status === "repeated").length;
   const finishedCount = evaluation.criteria.filter((criterion) => criterion.rounds.finish !== undefined).length;
   const withdrawnCount = withdrawnFindings(evaluation).length;
@@ -874,7 +878,7 @@ function chainText(evaluation: Evaluation): ChainText {
       (personCount > 0 ? `Bij ${criteriaCount(personCount)} is de uitkomst vastgesteld door een persoon, niet door een instrument; dat staat bij het criterium, met de functie van die persoon. ` : "") +
       (withdrawnCount > 0 ? `Een persoon liet ${findingsCount(withdrawnCount)} vervallen; ${withdrawnCount === 1 ? "die telt" : "die tellen"} niet mee en ${withdrawnCount === 1 ? "staat" : "staan"} met de reden in bijlage A. ` : "") +
       `Elk oordeel is in een tweede ronde gecontroleerd: de controle. Die ronde begint met een schone context en kent de eerste beoordeling: ze is een controle, geen tweede blinde beoordeling. Bij ${criteriaCount(changed)} kwam de controle op een andere uitkomst dan de eerste beoordeling; de uitkomst van de controle telt. ` +
-      `Van de ${findingsCount(findings.length)} in dit rapport ${reproduced === 1 ? "is" : "zijn"} er ${reproduced} bij de controle bevestigd (een tweede beoordelaar zag het gebrek zelf opnieuw, vanaf een verse pagina) en ${added} bij de controle toegevoegd; die laatste zijn dus één keer gezien. ` +
+      `Van de ${findingsCount(findings.length)} in dit rapport ${reproduced === 1 ? "is" : "zijn"} er ${reproduced} bij de controle bevestigd (een tweede beoordelaar zag het gebrek zelf opnieuw, vanaf een verse pagina) en ${added} bij de controle toegevoegd${added === 0 ? "" : seenOnce > 0 ? "; die laatste zijn dus één keer gezien" : "; die laatste zag dezelfde beoordelaar twee keer, en niemand anders"}. ` +
       `${dropped === 0 ? "Geen bevinding uit de eerste beoordeling is vervallen." : `${findingsCount(dropped).replace(/^./, (letter) => letter.toUpperCase())} uit de eerste beoordeling ${dropped === 1 ? "is" : "zijn"} vervallen; de reden staat per criterium in bijlage A.`}`,
     enginesNl:
       `Hulpmiddelen in de zin van de methode zijn de regel-engines ${engines.join(" en ") || "axe-core en Alfa"}: zij draaien op elke pagina van de steekproef. ${sessionEngines.length > 0 ? `In de metingen van de agents draaiden daarnaast ${sessionEngines.join(" en ")} mee, als extra mening. ` : ""}Regel-engines voeren toetsregels voor WCAG uit; een deel daarvan zijn ACT-regels, de gepubliceerde toetsregels. ` +
@@ -906,7 +910,7 @@ function chainText(evaluation: Evaluation): ChainText {
     readsNl: evaluation.chain?.reads && evaluation.chain.reads.length > 0 ? `${readsAllowedNl(evaluation.chain.reads)}.` : null,
     challengeLabel: "Poging om het oordeel onderuit te halen",
     droppedLabel: "Vervallen bij de controle",
-    verification: { reproduced: "Bij de controle bevestigd", unverified: "Toegevoegd bij de controle, één keer gezien", repeated: "Uit de aanvullende meting, twee keer gezien door één beoordelaar" },
+    verification: { reproduced: "Bij de controle bevestigd", added: "Toegevoegd bij de controle, twee keer gezien door één beoordelaar", unverified: "Toegevoegd bij de controle, één keer gezien", repeated: "Uit de aanvullende meting, twee keer gezien door één beoordelaar" },
   };
 }
 

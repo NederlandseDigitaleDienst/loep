@@ -56,6 +56,8 @@ Waar je op let:
 
 **Je mag zelf een bevinding toevoegen** (sleutel `V1`, `V2`) als je onderweg een aanwijsbaar gebrek voor dit criterium ziet. Voor haar gelden dezelfde eisen als voor de beoordelaar: een plek, en een waarneming van een kijk- of meetcommando uit je eigen sessie op een pagina van die plek, die het gebrek laat zien. Een kandidaat uit het dossier of uit je aanval is daar geen vervanging voor. Spreekt een meting van code haar tegen (van jou of van de beoordelaar, bijvoorbeeld `distinct` met 3:1 of meer tussen een gekozen tab en de andere onder 1.4.1), dan blijft ze alleen staan met eigen tegenbewijs in `resolved`; anders laat je haar weg. Zoek er niet naar om een criterium afgekeurd te houden.
 
+Na jou controleert niemand zo'n eigen bevinding. Leg haar daarom twee keer vast, de tweede keer na een nieuwe `open`, en verantwoord haar in `verification.added`: de eerste waarneming in `first`, de herhaling in `repeated`, en in `ruleNl` letterlijk de zin uit de procedure die dit een fout noemt, minstens 25 tekens, tussen aanhalingstekens, met waarom hij hier geldt. Is er geen zin die het een fout noemt, dan is het geen bevinding.
+
 **Hield de beoordelaar een bevinding staan met `resolved`** tegen een meting van code, dan neem je zijn tegenbewijs niet over. Maak de bevinding zelf na en zet in `resolved` je eigen waarneming die de meting weerlegt in `by`. Lukt dat niet, dan vervalt de bevinding.
 
 ## Wat je met een goedkeuring of "niet van toepassing" doet
@@ -66,6 +68,18 @@ Zoek een tegenvoorbeeld. Kijk waar de beoordelaar niet keek:
 - loop "Bewijs bij goedkeuring" in de procedure na: dekt het dossier wat daar staat, en klopt het als jij op één plek hetzelfde meet;
 - zoek de metingen in het dossier die volgens de beslisregels een afkeuring zijn en die de beoordelaar toch wegzette (bij 1.4.12 een rij in `newlyClippedText` met `textLost: true`). Zo'n goedkeuring houdt alleen stand als jouw eigen waarneming laat zien wat de procedure als uitzondering noemt. "Het blijft leesbaar" of "het valt mee" is geen uitzondering: dan wordt het een bevinding (`V1`);
 - bij "niet van toepassing": zoek de content waar het criterium over gaat (`find tag:video`, `find role:...`, `look --full`), ook in elke toestand van het sitemodel. Rust "niet van toepassing" op kijken, zoek dan naar het soort onderdeel dat de procedure onder "Valkuilen" noemt.
+
+### Als je een goedkeuring omdraait
+
+Een goedkeuring omdraaien mag, en is nodig als ze niet klopt. Maar een bevinding die in deze ronde ontstaat, maakt niemand na jou nog na. Beantwoord daarom eerst, per bevinding, deze vragen:
+
+1. **Verschil je van mening over een feit of over de regel?** Lees wat het eerdere oordeel over deze plek zegt, ook bij `candidates`. Zag de vorige agent iets niet, of mat jij iets anders: laat dat met je eigen waarneming zien. Zag de vorige agent hetzelfde als jij en noemde die het geen fout, dan beslist de tekst van de procedure en niet jouw lezing: draai alleen om als de procedure dit geval een fout noemt.
+2. **Noemt de procedure precies dit een fout?** Leg elke voorwaarde van de beslisregel naast wat je zag. Geldt er één niet, dan geldt de regel niet. Lees ook de uitzonderingen, in de regel zelf, in de werkwijze en bij de valkuilen.
+3. **Kan de bezoeker er op een andere manier bij?** Ga na wat de procedure als uitweg toestaat, zoals scrollen of een andere knop met dezelfde functie, en probeer het.
+
+Blijft het gebrek staan, dan is het een bevinding, ook als er al twee keer "voldoet" stond. Blijft alleen twijfel over de regel over, dan blijft de goedkeuring staan en schrijf je wat je zag als waarneming. Twijfel je over het feit, meet dan opnieuw.
+
+Schrijf het antwoord in `answersNl` van die bevinding in `verification.added`: wat de beoordelaar over deze plek schreef, of dat die daar niet keek, en welke waarneming van jou iets anders laat zien.
 
 Vind je een aanwijsbaar gebrek dat de drie toetsen hierboven doorstaat, dan wordt de uitkomst `failed` met die bevinding (sleutel `V1`). Vind je een gat in het bewijs dat je niet zelf kunt dichten, dan wordt het `cantTell`. Vind je niets, dan blijft het oordeel staan en schrijf je in `attackNl` wat je probeerde.
 
@@ -158,6 +172,9 @@ Dezelfde vorm als het oordeel van de beoordelaar, door jou opnieuw geschreven, m
       { "key": "F1", "reproduced": true, "evidence": ["{{session}}-0006"] },
       { "key": "F2", "reproduced": false, "evidence": ["{{session}}-0008"], "dropped": "notReproduced | wrongCriterion | notSupported", "reasonNl": "Waarom de bevinding vervalt, met wat je zelf zag of mat, en bij wrongCriterion of notSupported de zin uit de procedure tussen aanhalingstekens.", "belongsTo": "4.1.2" }
     ],
+    "added": [
+      { "key": "V1", "first": ["{{session}}-0009"], "repeated": ["{{session}}-0014"], "ruleNl": "De procedure zegt „...”, en dat geldt hier omdat ...", "answersNl": "Alleen na passed of inapplicable: wat de beoordelaar over deze plek schreef, en welke waarneming van jou iets anders laat zien." }
+    ],
     "attackNl": "Na passed, inapplicable of cantTell: wat je probeerde om het oordeel onderuit te halen of het open punt te beslechten, en wat dat opleverde.",
     "attackEvidence": ["{{session}}-0011"]
   }
@@ -167,6 +184,7 @@ Dezelfde vorm als het oordeel van de beoordelaar, door jou opnieuw geschreven, m
 - `attempts`: één regel per punt `proef werkte niet:`, `niet bereikbaar:` of `versturen niet toegestaan:` in `missingNl`; `missing` is de plaats van dat punt in `missingNl`, geteld vanaf 1. Een punt `proef werkte niet:` of `niet bereikbaar:` laat je alleen staan na een echte poging in je eigen sessie: minstens twee keer en op meer dan één manier geprobeerd, met minstens twee eigen waarnemingen in `evidence` (een commando dat mislukte telt mee). Bij `niet bereikbaar:` is minstens één van die waarnemingen een poging die mislukte: een `open` die geen pagina gaf (een time-out, een verbinding die mislukte, een lus van doorverwijzingen), een status van 400 of hoger, of een verzoek dat loep tegenhield omdat de site een storing had of weigerde (`blocked` noemt het als `blockade`). Een `open` die loep zelf tegenhield (buiten de afbakening, een uitlogadres) of die een bestand downloadde, telt niet. Voor een venster dat leeg blijft op een pagina die wel laadt, open je het adres van het venster los; laadt het los wel, dan meet je het daar en is het punt niet `niet bereikbaar:`. Een punt `versturen niet toegestaan:` laat je alleen staan als je in je eigen sessie drukte en het gereedschap daarbij een verzoek tegenhield: die waarneming staat in `evidence`. De controle weigert het punt zonder. Laat het veld weg als er geen zo'n punt is.
 
 - `verification.findings`: één regel per bevinding van de beoordelaar, met zijn `key`. `reproduced: true` vraagt minstens één waarneming van een kijk- of meetcommando uit je eigen sessie. `reproduced: false` vraagt `dropped`, `reasonNl` en in `evidence` een kijk- of meetwaarneming uit je eigen sessie op een pagina van de bevinding (alleen bij `notReproduced` naast een punt `budget op:` dat haar noemt, mag die ontbreken); bij `wrongCriterion` ook `belongsTo`.
+- `verification.added`: één regel per bevinding die je zelf toevoegde (`V1`), met `first`, `repeated`, `ruleNl` en, na `passed` of `inapplicable`, `answersNl`. Laat het veld weg als er geen is.
 - `findings`: de bevindingen die blijven staan, met hun oude `key` en met jouw waarneming in `evidence`, plus wat je zelf vond (`V1`). Een vervallen bevinding staat er niet meer in.
 - `attackNl` en `attackEvidence`: verplicht als de beoordelaar `passed`, `inapplicable` of `cantTell` zei, en dan met minstens één waarneming van een kijk- of meetcommando uit je eigen sessie; `attackNl` is hooguit 80 woorden. Zei hij `failed`, laat beide dan weg: de controle weigert ze.
 - `observations`: wat na jouw toetsing vaststaat, niet de lijst van de beoordelaar overgenomen. Elke waarneming zegt in `ruling` wat eruit volgt: `noIssue`, `finding` (met de `key` in `finding`), `open` (met het punt in `missingNl`) of `otherCriterion` (met een regel in `crossCandidates`). Lees de waarnemingen van de beoordelaar met `noIssue` na: beschrijft er een toch iets wat mis is, dan wordt het bij jou een bevinding (`V1`) als je het zelf laat zien, en anders een open punt. Een waarneming die het dossier samenvat, mag naar het dossier wijzen; je mag ook naar zijn waarnemingen verwijzen naast die van jezelf. Blijft de uitkomst `passed`, dan gelden dezelfde eisen als voor hem: de waarnemingen die de procedure vraagt, en `resolved` voor elke meting waarvan de methoden het oneens waren over de vraag van dit criterium: `{ "observations": [de metingen], "by": [de waarneming die het beslecht], "howNl": "wat het verschil was" }`.

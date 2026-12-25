@@ -157,6 +157,7 @@ test("evaluate on a run with a finishing round: its verdict is the outcome, what
   const inDocumentAgain = observe(failSession, "zoom", OLD_PDF);
   // Seen first, so it stands before the finding that counts.
   const oldFinding = { key: "F0", titleNl: "Tekst in de scan is niet te vergroten", observedNl: "De titelpagina van het jaarverslag is een scan zonder tekst.", impactNl: "Slechtzienden kunnen de letters niet scherp vergroten.", fixNl: "Vervang de scan door een pagina met echte tekst en meet opnieuw op 320 pixels en op een tussenbreedte.", severity: "midden" as const, owner: "content" as const, component: null, locations: [{ page: "D01", where: "pagina 1", wholePage: true }], pagesAffected: "gemeten op D01", evidence: [inDocument, inDocumentAgain] };
+  const ruleNl = "De procedure zegt \u201ewordt tekst afgekapt of bedekt zonder dat de gebruiker de rest kan bereiken\u201d, en de rest is hier niet te bereiken.";
   write(join("verdicts", CRITERIA.finishedFail, "afmaak.json"), {
     criterion: CRITERIA.finishedFail,
     outcome: "failed",
@@ -166,7 +167,7 @@ test("evaluate on a run with a finishing round: its verdict is the outcome, what
     findings: [oldFinding, { key: "F1", titleNl: "Tekst valt weg bij vergroten", observedNl: "Bij 200% vergroting valt de laatste regel van de inleiding buiten beeld.", impactNl: "Slechtzienden missen een deel van de tekst.", fixNl: "Laat de tekst meegroeien met het venster en meet opnieuw op 320 pixels en op een tussenbreedte.", severity: "hoog", owner: "techniek", component: null, locations: [{ page: second, where: "inleiding", wholePage: true }], pagesAffected: `gemeten op ${second}`, evidence: [first, again] }],
     // The defect settles the outcome; what asks a person is still open within it.
     missingNl: [PERSON],
-    finish: { points: [{ point: 1, settled: true, howNl: "De tweede pagina is op 200% bekeken en gemeten.", evidence: [first] }], coverageNl: "Gemeten op 2 van de 2 pagina's op 200% vergroting.", findings: [{ key: "F0", first: [inDocument], repeated: [inDocumentAgain] }, { key: "F1", first: [first], repeated: [again] }] },
+    finish: { points: [{ point: 1, settled: true, howNl: "De tweede pagina is op 200% bekeken en gemeten.", evidence: [first] }], coverageNl: "Gemeten op 2 van de 2 pagina's op 200% vergroting.", findings: [{ key: "F0", first: [inDocument], repeated: [inDocumentAgain], ruleNl }, { key: "F1", first: [first], repeated: [again], ruleNl }] },
   } satisfies Verdict);
   await valid(CRITERIA.finishedFail, "finish");
   assert.equal((await instrumentPending(run)).phase, "done");

@@ -58,6 +58,7 @@ import {
   type FindingMove,
   type ObservationIndex,
   type ObservationRecordLike,
+  type Outcome,
   type Verdict,
   outsideScopePointProblems,
   sessionOfObservation,
@@ -716,6 +717,15 @@ export const NO_VERDICT_NL = "geen geldig resultaat: de beoordeling leverde na t
 /** The same for a round that was skipped because the model was not there: no budget ran out and no agent failed. */
 export const NO_FINAL_OUTAGE_NL = "De verificatie is door een storing van het model niet gedaan. Het oordeel van de beoordelaar is daardoor niet gecontroleerd.";
 export const NO_VERDICT_OUTAGE_NL = "De beoordeling is door een storing van het model niet gedaan. Het criterium is daardoor niet beoordeeld.";
+
+/**
+ * Why a finishing round is there. After a pass it is there only because an agent of another criterion passed something on:
+ * a round told that nobody had judged the criterion reads that remark as the defect, and not as a question (1.4.10 on the test site).
+ */
+export const finishReasonNl = (before: Outcome | undefined): string =>
+  before === "passed" || before === "inapplicable"
+    ? `is voor één website beoordeeld en gecontroleerd, met als uitkomst ${before === "passed" ? "\"voldoet\"" : "\"niet van toepassing\""}. Het ging alleen weer open omdat een agent van een ander criterium onderweg iets zag en het aan dit criterium doorgaf. Zo'n doorgegeven punt is een vraag, geen gebrek: die agent kende de procedure van dit criterium niet. Jij beantwoordt haar met je eigen meting. Houdt het punt geen stand, dan blijft de uitkomst wat ze was. Wil je haar omdraaien, lees dan eerst "Als je een goedkeuring omdraait".`
+    : "is voor één website beoordeeld en gecontroleerd, en heeft toch geen oordeel. Dat ligt niet aan de site maar aan het onderzoek zelf: iets is vooraf niet gemeten, een proef stopte bij een grens, een instrument gaf geen antwoord, of het budget van een agent was op. Jij maakt het af. Je meet zelf wat ontbreekt en je komt tot een oordeel.";
 
 /**
  * The open points a finishing round has to settle, or null when the criterion needs none. It
@@ -1551,6 +1561,7 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
           maxMinutes: String(finish.maxMinutes),
           points: points.map((point, position) => `${position + 1}. ${point.replace(/\s+/g, " ").trim()}`).join("\n"),
           pointCount: String(points.length),
+          reason: finishReasonNl(standing.verdict?.outcome),
           earlier: earlierNl,
           candidates: join(absoluteRun, finish.candidates),
           notWalked: join(absoluteRun, NOT_WALKED),
@@ -2017,7 +2028,7 @@ async function ruleProblems(runDir: string, task: InstrumentTask, round: Round, 
     // The task says to read the dossier in full: a pass rests on it, so the parts the criterion counts on must have been read.
     if (verdict.outcome === "passed") problems.push(...unreadPartsProblems(dossier as unknown as Record<string, unknown>, dossierReads(readsOfSession(runDir, part.session), task.dossier, sha256(dossierText)), part.session));
   }
-  else if (round === "finish") problems = validateFinish(verdict, { ...context, session: part.session, openPoints: task.finish!.points, exempt: exemptDocumentsOf(runDir) });
+  else if (round === "finish") problems = validateFinish(verdict, { ...context, session: part.session, openPoints: task.finish!.points, before: (await standingVerdict(runDir, task, observations)).verdict?.outcome ?? null, exempt: exemptDocumentsOf(runDir), ...procedureOfTask(runDir, part.prompt) });
   else {
     problems = validateVerification(verdict, {
       ...context,
