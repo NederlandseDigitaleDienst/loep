@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { cliArgs } from "../lib/commands.ts";
-import { awaitStop, enterUser, inUse, leaveUser, markStopping, type InUse } from "../lib/voiceover-users.ts";
-import { alive, COPIED_FILES, GUEST_DIR, GuestQueue, isReady, lumeGuest, markStarting, putFile, read, realClock, recordedStart, runningReading, runningStart, shutdown, start, statusNl, VM_NAME, voiceoverStatus, type Clock, type Guest, type StopClaim } from "../lib/voiceover.ts";
+import { awaitStart, awaitStop, enterUser, inUse, leaveUser, markStopping, type InUse } from "../lib/voiceover-users.ts";
+import { COPIED_FILES, GUEST_DIR, GuestQueue, isReady, lumeGuest, markStarting, putFile, read, realClock, recordedStart, runningReading, shutdown, start, statusNl, VM_NAME, voiceoverStatus, type Clock, type Guest, type StopClaim } from "../lib/voiceover.ts";
 import { otherSessionProcesses, type SessionProcess } from "../session/client.ts";
 
 const run = promisify(execFile);
@@ -16,7 +16,7 @@ export const VOICEOVER_USAGE = `loep audit voiceover <command>
   start [--run <run>]                    Boot the virtual Mac and warm it up: three spoken sentences, then VoiceOver on and off
                                          once. A boot whose warm-up fails is shut down and done again, at most three boots.
                                          Without a route to a virtual Mac that runs, it is stopped and booted again once,
-                                         unless another run uses it.
+                                         unless another run uses it. Waits for a start of another process that still runs.
                                          Progress with times on stderr; 9 minutes, 20 to 30 with a restart. Leave it running during an evaluation.
                                          Leaves word on this machine while it runs and how it ended, for status. --run enters
                                          the run as a user of the virtual Mac until stop --run, or until it writes nothing for 6 hours
@@ -49,11 +49,10 @@ const MEMORY = "6GB";
 
 /**
  * What `start` asks before it stops a virtual Mac it cannot see into: the same users as `stop` looks
- * at, and a reading that runs now, also one by hand. `earlier` is a start that already ran when this
- * one began; this one has since written its own process in the same file. A start that began later
- * is found in that file.
+ * at, and a reading that runs now, also one by hand. A start that ran already was waited for
+ * (`awaitStart`); one that began at the same moment is found in the file of a start that runs.
  */
-export function stopClaim(run: string | undefined, earlier: InUse["starting"], others: () => Promise<SessionProcess[]> = () => otherSessionProcesses(run)): StopClaim {
+export function stopClaim(run: string | undefined, others: () => Promise<SessionProcess[]> = () => otherSessionProcesses(run)): StopClaim {
   let done = (): void => undefined;
   const release = (): void => {
     done();
@@ -63,8 +62,9 @@ export function stopClaim(run: string | undefined, earlier: InUse["starting"], o
     release,
     async take() {
       done = markStopping();
-      const { users } = inUse(run);
-      const starting = [earlier, runningStart()].find((found) => found && found.pid !== process.pid && alive(found.pid)) ?? null;
+      const found = inUse(run);
+      const users = found.users;
+      const starting = found.starting?.pid === process.pid ? null : found.starting;
       const reading = runningReading();
       const sessions = users.length > 0 || starting || reading ? [] : await others();
       const why = [usersNl({ users, starting }), reading ? `een voorlezing loopt nog (proces ${reading})` : "", sessions.length > 0 ? `${sessions.length === 1 ? "een ander onderzoek heeft" : `${sessions.length} andere onderzoeken hebben`} nog sessies lopen` : ""].filter(Boolean).join(" en ");
@@ -78,7 +78,8 @@ export function stopClaim(run: string | undefined, earlier: InUse["starting"], o
 /** `loep audit voiceover start`: exit 0 when VoiceOver is ready to read. With a run, the run is entered as a user first. */
 export async function voiceoverStart(flags: { run?: string | undefined } = {}, guest: Guest = lumeGuest(), clock: Clock = realClock, others?: () => Promise<SessionProcess[]>): Promise<number> {
   if (flags.run) enterUser(flags.run);
-  const claim = stopClaim(flags.run, runningStart(), others);
+  await awaitStart(undefined, undefined, clock, (pid) => process.stderr.write(`een andere start loopt nog (proces ${pid}); deze wacht tot die klaar is\n`));
+  const claim = stopClaim(flags.run, others);
   // Entered and the file of a start written, then a stop that runs now is waited for: see markStopping.
   const started = await recordedStart(async () => {
     if (await awaitStop()) process.stderr.write("een stop liep nog; de virtuele Mac is nu afgesloten en start opnieuw\n");

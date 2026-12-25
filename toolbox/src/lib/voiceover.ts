@@ -173,8 +173,8 @@ export interface GuestAnswer {
   marks?: { start: string | null; end: string | null };
 }
 
-/** `queueSeconds`: how long a reading waits for the virtual Mac before it gives up; `staleLockSeconds`: when a lock of another process counts as left behind; `refusedSeconds`: how long a guest that ran already has to stay without a route before it is stopped for it. */
-export const LIMITS = { boots: 3, desktopSeconds: 240, calmSeconds: 600, calmLoad: 3, warmupSeconds: 900, readSeconds: 300, shutdownSeconds: 180, pollSeconds: 4, refusedSeconds: 60, haltSeconds: 30, queueSeconds: 600, staleLockSeconds: 420 };
+/** `queueSeconds`: how long a reading waits for the virtual Mac before it gives up; `staleLockSeconds`: when a lock of another process counts as left behind; `refusedSeconds`: how long a guest that ran already has to stay without a route before it is stopped for it; `standstillSeconds`: how long a guest that ran already may give no answer for another reason: longer than the standstill at the first speech, which a start that was cut off can leave behind. */
+export const LIMITS = { boots: 3, desktopSeconds: 240, calmSeconds: 600, calmLoad: 3, warmupSeconds: 900, readSeconds: 300, shutdownSeconds: 180, pollSeconds: 4, refusedSeconds: 60, standstillSeconds: 300, haltSeconds: 30, queueSeconds: 600, staleLockSeconds: 420 };
 
 const quoted = (text: string): string => `'${text.replace(/'/g, `'\\''`)}'`;
 
@@ -417,12 +417,14 @@ export function voiceoverWarningNl(status: VoiceoverStatus, warming = false): st
  * but the Dock does not run, and the guest gives no answer over ssh at all. For the last one the
  * port of ssh is tried. A guest that ran already has its network, so when there is no route to it
  * for `refusedSeconds` on end, the wait ends there; one failed connection is not enough, because the
- * guest may be stopped for it. A guest booted here has no network at first,
+ * guest may be stopped for it. A guest that stands still at its first speech answers by turns with a
+ * timeout, EHOSTDOWN and EHOSTUNREACH and comes back by itself: so any other answer starts the count
+ * again, and such a guest gets `standstillSeconds`. A guest booted here has no network at first,
  * and a connection to the address of its last boot then fails the same way: it gets the whole wait
  * a boot may take before that is concluded.
  */
 async function awaitDesktop(guest: Guest, clock: Clock, bootedHere: boolean): Promise<{ found: "desktop" | "no-dock" | "no-answer" | "refused"; reach?: Reach }> {
-  const deadline = clock.now() + LIMITS.desktopSeconds * 1000;
+  const deadline = clock.now() + (bootedHere ? LIMITS.desktopSeconds : LIMITS.standstillSeconds) * 1000;
   let answered = false;
   let refusedSince: number | null = null;
   for (;;) {
@@ -503,7 +505,7 @@ export async function start(guest: Guest, progress: (line: string) => void, cloc
       continue;
     }
     if (desktop.found === "no-answer") {
-      const silent = `geen antwoord over ssh binnen ${LIMITS.desktopSeconds} seconden${reachNl(desktop.reach)}`;
+      const silent = `geen antwoord over ssh binnen ${bootedHere ? LIMITS.desktopSeconds : LIMITS.standstillSeconds} seconden${reachNl(desktop.reach)}`;
       // Not booted here and not seen into: it may be warm and reading for another run, or stand still during its warm-up.
       const busy = bootedHere ? null : await claim.take();
       if (busy) {
@@ -514,7 +516,7 @@ export async function start(guest: Guest, progress: (line: string) => void, cloc
       continue;
     }
     if (desktop.found === "no-dock") {
-      await fail(`geen bureaublad binnen ${LIMITS.desktopSeconds} seconden (logt de virtuele Mac automatisch in?)`);
+      await fail(`geen bureaublad binnen ${bootedHere ? LIMITS.desktopSeconds : LIMITS.standstillSeconds} seconden (logt de virtuele Mac automatisch in?)`);
       continue;
     }
     say("ingelogd; wachten tot de virtuele Mac rustig is (load onder de 3, meestal 4 minuten)");

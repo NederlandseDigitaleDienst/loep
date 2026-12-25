@@ -138,7 +138,9 @@ Soms meldt lume dat de virtuele Mac draait, terwijl elke verbinding vanaf de mac
 
 `start` probeert daarom eerst het eerste. Blijft de fout een minuut staan, dan stopt het de virtuele Mac en start hem één keer opnieuw. Afsluiten van binnenuit kan niet, want het commando daarvoor komt niet aan, dus dat gaat met `lume stop`. `voiceover stop` doet in deze toestand hetzelfde. Geeft de virtuele Mac na de nieuwe start weer 4 minuten lang dezelfde fout, dan stopt `start` met proberen en verwijst het naar Lokaal netwerk.
 
-`start` stopt een virtuele Mac die het niet kan bereiken nooit als een ander hem gebruikt. Dat is zo als een andere run is aangemeld, als een andere `start` of een voorlezing loopt, of als een andere run op deze machine nog sessies heeft. Dan eindigt `start` met afsluitcode 1, zegt het wie dat is, en blijft de virtuele Mac aan. Hetzelfde geldt voor een virtuele Mac die al draaide en om een andere reden 4 minuten geen antwoord over ssh geeft.
+`start` stopt een virtuele Mac die het niet kan bereiken nooit als een ander hem gebruikt. Dat is zo als een andere run is aangemeld, als een voorlezing loopt, of als een andere run op deze machine nog sessies heeft. Dan eindigt `start` met afsluitcode 1, zegt het wie dat is, en blijft de virtuele Mac aan. Hetzelfde geldt voor een virtuele Mac die al draaide en om een andere reden 5 minuten geen antwoord over ssh geeft. Die 5 minuten zijn langer dan de stilstand bij de eerste spraak, waarin een verbinding afwisselend niets, "Host is down" en "No route to host" geeft: daar grijpt `start` niet op in.
+
+Loopt er al een `start` van een ander proces, dan wacht een tweede `start` tot die klaar is. Een virtuele Mac die opwarmt, geeft minuten geen antwoord, en de tweede zou hem anders voor kapot houden.
 
 `pending` en `status` melden de fout, maar starten de virtuele Mac niet zelf opnieuw: dat duurt 9 tot 30 minuten en is aan wie het onderzoek leidt.
 

@@ -670,12 +670,23 @@ test("start: a guest booted here that has no route for its first minutes and the
   assert.equal(reaches, 0);
 });
 
+test("start: a running guest that stands still for four minutes, as at the first speech, is waited for and not stopped", async () => {
+  const { guest, api } = fakeGuest({ state: "running" });
+  const clock = fakeClock();
+  const back = clock.now() + 260_000;
+  let asked = 0;
+  const still = (): boolean => clock.now() < back;
+  const started = await start({ ...api, exec: async (command, seconds) => (still() ? null : api.exec(command, seconds)), reach: async () => ({ state: guest.state, address: "192.0.2.7", port22: still() ? ["timeout", "EHOSTDOWN", "EHOSTUNREACH"][(asked += 1) % 3]! : "open" }) }, () => undefined, clock, files);
+  assert.equal(started.ok, true, started.error);
+  assert.deepEqual([guest.halts, guest.boots], [0, 0]);
+});
+
 test("start: a guest that gives no answer over ssh is not called a guest without a desktop, and what port 22 said is told", async () => {
   for (const [reach, told] of [
-    [{ address: "192.0.2.7", port22: "open" }, /geen antwoord over ssh binnen 240 seconden; poort 22 van 192\.0\.2\.7 neemt wel een verbinding aan/],
-    [{ address: "192.0.2.7", port22: "ECONNREFUSED" }, /geen antwoord over ssh binnen 240 seconden; een verbinding naar poort 22 van 192\.0\.2\.7 geeft ECONNREFUSED/],
-    [{ address: "192.0.2.7", port22: "timeout" }, /geen antwoord over ssh binnen 240 seconden; poort 22 van 192\.0\.2\.7 neemt binnen 5 seconden geen verbinding aan/],
-    [{ address: null, port22: null }, /geen antwoord over ssh binnen 240 seconden; lume geeft geen adres voor de virtuele Mac/],
+    [{ address: "192.0.2.7", port22: "open" }, /geen antwoord over ssh binnen (300|240) seconden; poort 22 van 192\.0\.2\.7 neemt wel een verbinding aan/],
+    [{ address: "192.0.2.7", port22: "ECONNREFUSED" }, /geen antwoord over ssh binnen (300|240) seconden; een verbinding naar poort 22 van 192\.0\.2\.7 geeft ECONNREFUSED/],
+    [{ address: "192.0.2.7", port22: "timeout" }, /geen antwoord over ssh binnen (300|240) seconden; poort 22 van 192\.0\.2\.7 neemt binnen 5 seconden geen verbinding aan/],
+    [{ address: null, port22: null }, /geen antwoord over ssh binnen (300|240) seconden; lume geeft geen adres voor de virtuele Mac/],
   ] as const) {
     const { guest, api } = silentGuest(reach);
     const started = await start(api, () => undefined, fakeClock(), () => Buffer.from(""));
