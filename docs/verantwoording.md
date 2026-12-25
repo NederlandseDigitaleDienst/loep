@@ -52,6 +52,8 @@ De [snelle meting](methode.md#de-snelle-meting) gebruikt geen taalmodel. Wat ze 
 
 Elke agent die loep start, zit achter een grens van het besturingssysteem en bereikt alleen de aanbieder van het model. Wat die grens niet tegenhoudt, staat in [SECURITY.md](../SECURITY.md#de-grens-om-een-agent). Twee punten daaruit tellen hier: de grens ziet het adres en niet de inhoud, en een agent kan het grootste deel van de schijf lezen. Draai loep daarom niet op een computer met andere vertrouwelijke dossiers.
 
+Claude Code stuurt standaard gebruiksgegevens naar Anthropic en naar een dienst voor logboeken, zonder de inhoud van het gesprek [17]. loep zet dat uit bij elke Claude Code die het zelf start ([harnas.md](harnas.md#claude-code-gebruiken)). In je eigen Claude Code, waarin je het onderzoek aanvraagt, moet je dat zelf doen.
+
 De sessies van de beoordelende agents worden niet bewaard buiten de run. Een assistent die je zelf start, volgt je eigen instellingen.
 
 ### Wat loep nu niet doet
@@ -59,7 +61,6 @@ De sessies van de beoordelende agents worden niet bewaard buiten de run. Een ass
 - Gezichten, namen of andere persoonsgegevens onherkenbaar maken, in het bewijs of in het rapport.
 - Waarschuwen als een pagina bijzondere persoonsgegevens lijkt te bevatten.
 - Een onderzoek na een termijn verwijderen.
-- Gebruiksgegevens van Claude Code uitzetten. Claude Code stuurt die bij gebruik van de API standaard naar Anthropic [17]. loep zet `DISABLE_TELEMETRY` en `DISABLE_ERROR_REPORTING` niet, en geeft ze ook niet door als je ze zelf zet, tenzij je ze bij `pass-env` noemt ([harnas.md](harnas.md#agent-en-model)).
 - Bijhouden welke pagina's precies naar de aanbieder zijn gegaan. Uit de waarnemingen en logboeken is dat voor een groot deel af te leiden.
 
 ## Wie welke rol heeft
@@ -286,9 +287,9 @@ Alles is geraadpleegd op 25 december 2026. "Gelezen" betekent dat de genoemde de
 
 | Nr. | Bron | Hoe nagegaan |
 |---|---|---|
-| 1 | AVG, [Verordening (EU) 2016/679](https://eur-lex.europa.eu/eli/reg/2016/679/oj/nld) | Weergave: artikelen 4, 6, 9, 14, 28 en 35 in kopieën van de tekst. Artikelen 5, 30 en 36 niet opgezocht, uit algemene kennis |
+| 1 | AVG, [Verordening (EU) 2016/679](https://eur-lex.europa.eu/legal-content/NL/TXT/HTML/?uri=CELEX:02016R0679-20160504) | Gelezen in de geconsolideerde tekst op EUR-Lex: artikelen 4, 5, 6, 9, 14, 28, 30 en 35, lid 1 tot en met 3. Artikel 36 niet gelezen: de tekst brak daarvoor af |
 | 2 | EDPB, [Richtsnoeren 07/2020](https://www.edpb.europa.eu/system/files/2023-10/edpb_guidelines_202007_controllerprocessor_final_nl.pdf) over verwerkingsverantwoordelijke en verwerker, par. 30 en 40 | Gelezen |
-| 3 | AI-verordening, [Verordening (EU) 2024/1689](https://eur-lex.europa.eu/eli/reg/2024/1689/oj?locale=nl) van 13 juni 2024 | Artikelen 2, 3, 4 en bijlage III via de [servicedesk van de Europese Commissie](https://ai-act-service-desk.ec.europa.eu/en/ai-act/article-3), in het Engels. Artikel 50 als [weergave](https://www.infinitelaws.eu/en/ai-act/article-50) |
+| 3 | AI-verordening, [Verordening (EU) 2024/1689](https://eur-lex.europa.eu/eli/reg/2024/1689/oj?locale=nl) van 13 juni 2024 | Artikelen 2, 3, 4, [50](https://ai-act-service-desk.ec.europa.eu/en/ai-act/article-50) en bijlage III bij de [servicedesk van de Europese Commissie](https://ai-act-service-desk.ec.europa.eu/en/ai-act/article-3), in het Engels en bijgewerkt tot 27 juli 2026. Niet in het Publicatieblad zelf |
 | 4 | [Verordening (EU) 2026/1744](https://eur-lex.europa.eu/legal-content/NL/TXT/HTML/?uri=OJ%3AL_202601744) van 8 juli 2026, Publicatieblad van 24 juli 2026 | Overwegingen gelezen. De artikelen met de data als [weergave](https://cypheron.cz/en/resources/ai-act/omnibus-2026) |
 | 5 | Autoriteit Persoonsgegevens, lijst van verwerkingen met verplichte DPIA, Stcrt. 2019, 64418 | [Engelse kopie bij de EDPB](https://edpb.europa.eu/sites/default/files/decisions/nl_2020-09-02_-_dpia_list_nl_sa_-_national_decision_en.pdf) |
 | 6 | [Model DPIA Rijksdienst](https://www.kcbr.nl/sites/default/files/2026-08/088_T1_20260818%20Model%20DPIA%20Rijksdienst.pdf), bestand van 18 augustus 2026 | Gelezen. Het versienummer vonden we niet |
