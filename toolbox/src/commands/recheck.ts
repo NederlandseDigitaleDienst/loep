@@ -11,6 +11,7 @@ import { SITE_CHECK_FILE, SITE_MODEL_FILE } from "../lib/sitemodel.ts";
 import { readTemplate } from "../lib/templates.ts";
 import { canonicalCommand, LOOK_COMMANDS, MEASURE_COMMANDS, OBSERVATION_ID, sessionOfObservation } from "../lib/verdict.ts";
 import { criterionById } from "../lib/wcag.ts";
+import { testEnvironmentsForRun } from "../lib/writes.ts";
 import { makeWorkDir } from "../lib/workdir.ts";
 import { cliCall } from "../lib/commands.ts";
 import { loadObservations } from "./instrument-tasks.ts";
@@ -23,8 +24,8 @@ import { RECHECKS_DIR } from "./verify.ts";
  * evaluation. Everything it writes stands in `rechecks/<finding or criterion>/<moment>/`, which
  * the seal does not cover, so a sealed and signed run stays valid. That folder is a small run of
  * its own for the session of the agent: copies of what a session needs to find the site and its
- * states (inventory, sample, site model, recipes), a manifest with the toolbox of today, and no
- * permission to send. The agent's observations land there, never among those of the evaluation.
+ * states (inventory, sample, site model, recipes), a manifest with the toolbox of today, for a site
+ * behind a login the origins that were declared a test environment, and no permission to send. The agent's observations land there, never among those of the evaluation.
  */
 
 export { RECHECKS_DIR };
@@ -176,7 +177,10 @@ export async function recheck(runDir: string, what: { finding?: string | undefin
   const login = loginForRun(runDir);
   const reads = readsForRun(runDir);
   // Its own manifest: the toolbox of today, the login and the read requests of the run, and no permission to send.
-  await writeJson(join(workspace, "manifest.json"), { steps: [], ...(login ? { login } : {}), ...(reads.length > 0 ? { reads } : {}) });
+  // A site behind a login is only opened when a person declared it a test environment. That declaration was made for
+  // this run and goes along, as the origins alone: without the name, and without permission to send (#988).
+  const testEnvironments = login ? testEnvironmentsForRun(runDir) : [];
+  await writeJson(join(workspace, "manifest.json"), { steps: [], ...(login ? { login } : {}), ...(testEnvironments.length > 0 ? { testEnvironments } : {}), ...(reads.length > 0 ? { reads } : {}) });
   await writeManifest(workspace, { command: "recheck", startedAt, target, findings: findings.map((finding) => finding.id) });
 
   const records = loadObservations(runDir).records as unknown as Map<string, RecordLike>;
@@ -382,7 +386,7 @@ export function rechecksMarkdown(evaluation: Evaluation, loaded: { checked: Chec
     "",
     REPORT_TEXT.rechecks.intro,
     "",
-    "Dit is een werkbestand in de map van de run. Is het onderzoek afgetekend, dan zet render dezelfde nametingen in bijlage C van het afgetekende rapport.",
+    "Dit is een werkbestand in de map van de run. Is het onderzoek afgetekend, dan zet render dezelfde nametingen in bijlage D van het afgetekende rapport.",
     "",
     ...(derived ? rechecksMarkdownLines(derived, false) : ["Er zijn nog geen nametingen die de controle haalden."]),
   ];

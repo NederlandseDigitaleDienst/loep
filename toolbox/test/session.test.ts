@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { after, before, mock, test } from "node:test";
@@ -15,6 +15,7 @@ import { probeTrigger } from "../src/instruments/dialog.ts";
 import type { TextScaling } from "../src/instruments/textsize.ts";
 import { canonicalJson, sha256 } from "../src/lib/canonical.ts";
 import { indexObservations } from "../src/lib/verdict.ts";
+import { ownerOfAgent } from "../src/session/client.ts";
 import { ABANDONED_AFTER_MINUTES, abandonedNl, Daemon, ownedSessionNl, tooManySessionsNl, type Response } from "../src/session/daemon.ts";
 import type { Observation } from "../src/session/observations.ts";
 import { scopeForRun } from "../src/session/safety.ts";
@@ -760,7 +761,7 @@ test("a session that has used its budget is refused, without a record", async ()
   // Three sessions is the maximum of this process.
   const fourth = await daemon.handle({ op: "start", session: "vierde" });
   assert.equal(fourth.ok, false);
-  assert.equal(fourth.print.error, tooManySessionsNl(3, 3));
+  assert.match(fourth.print.error as string, /^er lopen al 3 sessies .*bezet door: .*tiny \(0 van \d+ minuten, laatste verzoek 0 minuten geleden\).*klok/);
   assert.equal((await daemon.handle({ op: "stop", session: "tiny" })).ok, true);
   assert.equal((await daemon.handle({ op: "stop", session: "klok" })).ok, true);
   assert.equal((await raw("look", [], {}, "tiny")).ok, false, "a stopped session takes no commands");
@@ -786,8 +787,8 @@ test("a session too many is refused with what to do, and a start that counted on
     assert.equal((await small.handle({ op: "start", session: "b-111" })).ok, true);
     const refused = await small.handle({ op: "start", session: "b-112" });
     assert.equal(refused.ok, false);
-    assert.equal(refused.print.error, tooManySessionsNl(2, 2));
-    assert.match(refused.print.error as string, /^er lopen al 2 sessies en dit sessieproces laat er hooguit 2 tegelijk toe\. Wacht .*session list.*session stop --session <naam>.*hooguit 1 agent tegelijk.*--max-sessions <aantal>$/);
+    assert.equal(refused.print.error, tooManySessionsNl(["regie (0 van 45 minuten, laatste verzoek 0 minuten geleden)", "b-111 (0 van 45 minuten, laatste verzoek 0 minuten geleden)"], 2));
+    assert.match(refused.print.error as string, /^er lopen al 2 sessies en dit sessieproces laat er hooguit 2 tegelijk toe\. De plaatsen .*wacht dan niet .*antwoord alleen met: geen plaats voor een sessie\. .*session stop --session <naam>.*hooguit 1 agent tegelijk.*--max-sessions <aantal>$/);
     // The limit belongs to the process: asking for another one later changes nothing, and says so.
     const again = await small.handle({ op: "start", session: "regie", maxSessions: 11, key: first.print.key as string });
     assert.equal(again.ok, true);
@@ -807,18 +808,45 @@ test("a session whose agent is gone, past its minutes and without a request for 
     assert.equal((await small.handle({ op: "start", session: "b-121", limits: { maxMinutes: 1 } })).ok, true);
     assert.equal((await small.handle({ op: "command", session: "b-121", command: "open", args: ["/"], options: {} })).ok, true);
     // Within its time, or soon after, the session keeps its place.
-    assert.equal((await small.handle({ op: "start", session: "b-122" })).print.error, tooManySessionsNl(2, 2));
+    assert.match((await small.handle({ op: "start", session: "b-122" })).print.error as string, /^er lopen al 2 sessies/);
     // Its agent was stopped from outside: no request came, and its minutes are long over.
     mock.timers.enable({ apis: ["Date"], now: Date.now() + (1 + ABANDONED_AFTER_MINUTES + 1) * 60_000 });
     const started = await small.handle({ op: "start", session: "b-122" });
     assert.equal(started.ok, true);
     assert.equal(started.print.released, abandonedNl(["b-121"]));
-    assert.match(started.print.released as string, /^sessie b-121 stond al minstens 15 minuten over haar tijd zonder verzoek en is gestopt om plaats te maken/);
+    assert.match(started.print.released as string, /^sessie b-121 had geen agent meer of stond al minstens 15 minuten over haar tijd zonder verzoek, en is gestopt om plaats te maken/);
     assert.deepEqual(((await small.handle({ op: "list" })).print.sessions as { session: string }[]).map((entry) => entry.session).sort(), ["b-122", "regie"], "the session that never measured stays");
     // A caller that found the process by its socket learns which run it is, without it being printed.
     assert.equal((await small.handle({ op: "list" })).run, resolve(run));
   } finally {
     mock.timers.reset();
+    await small.close();
+  }
+});
+
+test("a session of an agent that is gone gives its place back: when the waves say so, and else at the next start that needs it (#972)", async () => {
+  const small = await Daemon.create(run, { hosts: [new URL(site.origin).host], baseUrl: `${site.origin}/`, strict: false }, { maxSessions: 2, navigationDelayMs: 0, secondBrowsers: false });
+  const names = async (): Promise<string[]> => ((await small.handle({ op: "list" })).print.sessions as { session: string }[]).map((entry) => entry.session).sort();
+  try {
+    assert.equal((await small.handle({ op: "start", session: "regie" })).ok, true);
+    assert.equal((await small.handle({ op: "start", session: "b-324", owner: ownerOfAgent("een") })).ok, true);
+    assert.deepEqual((await small.handle({ op: "release", owner: ownerOfAgent("ander") })).print.stopped, [], "the session of another agent stays");
+    assert.deepEqual((await small.handle({ op: "release", owner: ownerOfAgent("een") })).print.stopped, ["b-324"]);
+    assert.deepEqual(await names(), ["regie"]);
+
+    // The waves themselves are gone, so nobody says it: the start that needs the place finds out, within the minutes of the session.
+    const gone = spawnSync(process.execPath, ["-e", ""]).pid;
+    assert.equal((await small.handle({ op: "start", session: "b-326", owner: ownerOfAgent("twee", gone) })).ok, true);
+    const next = await small.handle({ op: "start", session: "b-331", owner: ownerOfAgent("drie") });
+    assert.equal(next.print.released, abandonedNl(["b-326"]));
+    assert.deepEqual(await names(), ["b-331", "regie"]);
+    await small.handle({ op: "stop", session: "b-331" });
+
+    // The next agent for the same task starts the same session, without the key it cannot have.
+    assert.equal((await small.handle({ op: "start", session: "b-332", owner: ownerOfAgent("vier", gone) })).ok, true);
+    assert.equal((await small.handle({ op: "start", session: "b-332", owner: ownerOfAgent("vijf") })).ok, true);
+    assert.equal((await small.handle({ op: "start", session: "b-332", owner: ownerOfAgent("zes") })).ok, false, "an agent that still runs keeps its session");
+  } finally {
     await small.close();
   }
 });

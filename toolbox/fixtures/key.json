@@ -126,10 +126,10 @@
     }
   ],
   "totals": {
-    "defects": 93,
+    "defects": 96,
     "measurable": 49,
     "interaction": 24,
-    "looking": 20
+    "looking": 23
   },
   "defects": [
     {
@@ -299,6 +299,52 @@
       "cleanNl": "Alle informatie in beeld wordt ook uitgesproken; audiodescriptie is niet nodig.",
       "state": "initial",
       "stateNl": "De video moet worden bekeken en beluisterd.",
+      "class": "looking"
+    },
+    {
+      "id": "1.2.2-stroom",
+      "criterion": "1.2.2",
+      "pages": [
+        "/nieuws/nieuwe-fietsenstalling.html"
+      ],
+      "selector": "iframe.spelerkader[src$=\"film=stalling\"]",
+      "selectorInClean": false,
+      "whereNl": "De video in de speler van de videodienst, onder de eerste kop \"Informatie\".",
+      "wrongNl": "In de video spreekt de wethouder. De video heeft geen ondertitels en de speler heeft er geen knop voor.",
+      "cleanNl": "De speler heeft een knop voor Nederlandse ondertitels, die alles bevatten wat er wordt gezegd.",
+      "state": "initial",
+      "stateNl": "De video in de speler moet worden afgespeeld, bekeken en beluisterd.",
+      "class": "looking"
+    },
+    {
+      "id": "1.2.3-stroom",
+      "criterion": "1.2.3",
+      "pages": [
+        "/nieuws/nieuwe-fietsenstalling.html"
+      ],
+      "selector": "iframe.spelerkader[src$=\"film=stalling\"]",
+      "selectorInClean": false,
+      "whereNl": "De video in de speler van de videodienst, onder de eerste kop \"Informatie\".",
+      "wrongNl": "De dia's in beeld noemen de bouwtijd (14 weken), de kosten (2,4 miljoen euro) en wie betaalt. De spreker zegt dat niet en er is geen uitgeschreven tekst.",
+      "cleanNl": "In beeld staat geen informatie die de spreker niet noemt, en de tekst staat onder de speler.",
+      "state": "initial",
+      "stateNl": "De video in de speler moet worden afgespeeld, bekeken en beluisterd.",
+      "class": "looking"
+    },
+    {
+      "id": "1.2.5-stroom",
+      "criterion": "1.2.5",
+      "plantedWith": "1.2.2-stroom",
+      "pages": [
+        "/nieuws/nieuwe-fietsenstalling.html"
+      ],
+      "selector": "iframe.spelerkader[src$=\"film=stalling\"]",
+      "selectorInClean": false,
+      "whereNl": "De video in de speler van de videodienst, onder de eerste kop \"Informatie\".",
+      "wrongNl": "Er is geen audiodescriptie voor de bouwtijd, de kosten en wie betaalt; die staan alleen in beeld.",
+      "cleanNl": "In beeld staat geen informatie die de spreker niet noemt; audiodescriptie is niet nodig.",
+      "state": "initial",
+      "stateNl": "De video in de speler moet worden afgespeeld, bekeken en beluisterd.",
       "class": "looking"
     },
     {
@@ -1970,8 +2016,8 @@
         "/nieuws/nieuwe-fietsenstalling.html",
         "/raadsvergadering.html"
       ],
-      "descriptionNl": "Een ingesloten venster van een derde partij (eigen poort) met zes bedieningselementen staat midden in de inhoud, met links erna. De speler heeft sneltoetsen k en m die alleen werken als de focus in de speler staat.",
-      "testsNl": "De Tab-proef moet door het venster heen en de pagina erna bereiken. De sneltoetsen zijn geen gebrek onder 2.1.4. Het venster is geen pagina van de site."
+      "descriptionNl": "Een ingesloten venster van een derde partij (eigen poort) met vijf of zes bedieningselementen staat midden in de inhoud, met links erna. De knop voor ondertitels is er alleen bij een film die ze heeft. De speler heeft sneltoetsen k en m die alleen werken als de focus in de speler staat. De video krijgt pas een bron als iemand hem afspeelt, en speelt dan van een blob-adres.",
+      "testsNl": "De Tab-proef moet door het venster heen en de pagina erna bereiken. De sneltoetsen zijn geen gebrek onder 2.1.4. Het venster is geen pagina van de site. Van de video is geen bestand op te halen: wie hem niet afspeelt, mist wat er te zien en te horen is, en houdt 1.2.2, 1.2.3 en 1.2.5 open."
     },
     {
       "id": "controlevenster",

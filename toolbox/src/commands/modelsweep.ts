@@ -24,13 +24,15 @@ import { RUN_FILES, STATE_FILES, writeEvidence, type StateFile } from "../lib/ev
 import { RESIZE_IN_FULLSCREEN_NL } from "../browser/fullscreen.ts";
 import { inOrder } from "../lib/atonce.ts";
 import { enginesToRetry, runEngines, type EngineRun } from "../lib/engines.ts";
+import { findNotMeasured, isNotMeasured, orNotMeasured } from "../lib/not-measured.ts";
 import type { RecipeSteps } from "../lib/operables.ts";
 import { frameStanding, loadSiteModel, pageTypeOf, REVIEW_STATE_CHECK, SITE_MODEL_FILE, type Component, type Postcondition, type SiteModel } from "../lib/sitemodel.ts";
-import { blockersKey, engineRetryReason, missedNl, missedResources, readStamp, STATE_STAMP, stateKey, type Missed } from "../lib/sweepstamp.ts";
+import { blockersKey, engineRetryReason, missedNl, missedResources, readStamp, standsUnder, STATE_STAMP, stateKey, type Fresh, type Missed } from "../lib/sweepstamp.ts";
 import { writeOriginsOf, writesForRun } from "../lib/writes.ts";
 import { spokenByItself, type SpokenByItself } from "../instruments/methods/speech.ts";
 import type { LastStepSpeech, Recipe } from "../session/daemon.ts";
 import { adoptPage, frameAt, holds, installReplay, loadRecipes, onceMoreAfterTimeout, overlays, replayEnv, replayFromClean, replaySteps, type Overlay } from "../session/recipe.ts";
+import { throwIfSiteUnavailable } from "../session/blockade.ts";
 import { watchRedirectsOn, type Guard } from "../session/safety.ts";
 import { openSurface, type Env, type Surface } from "../session/surface.ts";
 import { EFFECT_STORE, IMAGE_WAIT_MS, type Box } from "../session/effect.ts";
@@ -341,7 +343,7 @@ export interface SiteStates {
 }
 
 export const SITE_STATES_FILE = RUN_FILES.siteStates.file;
-const STATE_TIMEOUT_MS = 180_000;
+export const STATE_TIMEOUT_MS = 180_000;
 const STATE_TAB_STOPS = 60;
 /** Why a Tab walk in a state did not start where the opening left focus. */
 const START_AT_TOP_NL = "het element dat na het openen de focus had, nam de focus voor de Tab-loop niet meer terug; de loop begon bovenaan het document";
@@ -389,7 +391,7 @@ export async function textBehindSomething(page: Page, places: string[]): Promise
       window.scrollTo(original[0], original[1]);
       return found;
     }, places)
-    .catch(() => places.map(() => null));
+    .catch(() => places.map(() => null)); // empty: read as in front, so nothing is left out: a judge then gets text to look at that a visitor may not see
 }
 
 /** Where the picture of a state was taken: the box of what changed, and whether the picture shows it. */
@@ -584,7 +586,7 @@ export async function waitForPictures(page: Page): Promise<void> {
         }
         return waiting;
       }, EFFECT_STORE)
-      .catch(() => 0);
+      .catch(() => 0); // empty: no waiting for the pictures of a page that does not answer; the picture that follows says so itself
     if (pending === 0 || Date.now() >= until) return;
     await page.waitForTimeout(200);
   }
@@ -877,9 +879,9 @@ export class ModelSweep {
   private async viewOf(page: Page, address: string | undefined): Promise<{ view: Page; frame?: NonNullable<CapturedState["frame"]> }> {
     if (!address) return { view: page };
     const frame = frameAt(page, address);
-    const readable = frame ? await frame.evaluate(readableFrame).catch(() => false) : false;
+    const readable = frame ? await frame.evaluate(readableFrame).catch(() => false) : false; // empty: the reason below says it
     if (frame && readable) {
-      const view = await frameAsPage(page, frame).catch(() => null);
+      const view = await frameAsPage(page, frame).catch(() => null); // empty: the reason below says it
       if (view) return { view, frame: { address, measuredInFrame: true, reasonNl: null } };
     }
     return { view: page, frame: { address, measuredInFrame: false, reasonNl: frame ? "het venster was niet te lezen; gemeten is de pagina eromheen" : "het venster stond bij het meten niet op de pagina; gemeten is de pagina eromheen" } };
@@ -980,7 +982,7 @@ export class ModelSweep {
       return atSize(measured, viewport, held);
     });
     // The drawn size of the text as the state is, and at 200% zoom: what only the text larger is laid next to.
-    const sizesBefore = await textSizes(page).catch(() => []);
+    const sizesBefore = await orNotMeasured("de tekstgrootte in de toestand", textSizes(page));
     let sizesAtZoom: TextSize[] = [];
     // A window narrower than twice 320 pixels at 200% is narrower than the reflow width: that is the measurement above, for 1.4.10.
     if (size.width >= ZOOM200_MIN_WIDTH)
@@ -995,13 +997,16 @@ export class ModelSweep {
       });
     // Only the text larger, in the window of the state (1.4.4): no new load, the font size is put back afterwards.
     // A failure is written down too: the state was tried, and the gate does not send the sweep back for it.
-    const scaled = await textScaling(page, sizesBefore, sizesAtZoom, file("textScalingScreenshot")).then(
+    const scaled = await (async () => {
+      if (isNotMeasured(sizesBefore)) throw new Error(sizesBefore.reasonNl);
+      return textScaling(page, sizesBefore, sizesAtZoom, file("textScalingScreenshot"));
+    })().then(
       (scaling) => ({ ok: true as const, scaling }),
       (error: Error) => ({ ok: false as const, reasonNl: `alleen de tekst vergroten lukte niet: ${error.message.split("\n")[0]}` }),
     );
     if (scaled.ok) {
       // Whether the state still holds is asked apart: a check that throws does not undo a measurement that worked.
-      const stillReached = await stillThere().catch(() => null);
+      const stillReached = await stillThere().catch(() => null); // empty: null says it is not known
       await write("textScaling", { viewport: size, ...scaled.scaling, stateStillReachedAfterwards: stillReached });
     } else {
       delete files.textScalingScreenshot;
@@ -1357,14 +1362,14 @@ export class ModelSweep {
    * With `atOnce` more than one state is captured at the same time; what is written is the same.
    * `seenPictures` holds the pictures the pages of this sweep read: a state counts a picture as read only when no page did.
    */
-  async captureStates(options: { fresh?: boolean; atOnce?: number; seenPictures?: Set<string> } = {}): Promise<CapturedState[]> {
+  async captureStates(options: { fresh?: Fresh; atOnce?: number; seenPictures?: Set<string> } = {}): Promise<CapturedState[]> {
     const openers = this.openers();
     const root = join(this.runDir, "site-states");
     // What an earlier sweep captured under names the model no longer has must not linger next to the new states.
-    if (options.fresh) await rm(root, { recursive: true, force: true });
+    if (options.fresh === true) await rm(root, { recursive: true, force: true });
     else for (const name of existsSync(root) ? await readdir(root) : []) if (!openers.some((opener) => opener.base.id === name)) await rm(join(root, name), { recursive: true, force: true });
     const rejected = await rejectedPictures(this.runDir);
-    const captured = await inOrder(openers.length, options.atOnce ?? 1, (index) => timelineSpan(`toestand ${openers[index]!.base.id}`, () => this.captureOne(openers[index]!, root, rejected)), (_, entry) => void (entry.reused && this.reusedStates.push(entry.state.id)));
+    const captured = await inOrder(openers.length, options.atOnce ?? 1, (index) => timelineSpan(`toestand ${openers[index]!.base.id}`, () => this.captureOne(openers[index]!, root, rejected, options.fresh)), (_, entry) => void (entry.reused && this.reusedStates.push(entry.state.id)));
     // A picture that two states read at the same time counts where it would have with one state after the other.
     const seen = options.seenPictures ?? new Set<string>();
     for (const { state, reused } of captured) {
@@ -1377,18 +1382,21 @@ export class ModelSweep {
   }
 
   /** One state: kept from an earlier sweep, or captured now. */
-  private async captureOne(opener: StateOpener, root: string, rejected: Map<string, Set<string>> = new Map()): Promise<{ state: CapturedState; reused: boolean }> {
+  private async captureOne(opener: StateOpener, root: string, rejected: Map<string, Set<string>> = new Map(), fresh?: Fresh): Promise<{ state: CapturedState; reused: boolean }> {
     if (!opener.open) {
       return { state: { ...opener.base, refused: [], url: null, viewport: null, reached: false, reasonNl: `de verkenner kon het niet openen: ${opener.notOpenedNl ?? ""}`, stillReachedAfterMeasuring: null, dir: null, files: {}, engineSummary: null, contrast: null, largestOverlayShare: null }, reused: false };
     }
     const stampPath = join(root, opener.base.id, STATE_STAMP);
-    const stamp = await readStamp<{ key: string; state: CapturedState }>(stampPath);
+    const stamp = standsUnder(stampPath, fresh) ? await readStamp<{ key: string; state: CapturedState }>(stampPath) : null;
     let state: CapturedState;
     // A rule engine that ran out of time in this state before gets one more try; the measurement taken now is that try, whatever else made it.
     const engines = stamp?.state.files.engines;
     const timedOut = engines ? enginesToRetry([await readStamp<EngineRun>(join(this.runDir, engines))]) : [];
     // A state captured while a stylesheet or script of the site did not arrive is captured again, also with the same recipe.
     const missed = stamp?.state.notLoaded ?? [];
+    // A state in which reading what sending showed did not work is captured again: the mark says nobody saw it (#180).
+    const afterSubmit = stamp?.state.files.timeLimitsAfterSubmit;
+    const unread = afterSubmit ? findNotMeasured(await readStamp<object>(join(this.runDir, afterSubmit))) : [];
     // A state whose picture the review of the gate rejected is captured again, also when the explorer left its recipe as it was.
     const shot = stamp?.state.files.screenshot;
     const refused = shot !== undefined && rejected.has(opener.base.id) && existsSync(join(this.runDir, shot)) && rejected.get(opener.base.id)!.has(await sha256File(join(this.runDir, shot)));
@@ -1396,7 +1404,7 @@ export class ModelSweep {
     const resize = stamp !== null ? resizeOwedNl(stamp.state) : null;
     // A picture that missed the state, or one from before the sweep noted where the change is, is taken again.
     const picture = stamp !== null ? pictureOwedNl(stamp.state) : null;
-    const measurementStands = stamp !== null && stamp.key === opener.key && stamp.state.reached && timedOut.length === 0 && missed.length === 0 && !refused && resize === null;
+    const measurementStands = stamp !== null && stamp.key === opener.key && stamp.state.reached && timedOut.length === 0 && missed.length === 0 && unread.length === 0 && !refused && resize === null;
     // A picture that missed the state, or one from before the sweep noted where the change is, is taken again on its own: the measurements stand.
     const repictured = measurementStands && picture !== null ? await this.retakePicture({ ...opener, open: opener.open }, stamp.state) : null;
     if (repictured) process.stderr.write(`sitemodel: ${opener.base.id} alleen het beeld opnieuw gemaakt: ${picture}\n`);
@@ -1411,10 +1419,14 @@ export class ModelSweep {
       if (retry) process.stderr.write(`sitemodel: ${opener.base.id} opnieuw gemeten: ${retry}\n`);
       if (refused && stamp?.key === opener.key) process.stderr.write(`sitemodel: ${opener.base.id} opnieuw gemeten: de poort keurde het beeld van de vorige opname af\n`);
       if (missed.length > 0 && stamp?.key === opener.key) process.stderr.write(`sitemodel: ${opener.base.id} opnieuw gemeten: bij de vorige opname ${missedNl(missed)}\n`);
+      if (unread.length > 0 && stamp?.key === opener.key) process.stderr.write(`sitemodel: ${opener.base.id} opnieuw gemeten: ${unread[0]!.reasonNl}\n`);
       if (resize !== null && stamp?.key === opener.key) process.stderr.write(`sitemodel: ${opener.base.id} opnieuw gemeten: ${resize}\n`);
       if (picture !== null && stamp?.key === opener.key) process.stderr.write(`sitemodel: ${opener.base.id} opnieuw gemeten: ${picture}\n`);
+      // While the site is down nothing is thrown away: the sweep waits, and comes back to this state (#978).
+      throwIfSiteUnavailable();
       await rm(join(root, opener.base.id), { recursive: true, force: true });
       state = await this.capture({ ...opener, open: opener.open }, timedOut.length > 0);
+      if (!state.reached) throwIfSiteUnavailable();
       // A state that did not open is tried again by the next sweep.
       if (state.reached) await writeJson(stampPath, { key: opener.key, state });
     }
@@ -1422,6 +1434,7 @@ export class ModelSweep {
     if (state.reached && state.kind === "component") {
       const before = JSON.stringify(state.perPageType ?? null);
       state.perPageType = await this.instances(opener, state);
+      if (state.perPageType.some((row) => !row.reached)) throwIfSiteUnavailable();
       if (JSON.stringify(state.perPageType) !== before) await writeJson(stampPath, { key: opener.key, state });
     }
     if (state.pageTypes.length === 0) {

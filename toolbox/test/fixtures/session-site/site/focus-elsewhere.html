@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<title>Waar de focus te zien is</title>
+<style>
+  body { margin: 40px; font: 16px/1.5 sans-serif; }
+  a, button, input { outline: none; }
+  .skip { position: absolute; left: 40px; top: 4px; background: #fff; transform: translateY(-999999em); transition: transform 0.5s; }
+  .skip:focus { transform: translateY(0); }
+  .icon-button { width: 0; height: 0; padding: 0; border: 0; position: relative; display: inline-block; vertical-align: top; }
+  .icon-button span { position: absolute; left: 4px; top: 0; width: 20px; height: 20px; background: #ddd; }
+  .icon-button:focus span { outline: 1px solid #01689b; }
+  .select { width: 300px; margin: 40px 0; }
+  .select .control { border: 1px solid #888; padding: 8px; position: relative; }
+  .select .control:focus-within { outline: 2px dashed #000; outline-offset: 3px; }
+  .select input { opacity: 0; width: 0; height: 0; padding: 0; border: 0; position: absolute; }
+  .card { width: 300px; padding: 60px 20px; margin: 40px 0; border: 1px solid #fff; }
+  .card:focus-within { box-shadow: 0 0 0 3px #000; }
+  .check input { position: absolute; opacity: 0; }
+  .check .box { display: inline-block; width: 18px; height: 18px; border: 1px solid #555; }
+  .check input:focus + .box { box-shadow: 0 0 0 3px #01689b; }
+  .slow { transition: box-shadow 0.8s; display: inline-block; padding: 6px; }
+  .slow:focus { box-shadow: 0 0 0 3px #01689b; }
+  form.shared { padding: 10px; margin: 40px 0; width: 400px; }
+  form.shared:focus-within { background: #ffc; }
+  .hidden-menu { opacity: 0; }
+  .hidden-menu li:focus-within { background: #000; }
+</style>
+</head>
+<body>
+<a class="skip" id="skip" href="#inhoud">Naar de inhoud</a>
+<main id="inhoud">
+  <p><button class="icon-button" id="uitleg" aria-label="Uitleg"><span>?</span></button></p>
+  <div class="select"><div class="control"><div class="value">Kies een gemeente</div><input id="lijst" role="combobox" aria-expanded="false" aria-label="Gemeente" readonly></div></div>
+  <div class="card"><h2>Kaart</h2><p>Een kaart met een link.</p><a id="kaart" href="#k">Lees meer</a></div>
+  <p class="check"><label><input type="checkbox" id="vink"><span class="box"></span> Akkoord</label></p>
+  <p><a class="slow" id="traag" href="#t">Langzame rand</a></p>
+  <form class="shared"><button type="button" id="een">Een</button> <button type="button" id="twee">Twee</button></form>
+  <p><a id="niets" href="#n">Zonder aanduiding</a></p>
+  <ul class="hidden-menu"><li><a id="verborgen" href="#v">In een dicht menu</a></li></ul>
+</main>
+</body>
+</html>

@@ -289,7 +289,7 @@ function buildSite(variant: Variant): Map<string, string | Buffer> {
 
 function buildThirdParty(): Map<string, string | Buffer> {
   const files = new Map<string, string | Buffer>();
-  for (const path of walk(join(SRC, "kijkpunt"))) files.set(relative(join(SRC, "kijkpunt"), path), readFileSync(path, "utf8"));
+  for (const path of walk(join(SRC, "kijkpunt"))) files.set(relative(join(SRC, "kijkpunt"), path), readFileSync(path));
   for (const document of DOCUMENTS.filter((entry) => entry.on === "thirdParty")) files.set(document.path, readFileSync(join(SRC, "documenten", document.defect)));
   return files;
 }

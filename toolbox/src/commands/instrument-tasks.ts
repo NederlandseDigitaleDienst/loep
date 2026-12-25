@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { EXTENSION, extensionsOf, finishBudget, judgeBudget, verifyBudget, walkBudget, type Coverage } from "../lib/budget.ts";
 import { canonicalJson, pageLabels, readJson, sha256, sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
+import { exemptDocumentsOf, failsOnlyOnExempt, pointsWithoutExempt, type ExemptDocuments } from "../lib/exemption.ts";
 import { buildDossier, statesWith } from "../lib/dossier.ts";
 import { sideFilesOf } from "../lib/extractors.ts";
 import { dossierReads, nameOf, readsOfSession, requiredParts, unreadPartsProblems } from "../lib/dossier-view.ts";
@@ -20,7 +21,7 @@ function dossierPartsNl(dossier: Record<string, unknown>): string {
 }
 
 const dossierPartsOfFile = (runDir: string, path: string): string => dossierPartsNl(JSON.parse(readFileSync(join(runDir, path), "utf8")) as Record<string, unknown>);
-import { stepStart, writeManifest } from "../lib/manifest.ts";
+import { type Manifest, stepStart, writeManifest } from "../lib/manifest.ts";
 import { loadAllProcedures, type Procedure } from "../lib/procedures.ts";
 import { fill, readTemplate } from "../lib/templates.ts";
 import { imagesNotSeen, imagesNotSeenIn, imagesNotSeenNl, IMAGES_NOT_SEEN_PROBLEM_NL } from "../lib/images-not-seen.ts";
@@ -59,6 +60,8 @@ import {
   type ObservationRecordLike,
   type Verdict,
   outsideScopePointProblems,
+  sessionOfObservation,
+  webOriginOf,
   passedOnPointNl,
   SENDING_BUDGET_OUT,
   NOT_SENT,
@@ -73,6 +76,7 @@ import { makeWorkDir } from "../lib/workdir.ts";
 import { refuseUnderSeal } from "../lib/seal.ts";
 import { siteHosts, siteLabel } from "../lib/origins.ts";
 import { sweepIncompleteNl } from "../lib/sweep-coverage.ts";
+import { stopSessions } from "../session/client.ts";
 
 /*
  * The flow of a run with a site model: an agent walks every page type and leaves candidates,
@@ -110,6 +114,8 @@ export interface WalkTask {
   session: string;
   maxCommands: number;
   maxMinutes: number;
+  /** What the task rests on (see `TaskPart.basisSha256`): here also the states it goes through. */
+  basisSha256?: string;
 }
 
 /** One round of a criterion in the index. */
@@ -124,6 +130,12 @@ export interface TaskPart {
   raises?: number;
   /** How many extensions of the declaration for sending its task names (`WritePermission.extended`). Absent: none. */
   extensions?: number;
+  /**
+   * Hash of what the task rests on: the evidence for its criterion, the procedure, the candidates and the text around
+   * them. Not what the explorer wrote about the site in his own words, the budget that follows from the size of the site
+   * model, or the read requests: with the same basis a verdict that holds keeps its task as it was (#983).
+   */
+  basisSha256?: string;
 }
 
 export interface InstrumentTask {
@@ -156,6 +168,11 @@ export interface InstrumentTask {
     /** Asked for with `--again`: its points stay as they were asked for, and it also gets what other finishing rounds passed on. */
     again?: true;
   }) | null;
+  /**
+   * The verifier and the finishing round this criterion had, kept while a judge of the run is open again: when their
+   * turn comes they are compared with it, and a verdict on the same basis stands (#983). Absent once both are decided.
+   */
+  before?: Pick<InstrumentTask, "verify" | "finish">;
 }
 
 export interface InstrumentIndex {
@@ -195,6 +212,8 @@ export interface TaskOptions {
   again?: string[] | undefined;
   /** Let a finished run go back to the rounds before the finishing round; without it `tasks` refuses that and changes nothing. */
   reopen?: boolean | undefined;
+  /** As `reopen`, also when more than MAX_REOPENED verdicts lapse. */
+  reopenAll?: boolean | undefined;
   /** For tests: the run data and the dossier builder, instead of what is read from the run directory. */
   run?: RunData;
   buildDossier?: typeof buildDossier;
@@ -505,6 +524,16 @@ function stateLinesFor(run: RunData, typeId: string, recipes: Record<string, Wal
   return lines;
 }
 
+/** What a walk goes through, without the words the explorer has for it: which blockers, components and processes, at which width and by which recipe. */
+function walkedStates(run: RunData, typeId: string, recipes: Record<string, WalkRecipe>): unknown {
+  const model = run.siteModel!;
+  return {
+    blockers: model.blockers.map((entry) => entry.id),
+    components: model.components.filter((entry) => entry.pageTypes.includes(typeId)).map((entry) => ({ id: entry.id, viewport: entry.viewport ?? null, recipe: entry.recipe ? (recipes[entry.recipe] ?? null) : null })),
+    processes: model.processes.map((entry) => ({ id: entry.id, recipe: recipes[entry.recipe] ?? null })),
+  };
+}
+
 const NO_STATES_NL = "- Het sitemodel noemt voor dit paginatype geen meldingen, onderdelen of processen. Loop de pagina door zoals ze laadt, breed en smal.";
 
 /**
@@ -642,14 +671,16 @@ export const NO_VERDICT_OUTAGE_NL = "De beoordeling is door een storing van het 
  * point is listed, also one for the owner of the site: the agent may settle it or leave it.
  * `budgetLeft`: the run may send and its budget is not used up. A point that the budget for sending
  * held back is then for this round too, which may use what was kept for criteria that sent nothing (#899).
+ * `exempt`: a verdict that fails only on documents under the exemption for old office files leaves the rest unjudged (#964).
  */
-export function pointsToFinish(standing: Standing, missedBy: SkipKind | null = null, budgetLeft = false): string[] | null {
+export function pointsToFinish(standing: Standing, missedBy: SkipKind | null = null, budgetLeft = false, exempt?: ExemptDocuments): string[] | null {
   if (standing.round !== "final") {
     const outage = missedBy === "storing";
     const missed = standing.round === "judge" ? (outage ? NO_FINAL_OUTAGE_NL : NO_FINAL_NL) : outage ? NO_VERDICT_OUTAGE_NL : NO_VERDICT_NL;
     return [...(standing.verdict?.outcome === "cantTell" ? (standing.verdict.missingNl ?? []) : []), missed];
   }
   const verdict = standing.verdict!;
+  if (failsOnlyOnExempt(verdict, exempt)) return pointsWithoutExempt(verdict);
   const points = verdict.missingNl ?? [];
   // A point without a kind is from before the kinds existed: nobody can say it is the owner's, so it is the evaluation's.
   // Only a point about the share of the criterion: one about a budget used up by everyone waits for a raise and `tasks --again` (#400).
@@ -704,8 +735,10 @@ async function pointsForAgain(runDir: string, previous: InstrumentIndex | null, 
   const added = (permission?.extended ?? []).flatMap((extension) => extension.origins.map((origin) => new URL(origin).host));
   const namesAdded = (point: string): boolean => openPoint(point).kind?.prefix === NOT_SENT && added.some((host) => new RegExp(`(?<![\\w.-])${host.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "i").test(point));
   const nowSendable = (counting?.verdict.missingNl ?? []).filter(namesAdded);
-  const open = counting?.verdict.outcome === "cantTell" ? (counting.verdict.missingNl ?? []) : [...new Set([...spent, ...nowSendable])];
-  if (!counting || (unruled.length === 0 && spent.length === 0 && nowSendable.length === 0 && !open.some((point) => (KINDS_FOR_AGAIN as readonly string[]).includes(openPoint(point).kind?.prefix ?? "")))) {
+  // A round that failed only on documents under the exemption left the rest unjudged (#964).
+  const spared = counting !== null && failsOnlyOnExempt(counting.verdict, exemptDocumentsOf(runDir));
+  const open = spared ? pointsWithoutExempt(counting.verdict) : counting?.verdict.outcome === "cantTell" ? (counting.verdict.missingNl ?? []) : [...new Set([...spent, ...nowSendable])];
+  if (!counting || (!spared && unruled.length === 0 && spent.length === 0 && nowSendable.length === 0 && !open.some((point) => (KINDS_FOR_AGAIN as readonly string[]).includes(openPoint(point).kind?.prefix ?? "")))) {
     // The verdict that counts can differ from final.json: a finishing round may have settled what the verifier left open, and only what still stands decides.
     const readNl = counting ? `. Gelezen is ${partOf(task, counting.round)!.output}, het oordeel dat telt; wat een eerdere ronde open liet en een latere afhandelde, telt niet meer` : "";
     return `--again: het eindoordeel van ${id} staat niet open met een punt ${kinds}, en niets wat een ander criterium eraan doorgaf, is nog onbeoordeeld; een nieuwe afmaakronde is alleen voor wat een instrument kan meten zodra het deel van de site weer laadt of de proef werkt, voor een punt "${NOT_SENT}" naar een origin die later bij de verklaring kwam (writes --add-origin), of voor wat een ander criterium doorgaf${readNl}`;
@@ -989,6 +1022,51 @@ function keepTaskFiles(runDir: string): { restore: () => void; drop: () => void 
   };
 }
 
+/**
+ * How many criteria `--reopen` may open again by itself. A finished run costs hours of agents; a run that goes back
+ * for most of its criteria is more often a step that was done again by mistake than a site that changed (#983).
+ */
+export const MAX_REOPENED = 10;
+
+/**
+ * What an explorer says about the site in his own words, and what a measurement counts by the way: none of it is
+ * evidence for a criterion, and it stands in the dossier of every criterion. One other word in the site model opened
+ * all 56 verdicts of a finished run again (#983).
+ */
+const NOT_EVIDENCE = new Set(["descriptionNl", "notOpenedOrNotExaminedNl", "cameUpAnywayAndClosedOnThePage"]);
+
+const withoutProse = (value: unknown): unknown =>
+  Array.isArray(value) ? value.map(withoutProse) : value !== null && typeof value === "object" ? Object.fromEntries(Object.entries(value).filter(([key]) => !NOT_EVIDENCE.has(key)).map(([key, part]) => [key, withoutProse(part)])) : value;
+
+/** Hash of what a dossier holds as evidence: everything but the words of the explorer and the read requests the run lets through. */
+export function evidenceOf(dossier: Record<string, unknown>): string {
+  const { reads: _reads, siteStates, ...rest } = dossier;
+  return sha256(canonicalJson({ ...rest, ...(siteStates === undefined ? {} : { siteStates: withoutProse(siteStates) }) }));
+}
+
+/** The criteria with a verdict of this round that counts, by this index. */
+async function criteriaWith(runDir: string, index: InstrumentIndex, round: "judge" | "final"): Promise<string[]> {
+  const observations = loadObservations(runDir);
+  const found: string[] = [];
+  for (const task of index.tasks) if (await instrumentVerdictIsCurrent(runDir, task, round, observations).catch(() => false)) found.push(task.criterion); // empty: a verdict that cannot be read is not current, so it is given again
+  return found;
+}
+
+/**
+ * Why `explore` or `check-site` should not run now, or null. Both renew what the verdicts of the run rest on, and a
+ * run that lost its place starts them by mistake. After `explore --reopen` the exploration is on again until the next
+ * tasks, so its agent can check the model as often as it needs (#983).
+ */
+export async function renewsEvidenceNl(runDir: string, step: "explore" | "check-site"): Promise<string | null> {
+  if (!isInstrumentRun(runDir)) return null;
+  const manifest = join(runDir, "manifest.json");
+  const steps = existsSync(manifest) ? (await readJson<Manifest>(manifest)).steps : [];
+  if (steps.findLastIndex((entry) => entry.command === "explore") > steps.findLastIndex((entry) => entry.command === "tasks")) return null;
+  const judged = await criteriaWith(runDir, await loadInstrumentIndex(runDir), "judge");
+  if (judged.length === 0) return null;
+  return `deze run heeft al ${judged.length === 1 ? "een oordeel over 1 criterium" : `oordelen over ${judged.length} criteria`}. ${step} hoort bij een eerdere stap en vernieuwt het bewijs waar ze op rusten; daarna kunnen ze vervallen. Weet je niet waar de run staat, draai dan audit pending --run ${runDir} --brief en ga daar verder. Moet het onderzoek echt terug naar de verkenning, draai dan audit explore --run ${runDir} --reopen`;
+}
+
 /** Why rounds of a finished run are open again: the dossiers that changed, or else that it was not the dossier. */
 function changedNl(previous: InstrumentIndex | null, tasks: InstrumentTask[]): string {
   const changed = tasks.filter((task) => previous?.tasks.find((entry) => entry.criterion === task.criterion)?.dossierSha256 !== task.dossierSha256).map((task) => task.criterion);
@@ -1021,7 +1099,7 @@ function reopensNl(previous: InstrumentIndex, pending: InstrumentPending, tasks:
  * A finished run does not go back by itself: a call that would open a round before the finishing
  * round again, or an `--again` that cannot go on, leaves everything as it was and says why.
  */
-export async function instrumentTasks(runDir: string, options: TaskOptions = {}): Promise<{ walks: number; judges: number; verifiers: number; finishers: number }> {
+export async function instrumentTasks(runDir: string, options: TaskOptions = {}): Promise<{ walks: number; judges: number; verifiers: number; finishers: number; reopened?: string[] }> {
   // The tasks are written into the run, and their agents measure there: on a sealed run that breaks the seal.
   refuseUnderSeal(join(runDir, "tasks"));
   const previous = isInstrumentRun(runDir) ? await loadInstrumentIndex(runDir) : null;
@@ -1038,9 +1116,22 @@ export async function instrumentTasks(runDir: string, options: TaskOptions = {})
   const withRun = run ? { ...options, run } : options;
   const finished = Boolean(previous?.finishDecided) && FINISHED_PHASES.includes((await instrumentPending(runDir, run ? { run } : {})).phase);
   if (!finished && (options.again ?? []).length === 0) return writeTasks(runDir, withRun, previous, false);
+  const reopen = options.reopen === true || options.reopenAll === true;
+  const judged = finished && reopen ? await criteriaWith(runDir, previous!, "judge") : [];
+  const verified = finished && reopen ? await criteriaWith(runDir, previous!, "final") : [];
   const kept = keepTaskFiles(runDir);
   try {
-    return await writeTasks(runDir, withRun, previous, finished && !options.reopen);
+    const written = await writeTasks(runDir, withRun, previous, finished && !reopen);
+    if (!finished || !reopen) return written;
+    const index = await loadInstrumentIndex(runDir);
+    const [stillJudged, stillVerified] = [await criteriaWith(runDir, index, "judge"), await criteriaWith(runDir, index, "final")];
+    // While a judge is open no verifier has a task: whether its verdict lapses shows only when that judge is done.
+    const lapses = (task: InstrumentTask): boolean => task.verify !== null && verified.includes(task.criterion) && !stillVerified.includes(task.criterion);
+    const reopened = judged.filter((criterion) => !stillJudged.includes(criterion) || index.tasks.some((task) => task.criterion === criterion && lapses(task)));
+    if (reopened.length > MAX_REOPENED && !options.reopenAll) {
+      throw new Error(`tasks --reopen: dit gooit de oordelen over ${reopened.length} van de ${judged.length} beoordeelde criteria weg (${reopened.join(", ")}), want ${changedNl(previous, index.tasks)}. Dat kost uren aan agents. Er is niets gewijzigd. Is een eerdere stap per ongeluk opnieuw gedraaid, ga dan verder met evaluate: de oordelen gelden nog. Moeten ze echt allemaal opnieuw, draai dan tasks --reopen-all`);
+    }
+    return { ...written, reopened };
   } catch (error) {
     kept.restore();
     throw error;
@@ -1048,6 +1139,9 @@ export async function instrumentTasks(runDir: string, options: TaskOptions = {})
     kept.drop();
   }
 }
+
+/** A task with the verifier and the finishing round it had, also when a judge that was open took them out of the index. */
+const withRoundsBefore = (task: InstrumentTask): InstrumentTask => ({ ...task, verify: task.verify ?? task.before?.verify ?? null, finish: task.finish ?? task.before?.finish ?? null });
 
 async function writeTasks(runDir: string, options: TaskOptions, previous: InstrumentIndex | null, keepFinished: boolean): Promise<{ walks: number; judges: number; verifiers: number; finishers: number }> {
   const startedAt = stepStart();
@@ -1129,7 +1223,12 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
     const session = earlier?.session ?? SESSION_BASE.walks(type.id);
     const stateLines = stateLinesFor(run, type.id, recipes);
     const walkLimits = walkBudget(BUDGETS.walk, stateLines.length);
-    const walk: WalkTask = { pageType: type.id, page: page.label, prompt: TASK_FILES.walks(type.id), output: join("rondgang", `${type.id}.json`), session, maxCommands: walkLimits.commands, maxMinutes: walkLimits.minutes };
+    const basisSha256 = sha256(canonicalJson({ base, template: templates.rondgang, criteriaList, page: page.item.url, label: page.label, states: walkedStates(run, type.id, recipes) }));
+    if (earlier && earlier.basisSha256 === basisSha256 && (await walkIsCurrent(runDir, earlier, observations).catch(() => false))) { // empty: a walk that cannot be read is not current, so it is done again
+      walks.push(earlier);
+      continue;
+    }
+    const walk: WalkTask = { pageType: type.id, page: page.label, prompt: TASK_FILES.walks(type.id), output: join("rondgang", `${type.id}.json`), session, maxCommands: walkLimits.commands, maxMinutes: walkLimits.minutes, basisSha256 };
     const writeWalk = async (): Promise<void> => writeFileAtomic(
       join(runDir, walk.prompt),
       fill(templates.rondgang, {
@@ -1187,15 +1286,23 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
     const dir = join("tasks", procedure.id);
     const dossierPath = join(dir, "dossier.json");
     const dossier = (options.buildDossier ?? buildDossier)(run, procedure);
+    const earlier = previous?.tasks.find((entry) => entry.criterion === procedure.id);
+    const judgeCandidates = [...(fromWalks.get(procedure.id) ?? []), ...fromSweep.filter((candidate) => candidate.criterion === procedure.id)];
+    coverage.set(procedure.id, coverageOf(run, procedure));
+    const basisSha256 = sha256(canonicalJson({ base, template: templates.beoordeel, procedure: procedure.sha256, evidence: evidenceOf(dossier), candidates: judgeCandidates }));
+    // The verdict rests on the same evidence: it keeps its task and its dossier as they were, whatever else the run says differently now (#983).
+    if (earlier && earlier.judge.basisSha256 === basisSha256 && existsSync(join(runDir, earlier.dossier)) && (await instrumentVerdictIsCurrent(runDir, earlier, "judge", observations).catch(() => false))) { // empty: a verdict that cannot be read is not current, so it is given again
+      const { finish: _finish, before: _before, ...rest } = earlier;
+      tasks.push({ ...rest, verify: null });
+      earlierVerify.set(criterion.id, withRoundsBefore(earlier));
+      continue;
+    }
     const dossierSha256 = await writeJson(join(runDir, dossierPath), dossier);
     // What a part of the dossier holds too much of to show in it, such as every row of the language of the blocks.
     for (const file of sideFilesOf(dossier)) await writeJson(join(runDir, file.path), file.content);
-    const earlier = previous?.tasks.find((entry) => entry.criterion === procedure.id);
     const judgeSession = earlier?.judge.session ?? SESSION_BASE.judges(procedure.id);
-    const judgeCandidates = [...(fromWalks.get(procedure.id) ?? []), ...fromSweep.filter((candidate) => candidate.criterion === procedure.id)];
-    coverage.set(procedure.id, coverageOf(run, procedure));
     const judgeLimits = judgeBudget(BUDGETS.judge, procedure.id, coverage.get(procedure.id)!, judgeCandidates.length);
-    const judge: InstrumentTask["judge"] = { prompt: TASK_FILES.judges(procedure.id), output: join("verdicts", procedure.id, "oordeel.json"), candidates: join(dir, "kandidaten.json"), session: judgeSession, maxCommands: judgeLimits.commands, maxMinutes: judgeLimits.minutes, ...raisesOf(earlier?.judge) };
+    const judge: InstrumentTask["judge"] = { prompt: TASK_FILES.judges(procedure.id), output: join("verdicts", procedure.id, "oordeel.json"), candidates: join(dir, "kandidaten.json"), session: judgeSession, maxCommands: judgeLimits.commands, maxMinutes: judgeLimits.minutes, basisSha256, ...raisesOf(earlier?.judge) };
     await writeJson(join(runDir, judge.candidates), judgeCandidates);
     const shared = { ...base, id: criterion.id, title: criterion.titleNl, level: criterion.level, dossier: join(absoluteRun, dossierPath), dossierParts: dossierPartsNl(dossier), gate: join(absoluteRun, "gate.json"), procedure: procedure.body };
     const writeJudge = async (): Promise<void> => writeFileAtomic(
@@ -1206,7 +1313,7 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
     await writeJudge();
     await renew(judge, SESSION_BASE.judges(procedure.id), () => instrumentVerdictIsCurrent(runDir, task, "judge", observations), writeJudge);
     tasks.push(task);
-    earlierVerify.set(criterion.id, earlier ?? null);
+    earlierVerify.set(criterion.id, earlier ? withRoundsBefore(earlier) : null);
   }
 
   // Phase 3: a verifier per criterion, once every judge is in (or given up on).
@@ -1228,10 +1335,16 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
       const dismissed = (verdict.candidates ?? []).filter((ruling) => ruling.ruling === "noIssue").length + candidates.length - (verdict.candidates ?? []).length;
       const budget = BUDGETS.verify;
       const was = earlierVerify.get(task.criterion) ?? null;
+      const basisSha256 = sha256(canonicalJson({ base, template: templates.verifieer, procedure: procedure.sha256, judge: task.judge.basisSha256 ?? null, verdict: await sha256File(join(runDir, task.judge.output)), candidates }));
+      if (was?.verify && was.verify.basisSha256 === basisSha256 && (await instrumentVerdictIsCurrent(runDir, { ...task, verify: was.verify }, "final", observations).catch(() => false))) { // empty: a verdict that cannot be read is not current, so it is given again
+        task.verify = was.verify;
+        verifiers++;
+        continue;
+      }
       const maxCommands = budget.base + budget.perFinding * verdict.findings.length + budget.perDismissedCandidate * Math.max(0, dismissed) + (verdict.outcome === "failed" ? 0 : budget.afterPass);
       // What there is to reproduce is the floor; what the criterion used before and the size of the site come on top.
       const verifyLimits = verifyBudget({ commands: maxCommands, minutes: budget.minutes }, task.criterion, coverage.get(task.criterion)!);
-      const verify: NonNullable<InstrumentTask["verify"]> = { prompt: TASK_FILES.verifiers(task.criterion), output: join("verdicts", task.criterion, "final.json"), candidates: join(dir, "kandidaten-verificatie.json"), session: was?.verify?.session ?? SESSION_BASE.verifiers(task.criterion), maxCommands: verifyLimits.commands, maxMinutes: verifyLimits.minutes, ...raisesOf(was?.verify) };
+      const verify: NonNullable<InstrumentTask["verify"]> = { prompt: TASK_FILES.verifiers(task.criterion), output: join("verdicts", task.criterion, "final.json"), candidates: join(dir, "kandidaten-verificatie.json"), session: was?.verify?.session ?? SESSION_BASE.verifiers(task.criterion), maxCommands: verifyLimits.commands, maxMinutes: verifyLimits.minutes, basisSha256, ...raisesOf(was?.verify) };
       await writeJson(join(runDir, verify.candidates), candidates);
       const writeVerify = async (): Promise<void> => writeFileAtomic(
         join(runDir, verify.prompt),
@@ -1276,6 +1389,7 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
   let finishers = 0;
   if (finishDecided) {
     const budgetLeft = sendingBudgetLeft(runDir);
+    const exempt = exemptDocumentsOf(runDir);
     // What every round passed on to another criterion. The finishing round comes after every verifier, so it gets what they passed on;
     // what another finishing round passed on reaches only a round that runs again (`--again`), since they run side by side.
     const passing = await passingOf(runDir, tasks.map((task) => ({ ...task, ...(again.has(task.criterion) ? {} : { finish: earlierVerify.get(task.criterion)?.finish }) })), observations);
@@ -1287,7 +1401,7 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
       let ranAgain = Boolean(was?.finish && (was.finish.again || earlierRounds.length > 0));
       const missed = missedBy(runDir, task, standing);
       // A finisher written before, while there was budget, keeps its round when the budget ran out since.
-      let points = ranAgain ? was!.finish!.points : pointsToFinish(standing, missed, budgetLeft || Boolean(was?.finish));
+      let points = ranAgain ? was!.finish!.points : pointsToFinish(standing, missed, budgetLeft || Boolean(was?.finish), exempt);
       const unruled = passedOnPoints(passing, task.criterion, standing, observations.records);
       if (!ranAgain && unruled.length > 0) points = [...(points ?? standing.verdict?.missingNl ?? []), ...unruled];
       if (again.has(task.criterion)) {
@@ -1307,10 +1421,17 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
       const { closed } = crossLoops(beforeOwnFinish(passing, task.criterion), task.criterion, observations.records, from);
       const given = crossCandidates(passing, task.criterion, from).filter((candidate) => !closed.has(candidate.id));
       const all = [...listed, ...given.filter((candidate) => !listed.some((entry) => entry.id === candidate.id))];
-      const finishLimits = finishBudget(BUDGETS.finish, { commands: task.judge.maxCommands, minutes: task.judge.maxMinutes }, BUDGETS.judge);
       const ruled = new Set(standing.round === "final" ? (standing.verdict!.candidates ?? []).filter((ruling) => ruling.ruling !== "open").map((ruling) => ruling.id) : []);
-      const finish: NonNullable<InstrumentTask["finish"]> = { prompt: TASK_FILES.finishers(task.criterion), output: join("verdicts", task.criterion, "afmaak.json"), candidates: join(dir, "kandidaten-afmaak.json"), session: was?.finish?.session ?? SESSION_BASE.finishers(task.criterion), maxCommands: finishLimits.commands, maxMinutes: finishLimits.minutes, points, ...(earlierRounds.length > 0 ? { earlier: earlierRounds } : {}), ...(ranAgain ? { again: true as const } : {}), ...raisesOf(was?.finish) };
-      await writeJson(join(runDir, finish.candidates), all.filter((candidate) => !ruled.has(candidate.id)));
+      const finishCandidates = all.filter((candidate) => !ruled.has(candidate.id));
+      const basisSha256 = sha256(canonicalJson({ base, template: templates.afmaak, procedure: procedure.sha256, judge: task.judge.basisSha256 ?? null, points, earlierRounds, candidates: finishCandidates }));
+      if (was?.finish && !again.has(task.criterion) && was.finish.basisSha256 === basisSha256 && (await instrumentVerdictIsCurrent(runDir, { ...task, finish: was.finish }, "finish", observations).catch(() => false))) { // empty: a verdict that cannot be read is not current, so it is given again
+        task.finish = was.finish;
+        finishers++;
+        continue;
+      }
+      const finishLimits = finishBudget(BUDGETS.finish, { commands: task.judge.maxCommands, minutes: task.judge.maxMinutes }, BUDGETS.judge);
+      const finish: NonNullable<InstrumentTask["finish"]> = { prompt: TASK_FILES.finishers(task.criterion), output: join("verdicts", task.criterion, "afmaak.json"), candidates: join(dir, "kandidaten-afmaak.json"), session: was?.finish?.session ?? SESSION_BASE.finishers(task.criterion), maxCommands: finishLimits.commands, maxMinutes: finishLimits.minutes, basisSha256, points, ...(earlierRounds.length > 0 ? { earlier: earlierRounds } : {}), ...(ranAgain ? { again: true as const } : {}), ...raisesOf(was?.finish) };
+      await writeJson(join(runDir, finish.candidates), finishCandidates);
       const standingNl =
         standing.round === "final"
           ? `Het eindoordeel van de verifieerder: \`${join(absoluteRun, task.verify!.output)}\`. Het oordeel van de beoordelaar daarvoor: \`${join(absoluteRun, task.judge.output)}\`.`
@@ -1362,6 +1483,12 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
   for (const id of again.keys()) {
     delete attempts[`finishers:${id}`];
     attemptsFrom[`finishers:${id}`] = new Date().toISOString();
+  }
+  if (!finishDecided) {
+    for (const task of tasks) {
+      const was = earlierVerify.get(task.criterion);
+      if (was?.verify || was?.finish) task.before = { verify: was.verify, ...(was.finish ? { finish: was.finish } : {}) };
+    }
   }
   const index: InstrumentIndex = { flow: INSTRUMENT_FLOW, templates: Object.fromEntries(Object.entries(templates).map(([name, text]) => [name, sha256(text)])), withoutProcedure: missing, only, walks, tasks, finishDecided, ...(Object.keys(attempts).length > 0 ? { attempts } : {}), ...(Object.keys(attemptsFrom).length > 0 ? { attemptsFrom } : {}) };
   await writeJson(join(runDir, INDEX), index);
@@ -1612,10 +1739,11 @@ export async function instrumentPending(runDir: string, options: { run?: RunData
     const passing = await passingOf(runDir, index.tasks.map((task) => ({ ...task, finish: null })), observations);
     // A finisher written while there was budget stays open once the budget runs out: it then writes that down itself.
     const budgetLeft = sendingBudgetLeft(runDir);
+    const exempt = exemptDocumentsOf(runDir);
     for (const task of index.tasks) {
       // A round that was asked for again is open until its verdict comes, whatever the verdicts before it say.
       const standing = await standingVerdict(runDir, task, observations);
-      if (!task.finish?.earlier?.length && !task.finish?.again && !pointsToFinish(standing, null, budgetLeft || Boolean(task.finish)) && passedOnPoints(passing, task.criterion, standing, observations.records).length === 0) continue;
+      if (!task.finish?.earlier?.length && !task.finish?.again && !pointsToFinish(standing, null, budgetLeft || Boolean(task.finish), exempt) && passedOnPoints(passing, task.criterion, standing, observations.records).length === 0) continue;
       if (!task.finish) finisherTasksMissing = true;
       else if (!(await instrumentVerdictIsCurrent(runDir, task, "finish", observations))) {
         if (skipped(runDir, task.finish.output)) given.push(`afmaakronde ${task.criterion}`);
@@ -1767,7 +1895,7 @@ export async function checkInstrumentVerdict(runDir: string, criterionId: string
     // The task says to read the dossier in full: a pass rests on it, so the parts the criterion counts on must have been read.
     if (verdict.outcome === "passed") problems.push(...unreadPartsProblems(dossier as unknown as Record<string, unknown>, dossierReads(readsOfSession(runDir, part.session), task.dossier, sha256(dossierText)), part.session));
   }
-  else if (round === "finish") problems = validateFinish(verdict, { ...context, session: part.session, openPoints: task.finish!.points });
+  else if (round === "finish") problems = validateFinish(verdict, { ...context, session: part.session, openPoints: task.finish!.points, exempt: exemptDocumentsOf(runDir) });
   else if (!(await instrumentVerdictIsCurrent(runDir, task, "judge", observations))) problems = ["the verdict of the judge must be validated, and unchanged since, before the verification"];
   else {
     const receiving = receivingCriteria(index, verdict);
@@ -1794,9 +1922,36 @@ export async function checkInstrumentVerdict(runDir: string, criterionId: string
   problems.push(...notSentPointProblems(verdict.missingNl, permission, budgetOf));
   // A run without an inventory has no scope to hold a point against.
   const scope = await scopeForRun(runDir, {}).catch(() => null);
-  if (scope) problems.push(...outsideScopePointProblems(verdict.missingNl, (url) => inScope(scope, url)));
+  if (scope) problems.push(...outsideScopePointProblems(verdict.missingNl, (url) => inScope(scope, url), originsHeldBack(observations.records.values(), part.session), hostsLoaded(runDir), originsRefused(observations.records.values())));
   if (problems.length === 0) await stampNow(runDir, part.output, (await verdictStamp(runDir, task, round, observations))!);
   return problems;
+}
+
+/** The hosts outside the scope that the pages of the sessions of a run loaded something from. */
+function hostsLoaded(runDir: string): Set<string> {
+  const dir = join(runDir, "sessions");
+  const files = existsSync(dir) ? readdirSync(dir).filter((name) => name.endsWith(".json")) : [];
+  return new Set(files.flatMap((name) => Object.keys((JSON.parse(readFileSync(join(dir, name), "utf8")) as { outsideScopeLoaded?: Record<string, number> }).outsideScopeLoaded ?? {})));
+}
+
+/** The origins loep refused something of a page because they are outside the scope. A link that was not followed is none of it: that says nothing about what stands on the page. */
+function originsRefused(records: Iterable<unknown>): Set<string> {
+  const entries = [...records].flatMap((record) => (record as { blocked?: { kind: string; url: string; resourceType?: string }[] }).blocked ?? []);
+  return new Set(entries.filter((entry) => entry.kind === "scope" && entry.resourceType !== "document").flatMap((entry) => webOriginOf(entry.url.split(" ")[0]!) ?? []));
+}
+
+/** The origins a session held a message or another request that could change something back from. A search that no rule covers waits for a read request, and is left out. */
+function originsHeldBack(records: Iterable<unknown>, session: string): Set<string> {
+  const origins = new Set<string>();
+  for (const record of records) {
+    const { id, blocked } = record as { id: string; blocked?: { kind: string; url: string; search?: unknown }[] };
+    if (sessionOfObservation(id) !== session) continue;
+    for (const entry of blocked ?? []) {
+      const origin = (entry.kind === "method" || entry.kind === "socket") && entry.search === undefined ? webOriginOf(entry.url) : null;
+      if (origin !== null) origins.add(origin);
+    }
+  }
+  return origins;
 }
 
 /**
@@ -1848,17 +2003,17 @@ export interface TaskName {
 }
 
 /** The output of the walk or the round that is named, and the key its attempts are counted under; null when the run has no such task. */
-function partNamed(index: InstrumentIndex, what: TaskName): { output: string; key: string } | null {
+function partNamed(index: InstrumentIndex, what: TaskName): { output: string; session: string; key: string } | null {
   if (what.pageType) {
     const walk = index.walks.find((entry) => entry.pageType === what.pageType);
-    return walk ? { output: walk.output, key: `walks:${walk.pageType}` } : null;
+    return walk ? { output: walk.output, session: walk.session, key: `walks:${walk.pageType}` } : null;
   }
   const task = what.criterion ? index.tasks.find((entry) => entry.criterion === what.criterion) : undefined;
   if (!task) return null;
   const round = what.round ?? "judge";
   const part = round === "judge" ? task.judge : round === "final" ? task.verify : round === "finish" ? task.finish : null;
   const phase: Phase = round === "final" ? "verifiers" : round === "finish" ? "finishers" : "judges";
-  return part ? { output: part.output, key: `${phase}:${task.criterion}` } : null;
+  return part ? { output: part.output, session: part.session, key: `${phase}:${task.criterion}` } : null;
 }
 
 const NAMED_NL = "--page-type <id> or --criterion <id> [--round judge|final|finish] that exists in this run";
@@ -1919,4 +2074,15 @@ export async function recordAttempts(runDir: string, keys: string[]): Promise<Re
   }
   await writeJson(join(runDir, INDEX), { ...index, attempts, ...(Object.keys(attemptsFrom).length > 0 ? { attemptsFrom } : {}) });
   return attempts;
+}
+
+/**
+ * Stop every session of a task of the run. The workflow asks this between two rounds and at its start, when none of
+ * its agents runs: a session that is still open is of an agent that is gone, also one that stopped with an error. It
+ * would hold a place of the next round, and refuse the next agent of its own task (#972).
+ */
+export async function stopTaskSessions(runDir: string): Promise<string[]> {
+  if (!isInstrumentRun(runDir)) return [];
+  const index = await loadInstrumentIndex(runDir);
+  return stopSessions(runDir, [...index.walks, ...index.tasks.flatMap((task) => [task.judge, task.verify, task.finish])].flatMap((part) => (part ? [part.session] : [])));
 }

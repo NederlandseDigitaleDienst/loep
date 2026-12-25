@@ -51,6 +51,8 @@ const SITE_REFUSED = /^\W*de site weigert deze run(?::|\W*$)/i
 // so the words count anywhere in the answer, also in a finding about sessions: that costs one check, and a report that is missed costs attempts.
 const LOGIN_EXPIRED = /inlogsessie(?:\s+(?:voor|van|op)\s+\W?https?:\/\/\S+)?[^.:;\n]{0,80}\bverlopen|\bverlopen inlogsessie/i
 const IMAGES_UNSEEN = /^\W*kan geen afbeeldingen zien\W*$/i
+// Every place for a session was taken, so the agent did nothing (#972). Only these words alone: it is a failure and no attempt.
+const NO_PLACE = /^\W*geen plaats voor een sessie\W*$/i
 // The stand is an agent, and it may fill a field that `pending` left out, with "niet van toepassing" or "geen" (#710).
 // A field counts only in the words `pending` itself uses for it; a test holds these to the toolbox.
 // A quote or a capital the stand puts around those words still counts: a warning missed is worse than a pause too many.
@@ -142,7 +144,7 @@ async function recordWhatCameBack(done, phase, round) {
   if (done.length === 0) return
   const keys = done.map((item) => `${phase}:${item.id}`)
   const recorded = await tryAgent(
-    `Voer in een shell precies dit commando uit, één keer, en doe verder niets. Lees geen bestanden en wijzig niets. ${NEVER_OPEN}\nnode ${cli} audit tasks --run ${run} --attempted ${keys.join(',')}\nAntwoord met het woord ok als het gelukt is, of met de foutmelding als het niet lukte.`,
+    `Voer in een shell precies dit commando uit, één keer, en doe verder niets. Lees geen bestanden en wijzig niets. ${NEVER_OPEN}\nnode ${cli} audit tasks --run ${run} --attempted ${keys.join(',')} --stop-sessions\nAntwoord met het woord ok als het gelukt is, of met de foutmelding als het niet lukte.`,
     withModel('stand', { label: `pogingen ${round}`, phase: 'Stand', effort: 'low' }),
   )
   if (recorded.error) log(`de pogingen van ronde ${round} zijn niet vastgelegd: ${recorded.error}`)
@@ -221,6 +223,7 @@ async function pool(items, limit, start, confirm) {
     while (next < items.length && !stopped && siteDown === 0 && siteRefused === 0 && loggedOut === 0 && blind === 0) {
       const item = items[next++]
       const outcome = await start(item)
+      if (typeof outcome.result === 'string' && NO_PLACE.test(outcome.result)) outcome.error = `geen plaats voor een sessie voor ${item.id}; kijk met session list welke sessies nog open staan`
       if (outcome.error) {
         errors.push(outcome.error)
         log(`agent gestopt met een fout: ${outcome.error}`)
@@ -285,9 +288,10 @@ let askedAgain = false
 
 for (let round = 1; round <= MAX_ROUNDS; round++) {
   rounds = round
+  // Between two rounds no agent runs: a session that is still open is of an agent that is gone, also of one that stopped with an error (#972).
   const commands = [
     ...pendingSkips.map((entry) => `node ${cli} audit skip --run ${run} ${entry.name} --kind "geen geldig resultaat" --reason "${entry.reason}"`),
-    `node ${cli} audit tasks --run ${run}${attempted.length > 0 ? ` --attempted ${attempted.join(',')}` : ''}${again.length > 0 ? ` --again ${again.join(',')}` : ''}`,
+    `node ${cli} audit tasks --run ${run}${attempted.length > 0 ? ` --attempted ${attempted.join(',')}` : ''}${again.length > 0 ? ` --again ${again.join(',')}` : ''} --stop-sessions`,
     `node ${cli} audit pending --run ${run} --brief`,
   ]
   const asked = await shell(commands, round)

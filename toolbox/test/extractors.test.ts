@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ariaLabelReplacesText, colourOnly, contrast, controls, dialogs, engine, focusChanges, formErrors, frameNotLoaded, headingsAsBypass, HIDDEN_INPUT, hover, keyboard, knownPlayer, labelInName, links, pointer, scrollContainer, settings, singleKeys, textSpacing, uiContrast } from "../src/lib/extractors.ts";
+import { ariaLabelReplacesText, bypass, colourOnly, contrast, controls, dialogs, engine, focusChanges, formErrors, frameNotLoaded, headingsAsBypass, HIDDEN_INPUT, hover, keyboard, knownPlayer, labelInName, links, pointer, requiredInWords, scrollContainer, settings, singleKeys, textSpacing, uiContrast } from "../src/lib/extractors.ts";
 import type { PageData, RunData } from "../src/lib/rundata.ts";
 
 const box = { x: 0, y: 0, width: 100, height: 20 };
@@ -30,6 +30,31 @@ test("an aria-label that says something else than the visible text is recognised
   assert.equal(ariaLabelReplacesText("Agenda", "Agenda", "13 november Agenda Afvalvrijdag"), false, "the name is part of the visible text");
   assert.equal(ariaLabelReplacesText("Download de app", "Download de app", ""), false, "nothing visible to replace");
   assert.equal(ariaLabelReplacesText("Minder kopen", null, "Minder kopen"), false);
+});
+
+test("a field that says in words that it is required carries that in its row, so 4.1.2 needs no required state for it (#960)", () => {
+  const says: [string, string | null, ReturnType<typeof requiredInWords>][] = [
+    ["Naam (verplicht)", null, "naam"],
+    ["E-mailadres, verplicht", null, "naam"],
+    ["Name (this field is required)", null, "naam"],
+    ["Postcode", "Verplicht veld.", "beschrijving"],
+    ["Naam (vereist)", null, "naam"],
+    ["Naam verplicht invullen", null, "naam"],
+    ["Telefoon (niet verplicht)", null, null],
+    ["Telefoon (niet-verplicht)", null, null],
+    ["Telefoon (geen verplicht veld)", null, null],
+    ["BSN (u bent niet wettelijk verplicht)", null, null],
+    ["Phone (not a required field)", null, null],
+    ["Naam", "Dit veld is niet altijd verplicht", null],
+    ["Naam", "Velden met een * zijn verplicht.", null],
+    ["Bent u verplicht verzekerd?", null, null],
+    ["Bent u verzekeringsplichtig", null, null],
+    ["Naam", null, null],
+  ];
+  for (const [name, description, expected] of says) assert.equal(requiredInWords(name, description), expected, name);
+  const field = (path: string, name: string, extra: Record<string, unknown> = {}) => element("input", path, { type: "text", labelText: name, ax: { role: "textbox", name, description: null, ignored: false, properties: {} }, ...extra });
+  const rows = (controls(runOf(page("P1", "https://example.nl/", { controls: [field("#a", "Naam (verplicht)"), field("#b", "Plaats (verplicht)", { required: true }), field("#c", "Straat")], clickables: [] })), "4.1.2") as { formFields: { accessibleName: string; requiredInWords?: string }[] }).formFields;
+  assert.deepEqual(rows.map((row) => row.requiredInWords), ["naam", undefined, undefined]);
 });
 
 test("a link stretched over a card is flagged when its label replaces the card's text", () => {
@@ -75,6 +100,45 @@ test("a third-party frame that failed to load is marked as not examined", () => 
   assert.match(frameNotLoaded(frame, run)!, /andere aanbieder \(player\.vimeo\.com\).*foutstatus 401/);
   assert.equal(frameNotLoaded(loaded, run), null);
   assert.equal(frameNotLoaded(own, run), null);
+});
+
+test("a page is only cleared of repeated blocks when nothing before its content is on another page (#970)", () => {
+  const stop = (text: string, href: string, region: string | null) => element("a", `a[href="${href}"]`, { text, href: href.startsWith("#") ? href : `https://example.nl${href}`, region });
+  const walk = (...stops: unknown[]) => ({ tabwalk: { outcome: "completed", stopCount: stops.length, stops }, skiplink: { isSkipLink: false, firstTabStop: null } });
+  const menu = (region: string | null) => [stop("Home", "/", region), stop("Contact", "/contact", region)];
+  const nav = { landmarks: [element("nav", "nav", { ax: { role: "navigation", name: "Hoofdmenu", ignored: false, properties: {} } })] };
+  const footer = stop("Privacy", "/privacy", null);
+  const run = runOf(
+    page("P1", "https://example.nl/", nav, walk(stop("Naar de inhoud", "#inhoud", null), ...menu("nav:Hoofdmenu"), stop("Nieuws een", "/een", "main"), footer)),
+    page("P2", "https://example.nl/contact", nav, walk(stop("Naar de inhoud", "#inhoud", null), ...menu("nav:Hoofdmenu"), stop("Bel ons", "/bel", "main"), footer)),
+    // A loose help page: only links in the running text, one of them to a page the others link to at the end.
+    page("P3", "https://example.nl/hulp", {}, walk(stop("Uitleg", "/uitleg", null), footer)),
+    // No landmarks at all, or a main around everything: the menu still comes first.
+    page("P4", "https://example.nl/kaal", {}, walk(...menu(null), stop("Lees verder", "/verder", null), footer)),
+    page("P5", "https://example.nl/alles-in-main", {}, walk(...menu("main"), stop("Meer weten", "/weten", "main"), footer)),
+    // Nothing of its own to stop at: the walk cannot say where the content starts, so the menu counts.
+    page("P6", "https://example.nl/alleen-tekst", {}, walk(...menu(null))),
+  );
+  type Before = { examined: boolean; tabStops?: number; landmarks?: string[] };
+  const rows = (bypass(run, "2.4.1") as { pages: { page: string; repeatedBeforeContent: Before }[] }).pages.map((row) => row.repeatedBeforeContent);
+  assert.deepEqual(rows.map((row) => row.tabStops), [2, 2, 0, 2, 2, 2]);
+  assert.deepEqual(rows[0]!.landmarks, ['navigation "Hoofdmenu"']);
+  assert.deepEqual(rows[2]!.landmarks, []);
+  // Menus that a comparison of the raw addresses, or the first own stop as start of the content, would miss.
+  const two = (one: unknown[], other: unknown[], base = ""): (number | undefined)[] =>
+    (bypass(runOf(page("P1", `https://example.nl/${base}p1`, {}, walk(...one)), page("P2", "https://example.nl/p2", {}, walk(...other))), "2.4.1") as { pages: { repeatedBeforeContent: Before }[] }).pages.map((row) => row.repeatedBeforeContent.tabStops);
+  const link = (text: string, href: string, region: string | null = null) => element("a", `a[href="${href}"]`, { text, href, region });
+  const own = (name: string) => link(name, `/${name}`, "main");
+  const switched = (name: string) => [link("English", `/en/${name}`, "main"), ...menu("main"), own(name)];
+  assert.deepEqual(two(switched("p1"), switched("p2")), [2, 2], "a language switch per page inside main");
+  const field = element("input", "#naam", { text: "", href: null, region: "main", ax: { role: "textbox", name: "Naam", ignored: false, properties: {} } });
+  assert.deepEqual(two([field, ...menu(null), own("p1")], [...menu(null), own("p2")]), [2, 2], "a positive tabindex puts a field first");
+  assert.deepEqual(two([link("Contact", "../contact"), own("p1")], [link("Contact", "contact"), own("p2")], "map/"), [1, 1], "relative addresses at two depths");
+  const routed = bypass(runOf(...["p1", "p2"].map((name) => page(name, `https://example.nl/#/${name}`, {}, walk(link("Contact", "#/contact"), link(name, `#/${name}/meer`))))), "2.4.1") as { pages: { repeatedBeforeContent: Before }[] };
+  assert.deepEqual(routed.pages.map((row) => row.repeatedBeforeContent.tabStops), [1, 1], "a menu of routes in the hash is no row of skip links");
+  assert.deepEqual(two([link("Contact", "/contact?van=p1"), own("p1")], [link("Contact", "/contact?van=p2"), own("p2")]), [1, 1], "the page it is on in the query");
+  const alone = bypass(runOf(page("P1", "https://example.nl/", {}, walk(...menu("nav")))), "2.4.1") as { pages: { repeatedBeforeContent: Before }[] };
+  assert.equal(alone.pages[0]!.repeatedBeforeContent.examined, false, "with one page nothing can be called repeated");
 });
 
 test("headings only bypass blocks when main excludes them and no menu headings precede the h1", () => {

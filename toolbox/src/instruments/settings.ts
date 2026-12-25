@@ -185,7 +185,7 @@ export async function probeSettings(page: Page, options: SettingsProbeOptions): 
             .map((part) => (/[.!?:]$/.test(part) ? part : `${part}.`))
             .join(" ");
         }, control.path)
-        .catch(() => null);
+        .catch(() => null); // empty: the row then says that the text near the control was not read
       const stateBefore = await read();
       const handle = (await page.evaluateHandle((chain) => (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLElement | null } }).__loep.resolve(chain), control.path)).asElement();
       if (!handle) continue;

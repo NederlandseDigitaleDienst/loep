@@ -8,9 +8,10 @@ import { confirmLogin, firstLineOf, INPAGE_PATH, launchBrowser, loadPage, loadSa
 import { isLogout, LoginExpired, runLoginMark, throwIfLoginExpired } from "../lib/login.ts";
 import { canonicalJson, sha256, sha256File, slugForUrl, writeJson } from "../lib/canonical.ts";
 import { RUN_FILES, writeEvidence } from "../lib/evidence-files.ts";
-import { measuredPages, pageKey, pageStampPath, readStamp, STATE_STAMP, STATES_UNITS, SWEEP_STAMP_VERSION, UNITS_VERSION } from "../lib/sweepstamp.ts";
+import { measuredPages, pageKey, pageStampPath, readStamp, standsUnder, STATE_STAMP, STATES_UNITS, SWEEP_STAMP_VERSION, UNITS_VERSION, type Fresh } from "../lib/sweepstamp.ts";
 import { inOrder, Slots, sweepAtOnce, Turns, withSpacing } from "../lib/atonce.ts";
 import { stepStart, writeManifest } from "../lib/manifest.ts";
+import { isNotMeasured, measuredOr, orNotMeasured } from "../lib/not-measured.ts";
 import { loadRun, type FormErrorState, type PageData, type RunData, type States } from "../lib/rundata.ts";
 import { writeOriginsOf, writesForRun, type WritePermission } from "../lib/writes.ts";
 import { contextState, newTextWatch, type Described, type TextWatch } from "../instruments/activate.ts";
@@ -24,7 +25,7 @@ import { ProgressFile } from "../lib/progress.ts";
 import { copy, note, reachedCap, TracedSet, Units, type TracedStore, type UnitsFile } from "../lib/units.ts";
 import { DELEGATING, DOWN_EVENTS, downEventTargets, downKind, probeDownEvent, type DownTarget } from "../instruments/pointer.ts";
 import { MAX_SETTINGS, probeSettings, watchWrites } from "../instruments/settings.ts";
-import { OriginBlocked } from "../session/blockade.ts";
+import { OriginBlocked, SiteUnavailable, throwIfSiteUnavailable } from "../session/blockade.ts";
 import { holds } from "../session/recipe.ts";
 import type { Surface } from "../session/surface.ts";
 import { ModelSweep, type StateOpener } from "./modelsweep.ts";
@@ -226,8 +227,9 @@ const settingsFull = (seen: Set<string>) => (cap: number): boolean => reachedCap
 async function withinTime<T>(page: string, step: string, fallback: T, work: () => Promise<T>, limitMs = STEP_TIMEOUT_MS, stop?: StepStop): Promise<T> {
   const outcome = await sayingItRuns(`states ${page} ${step}`, () => limited(limitMs, work, stop));
   if (outcome.ok) return outcome.value;
-  // A session that ran out is no step that was skipped: the command stops.
+  // A session that ran out, or a site that is down, is no step that was skipped: the command stops.
   throwIfLoginExpired();
+  throwIfSiteUnavailable();
   lane().skipped.push({ page, step: `${step}: ${outcome.reason}` });
   process.stderr.write(`states ${page} ${step} overgeslagen: ${outcome.reason}\n`);
   return fallback;
@@ -272,7 +274,8 @@ async function freshPage(context: BrowserContext, data: PageData): Promise<Page>
     }
   }).catch((error: Error) => {
     throwIfLoginExpired();
-    if (error instanceof LoginExpired) throw error;
+    throwIfSiteUnavailable();
+    if (error instanceof LoginExpired || error instanceof SiteUnavailable) throw error;
     throw new PageNotLoaded(error instanceof OriginBlocked ? error.message : `de pagina laadde ook bij de tweede poging niet (${firstLineOf(error)})`);
   });
   if (placement) {
@@ -311,6 +314,7 @@ async function inWindow<T>(data: PageData, probeNl: string, fallback: T, work: (
     return await work();
   } catch (error) {
     throwIfLoginExpired();
+    throwIfSiteUnavailable();
     const reason = firstLineOf(error);
     const { skipped: skippedSteps, windows } = lane();
     if (!data.item.embeddedOn?.length) {
@@ -333,6 +337,14 @@ interface FormsDuringStep {
   done: FormErrorState[];
   sent: FormErrorState[];
 }
+
+/** The form steps of the command that runs now: what they sent is kept when the command stops halfway. */
+const formSteps: FormsDuringStep[] = [];
+const formStep = (): FormsDuringStep => {
+  const step: FormsDuringStep = { done: [], sent: [] };
+  formSteps.push(step);
+  return step;
+};
 
 /**
  * Per page: what changes by itself, watched once and shared by the triggers there, at every window size (#836). A unit
@@ -669,8 +681,12 @@ export class HoverRun implements HoverRows {
   }
 
   /** The controls of a place, and after them what is no control but announces more for whoever points at it: an abbreviation, an icon with a description. */
-  private static async targets(page: Page): Promise<HoverTarget[]> {
-    return [...(await call<HoverTarget[]>(page, "hoverTargets")), ...(await call<HoverTarget[]>(page, "hoverHints").catch(() => []))];
+  private static async targets(page: Page, label: string): Promise<HoverTarget[]> {
+    const controls = await call<HoverTarget[]>(page, "hoverTargets");
+    const hints = await orNotMeasured("wat geen knop is en bij aanwijzen meer laat zien", call<HoverTarget[]>(page, "hoverHints"));
+    // The controls are still pointed at. The step is noted as not finished, so a later sweep does the place again.
+    if (isNotMeasured(hints)) lane().skipped.push({ page: label, step: `aanwijzen: ${hints.reasonNl}` });
+    return [...controls, ...measuredOr(hints, [])];
   }
 
   /** Note a control of a place. Returns the kind it is of when it is to be pointed at. */
@@ -775,7 +791,7 @@ export class HoverRun implements HoverRows {
   async on(place: Place, source: PageSource, progress: (done: number, of: number) => void = () => undefined, trace?: PlaceTrace<HoverTarget>): Promise<{ controls: number; kinds: number; pointedAt: number; complete: boolean }> {
     const first = await source();
     if (!first) return { controls: 0, kinds: 0, pointedAt: 0, complete: false };
-    const targets = await HoverRun.targets(first);
+    const targets = await HoverRun.targets(first, place.label);
     if (trace) Object.assign(trace, { narrow: place.narrow, targets, chosen: [] });
     const found = { controls: 0, kinds: 0, pointedAt: 0, complete: true };
     for (const [index, target] of targets.entries()) {
@@ -817,7 +833,7 @@ export class HoverRun implements HoverRows {
     }
     const first = await source();
     if (!first) return { kept: false, page: null };
-    const targets = await HoverRun.targets(first);
+    const targets = await HoverRun.targets(first, place.label);
     if (!turned) await order.turn();
     const chosen = this.choose(place, targets);
     order.chosen();
@@ -1098,7 +1114,7 @@ async function holdWritesIn(surface: Pick<Surface, "context"> & { guard?: Surfac
 
 /** Whether the document or the window of a page as it is now listens for a press, apart from what the browser itself registers. */
 async function documentListens(page: Page, ownOfBrowser: Record<string, Record<string, number>>): Promise<boolean> {
-  const counts = await call<Record<string, Record<string, number>>>(page, "listenerCounts").catch(() => ({}) as Record<string, Record<string, number>>);
+  const counts = await call<Record<string, Record<string, number>>>(page, "listenerCounts");
   return DOWN_EVENTS.some((event) => DELEGATING.some((target) => (counts[event]?.[target] ?? 0) > (ownOfBrowser[event]?.[target] ?? 0)));
 }
 
@@ -1422,7 +1438,7 @@ export async function probeFormsInStates(model: ModelSweep, shared: FormsInState
       async () => {
         say("formulieren en instellingen in toestand", index, openers.length, id);
         const inStep = shared.claims.probe();
-        const during: FormsDuringStep = { done: [], sent: [] };
+        const during = formStep();
         const stop = new StepStop();
         const probed = await withinTime(id, "formulieren en instellingen in toestand", null, () => formsInState({ ...opener, open }, run, inStep.claim, during, stop), STATE_PROBE_TIMEOUT_MS, stop);
         const tried = [...new Set([...during.done, ...during.sent])];
@@ -1480,19 +1496,21 @@ export async function arrowFocusInState(opener: OpenableState, label: string, wa
         const page = at === 0 ? first : await source(true);
         if (!page) return { complete: false, rows, walks, notWalked };
         const from = start.path.join(" >>> ");
-        const before = await contextState(page).catch(() => null);
+        const before = await contextState(page);
         // A walk that took the page elsewhere cannot be read on: what it reached is then nothing, and the changed context says what happened.
         // A radio button that saves its choice sends when the arrow key selects it: held back, and said.
         const writes = watchWrites(page, true);
-        const reached = (await arrowReach(page, [start]).catch(() => [])) as Parameters<typeof probeArrowFocus>[1][];
+        const walkedFrom = await orNotMeasured("wat de pijltjestoetsen vanaf hier bereiken", arrowReach(page, [start]) as Promise<Parameters<typeof probeArrowFocus>[1][]>);
+        const reached = measuredOr(walkedFrom, []);
         await page.waitForLoadState("load", { timeout: 5000 }).catch(() => undefined);
         const sentNl = writes.stop();
         const after = await contextState(page).catch(() => `adres ${page.url()}`);
         walked.add(from);
         if (reached.length === 0) {
-          if ((before !== null && after !== before) || sentNl) {
+          const contextChange = [after !== before ? `met de pijltjestoetsen, voordat een ander element focus kreeg: ${after}` : null, sentNl].filter(Boolean).join("; ");
+          if (contextChange || isNotMeasured(walkedFrom)) {
             walks++;
-            rows.push({ page: label, state: id, fromTabStop: from, key: "ArrowDown, ArrowRight", steps: 0, contextChange: [before !== null && after !== before ? `met de pijltjestoetsen, voordat een ander element focus kreeg: ${after}` : null, sentNl].filter(Boolean).join("; ") });
+            rows.push({ page: label, state: id, fromTabStop: from, key: "ArrowDown, ArrowRight", steps: 0, contextChange: contextChange || (isNotMeasured(walkedFrom) ? walkedFrom : null) });
           }
           continue;
         }
@@ -1501,8 +1519,12 @@ export async function arrowFocusInState(opener: OpenableState, label: string, wa
           const fresh = await source(true);
           if (!fresh) return { complete: false, rows, walks, notWalked };
           const watched = watchWrites(fresh, true);
-          const result = await probeArrowFocus(fresh, walk, label).catch(() => null);
+          const result = await orNotMeasured("of de pijltjestoetsen vanaf hier de context veranderen", probeArrowFocus(fresh, walk, label));
           const sent = watched.stop();
+          if (isNotMeasured(result)) {
+            rows.push({ page: label, state: id, fromTabStop: walk.from, key: walk.key, steps: 0, contextChange: sent || result });
+            continue;
+          }
           if (result) rows.push({ ...result, state: id, contextChange: [result.contextChange, sent].filter(Boolean).join("; ") || null });
         }
       }
@@ -1621,9 +1643,9 @@ export class FormClaims {
   private readonly sent = new Map<string, FormErrorState>();
   private readonly sentByFields = new Map<string, FormErrorState>();
 
-  constructor(earlier: FormErrorState[] = []) {
-    for (const form of earlier) {
-      if (!formWasSent(form)) continue;
+  /** `sent`: forms that a sweep which stopped halfway sent, also when it did not see the answer. */
+  constructor(earlier: FormErrorState[] = [], sent: FormErrorState[] = []) {
+    for (const form of [...earlier.filter(formWasSent), ...sent]) {
       if (form.action === undefined) this.sentByFields.set(formKey({ fields: form.fields, action: null }), form);
       else this.sent.set(formKey(form), form);
     }
@@ -1672,11 +1694,11 @@ export const stampWrites = (permission: WritePermission | null): string[] => (pe
  * with `fresh` everything is done again. `limits` sets other limits for the hover and press probes
  * than 400 and 600, for a test that has to reach them on a small site.
  */
-export async function states(runDir: string, options: { fresh?: boolean; atOnce?: number; limits?: { hover?: number; down?: number } } = {}): Promise<States> {
+export async function states(runDir: string, options: { fresh?: Fresh; atOnce?: number; limits?: { hover?: number; down?: number } } = {}): Promise<States> {
   return recordTimeline(runDir, "states", () => statesRecorded(runDir, options));
 }
 
-async function statesRecorded(runDir: string, options: { fresh?: boolean; atOnce?: number; limits?: { hover?: number; down?: number } }): Promise<States> {
+async function statesRecorded(runDir: string, options: { fresh?: Fresh; atOnce?: number; limits?: { hover?: number; down?: number } }): Promise<States> {
   const startedAt = stepStart();
   const run = await loadRun(runDir);
   const settings = sweepAtOnce(runDir, options.atOnce ?? 1);
@@ -1710,8 +1732,12 @@ async function statesRecorded(runDir: string, options: { fresh?: boolean; atOnce
   }
   // What every unit depends on: the version of the sweep, where the run may send, the limits, whether someone is logged in, and the states a button can open.
   const base = sha256(canonicalJson([UNITS_VERSION, SWEEP_STAMP_VERSION, stampWrites(writesForRun(runDir)), options.limits ?? {}, loggedIn, modelPartsOf(sweep)]));
-  const earlier = options.fresh ? null : await readStamp<UnitsFile>(join(runDir, STATES_UNITS));
-  memo = { units: new Units(earlier !== null && earlier.version === UNITS_VERSION && earlier.base === base ? earlier.units : null), page: (data) => pageUnit.get(data.item.slug) ?? null, state: (opener) => stateUnit.get(opener.base.id) ?? null };
+  const earlier = !standsUnder(join(runDir, STATES_UNITS), options.fresh) ? null : await readStamp<UnitsFile>(join(runDir, STATES_UNITS));
+  const earlierUnits = earlier !== null && earlier.version === UNITS_VERSION && earlier.base === base ? earlier.units : null;
+  // What a sweep that stopped halfway sent, and what this one sends.
+  const sentBefore = (earlier?.sent ?? []) as FormErrorState[];
+  formSteps.length = 0;
+  memo = { units: new Units(earlierUnits), page: (data) => pageUnit.get(data.item.slug) ?? null, state: (opener) => stateUnit.get(opener.base.id) ?? null };
   const units = memo.units;
   for (const [name, store] of [["settings", seenSettings], ["engines", revealedEngines], ["textWatch", textWatches]] as const) units.register(name, store);
   /** A browser context of the group that runs now: with its guard, and seeded and watched by its copy of the sweep. */
@@ -1735,7 +1761,7 @@ async function statesRecorded(runDir: string, options: { fresh?: boolean; atOnce
       const formErrors: States["formErrors"] = [];
       const seenTriggers = new TracedSet("triggers");
       // A form the sweep before really sent is not sent again, also when its page is measured again; with --fresh everything is.
-      const formClaims = new FormClaims(options.fresh ? [] : (run.states?.formErrors ?? []));
+      const formClaims = new FormClaims(options.fresh ? [] : (run.states?.formErrors ?? []), sentBefore);
       memo.units.register("triggers", seenTriggers);
       memo.units.register("claims", formClaims.claimed);
       /** What one page added, in the order the probe found it. */
@@ -1769,7 +1795,7 @@ async function statesRecorded(runDir: string, options: { fresh?: boolean; atOnce
               const formsStop = new StepStop();
               const settingsStop = new StepStop();
               // A form the probe finished before the step ran out stays taken, and so does a form it really sent: only the rest goes back (#723).
-              const formsDuringPage: FormsDuringStep = { done: [], sent: [] };
+              const formsDuringPage = formStep();
               const { triggers } = await withinTime(data.label, "formulieren", { triggers: [] as Described[], inPageForms: [] as FormErrorState[] }, async () => {
                 const page = await freshPage(context, data);
                 formsStop.watch(page);
@@ -1798,7 +1824,7 @@ async function statesRecorded(runDir: string, options: { fresh?: boolean; atOnce
                 const inDialog = formClaims.probe();
                 const stop = new StepStop();
                 // What the probe finished before the step ran out stays taken, and so does what it really sent; only the rest goes back (#723).
-                const formsDuring: FormsDuringStep = { done: [], sent: [] };
+                const formsDuring = formStep();
                 const probed = await withinTime(data.label, `knop "${trigger.text.slice(0, 30)}"`, null, () => triggerOnFreshPage(context, data, trigger, runDir, DESKTOP, inDialog.claim, stop, formsDuring), STEP_TIMEOUT_MS, stop);
                 const sentBefore = inDialog.settle([...formsDuring.done, ...formsDuring.sent]);
                 // A form in a dialog of a step that ran out is kept: it was measured, and its window is closed. A send counts all the same.
@@ -1835,7 +1861,7 @@ async function statesRecorded(runDir: string, options: { fresh?: boolean; atOnce
                 // A form in a dialog that only opens here is kept as the wide screen keeps it; one the wide screen already tried is claimed and not sent again.
                 const inDialog = formClaims.probe();
                 const stop = new StepStop();
-                const formsDuring: FormsDuringStep = { done: [], sent: [] };
+                const formsDuring = formStep();
                 const probed = await withinTime(data.label, `knop "${trigger.text.slice(0, 30)}" (smal)`, null, () => triggerOnFreshPage(mobile, data, trigger, runDir, `${MOBILE.width}x${MOBILE.height}`, inDialog.claim, stop, formsDuring), STEP_TIMEOUT_MS, stop);
                 const sentBefore = inDialog.settle([...formsDuring.done, ...formsDuring.sent]);
                 found.formErrors.push(...[...new Set([...formsDuring.done, ...formsDuring.sent]), ...sentBefore].map((form) => ({ ...form, viewport: "smal" as const })));
@@ -1933,13 +1959,21 @@ async function statesRecorded(runDir: string, options: { fresh?: boolean; atOnce
     result.formsInStates = forms.inStates;
     result.skipped = [...mainLane.skipped];
     if (mainLane.windows.size > 0) result.embedded = [...mainLane.windows.values()];
-    // What a probe did not reach because the session ran out is not written down as not there.
+    // What a probe did not reach because the session ran out, or because the site is down, is not written down as not there.
     await confirmLogin(browser);
+    throwIfSiteUnavailable();
     result.blockers = { closedOnPage: sweep.dismissals.filter((entry) => entry.dismissed).length, notClosed: sweep.dismissals.filter((entry) => !entry.dismissed).map((entry) => ({ url: entry.url, blocker: entry.blocker, reasonNl: entry.reasonNl, where: entry.where })) };
     await writeEvidence(runDir, RUN_FILES, "states", result);
     await writeJson(join(runDir, STATES_UNITS), { version: UNITS_VERSION, base, units: units.now } satisfies UnitsFile);
     if (units.kept > 0) process.stderr.write(`states: ${units.kept} van de ${units.kept + units.measured} delen overgenomen uit de vorige veegronde, want de pagina of toestand en wat de delen ervoor deden is hetzelfde; ${units.measured} opnieuw gemeten${units.measured > 0 ? `: ${[...units.measuredIds].sort().join(", ")}` : ""}\n`);
     await writeManifest(runDir, { command: "states", startedAt, ...result.examined, ...(atOnce > 1 ? { atOnce } : {}), laneSeconds: tracked.finish(), unitsKept: units.kept, unitsMeasured: units.measured }, browser.version());
+  } catch (error) {
+    // A session that ran out, or a site that is down: the units that were done are kept, and so is what was sent, so the next run does the rest and sends no form twice (#978).
+    if (error instanceof LoginExpired || error instanceof SiteUnavailable) {
+      const sent = [...sentBefore, ...formSteps.flatMap((step) => [...new Set([...step.sent, ...step.done.filter(formWasSent)])])];
+      await writeJson(join(runDir, STATES_UNITS), { version: UNITS_VERSION, base, units: { ...earlierUnits, ...units.now }, ...(sent.length > 0 ? { sent } : {}) } satisfies UnitsFile);
+    }
+    throw error;
   } finally {
     progress = null;
     memo = { units: new Units(null), page: () => null, state: () => null };

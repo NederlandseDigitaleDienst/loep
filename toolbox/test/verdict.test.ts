@@ -637,12 +637,18 @@ test("an open point names its kind and is written for a reader who does not know
   const open = (missingNl: string[]): string => validateJudgeVerdict({ ...passed, outcome: "cantTell", missingNl }, context).join("\n");
   assert.match(open(["Het contrast op 320 pixels breed is niet gemeten."]), /missingNl\[0\]: an open point starts with its kind and a colon: "mens nodig:"/);
   // A point "niet bereikbaar" also says when: a time of day.
-  for (const kind of OPEN_POINT_KINDS.filter((entry) => entry.prefix !== "geen geldig resultaat")) assert.equal(open([`${kind.prefix}: het contrast op 320 pixels breed is niet gemeten op P01${kind.prefix === UNREACHABLE ? ", tussen 14:05 en 14:40" : kind.prefix === OUTSIDE_SCOPE ? ", met inhoud van https://data.example.nl" : ""}.`]), "");
+  for (const kind of OPEN_POINT_KINDS.filter((entry) => entry.prefix !== "geen geldig resultaat" && entry.prefix !== OUTSIDE_SCOPE)) assert.equal(open([`${kind.prefix}: het contrast op 320 pixels breed is niet gemeten op P01${kind.prefix === UNREACHABLE ? ", tussen 14:05 en 14:40" : ""}.`]), "");
   // Only loep writes that no valid verdict came (#361).
   assert.match(open(["geen geldig resultaat: de beoordeling gaf geen oordeel."]), /is written by loep when an agent gave no valid verdict twice, not by an agent/);
   // A point "buiten de afbakening" names the address outside the run, and is the owner's: a choice of the scope.
   assert.match(open(["buiten de afbakening: het blok met openingstijden op P02 bleef leeg."]), /names the address outside the run/);
   assert.equal(openPoint("buiten de afbakening: https://data.example.nl").kind?.reader, "owner");
+  // It holds nothing open (#965): the criterion is judged on what lies within the scope, and the point stands next to that outcome.
+  const outside = "buiten de afbakening: de inlogknop gaat naar https://inloggen.example.nl, en dat adres is niet onderzocht.";
+  assert.match(open([outside]), /holds no outcome open: judge the criterion on what lies within the scope/);
+  assert.equal(open([outside, "mens nodig: of het logo een naam nodig heeft, bepaalt de eigenaar."]), "");
+  assert.deepEqual(validateJudgeVerdict({ ...passed, missingNl: [outside] }, context), []);
+  assert.match(validateJudgeVerdict({ ...passed, outcome: "cantTell", missingNl: [outside], observations: [{ ...passed.observations[0]!, ruling: "open" }] }, context).join(), /leaves nothing open and needs no such observation/);
   assert.ok((KINDS_AFTER_FINISH as readonly string[]).includes(OUTSIDE_SCOPE));
   assert.match(open(["budget op: kort"]), /say after "budget op:" what is open and where/);
   // The words of the toolbox stay out of the text: the owner of the site reads it.
@@ -913,9 +919,19 @@ test("an address in the scope of the run is never outside the scope, and an addr
   assert.equal(problems.length, 1);
   assert.match(problems[0]!, /^missingNl\[0\]: https:\/\/chat\.example\.nl\/nldd is in the scope of this run.*"proef werkte niet:".*"niet bereikbaar:"/);
   assert.deepEqual(outsideScopePointProblems([point("https://data.example.nl/x")], inScope), []);
-  // Two addresses, one of them outside: the point still stands for that one.
-  assert.deepEqual(outsideScopePointProblems([`${point("https://chat.example.nl/nldd")} En ook https://data.example.nl/x`], inScope), []);
+  // One point for an address inside and one outside would take the gap inside the scope off the list.
+  assert.match(outsideScopePointProblems([`${point("https://chat.example.nl/nldd")} En ook https://data.example.nl/x`], inScope).join(), /chat\.example\.nl\/nldd is in the scope of this run and https:\/\/data\.example\.nl\/x is not.*a point of its own/);
   assert.deepEqual(outsideScopePointProblems("geen lijst", inScope), []);
+  // The chat of a vendor on a host of its own loads and connects: what loep held back there is sending, whatever scheme the point names (#965).
+  const held = new Set(["https://webchat-api.example.nl"]);
+  for (const address of ["https://webchat-api.example.nl/v1/start", "wss://webchat-api.example.nl/socket"]) assert.match(outsideScopePointProblems([point(address)], inScope, held).join(), /waits for sending, not for another scope.*"versturen niet toegestaan:".*"proef werkte niet:"/);
+  assert.deepEqual(outsideScopePointProblems([point("https://data.example.nl/x")], inScope, held), []);
+  // What a page loaded from a host is part of that page, unless loep refused something there.
+  const loaded = new Set(["cdn.example.org"]);
+  assert.match(outsideScopePointProblems([point("https://cdn.example.org/menu.js")], inScope, held, loaded).join(), /that is part of the page/);
+  assert.match(outsideScopePointProblems([`${point("https://cdn.example.org/menu.js")} En https://data.example.nl/x`], inScope, held, loaded).join(), /that is part of the page/);
+  assert.deepEqual(outsideScopePointProblems([point("https://cdn.example.org/menu.js")], inScope, held, loaded, new Set(["https://cdn.example.org"])), []);
+  assert.deepEqual(notSentOrigins(["versturen niet toegestaan: het bericht gaat naar wss://webchat-api.example.nl/socket."]), ["https://webchat-api.example.nl"], "a test environment is declared by the origin of the socket");
 });
 
 test("the index marks an observation in which the site did not answer: a failed navigation, an error status or a blockade (#916)", () => {
@@ -939,4 +955,48 @@ test("the index marks an observation in which the site did not answer: a failed 
   ]);
   const unanswered = [...index].filter(([, entry]) => entry.unanswered).map(([id]) => id);
   assert.deepEqual(unanswered, ["j1-0001", "j1-0002", "j1-0003", "j1-0004", "j1-0005", "j1-0013", "j1-0014"], "a page that loaded, a command on a missing element, a navigation loep refused by its own rules, a download, a recipe that did not play and a wrong label are no site that did not answer");
+});
+
+test("a finding does not rest on instruments that found nothing (#967)", () => {
+  const ocr = (hasText: boolean, words: number, text = "") => ({ agreement: "single", methods: [{ method: "ocr", implementation: "tesseract", version: "5", result: { hasText, words, text, confidence: words > 0 ? 41 : null } }] });
+  const walk = (outcome: string, stops: number) => ({ agreement: "agree", methods: [{ method: "keyboard-walk", implementation: "chromium", version: "1", result: { outcome, stops: Array.from({ length: stops }, () => ({})) } }] });
+  const media = (cues: unknown[] | null, text: string | null) => ({ agreement: "single", methods: [], tracks: cues === null ? [] : [{ cues }], stills: [{ text }, { text: null }] });
+  const seenHere = indexObservations([
+    record("j122-0001", "open"),
+    record("j122-0002", "ocr", { result: ocr(false, 1, "Titel") }),
+    record("j122-0003", "find", { result: { total: 0, items: [], hidden: 0 } }),
+    record("j122-0004", "crop"),
+    record("j122-0005", "ocr", { result: ocr(true, 6, "Welkom bij de gemeente") }),
+    record("j122-0006", "motion", { result: { agreement: "agree", seconds: 6, methods: [{ result: { moves: false } }, { result: { moves: false } }] } }),
+    record("j122-0007", "contrast", { result: { agreement: "none", methods: [], differences: [] } }),
+    record("j122-0008", "media", { result: media(null, null) }),
+    record("j122-0009", "media", { result: media(null, "Goedemiddag allemaal") }),
+    record("j122-0010", "taborder", { result: walk("limit-reached", 5) }),
+    record("j122-0011", "taborder", { result: walk("completed", 40) }),
+    record("j122-0012", "look"),
+    record("j122-0013", "find", { result: { total: 2, items: [{}, {}], hidden: 0 } }),
+  ]);
+  const problems = (criterion: string, ...evidence: string[]): string => validateJudgeVerdict({ ...failed, criterion, findings: [{ ...finding, evidence }], observations: [{ ...seen, evidence }] }, { ...context, criterion, evidenceNames: [], observations: seenHere, passCommands: [], decisiveCommands: [] }).join("\n");
+  const nothing = /rests only on instruments that found nothing/;
+
+  const refused = problems("1.2.2", "j122-0002", "j122-0003");
+  assert.match(refused, nothing);
+  assert.match(refused, /j122-0002: tesseract herkende op dit beeld 1 woord \("Titel"\), zekerheid 41 van 100; j122-0003: find vond niets/, "it says what the instrument did see");
+  assert.match(problems("2.2.2", "j122-0006"), /motion zag geen beweging in 6 s/);
+  assert.match(problems("1.4.3", "j122-0007"), /geen methode van contrast gaf een uitslag/);
+  assert.equal(problems("1.2.2", "j122-0002", "j122-0004"), "", "one's own look at the picture counts");
+  assert.equal(problems("1.4.5", "j122-0005"), "", "an instrument that did read something shows it");
+
+  // Captions in the picture itself are in no track: what media did not read says nothing about them.
+  assert.match(problems("1.2.2", "j122-0008"), /media las geen ondertitelspoor, en tesseract herkende geen tekst op 2 stilstaande beelden/);
+  assert.equal(problems("1.2.2", "j122-0009"), "");
+  assert.equal(problems("1.4.2", "j122-0008"), "", "for the sound it plays the same outcome is not empty");
+
+  // The skip link that came after six stops.
+  const skip = /nothing cited here can show whether the page has a skip link/;
+  assert.match(problems("2.4.1", "j122-0010", "j122-0012"), /j122-0010 stopped after 5 stops/);
+  assert.match(problems("2.4.1", "j122-0012"), skip, "a look does not show a link that is visible only on focus");
+  assert.equal(problems("2.4.1", "j122-0011"), "");
+  assert.equal(problems("2.4.1", "j122-0010", "j122-0013"), "");
+  assert.equal(problems("2.4.3", "j122-0010"), "", "for another criterion a walk cut short shows what it walked");
 });

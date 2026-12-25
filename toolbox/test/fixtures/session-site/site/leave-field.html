@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="nl">
+<head><meta charset="utf-8"><title>Een veld verlaten - Testsite sessie</title></head>
+<body>
+<h1>Formulier</h1>
+<p><label for="mail">E-mailadres</label> <input id="mail" autofocus> <span id="error"></span></p>
+<p><button id="next" type="button">Volgende</button></p>
+<p><button id="on-down" type="button">Direct</button> <span id="done"></span></p>
+<p><label for="place">Plaats</label> <input id="place"></p>
+<div id="suggestions" hidden><button id="pick" type="button" tabindex="-1">Utrecht</button></div>
+<p id="chosen"></p>
+<script>
+const byId = (id) => document.getElementById(id);
+byId("mail").addEventListener("blur", () => { byId("error").textContent = "Vul een e-mailadres in."; });
+byId("next").addEventListener("pointerdown", () => undefined);
+byId("on-down").addEventListener("pointerdown", () => { byId("done").textContent = "Uw keuze is verwerkt."; });
+byId("place").addEventListener("focus", () => { byId("suggestions").hidden = false; });
+byId("place").addEventListener("blur", () => { byId("suggestions").hidden = true; });
+byId("pick").addEventListener("pointerdown", () => { byId("chosen").textContent = "Utrecht is gekozen."; });
+</script>
+</body>
+</html>

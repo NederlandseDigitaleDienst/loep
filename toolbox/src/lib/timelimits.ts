@@ -1,3 +1,4 @@
+import type { NotMeasured } from "./not-measured.ts";
 import type { MessagesAfterSubmit } from "./statusmessages.ts";
 import type { PointAnswer } from "./evaluation.ts";
 
@@ -82,7 +83,7 @@ export interface AfterSubmit {
   /** The whole measurement after sending, as on any page. Null when nothing was sent. */
   probe: TimeLimitProbe | null;
   /** The messages that appeared on sending, with their region and the focus (4.1.3). Null when nothing was sent; absent in older runs. */
-  messages?: MessagesAfterSubmit | null;
+  messages?: MessagesAfterSubmit | null | NotMeasured;
 }
 
 /**

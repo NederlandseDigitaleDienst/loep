@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { canonicalJson, readJson, sha256, writeJson } from "./canonical.ts";
 import type { Step } from "../session/observations.ts";
@@ -54,8 +54,13 @@ import type { Blocker, Postcondition } from "./sitemodel.ts";
  * (`screenshotRegion`, `picture.regionClip`), and says whether the state still held right after the picture of the window
  * and after that of the whole page (`picture.heldAfterPicture`, `picture.heldAfterWholePage`). A state the picture closed is
  * opened once more for its measurements, and its picture of the whole page is left out when the state was gone in it.
+ * 23: a part of the interaction probe that did not work says so (`NotMeasured`, with why) instead of an empty list, `false` or null,
+ * which an earlier sweep left behind and which can not be told from a real answer (#180).
+ * 24: focus is also measured on what shows it around an element (`indicatorOn`, `appearsOnFocus`), a Tab loop says which key
+ * gets out (`wayOut`), a target says that something lies over it (`covered`), a field says which box around it draws its
+ * boundary (`enclosedBy`), and a page that scrolls sideways says to what (`pastEdge`, `scrollsToNothing`).
  */
-export const SWEEP_STAMP_VERSION = 22;
+export const SWEEP_STAMP_VERSION = 24;
 
 /**
  * How the content of a page is read for its stamp. Raise when that changes: an older hash can then never match,
@@ -103,7 +108,7 @@ export const DOCUMENT_STAMP = "document.stamp.json";
  * Raise when what `measureDocument` reads from a file changes, so that a document measured before is read again.
  * The versions of the programs it calls are in the stamp as well.
  */
-export const DOCUMENTS_STAMP_VERSION = 1;
+export const DOCUMENTS_STAMP_VERSION = 2;
 
 export const PAGE_STAMP = "sweep.stamp.json";
 export const STATE_STAMP = "sweep.stamp.json";
@@ -132,6 +137,19 @@ export async function readStamp<T>(path: string): Promise<T | null> {
   } catch {
     return null;
   }
+}
+
+/**
+ * Whether a command measures again what a sweep before it measured: `true` everything, a time (in milliseconds)
+ * everything from before it. The time is for a command with --fresh that waited for the site and goes on: what it
+ * measured itself before the site went down stands (#978).
+ */
+export type Fresh = boolean | number | undefined;
+
+/** Whether what this file says still stands under `fresh`. */
+export function standsUnder(path: string, fresh: Fresh): boolean {
+  if (typeof fresh !== "number") return !fresh;
+  return (statSync(path, { throwIfNoEntry: false })?.mtimeMs ?? 0) >= fresh;
 }
 
 export const pageStampPath = (runDir: string, slug: string): string => join(runDir, "pages", slug, PAGE_STAMP);

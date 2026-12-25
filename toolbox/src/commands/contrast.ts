@@ -8,13 +8,15 @@ import { confirmLogin, firstLineOf, INPAGE_PATH, launchBrowser, loadSampled, new
 import { readJson, writeJson } from "../lib/canonical.ts";
 import { RUN_FILES, writeEvidence } from "../lib/evidence-files.ts";
 import { LoginExpired } from "../lib/login.ts";
+import { SiteUnavailable } from "../session/blockade.ts";
 import { stepStart, writeManifest } from "../lib/manifest.ts";
+import { findNotMeasured } from "../lib/not-measured.ts";
 import { hoverFocusContrast, hoverFocusKey, pageContrast, type PageContrast } from "../instruments/contrast.ts";
 import { forcedColoursProbe } from "../instruments/forced.ts";
 import { SMALLEST } from "./collect.ts";
 import { ModelSweep } from "./modelsweep.ts";
 import type { Sample } from "./sample.ts";
-import { CONTRAST_STAMP, measuredPages, pageKey, readStamp } from "../lib/sweepstamp.ts";
+import { CONTRAST_STAMP, measuredPages, pageKey, readStamp, standsUnder, type Fresh } from "../lib/sweepstamp.ts";
 import { Crowd, inOrder, sweepAtOnce, withSpacing } from "../lib/atonce.ts";
 
 export { FLAT_BACKGROUND_SHARE, measure, measureControl, measureGraphic, NON_TEXT_RATIO } from "../instruments/contrast.ts";
@@ -44,11 +46,11 @@ const PAGE_LIMIT_MS = 15 * 60_000;
  * one page is not measured again on the next: within a pass the order counts. With `atOnce` the
  * passes run at the same time, at most four; what is written is the same as with one after the other.
  */
-export async function contrast(runDir: string, options: { fresh?: boolean; atOnce?: number } = {}): Promise<PageContrast[]> {
+export async function contrast(runDir: string, options: { fresh?: Fresh; atOnce?: number } = {}): Promise<PageContrast[]> {
   return recordTimeline(runDir, "contrast", () => contrastRecorded(runDir, options));
 }
 
-async function contrastRecorded(runDir: string, options: { fresh?: boolean; atOnce?: number }): Promise<PageContrast[]> {
+async function contrastRecorded(runDir: string, options: { fresh?: Fresh; atOnce?: number }): Promise<PageContrast[]> {
   const startedAt = stepStart();
   const sample = await readJson<Sample>(join(runDir, "sample.json"));
   const settings = sweepAtOnce(runDir, options.atOnce ?? 1);
@@ -62,7 +64,7 @@ async function contrastRecorded(runDir: string, options: { fresh?: boolean; atOn
     const sweep = await ModelSweep.load(runDir, browser);
     // What `collect` says about each page now, against what it said when the contrast was last measured.
     const now = await measuredPages(runDir, sample.items);
-    const stamp = options.fresh ? null : await readStamp<{ pages: Measured }>(join(runDir, CONTRAST_STAMP));
+    const stamp = !standsUnder(join(runDir, CONTRAST_STAMP), options.fresh) ? null : await readStamp<{ pages: Measured }>(join(runDir, CONTRAST_STAMP));
     const previous = stamp && existsSync(join(runDir, "contrast.json")) ? await readJson<PageContrast[]>(join(runDir, "contrast.json")) : [];
     const kept = (item: Sample["items"][number], scheme: ColorScheme, width: number | null): PageContrast | null => {
       const [current, then] = [now[item.slug], stamp?.pages[item.slug]];
@@ -95,7 +97,8 @@ async function contrastRecorded(runDir: string, options: { fresh?: boolean; atOn
           const nr = index * sample.items.length + position;
           progress.tick(laneOf(index), "pages", position, sample.items.length);
           // A measurement from before the pointer and focus were measured on every page is not kept in the default window.
-          if (known && (viewport || known.hoverFocus)) {
+          // One in which a text was not measured is not kept either (#180).
+          if (known && (viewport || (known.hoverFocus && findNotMeasured(known.hoverFocus).length === 0))) {
             own.results.push(known);
             for (const row of known.hoverFocus?.rows ?? []) seen.add(hoverFocusKey(row));
             own.reused++;
@@ -144,7 +147,7 @@ async function contrastRecorded(runDir: string, options: { fresh?: boolean; atOn
             own.results.push(await sayingItRuns(`contrast ${nr + 1}/${total} ${what}`, () => retryOnce(what, measureOnce, crowd)));
             process.stderr.write(progressLine("contrast", null, nr, total, `${what} ${Date.now() - started}ms`));
           } catch (error) {
-            if (error instanceof LoginExpired) throw error;
+            if (error instanceof LoginExpired || error instanceof SiteUnavailable) throw error;
             // A page that fails twice is left out and named; the rest of the pages are measured.
             forget();
             own.notMeasured.push({ url: item.url, slug: item.slug, scheme, width: viewport?.width ?? null, reasonNl: firstLineOf(error) });
@@ -160,8 +163,8 @@ async function contrastRecorded(runDir: string, options: { fresh?: boolean; atOn
       await withSpacing({ ...settings, atOnce }, () => inOrder(passes.length, atOnce, pass, (index) => sweep.absorb(scopes[index]!)));
       await confirmLogin(browser);
     } catch (error) {
-      // A session that ran out: what was measured until then is kept, and the next run measures the rest.
-      if (error instanceof LoginExpired) {
+      // A session that ran out, or a site that is down: what was measured until then is kept, and the next run measures the rest.
+      if (error instanceof LoginExpired || error instanceof SiteUnavailable) {
         await writeEvidence(runDir, RUN_FILES, "contrast", results());
         await writeJson(join(runDir, CONTRAST_STAMP), { pages: now });
       }

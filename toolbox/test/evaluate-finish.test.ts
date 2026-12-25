@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { AGENTS_LOG } from "../src/lib/judged-on.ts";
 import { startFixture, type FixtureServer } from "../fixtures/serve.ts";
+import { answerDocument } from "../src/commands/answer.ts";
 import { collect } from "../src/commands/collect.ts";
 import { contrast } from "../src/commands/contrast.ts";
 import { evaluate } from "../src/commands/evaluate.ts";
@@ -13,12 +14,14 @@ import { gaps } from "../src/commands/gaps.ts";
 import { checkInstrumentVerdict, instrumentPending, instrumentTasks, loadInstrumentIndex, skip, type InstrumentTask } from "../src/commands/instrument-tasks.ts";
 import { inventory } from "../src/commands/inventory.ts";
 import { render } from "../src/commands/render.ts";
-import { sample } from "../src/commands/sample.ts";
+import { sample, type Sample } from "../src/commands/sample.ts";
 import { states } from "../src/commands/states.ts";
 import { readJson, sha256File, writeJson } from "../src/lib/canonical.ts";
+import { emptyFacts } from "../src/lib/documents.ts";
 import type { Evaluation } from "../src/lib/evaluation.ts";
 import type { Manifest } from "../src/lib/manifest.ts";
 import type { Verdict } from "../src/lib/verdict.ts";
+import { noTerminal, saysYes } from "./fixtures/terminal.ts";
 import { tempDir } from "./temp-dir.ts";
 
 // The whole command `evaluate` on a run that went through all four phases: the sweep on the
@@ -28,6 +31,8 @@ const CRITERIA = { finishedPass: "1.3.4", finishedFail: "1.4.4", person: "1.4.5"
 const SWEEP = "veegronde mist: het geopende menu is vooraf niet op het smalle scherm gemeten op de tweede pagina.";
 const BUDGET = "budget op: de vergrote weergave is op een van de twee pagina's bekeken; de tweede pagina is niet bekeken.";
 const PERSON = "mens nodig: of de tekst in het logo ook als tekst wordt voorgelezen, is met een schermlezer na te gaan op de eerste pagina.";
+
+const OLD_PDF = "https://site.test/jaarverslag-2003.pdf";
 
 let fixture: FixtureServer;
 let scratch: string;
@@ -51,9 +56,9 @@ const write = (path: string, value: unknown): void => {
 };
 let made = 0;
 /** A recorded observation, as a session writes it. */
-const observe = (session: string, command: string): string => {
+const observe = (session: string, command: string, url = home): string => {
   const id = `${session}-${String(++made).padStart(4, "0")}`;
-  write(join("observations", session, `${String(made).padStart(4, "0")}.json`), { id, command, error: null, state: { id: "s1", start: { url: home }, steps: [] }, target: null, page: { url: home }, result: {} });
+  write(join("observations", session, `${String(made).padStart(4, "0")}.json`), { id, command, error: null, state: { id: "s1", start: { url }, steps: [] }, target: null, page: { url }, result: {} });
   return id;
 };
 /** The session file of an agent; `extensions` is how often it added to its own budget. */
@@ -81,6 +86,14 @@ test("evaluate on a run with a finishing round: its verdict is the outcome, what
   writeFileSync(join(run, "site.json"), JSON.stringify({ version: 1, baseUrl: context.baseUrl, descriptionNl: "Twee pagina's van een gemeentesite.", pageTypes: context.proposedPageTypes.map((type, index) => ({ ...type, descriptionNl: `Paginatype ${index + 1}` })), blockers: [], components: [], processes: [], frames: context.frames.map((frame) => ({ address: frame.address, class: "no-content", descriptionNl: "Leeg venster", reasonNl: "Toont de bezoeker niets." })), notesNl: [] }, null, 2));
   await writeJson(join(run, "site-check.json"), { ok: true, siteSha256: await sha256File(join(run, "site.json")), checkedAt: new Date().toISOString(), problems: [], replays: [], unusedRecipes: [] });
   await sample(run, "seed");
+  // One pdf from 2004 in the sample: under the exemption for old office files (#964).
+  const drawn = await readJson<Sample>(join(run, "sample.json"));
+  await writeJson(join(run, "sample.json"), {
+    ...drawn,
+    documents: [{ label: "D01", url: OLD_PDF, kind: "pdf", slug: "jaarverslag-2003", reason: "alle documenten", linkedFrom: [], bytes: 1000, lastModified: "2004-05-13T10:00:00.000Z" }],
+    documentPopulation: { onSite: 1, byKind: { pdf: 1 }, elsewhere: 0, notChosen: 0, notChosenByKind: {} },
+  });
+  write(join("documents", "jaarverslag-2003", "facts.json"), { ...emptyFacts("D01", OLD_PDF, "pdf", "read", null), title: "Jaarverslag 2003", pages: 1 });
   await collect({ run });
   // The other two stages of the sweep: without them `tasks` refuses a judgment (#765).
   await contrast(run, { atOnce: 2 });
@@ -134,21 +147,26 @@ test("evaluate on a run with a finishing round: its verdict is the outcome, what
 
   const failSession = `a-${digits(CRITERIA.finishedFail)}`;
   // The label of the second page, as the legend of the dossier has it.
-  const second = Object.keys((await readJson<{ legend: Record<string, unknown> }>(join(run, (await task(CRITERIA.finishedFail)).dossier))).legend)[1]!;
+  const second = Object.keys((await readJson<{ legend: Record<string, unknown> }>(join(run, (await task(CRITERIA.finishedFail)).dossier))).legend).filter((label) => label.startsWith("P"))[1]!;
   sessionFile(failSession);
   const first = observe(failSession, "zoom");
   observe(failSession, "open");
   const again = observe(failSession, "zoom");
+  const inDocument = observe(failSession, "zoom", OLD_PDF);
+  observe(failSession, "open");
+  const inDocumentAgain = observe(failSession, "zoom", OLD_PDF);
+  // Seen first, so it stands before the finding that counts.
+  const oldFinding = { key: "F0", titleNl: "Tekst in de scan is niet te vergroten", observedNl: "De titelpagina van het jaarverslag is een scan zonder tekst.", impactNl: "Slechtzienden kunnen de letters niet scherp vergroten.", fixNl: "Vervang de scan door een pagina met echte tekst en meet opnieuw op 320 pixels en op een tussenbreedte.", severity: "midden" as const, owner: "content" as const, component: null, locations: [{ page: "D01", where: "pagina 1", wholePage: true }], pagesAffected: "gemeten op D01", evidence: [inDocument, inDocumentAgain] };
   write(join("verdicts", CRITERIA.finishedFail, "afmaak.json"), {
     criterion: CRITERIA.finishedFail,
     outcome: "failed",
     rule: "R1",
     summaryNl: "Op de tweede pagina valt tekst weg bij 200% vergroting.",
-    observations: [seen([first], "finding", "F1")],
-    findings: [{ key: "F1", titleNl: "Tekst valt weg bij vergroten", observedNl: "Bij 200% vergroting valt de laatste regel van de inleiding buiten beeld.", impactNl: "Slechtzienden missen een deel van de tekst.", fixNl: "Laat de tekst meegroeien met het venster en meet opnieuw op 320 pixels en op een tussenbreedte.", severity: "hoog", owner: "techniek", component: null, locations: [{ page: second, where: "inleiding", wholePage: true }], pagesAffected: `gemeten op ${second}`, evidence: [first, again] }],
+    observations: [seen([inDocument], "finding", "F0"), seen([first], "finding", "F1")],
+    findings: [oldFinding, { key: "F1", titleNl: "Tekst valt weg bij vergroten", observedNl: "Bij 200% vergroting valt de laatste regel van de inleiding buiten beeld.", impactNl: "Slechtzienden missen een deel van de tekst.", fixNl: "Laat de tekst meegroeien met het venster en meet opnieuw op 320 pixels en op een tussenbreedte.", severity: "hoog", owner: "techniek", component: null, locations: [{ page: second, where: "inleiding", wholePage: true }], pagesAffected: `gemeten op ${second}`, evidence: [first, again] }],
     // The defect settles the outcome; what asks a person is still open within it.
     missingNl: [PERSON],
-    finish: { points: [{ point: 1, settled: true, howNl: "De tweede pagina is op 200% bekeken en gemeten.", evidence: [first] }], coverageNl: "Gemeten op 2 van de 2 pagina's op 200% vergroting.", findings: [{ key: "F1", first: [first], repeated: [again] }] },
+    finish: { points: [{ point: 1, settled: true, howNl: "De tweede pagina is op 200% bekeken en gemeten.", evidence: [first] }], coverageNl: "Gemeten op 2 van de 2 pagina's op 200% vergroting.", findings: [{ key: "F0", first: [inDocument], repeated: [inDocumentAgain] }, { key: "F1", first: [first], repeated: [again] }] },
   } satisfies Verdict);
   await valid(CRITERIA.finishedFail, "finish");
   assert.equal((await instrumentPending(run)).phase, "done");
@@ -174,6 +192,9 @@ test("evaluate on a run with a finishing round: its verdict is the outcome, what
   const finding = of(CRITERIA.finishedFail).findings[0]!;
   assert.match(finding.id, /^BERK-/);
   assert.deepEqual(finding.verification, { status: "repeated", evidence: [again] });
+  // The finding on the old document stands apart and does not count; what happened to it is kept with it.
+  assert.deepEqual([of(CRITERIA.finishedFail).findings.map((entry) => entry.key), of(CRITERIA.finishedFail).exemptFindings?.map((entry) => [entry.key, entry.verification?.status])], [["F1"], [["F0", "repeated"]]]);
+  assert.match(evaluation.limitationsNl.join("\n"), /van voor 23 september 2018 \(D01\)/);
   assert.deepEqual(of(CRITERIA.person).missingNl, [PERSON]);
   // Every criterion outside the four has no task and so no verdict.
   assert.equal(evaluation.criteria.filter((criterion) => criterion.outcome === "untested").length, evaluation.criteria.length - 4);
@@ -219,4 +240,19 @@ test("evaluate on a run with a finishing round: its verdict is the outcome, what
   assert.match(tried.method.deviationsNl.join("\n"), /Deze run is een proef \(procedures-877\)/);
   assert.equal((await evaluate({ run, name: "Berkenveen", organisation: "Gemeente Berkenveen", model: "voorbeeld-model-1" })).trial, "procedures-877");
   await assert.rejects(evaluate({ run, name: "Berkenveen", organisation: "Gemeente Berkenveen", model: "voorbeeld-model-1", trial: "Een proef op de site" }), /geen naam voor een proef/);
+
+  // The owner says the old document is needed for a running process: then it counts like any other.
+  const about = { run, document: "D01", did: "Het jaarverslag hoort bij een subsidieaanvraag die nog loopt.", outcome: "needed", name: "Een Toetser", role: "Eigenaar van de site" };
+  await assert.rejects(answerDocument({ ...about, terminal: noTerminal }), /geen interactieve terminal/);
+  await assert.rejects(answerDocument({ ...about, document: "D02", terminal: saysYes() }), /D02 is geen document van voor 23 september 2018 in de steekproef van deze run\. Wel: D01/);
+  await assert.rejects(answerDocument({ ...about, outcome: "passed", terminal: saysYes() }), /needed .* of exempt/);
+  assert.equal((await answerDocument({ ...about, terminal: saysYes() })).written, join("antwoorden", "documenten.json"));
+  const needed = await evaluate({ run, name: "Berkenveen", organisation: "Gemeente Berkenveen", model: "voorbeeld-model-1" });
+  const counted = needed.criteria.find((criterion) => criterion.id === CRITERIA.finishedFail)!;
+  assert.deepEqual([counted.findings.map((entry) => entry.key), counted.exemptFindings], [["F0", "F1"], undefined]);
+  assert.match(needed.limitationsNl.join("\n"), /Document D01 is volgens de server van voor 23 september 2018, maar telt mee: een persoon \(functie: Eigenaar van de site\)/);
+  assert.ok(!JSON.stringify(needed).includes("Een Toetser"), "the name stays in the run");
+  // And back again.
+  await answerDocument({ ...about, did: "De subsidieaanvraag is afgerond, het verslag is nu archief.", outcome: "exempt", terminal: saysYes() });
+  assert.equal((await evaluate({ run, name: "Berkenveen", organisation: "Gemeente Berkenveen", model: "voorbeeld-model-1" })).criteria.find((criterion) => criterion.id === CRITERIA.finishedFail)!.exemptFindings?.length, 1);
 });

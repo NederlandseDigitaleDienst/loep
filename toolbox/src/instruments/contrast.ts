@@ -5,6 +5,7 @@ import { regionScreenshot, wholePageScreenshot, type ScreenshotClip } from "../b
 import type { ColorScheme } from "../browser/session.ts";
 import type { ForcedProbe } from "./forced.ts";
 import { thumbContrast, type ThumbReport } from "./thumb.ts";
+import { isNotMeasured, orNotMeasured, type NotMeasured } from "../lib/not-measured.ts";
 import { backgroundBehind, backgroundRange, blend, colourShares, containsColour, contrastRatio, floorRatio, requiredRatio, ringColour, type Rgb } from "../lib/contrast.ts";
 
 export interface TextRun {
@@ -55,6 +56,8 @@ export interface Positioned {
   customSlider?: boolean;
   /** What draws a control that is clipped away, such as its label. */
   drawnBy?: string[];
+  /** What stands around a field and can draw its boundary, from the inside out. */
+  enclosures?: { box: { x: number; y: number; width: number; height: number }; path: string[] }[];
 }
 
 /** How clearly a control stands out from what surrounds it (WCAG 1.4.11). */
@@ -76,6 +79,8 @@ export interface ControlContrast {
   outcome: "duidelijk" | "kandidaat" | "tekstlink" | "cantTell";
   /** Why it is not measured; only for a slider. */
   reason?: string;
+  /** The element around the field that draws the boundary: `outside`, `edge` and `fill` are read on it. Absent when the field itself is measured. */
+  enclosedBy?: string;
   /** For a slider the page draws whose thumb was found: which part it is, how loep knows, and the colours it meets (#806). */
   thumb?: ThumbReport;
 }
@@ -195,18 +200,38 @@ export interface PageContrast {
 /** WCAG 1.4.11 asks 3:1 for the parts of a control or graphic that are needed to recognise it. */
 export const NON_TEXT_RATIO = 3;
 
+type Boxed = Pick<Positioned, "box" | "enclosures">;
+
+/** The same item at another place in the picture, with the boxes that stand around it. */
+function moved<T extends Boxed>(item: T, x: number, y: number): T {
+  const shift = (box: Positioned["box"]): Positioned["box"] => ({ ...box, x: box.x + x, y: box.y + y });
+  return { ...item, box: shift(item.box), ...(item.enclosures ? { enclosures: item.enclosures.map((enclosure) => ({ ...enclosure, box: shift(enclosure.box) })) } : {}) };
+}
+
+/** The colours on, just outside and just inside the edge of a box, and whether the edge or the fill reaches 3:1. Null when what surrounds it is not even. */
+function boundaryAt(box: Positioned["box"], image: PNG): { clear: boolean; colours: Pick<ControlContrast, "outside" | "edge" | "fill" | "edgeRatio" | "fillRatio"> } | null {
+  const outside = ringColour(image, box, 3);
+  const edge = ringColour(image, box, 0);
+  // The fill is read a few pixels in, past the border and before the label.
+  const fill = ringColour(image, box, -Math.min(4, Math.floor(Math.min(box.width, box.height) / 4)));
+  if (!outside || !edge || !fill || outside.share < FLAT_BACKGROUND_SHARE) return null;
+  const edgeRatio = floorRatio(contrastRatio(edge.colour, outside.colour));
+  const fillRatio = floorRatio(contrastRatio(fill.colour, outside.colour));
+  return { clear: edgeRatio >= NON_TEXT_RATIO || fillRatio >= NON_TEXT_RATIO, colours: { outside: hex(outside.colour), edge: hex(edge.colour), fill: hex(fill.colour), edgeRatio, fillRatio } };
+}
+
 export function measureControl(control: Positioned, image: PNG): ControlContrast {
   const base = { tag: control.tag, text: control.text.slice(0, 60), region: control.region, where: control.path.join(" >>> "), box: control.box };
   if (control.slider) return { ...base, outside: null, edge: null, fill: null, edgeRatio: null, fillRatio: null, outcome: "cantTell", reason: SLIDER_REASON };
-  const outside = ringColour(image, control.box, 3);
-  const edge = ringColour(image, control.box, 0);
-  // The fill is read a few pixels in, past the border and before the label.
-  const fill = ringColour(image, control.box, -Math.min(4, Math.floor(Math.min(control.box.width, control.box.height) / 4)));
-  if (!outside || !edge || !fill || outside.share < FLAT_BACKGROUND_SHARE) return { ...base, outside: null, edge: null, fill: null, edgeRatio: null, fillRatio: null, outcome: "cantTell" };
-  const edgeRatio = floorRatio(contrastRatio(edge.colour, outside.colour));
-  const fillRatio = floorRatio(contrastRatio(fill.colour, outside.colour));
-  const clear = edgeRatio >= NON_TEXT_RATIO || fillRatio >= NON_TEXT_RATIO;
-  return { ...base, outside: hex(outside.colour), edge: hex(edge.colour), fill: hex(fill.colour), edgeRatio, fillRatio, outcome: clear ? "duidelijk" : control.tag === "a" ? "tekstlink" : "kandidaat" };
+  const own = boundaryAt(control.box, image);
+  if (own?.clear) return { ...base, ...own.colours, outcome: "duidelijk" };
+  // A field without a clear boundary of its own can stand in a box that has one: that is what a user sees (#976).
+  for (const enclosure of control.enclosures ?? []) {
+    const around = boundaryAt(enclosure.box, image);
+    if (around?.clear) return { ...base, ...around.colours, outcome: "duidelijk", enclosedBy: enclosure.path.join(" >>> ") };
+  }
+  if (!own) return { ...base, outside: null, edge: null, fill: null, edgeRatio: null, fillRatio: null, outcome: "cantTell" };
+  return { ...base, ...own.colours, outcome: control.tag === "a" ? "tekstlink" : "kandidaat" };
 }
 
 /**
@@ -344,7 +369,7 @@ export async function pageContrast(page: Page, options: { moveSliders?: boolean 
   const graphicResults = graphics.map((graphic) => (below(graphic.box) ? { ...measureGraphic(graphic, image), background: null, foreground: null, ratio: null, outcome: "cantTell" as const } : measureGraphic(graphic, image)));
   if (clip) {
     // What stands below the limit is measured in pictures further down the page, in the same state.
-    const up = <T extends { box: Positioned["box"] }>(item: T, top: number): T => ({ ...item, box: { ...item.box, y: item.box.y - top } });
+    const up = <T extends Boxed>(item: T, top: number): T => moved(item, 0, -top);
     const back = <T extends { box: Positioned["box"] }>(measured: T, box: Positioned["box"]): T => ({ ...measured, box });
     await measureBelowTheLimit(page, clip, image.width, [
       ...runs.flatMap((run, index) => (below(run.box) && measurements[index]!.outcome !== "exempt" ? [{ box: run.box, measureAt: (picture: PNG, top: number) => void (measurements[index] = back(measure(up(run, top), picture), run.box)) }] : [])),
@@ -427,8 +452,8 @@ export async function elementContrast(page: Page, target: string[], options: { t
   const [left, top] = found.scroll;
   if (left !== found.original[0] || top !== found.original[1]) await page.evaluate(([x, y]) => window.scrollTo({ left: x!, top: y!, behavior: "instant" }), found.original);
   // Positions are relative to the page; the picture shows the window.
-  const inWindow = <T extends { box: Positioned["box"] }>(item: T): T => ({ ...item, box: { ...item.box, x: item.box.x - left, y: item.box.y - top } });
-  const onPage = <T extends { box: Positioned["box"] }>(item: T): T => ({ ...item, box: { ...item.box, x: item.box.x + left, y: item.box.y + top } });
+  const inWindow = <T extends Boxed>(item: T): T => moved(item, -left, -top);
+  const onPage = <T extends Boxed>(item: T): T => moved(item, left, top);
   const control = found.control ? onPage(measureControl(inWindow(found.control as unknown as Positioned), image)) : null;
   return {
     text: (found.runs as unknown as TextRun[]).map((run) => onPage(measure(inWindow(run), image))),
@@ -479,11 +504,14 @@ export interface HoverFocusText {
   control: string;
   where: string;
   trigger: "hover" | "focus";
-  texts: { text: string; foreground: string; background: string | null; ratio: number | null; required: number; outcome: string; reason: string | null }[];
+  texts: { text: string; foreground: string; background: string | null; ratio: number | null; required: number; outcome: string; reason: string | null }[] | NotMeasured;
 }
 
 /** One link or button wherever it stands: a control in the header is measured once for the whole site. */
 export const hoverFocusKey = (row: { control: string; where: string }): string => `${row.where}|${row.control}`;
+
+/** The subject of the sentence that says the text of a link or button was not measured. */
+const notReadNl = (trigger: "hover" | "focus"): string => `het contrast van de tekst van een link of knop bij ${trigger === "hover" ? "aanwijzen" : "focus"}`;
 
 export interface HoverFocusReport {
   /** Links and buttons on the page. */
@@ -518,19 +546,17 @@ export async function hoverFocusContrast(page: Page, seen: Set<string>): Promise
     let texts = 0;
     for (const trigger of ["hover", "focus"] as const) {
       // Into the window, nothing focused, and the point to put the pointer on.
-      const point = await page
-        .evaluate((chain) => {
-          const element = (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLElement | null } }).__loep.resolve(chain);
-          (document.activeElement as HTMLElement | null)?.blur();
-          if (!element) return null;
-          let rect = element.getBoundingClientRect();
-          if (rect.bottom > innerHeight || rect.top < 0 || rect.right > innerWidth || rect.left < 0) {
-            element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
-            rect = element.getBoundingClientRect();
-          }
-          return rect.width > 0 && rect.height > 0 ? { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 } : null;
-        }, target.path)
-        .catch(() => null);
+      const point = await page.evaluate((chain) => {
+        const element = (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLElement | null } }).__loep.resolve(chain);
+        (document.activeElement as HTMLElement | null)?.blur();
+        if (!element) return null;
+        let rect = element.getBoundingClientRect();
+        if (rect.bottom > innerHeight || rect.top < 0 || rect.right > innerWidth || rect.left < 0) {
+          element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+          rect = element.getBoundingClientRect();
+        }
+        return rect.width > 0 && rect.height > 0 ? { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 } : null;
+      }, target.path);
       if (!point) break;
       if (trigger === "hover") await page.mouse.move(point.x, point.y);
       else {
@@ -538,7 +564,12 @@ export async function hoverFocusContrast(page: Page, seen: Set<string>): Promise
         await page.evaluate((chain) => (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLElement | null } }).__loep.resolve(chain)?.focus(), target.path);
       }
       // The colours as the browser paints them; text on anything but one plain colour is measured on a picture of the element.
-      const plain = await call<Plain[] | null>(page, "plainTextColours", target.path).catch(() => null);
+      const plain = await orNotMeasured(notReadNl(trigger), call<Plain[] | null>(page, "plainTextColours", target.path));
+      if (isNotMeasured(plain)) {
+        report.rows.push({ control, where, trigger, texts: plain });
+        texts++;
+        continue;
+      }
       if (!plain || plain.length === 0) continue;
       let measured: { text: string; foreground: string; background: string | null; ratio: number | null; required: number; outcome: string; reason: string | null }[];
       if (plain.every((run) => run.complexNl === null && run.background !== null)) {
@@ -550,7 +581,12 @@ export async function hoverFocusContrast(page: Page, seen: Set<string>): Promise
           return { text: run.text, foreground: hex(foreground), background: hex(run.background!), ratio, required, outcome: ratio >= required ? "passed" : "failed", reason: null };
         });
       } else {
-        const pictured = await textContrastNow(page, target.path).catch(() => null);
+        const pictured = await orNotMeasured(notReadNl(trigger), textContrastNow(page, target.path));
+        if (isNotMeasured(pictured)) {
+          report.rows.push({ control, where, trigger, texts: pictured });
+          texts++;
+          continue;
+        }
         if (!pictured || pictured.text.length === 0) continue;
         report.fromPicture++;
         measured = pictured.text.map((entry) => ({ text: entry.text, foreground: entry.foreground, background: entry.background, ratio: entry.ratio, required: entry.required, outcome: entry.outcome, reason: entry.reason }));

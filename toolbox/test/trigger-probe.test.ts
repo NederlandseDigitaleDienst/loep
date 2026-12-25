@@ -13,6 +13,7 @@ import { dialogs, revealedContent } from "../src/lib/extractors.ts";
 import { decideWrites, writeAccess, type WritePermission } from "../src/lib/writes.ts";
 import type { DialogState, RunData } from "../src/lib/rundata.ts";
 import { tempDir } from "./temp-dir.ts";
+import { measured } from "./measured.ts";
 
 // The cases of the Lindewaard key (fixtures/reference-lindewaard.json) that live in what a button opens:
 // 4.1.2-menuknop, 2.4.3-mobiel-menu, 2.1.2-chat and 1.3.1-tussenkop-uitklapper.
@@ -73,17 +74,17 @@ test("the menu button on a narrow screen opens content without saying it is open
   // It shows and hides the menu, while its own state stays unset.
   assert.equal(dialog.kind, "uitklapper");
   assert.equal(dialog.stateChanged, false);
-  assert.equal(dialog.appeared?.closesAgain, true);
+  assert.equal(measured(dialog.appeared)?.closesAgain, true);
   // The menu stands after the footer, far from the button: its text counts because pressing again hid it and once more showed it.
-  assert.ok(dialog.appeared!.texts.length > 0 && dialog.appeared!.texts.every((text) => text.via === "revealed"), JSON.stringify(dialog.appeared));
+  assert.ok(measured(dialog.appeared)!.texts.length > 0 && measured(dialog.appeared)!.texts.every((text) => text.via === "revealed"), JSON.stringify(measured(dialog.appeared)));
   assert.deepEqual(dialog.triggerState, { before: { expanded: null, selected: null, pressed: null }, after: { expanded: null, selected: null, pressed: null } });
   assert.equal(dialog.modelState, "menu-smal");
   // 4.1.2-menuknop: the button has no name.
   assert.equal(dialog.triggerRole, "button");
   assert.equal(dialog.triggerName, "");
-  assert.equal(dialog.revealed?.foundBy, "nieuw zichtbaar");
-  assert.match(dialog.revealed!.where, /mobiel-menu/);
-  assert.ok(dialog.revealed!.controls.some((control) => control.name === "Nieuws"));
+  assert.equal(measured(dialog.revealed)?.foundBy, "nieuw zichtbaar");
+  assert.match(measured(dialog.revealed)!.where, /mobiel-menu/);
+  assert.ok(measured(dialog.revealed)!.controls.some((control) => control.name === "Nieuws"));
   // 2.4.3-mobiel-menu: the menu stands after the footer, so Tab goes through the page first.
   assert.equal(dialog.focusToOpened?.movedOnOpen, false);
   assert.equal(dialog.focusToOpened!.reached, true);
@@ -97,7 +98,7 @@ test("the chat button says it is expanded, the chat holds focus, Escape does not
   assert.deepEqual(dialog.triggerState, { before: { expanded: "false", selected: null, pressed: null }, after: { expanded: "true", selected: null, pressed: null } });
   assert.equal(dialog.modelState, "chat");
   assert.equal(dialog.triggerName, "Chat met ons");
-  assert.equal(dialog.revealed?.foundBy, "aria-controls");
+  assert.equal(measured(dialog.revealed)?.foundBy, "aria-controls");
   assert.equal(dialog.focusToOpened?.movedOnOpen, true);
   assert.equal(dialog.focusMovedInto, true);
   // 2.1.2-chat: Tab does nothing in the field, and Escape leaves the chat open.
@@ -112,9 +113,9 @@ test("a question that opens its answer records the bold paragraphs that look lik
   assert.equal(dialog.kind, "uitklapper");
   // Only the second question is a state of the model; the third is not.
   assert.equal(dialog.modelState, null);
-  assert.match(dialog.revealed!.where, /antwoord-3/);
-  assert.deepEqual(dialog.revealed!.boldOnly, ["Restafval en papier", "Grofvuil"]);
-  assert.deepEqual(dialog.revealed!.headings, []);
+  assert.match(measured(dialog.revealed)!.where, /antwoord-3/);
+  assert.deepEqual(measured(dialog.revealed)!.boldOnly, ["Restafval en papier", "Grofvuil"]);
+  assert.deepEqual(measured(dialog.revealed)!.headings, []);
   assert.deepEqual(dialog.focusToOpened, { movedOnOpen: false, stopsBefore: 0, reached: true, stopsWalked: 1, between: [] });
   // An answer that does not take focus is no panel: no Escape, no close control.
   assert.equal(dialog.escapeCloses, null);
@@ -124,11 +125,11 @@ test("a question that opens its answer records the bold paragraphs that look lik
 test("the answer with the fee table shows its image with an empty alt, and the engines only report what stands in the answer (#831)", async () => {
   const dialog = await probe("/veelgestelde-vragen.html", (trigger) => trigger.text === "Wat kost een paspoort of rijbewijs?");
   assert.equal(dialog.modelState, "faq");
-  assert.equal(dialog.revealed!.images.length, 1);
-  assert.equal(dialog.revealed!.images[0]!.src, "tarieven.svg");
-  assert.equal(dialog.revealed!.images[0]!.alt, "");
+  assert.equal(measured(dialog.revealed)!.images.length, 1);
+  assert.equal(measured(dialog.revealed)!.images[0]!.src, "tarieven.svg");
+  assert.equal(measured(dialog.revealed)!.images[0]!.alt, "");
   // Whatever the engines report, it is about an element inside the answer: none of the page's own failures come along.
-  for (const failure of dialog.engineFailures) assert.ok(failure.nodes > 0);
+  for (const failure of measured(dialog.engineFailures)) assert.ok(failure.nodes > 0);
 });
 
 test("a dialog that Escape leaves open closes with its own button, and one no state of the model covers gets contrast, target size and a Tab walk (#831)", async () => {
@@ -247,7 +248,7 @@ test("a bare Annuleren in \"Wilt u uw afspraak annuleren?\" is never pressed (#8
 
 test("a close button whose Enter sends a request is not pressed again with Space (#831)", async () => {
   const { dialog, posted } = await onSessionSite("/closing-sends.html", "Toon melding");
-  assert.equal(dialog.closeControl?.closes, null);
+  assert.equal(measured(dialog.closeControl)?.closes, null);
   assert.match(dialog.closeControl!.reasonNl!, /naar de site sturen/);
   // At most the one request of Enter (the test browser may hold it back); Space did not add a second.
   assert.ok(posted.length <= 1, JSON.stringify(posted));
@@ -273,7 +274,7 @@ test("on a run that may send, a request of a close button never reaches the site
     await context.close();
   }
   const { dialog, posted } = await onSessionSite("/closing-sends.html", "Toon melding", [], true);
-  assert.equal(dialog.closeControl?.closes, null);
+  assert.equal(measured(dialog.closeControl)?.closes, null);
   assert.match(dialog.closeControl!.reasonNl!, /tegengehouden/);
   assert.deepEqual(posted, []);
 });
@@ -289,8 +290,8 @@ test("on a run that may send, a write a timer starts half a second after Escape 
 test("a close button that asks for confirmation is pressed with Enter only: Space would confirm, so the probe stops (#831)", async () => {
   const { dialog, sent, posted } = await onSessionSite("/confirm-dialog.html", "Afspraak wijzigen");
   assert.equal(dialog.escapeCloses, false);
-  assert.equal(dialog.closeControl?.control, 'button "Sluiten"');
-  assert.equal(dialog.closeControl?.closes, null);
+  assert.equal(measured(dialog.closeControl)?.control, 'button "Sluiten"');
+  assert.equal(measured(dialog.closeControl)?.closes, null);
   assert.match(dialog.closeControl!.reasonNl!, /spatiebalk is niet ingedrukt/);
   assert.equal(dialog.closedBy, null);
   assert.equal(sent, null);

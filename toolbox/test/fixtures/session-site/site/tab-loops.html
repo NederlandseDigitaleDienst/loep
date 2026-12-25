@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="nl">
+<head><meta charset="utf-8"><title>Rondlopende Tab - Testsite sessie</title></head>
+<body>
+<h1>Tab</h1>
+<p><button id="before" type="button">Ervoor</button></p>
+<div id="part"><button id="one" type="button">Een</button> <button id="two" type="button">Twee</button></div>
+<p><button id="behind" type="button">Erna</button></p>
+<script>
+const mode = new URLSearchParams(location.search).get("mode");
+const one = document.getElementById("one");
+const two = document.getElementById("two");
+document.getElementById("part").addEventListener("keydown", (event) => {
+  if (event.key !== "Tab") return;
+  if (event.shiftKey && mode === "back") return;
+  event.preventDefault();
+  (document.activeElement === one ? two : one).focus();
+});
+let open = true;
+document.addEventListener("keydown", (event) => { if (event.key === "Escape" && mode === "escape") { open = false; document.getElementById("before").focus(); } });
+</script>
+</body>
+</html>

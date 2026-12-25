@@ -250,14 +250,16 @@ Elke stap die een run vraagt neemt in plaats van `--run <run>` ook de site zelf:
 
 ```
 loep run                  # één site, in de orde van het bestand
-loep run --sites 3        # drie sites, tot drie tegelijk
+loep run --sites 3        # de hele backlog, tot drie sites tegelijk
 loep run --only voorbeeld.nl
 loep run --only voorbeeld.nl --new
 ```
 
-Elke site heeft zijn eigen run en zijn eigen slot, dus een tweede `loep run` in een ander venster botst alleen als het om dezelfde site gaat. Hoeveel sites er naast elkaar mogen, hangt af van de machine: `LOEP_MAX_SITES` zegt het, standaard drie, want drie browsers tegelijk was in de praktijk het maximum. Is dat aantal bezet, dan zegt `loep run` welke sites het bezet houden en start er niets.
+Elke site heeft zijn eigen run en zijn eigen slot, dus een tweede `loep run` in een ander venster botst alleen als het om dezelfde site gaat. Met `--sites 3` lopen er tot drie tegelijk, en is er een klaar, dan begint de volgende in de rij, tot de backlog op is. Zonder `--sites` loopt er één site en stopt loep daarna.
 
-De breedte mag ook van het tijdstip afhangen. Zet daarvoor `~/onderzoeken/.loep/breedte.json` neer: per venster hoeveel sites er naast elkaar mogen. `van` en `tot` zijn tijden, `dagen` is `alle`, `werkdagen`, `weekend` of een lijst dagen, en een venster dat opent na het sluiten loopt door middernacht. `standaard` geldt buiten elk venster. De machine blijft de bovengrens: een hoger getal uit het schema wordt door `LOEP_MAX_SITES` afgekapt. Een run leest de breedte één keer bij de start, dus een run die in een smal venster begon groeit niet mee wanneer het brede begint.
+Hoeveel sites er naast elkaar mogen, hangt af van de machine: `LOEP_MAX_SITES` zegt het, standaard drie, want drie browsers tegelijk was in de praktijk het maximum. Is dat aantal bezet, dan zegt `loep run` welke sites het bezet houden en start er niets.
+
+De breedte mag ook van het tijdstip afhangen. Zet daarvoor `~/onderzoeken/.loep/breedte.json` neer: per venster hoeveel sites er naast elkaar mogen. `van` en `tot` zijn tijden, `dagen` is `alle`, `werkdagen`, `weekend` of een lijst dagen, en een venster dat opent na het sluiten loopt door middernacht. `standaard` geldt buiten elk venster. De machine blijft de bovengrens: een hoger getal uit het schema wordt door `LOEP_MAX_SITES` afgekapt. Een run die in een smal venster begon, groeit niet mee wanneer het brede begint. Andersom wel: voor elke volgende site kijkt loep opnieuw naar de breedte en naar de schijfruimte. Is er dan geen plaats meer, dan begint er geen nieuwe site, lopen de andere door en noemt loep aan het eind wat nog niet gestart is.
 
 ```json
 {

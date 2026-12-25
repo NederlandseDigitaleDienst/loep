@@ -572,6 +572,35 @@ test("een poort van een oudere loep of met een oud token wordt gestopt en opnieu
   }
 });
 
+test("een poort die nog aan het starten was en met het oude token de vrije poort pakt, wordt ook gestopt", { timeout: 60_000 }, async () => {
+  const port = await freePort();
+  const root = realpathSync(tempDir("model-gate-laat-"));
+  const dir = join(root, "poort");
+  const env = { PATH: process.env["PATH"] ?? "", HOME: root, LOEP_GATE_DIR: dir, LOEP_GATE_PORT: String(port) };
+  mkdirSync(dir, { recursive: true });
+  const old = await oldGate(port, {}, { protocol: GATE_PROTOCOL, token: "oud" });
+  writeFileSync(join(dir, "gate.json"), JSON.stringify({ pid: old.pid, port }));
+  // It lost the race for the port, and gets it the moment the old gate stops: before the run that stopped it looks again.
+  const late = spawn(process.execPath, ["-e", `
+    const server = require("node:http").createServer((q, s) => s.end(JSON.stringify({ gate: "loep-model-gate", protocol: ${String(GATE_PROTOCOL)}, token: "oud", pid: process.pid, pools: {} })));
+    const listen = () => server.listen(${String(port)}, "127.0.0.1");
+    server.on("listening", () => require("node:fs").writeFileSync(${JSON.stringify(join(dir, "gate.json"))}, JSON.stringify({ pid: process.pid })));
+    server.on("error", () => setTimeout(listen, 1));
+    listen();
+    console.log("klaar");`], { stdio: ["ignore", "pipe", "ignore"] });
+  await new Promise((resolve) => late.stdout.once("data", resolve));
+  try {
+    assert.equal(await ensureGate(env), port);
+    const now = await gateHealth(port);
+    assert.ok(now.kind === "gate" && now.token === tokenPrint(gateToken(env)));
+    assert.equal(late.signalCode, "SIGTERM");
+  } finally {
+    old.kill();
+    late.kill();
+    stopGatesIn(root);
+  }
+});
+
 test("een oude poort die nog vragen beantwoordt, of die de map van de machine niet noemt, stopt loep niet", { timeout: 60_000 }, async () => {
   const root = realpathSync(tempDir("model-gate-bezig-"));
   const started: ChildProcess[] = [];

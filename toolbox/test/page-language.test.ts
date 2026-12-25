@@ -90,7 +90,7 @@ const piece = (text: string, words: number, declared: string | null, verdict: La
 test("only blocks that point at another language are rows, the strongest first", () => {
   const dutch = piece("Een lange Nederlandse zin over de stalling", 20, null, "undeclared", "nl", "nl");
   const english = piece("A long English sentence about the bicycle parking", 9, null, "undeclared", "en", "en");
-  assert.deepEqual(mainLanguageOf([dutch, english]), { language: "nl", share: 20 / 29 });
+  assert.deepEqual(mainLanguageOf([dutch, english]), { language: "nl", share: 20 / 29, unmarkedShare: 20 / 29 });
   assert.equal(blockStrength(dutch, "nl", null, null), 0);
   assert.equal(blockStrength(english, "nl", null, null), 2);
   assert.equal(blockStrength(piece("Een Nederlandse zin die als Engels staat", 8, "en", "mismatch", "nl", "nl"), "nl", "nl", null), 2);
@@ -139,6 +139,21 @@ test("3.1.1 gets the pages whose text is in another language, not the rows of 3.
   assert.equal(forParts.textBlocks.rows.length, 0);
   assert.equal(forParts.pagesInAnotherLanguage.rows.length, 1);
   assert.equal((language(runOf(english), "3.3.7") as { textBlocks?: unknown; pagesInAnotherLanguage?: unknown }).pagesInAnotherLanguage, undefined, "other criteria get neither");
+});
+
+test("a page whose English text stands in an element with lang=en is no row for 3.1.1, and what is left outside it is for 3.1.2 (#979)", () => {
+  const english = (text: string, words: number, declared: string) => piece(text, words, declared, declared === "en" ? "match" : "mismatch", "en", "en");
+  const pageOf = (...textBlocks: LanguagePieceFound[]) => ({ label: "P3", item: { url: "https://site.nl/en" }, dir: "pages/P3", facts: { lang: "nl", langParts: [], mainText: "" }, languages: { minWords: 5, textAlternatives: [], maxBlocks: 1000, textBlocks } }) as unknown as PageData;
+  type Pages = { pagesInAnotherLanguage: { rows: unknown[]; markedInCode: { page: string; markedShare: number }[] } };
+  const page = pageOf(english("A long English text in the main element", 90, "en"), english("An English line in the footer", 10, "nl"));
+  const forLang = (language(runOf(page), "3.1.1") as Pages).pagesInAnotherLanguage;
+  assert.deepEqual(forLang.rows, []);
+  assert.deepEqual(forLang.markedInCode.map((row) => [row.page, row.markedShare]), [["P3", 0.9]]);
+  assert.deepEqual((language(runOf(page), "3.1.2") as { textBlocks: Blocks }).textBlocks.rows.map((row) => row.text), ["An English line in the footer"]);
+  const small = pageOf(english("A long English text without its language", 90, "nl"), english("A quote with its language", 10, "en"));
+  assert.equal((language(runOf(small), "3.1.1") as Pages).pagesInAnotherLanguage.rows.length, 1, "one marked quote does not make up for the rest");
+  const third = pageOf(english("A long English text without its language", 70, "nl"), english("A block with its language", 30, "en"));
+  assert.equal((language(runOf(third), "3.1.1") as Pages).pagesInAnotherLanguage.rows.length, 1, "nor does a third of the text");
 });
 
 test("beyond 60 rows the dossier shows the strongest and every row goes to a file next to it", () => {

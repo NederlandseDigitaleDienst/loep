@@ -213,13 +213,13 @@ test("without a second browser reflow answers as it did: one method, no word abo
   }
 });
 
-test("the second browsers send no POST, no socket message and nothing outside the scope", async (context) => {
+test("the second browsers send no POST and no socket message, and ask another host only for the window a page shows", async (context) => {
   if (!installed) return context.skip("WebKit of Firefox is niet geïnstalleerd");
   site.requests.length = 0;
   site.socketMessages.length = 0;
   const opened = await loep("open", ["/offscope.html"]);
-  // The page embeds a frame from another host; Chromium refuses that already.
-  assert.deepEqual(opened.blocked, [`scope: GET ${site.otherOrigin}/elsewhere.html`]);
+  // The page embeds a frame from another host: it is part of the page, and loads.
+  assert.equal(opened.blocked, undefined);
   // A click that posts and sends over a socket becomes a step of the state: the second browsers have to repeat it.
   const clicked = await loep("click", [await ref("css:#post")]);
   assert.deepEqual(clicked.appeared, ["Aangeboden."]);
@@ -235,11 +235,13 @@ test("the second browsers send no POST, no socket message and nothing outside th
   assert.deepEqual(loads.map((request) => browserOf(request.userAgent)).sort(), ["chromium", "firefox", "webkit"]);
   assert.deepEqual(site.requests.filter((request) => request.method !== "GET"), [], "the server received nothing but GET");
   assert.deepEqual(site.socketMessages, [], "no message came in over a socket");
-  assert.deepEqual(site.requests.filter((request) => request.host === "localhost"), [], "nothing reached the other host");
+  // Every browser measures the same page: the window loads in each of them, and nothing else goes to its host.
+  const elsewhere = site.requests.filter((request) => request.host === "localhost");
+  assert.deepEqual(elsewhere.map((request) => `${request.path} ${browserOf(request.userAgent)}`).sort(), ["/elsewhere.html chromium", "/elsewhere.html firefox", "/elsewhere.html webkit"]);
   // What the second browsers were refused is in the record of the session, next to what Chromium was refused.
   const next = await loep("status");
   const refused = [...observation(order.id).blocked, ...observation(next.id).blocked].map((entry) => `${entry.kind} ${entry.method}`);
-  for (const kind of ["method POST", "socket SEND", "scope GET"]) assert.ok(refused.filter((entry) => entry === kind).length >= 2, `${kind}: ${refused.join(", ")}`);
+  for (const kind of ["method POST", "socket SEND"]) assert.ok(refused.filter((entry) => entry === kind).length >= 2, `${kind}: ${refused.join(", ")}`);
 });
 
 test("a redirect out of the scope is refused in WebKit and Firefox before it is followed", async (context) => {

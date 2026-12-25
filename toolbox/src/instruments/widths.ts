@@ -64,7 +64,7 @@ export function addedLines(before: string, after: string): string[] {
  * is left at the narrowest width.
  */
 async function scanWidths(page: Page): Promise<{ breakpoints: number[]; widths: number[]; between: { control: Shown; widths: number[] }[] }> {
-  const breakpoints = await call<number[]>(page, "layoutBreakpoints").catch(() => []);
+  const breakpoints = await call<number[]>(page, "layoutBreakpoints");
   const widths = widthsToTry(breakpoints);
   const shownAt = new Map<string, { control: Shown; widths: number[] }>();
   for (const width of widths) {
@@ -120,10 +120,10 @@ export async function betweenWidths(page: Page, dir: string, relative: string): 
     await page.evaluate(() => window.scrollTo(0, 0));
     const shot = `between-${width}.png`;
     await wholePageScreenshot(page, { path: join(dir, shot) });
-    const facts = await collectNamed(page).catch(() => ({ links: [], controls: [] }));
+    const facts = await collectNamed(page);
     for (const item of [...facts.links, ...facts.controls]) named.set((item.path as string[]).join(" >>> "), item);
     const here = between.filter((entry) => entry.widths.includes(width));
-    const triggers = new Set((await call<Shown[]>(page, "triggers").catch(() => [] as Shown[])).map((trigger) => trigger.path.join(" >>> ")));
+    const triggers = new Set((await call<Shown[]>(page, "triggers")).map((trigger) => trigger.path.join(" >>> ")));
     const opened: BetweenWidths["measuredAt"][number]["opened"] = [];
     for (const entry of here) {
       const where = entry.control.path.join(" >>> ");

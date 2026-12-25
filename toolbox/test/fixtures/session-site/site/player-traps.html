@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="nl">
+<head><meta charset="utf-8"><title>Video's naast andere knoppen - Testsite sessie</title><link rel="stylesheet" href="/site.css"></head>
+<body>
+<main><h1>Video's naast andere knoppen</h1>
+<!-- Plays late: what it fetches is not of the video below. -->
+<div class="speler"><video id="hoofdstukken" src="/tone.wav" loop width="320" height="60"></video><button type="button" id="knop">Ondertiteling</button><button type="button">Afspeellijst</button></div>
+<div class="speler"><video id="ander" src="/tone.wav" width="320" height="60"><track kind="captions" srclang="nl" src="/captions.vtt?ander"></video></div>
+<!-- Without a file it never plays, and the buttons next to it send a form. -->
+<div class="speler"><video id="formulier" width="320" height="60"></video>
+<form action="/aanvraag.html"><button>Start aanvraag</button><button name="doe" value="ondertitels">Ondertiteling aanvragen</button><button type="button" onclick="location.href='/forms.html'">Start video-aanvraag</button></form>
+<button type="button" id="aanvraag" onclick="this.dataset.keer = Number(this.dataset.keer ?? 0) + 1">Start aanvraag</button></div>
+</main>
+<script>
+const get = (what) => fetch(`/captions.vtt?${what}`).then((response) => response.text());
+document.getElementById("hoofdstukken").addEventListener("playing", () => { get("hoofdstukken"); get("ander"); }, { once: true });
+document.getElementById("knop").addEventListener("click", () => get("ondertitels"));
+</script>
+</body>
+</html>

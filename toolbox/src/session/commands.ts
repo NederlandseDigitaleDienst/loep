@@ -15,7 +15,7 @@ import { elementContrast, type ContrastMeasurement } from "../instruments/contra
 import { focusIndicatorOf } from "../instruments/focus.ts";
 import { distinctByColour, type Side, type Vision, type VisionRatios } from "../instruments/distinct.ts";
 import { colourModeView, type Fate } from "../instruments/forced.ts";
-import { tabWalk } from "../instruments/keyboard.ts";
+import { tabWalk, withoutSmoothScrolling } from "../instruments/keyboard.ts";
 import { agreementLine, measuredBy, TOOLBOX_VERSION } from "../instruments/methods.ts";
 import { visualOrder } from "../instruments/order.ts";
 import { overflowAtSize, textSpacing, textUnderFixedLayers, underFixedLineNl, type TextUnderFixedLayers } from "../instruments/overflow.ts";
@@ -196,10 +196,17 @@ const click: Handler = async (context) => {
   return act(context, SETTLE_MS, () => handle.click({ timeout: ACTION_TIMEOUT_MS }).catch((error: Error) => Promise.reject(actionError("klikken", error))));
 };
 
+/**
+ * Press keys with smooth scrolling off, in the tab and in the frame the session stands in. A page that
+ * scrolls smoothly is otherwise still on its way to the focused element, such as a player further down,
+ * when its place is read, and that then reads as focus outside the window (#971).
+ */
+const scrollingAtOnce = (surface: Surface, press: () => Promise<void>): Promise<void> => withoutSmoothScrolling(surface.top.page, () => (surface.page === surface.top.page ? press() : withoutSmoothScrolling(surface.page, press)));
+
 const key: Handler = async (context, args) => {
   const name = args[0] ?? "";
   if (!KEY_PATTERN.test(name)) throw new UsageError(`toets "${name}" is niet toegestaan; wel: Enter, Space, Escape, Tab, pijltoetsen (ArrowDown), Home, End, PageUp, PageDown, Backspace, Delete, F1-F12, een letter, cijfer of leesteken, met Shift+ Control+ Alt+ Meta+ ervoor`);
-  return act(context, SETTLE_MS, () => context.surface.page.keyboard.press(name));
+  return act(context, SETTLE_MS, () => scrollingAtOnce(context.surface, () => context.surface.page.keyboard.press(name)));
 };
 
 const MAX_TABS = 50;
@@ -208,7 +215,7 @@ const tab: Handler = async (context, args, options) => {
   const count = Math.max(1, Math.min(MAX_TABS, Number(args[0] ?? 1) || 1));
   const { surface } = context;
   const stops: Record<string, unknown>[] = [];
-  const acted = await act(context, 150, async () => {
+  const walk = async (): Promise<void> => {
     for (let index = 0; index < count; index++) {
       await surface.page.keyboard.press(options.shift ? "Shift+Tab" : "Tab");
       const facts = await pageFacts(surface);
@@ -221,7 +228,8 @@ const tab: Handler = async (context, args, options) => {
       const state = await home.page.evaluate(() => (window as unknown as { __loep: { focusState: () => { focusVisible: boolean; inViewport: boolean; coveredBy: string[] | null } | null } }).__loep.focusState());
       stops.push({ ref: facts.focus.ref, tag: facts.focus.tag, role: facts.focus.role, text: facts.focus.text, path: facts.focus.path, ...(facts.focus.frame ? { frame: facts.focus.frame } : {}), focusVisible: state?.focusVisible ?? null, inViewport: state?.inViewport ?? null, coveredBy: state?.coveredBy ?? null });
     }
-  });
+  };
+  const acted = await act(context, 150, () => scrollingAtOnce(surface, walk));
   const line = (stop: Record<string, unknown>): string =>
     stop.outside ? "(focus verlaat de pagina: browserbalk of begin van het document)" : `${brief(stop as never)}${inFrame(stop as never)}${stop.inViewport === false ? " [buiten venster]" : ""}${stop.coveredBy ? " [bedekt]" : ""}${stop.focusVisible === false ? " [geen :focus-visible]" : ""}`;
   const { focus: _focus, ...print } = acted.print;
@@ -511,6 +519,8 @@ interface OutlineItem {
   type?: string;
   value?: string;
   coveredBy?: string;
+  /** Scrolled out of a box around it, or cut off by one: not covered, and not in sight. */
+  outOfBox?: "scrolls" | "cuts";
   ax?: AxInfo | null;
 }
 
@@ -532,6 +542,7 @@ function outlineLine(item: OutlineItem): string {
   if (item.ax?.ignored) notes.push("verborgen voor hulptechnologie");
   if (item.value) notes.push(`waarde="${item.value}"`);
   if (item.coveredBy) notes.push(`bedekt door ${item.coveredBy}`);
+  if (item.outOfBox) notes.push(item.outOfBox === "scrolls" ? "niet in beeld: verder in een onderdeel dat scrolt" : "niet in beeld: afgekapt door een onderdeel eromheen");
   if (item.frame !== undefined) notes.push(`in venster ${item.frame}`);
   if (item.address) notes.push(`venster van ${item.address.slice(0, 60)}`);
   if (item.unread) notes.push("inhoud van het venster niet te lezen");
@@ -741,7 +752,7 @@ const find: Handler = async (context, args, options) => {
   });
   return {
     result: found,
-    print: { total: found.total, ...(found.hidden > 0 ? { hidden: found.hidden } : {}), found: found.items.map((item) => `${brief(item)}${item.visible ? "" : " [verborgen]"}${inFrame(item)}`), ...(found.total > found.items.length ? { more: `${found.total - found.items.length} niet getoond (--max)` } : {}) },
+    print: { total: found.total, ...(found.hidden > 0 ? { hidden: found.hidden } : {}), found: found.items.map((item) => `${brief(item)}${item.visible ? "" : " [verborgen]"}${inFrame(item)}`), ...(found.total > found.items.length ? { more: `${found.total - found.items.length} niet getoond (--max)` } : {}), ...(found.notSearched ? { notSearched: found.notSearched } : {}) },
   };
 };
 
@@ -774,7 +785,7 @@ const contrast: Handler = async (context) => {
     .sort((a, b) => (a.entry.ratio ?? 99) - (b.entry.ratio ?? 99))
     .slice(0, MAX_TEXT_PRINTED)
     .map(({ entry, count }) => ({ text: entry.text.slice(0, 30), fg: entry.foreground, bg: entry.background, ratio: entry.ratio, required: entry.required, outcome: entry.outcome, ...(entry.reason ? { reason: entry.reason } : {}), ...(count > 1 ? { pieces: count } : {}) }));
-  const control = measured.control ? { outside: measured.control.outside, edge: measured.control.edge, fill: measured.control.fill, edgeRatio: measured.control.edgeRatio, fillRatio: measured.control.fillRatio, outcome: measured.control.outcome, ...(measured.control.reason ? { reason: measured.control.reason } : {}), ...(measured.control.thumb ? { thumb: `${measured.control.thumb.where}: ${measured.control.thumb.found}`, thumbBox: measured.control.thumb.box, adjacent: measured.control.thumb.adjacent.map((entry) => `${entry.colour} (${Math.round(entry.share * 100)}% van de rand): rand ${entry.edgeRatio}, midden ${entry.fillRatio}`) } : {}) } : null;
+  const control = measured.control ? { outside: measured.control.outside, edge: measured.control.edge, fill: measured.control.fill, edgeRatio: measured.control.edgeRatio, fillRatio: measured.control.fillRatio, outcome: measured.control.outcome, ...(measured.control.enclosedBy ? { enclosedBy: measured.control.enclosedBy } : {}), ...(measured.control.reason ? { reason: measured.control.reason } : {}), ...(measured.control.thumb ? { thumb: `${measured.control.thumb.where}: ${measured.control.thumb.found}`, thumbBox: measured.control.thumb.box, adjacent: measured.control.thumb.adjacent.map((entry) => `${entry.colour} (${Math.round(entry.share * 100)}% van de rand): rand ${entry.edgeRatio}, midden ${entry.fillRatio}`) } : {}) } : null;
   const graphic = measured.graphic ? { fg: measured.graphic.foreground, bg: measured.graphic.background, ratio: measured.graphic.ratio, outcome: measured.graphic.outcome } : null;
   // Shapes with the same colours are one line: a diagram has many lines of one grey.
   const shapeGroups = new Map<string, { entry: (typeof measured.shapes)[number]; count: number }>();
@@ -809,6 +820,7 @@ const focus: Handler = async (context) => {
             pixelShare: measured.focusPixelShare === null ? null : Math.round(measured.focusPixelShare * 10000) / 10000,
             indicator: measured.indicatorColour ? `${measured.indicatorColour} over ${measured.indicatorOver}` : null,
             indicatorRatio: measured.indicatorRatio,
+            ...(measured.indicatorOn ? { indicatorOn: measured.indicatorOn } : {}),
             ...(measured.coveredBy ? { coveredBy: measured.coveredBy.join(" >>> ") } : {}),
             ...(measured.clipVerified ? { image: images.relative(focused) } : {}),
           }
@@ -825,7 +837,7 @@ const target: Handler = async (context) => {
     const result = { control: false, box: element.box };
     return { result, print: { control: false, size: `${element.box.width}x${element.box.height}`, note: "geen zichtbaar, ingeschakeld bedieningselement: de eis voor doelgrootte geldt hier niet" } };
   }
-  return { result: measured, print: { size: `${measured.width}x${measured.height}`, largeEnough: measured.largeEnough, ...(measured.inlineInText ? { inlineInText: true } : {}), ...(measured.tooCloseTo ? { tooCloseTo: `${measured.tooCloseTo.tag}: ${measured.tooCloseTo.text} (${measured.tooCloseTo.distance}px)` } : {}), ...(measured.clearsWhenScrolled ? { roomAfterScrolling: clearsWhenScrolledNl(measured.clearsWhenScrolled) } : {}), nearest: measured.nearest ? `${measured.nearest.tag}: ${measured.nearest.text} (${measured.nearest.gap}px)` : null } };
+  return { result: measured, print: { size: `${measured.width}x${measured.height}`, largeEnough: measured.largeEnough, ...(measured.inlineInText ? { inlineInText: true } : {}), ...(measured.covered ? { covered: "er ligt iets anders over het hele element: het is nu niet te bedienen en telt hier niet als doel" } : {}), ...(measured.tooCloseTo ? { tooCloseTo: `${measured.tooCloseTo.tag}: ${measured.tooCloseTo.text} (${measured.tooCloseTo.distance}px)` } : {}), ...(measured.clearsWhenScrolled ? { roomAfterScrolling: clearsWhenScrolledNl(measured.clearsWhenScrolled) } : {}), nearest: measured.nearest ? `${measured.nearest.tag}: ${measured.nearest.text} (${measured.nearest.gap}px)` : null } };
 };
 
 const MAX_LISTED = 5;
@@ -840,7 +852,7 @@ async function overflow(context: Context, viewport: { width: number; height: num
     await alsoAtSize?.();
     underFixedLayers = await textUnderFixedLayers(surface.page);
   });
-  const report = measured.report as { horizontalScroll: boolean; scrollWidth: number; viewportWidth: number; offenders: { tag: string; text: string; right: number; overflowContainer: { tag: string; overflowX: string } | null }[]; clipped: { tag: string; text: string }[] };
+  const report = measured.report as { horizontalScroll: boolean; scrollsToNothing?: true; pastEdge?: { tag: string; text: string }[]; scrollWidth: number; viewportWidth: number; offenders: { tag: string; text: string; right: number; overflowContainer: { tag: string; overflowX: string } | null }[]; clipped: { tag: string; text: string }[] };
   const under = (underFixedLayers as TextUnderFixedLayers | null)?.lines ?? [];
   return {
     result: { note, viewport, ...measured.report, visibleControls: measured.visibleControls, clickables: measured.clickables, ...(underFixedLayers ? { underFixedLayers } : {}) },
@@ -848,6 +860,8 @@ async function overflow(context: Context, viewport: { width: number; height: num
       viewport: `${viewport.width}x${viewport.height}`,
       horizontalScroll: report.horizontalScroll,
       scrollWidth: report.scrollWidth,
+      ...(report.scrollsToNothing ? { note: "de pagina schuift opzij, maar voorbij de rand van het venster staat geen tekst, bedieningselement of afbeelding" } : {}),
+      ...(report.pastEdge ? { pastEdge: report.pastEdge.map(where) } : {}),
       offenders: report.offenders.length,
       ...(report.offenders.length > 0 ? { first: report.offenders.slice(0, MAX_LISTED).map((offender) => `${where(offender)} (tot ${offender.right}px${offender.overflowContainer ? `, in ${offender.overflowContainer.tag} met overflow-x ${offender.overflowContainer.overflowX}` : ""})`) } : {}),
       clipped: report.clipped.length,

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { checkInstrumentVerdict, instrumentPending, instrumentTasks, loadInstrumentIndex, skip, type InstrumentTask } from "../src/commands/instrument-tasks.ts";
+import { checkInstrumentVerdict, instrumentPending, instrumentTasks, loadInstrumentIndex, renewsEvidenceNl, skip, type InstrumentTask } from "../src/commands/instrument-tasks.ts";
 import type { RunData } from "../src/lib/rundata.ts";
 import type { Verdict } from "../src/lib/verdict.ts";
 import { extendDeclaration, raiseWrites, recordWrites, writesAfterRaises, writesAllowedNl, writesForRun, WRITES_LOG, type WritePermission } from "../src/lib/writes.ts";
@@ -54,7 +54,7 @@ async function newRun() {
     return tried.length > 0 ? tried : undefined;
   };
   const judge = async (id: string, points: string[]): Promise<void> => {
-    const session = `b-${id.replaceAll(".", "")}`;
+    const { session } = (await task(id)).judge;
     const open = points.length > 0;
     write(join("verdicts", id, "oordeel.json"), { criterion: id, outcome: open ? "cantTell" : "passed", rule: "R9", summaryNl: "Wat de beoordeling vaststelde op de bekeken pagina's.", observations: [seen(open ? [observe(session, "look")] : await passEvidence(id, session), open ? "open" : "noIssue")], findings: [], ...(open ? { missingNl: points, attempts: attempts(points, session) } : {}) } satisfies Verdict);
     assert.deepEqual(await checkInstrumentVerdict(dir, id, "judge"), [], `judge ${id}`);
@@ -249,4 +249,78 @@ test("the permission after a number of raises reads as it did then, and a dossie
   assert.equal(writesAfterRaises(raised, 2), raised);
   assert.equal(writesAfterRaises(permission, 0), permission);
   assert.doesNotMatch(writesAllowedNl(writesAfterRaises(raised, 0)), /verhoogd/);
+});
+
+test("another word in the site model, another read request and a larger budget keep every verdict; changed evidence of one criterion opens only that one (#983)", async () => {
+  const { dir, run, options, task, judge, toVerdicts, finishProbe, sessions, taskFile } = await newRun();
+  const shared = { note: "Opgeschreven door de verkenner.", changed: "" };
+  const buildDossier = (_run: RunData, procedure: { id: string }): Record<string, unknown> => ({
+    legend: { P1: {} },
+    ...(shared.note === "" ? {} : { reads: { requests: [shared.note], noteNl: shared.note } }),
+    siteStates: { pageTypes: [{ id: "start", descriptionNl: shared.note }], notOpenedOrNotExaminedNl: [shared.note] },
+    evidence: { contrast: procedure.id === shared.changed ? { changed: true } : {} },
+  });
+  Object.assign(options, { buildDossier });
+  await toVerdicts();
+  await finishProbe();
+  const before = { sessions: await sessions(), judge: taskFile((await task(CRITERIA.passed)).judge.prompt), dossier: taskFile((await task(CRITERIA.passed)).dossier) };
+
+  // The explorer ran again: other words, a component more (so a larger budget for every task), another read request.
+  shared.note = "De verkenner zegt het nu anders.";
+  run.siteModel!.pageTypes[0]!.descriptionNl = "De pagina waarop een bezoeker begint.";
+  run.siteModel!.notesNl.push("Een nieuwe aantekening.");
+  run.siteModel!.processes.push({ id: "nieuw", descriptionNl: "Een proces erbij.", recipe: "nieuw", postcondition: {} } as never);
+  await instrumentTasks(dir, options);
+  assert.equal((await instrumentPending(dir)).phase, "done");
+  assert.deepEqual(await sessions(), before.sessions);
+  assert.equal(taskFile((await task(CRITERIA.passed)).judge.prompt), before.judge);
+  assert.equal(taskFile((await task(CRITERIA.passed)).dossier), before.dossier, "the dossier the verdict was made on stays next to it");
+  assert.deepEqual((await instrumentTasks(dir, { ...options, reopen: true })).reopened, []);
+
+  shared.changed = CRITERIA.passed;
+  await assert.rejects(instrumentTasks(dir, options), /dit zou 1 beoordelingen \(1\.4\.11\).*het dossier van 1 criterium veranderde \(1\.4\.11\)/);
+  assert.deepEqual((await instrumentTasks(dir, { ...options, reopen: true })).reopened, [CRITERIA.passed]);
+  assert.deepEqual((await instrumentPending(dir)).judges.map((entry) => entry.criterion), [CRITERIA.passed]);
+
+  // While that judge is at work, and tasks runs once more, the verifiers and finishers of the others wait with their verdicts.
+  await instrumentTasks(dir, options);
+  await judge(CRITERIA.passed, []);
+  await instrumentTasks(dir, options);
+  const open = await instrumentPending(dir);
+  assert.deepEqual([open.phase, open.verifiers.map((entry) => entry.criterion)], ["verifiers", [CRITERIA.passed]], "only the criterion that was judged anew is verified anew");
+  assert.equal((await task(CRITERIA.finished)).verify?.session, "v-145");
+});
+
+test("explore and check-site are refused on a run with verdicts, until explore was asked for on purpose (#983)", async () => {
+  const { dir, toVerdicts, options } = await newRun();
+  const steps = (...commands: string[]): void => writeFileSync(join(dir, "manifest.json"), JSON.stringify({ steps: commands.map((command) => ({ command })) }));
+  assert.equal(await renewsEvidenceNl(dir, "explore"), null, "nothing was judged");
+  await instrumentTasks(dir, options);
+  assert.equal(await renewsEvidenceNl(dir, "explore"), null, "tasks were written, and nothing was judged yet");
+  await toVerdicts();
+  steps("explore", "check-site", "collect", "gate", "tasks");
+  for (const step of ["explore", "check-site"] as const) assert.match((await renewsEvidenceNl(dir, step))!, new RegExp(`^deze run heeft al oordelen over 3 criteria\\. ${step} hoort bij een eerdere stap .* draai dan audit pending .* draai dan audit explore --run .* --reopen$`));
+  steps("explore", "check-site", "collect", "gate", "tasks", "explore");
+  assert.equal(await renewsEvidenceNl(dir, "check-site"), null, "the explorer that was asked for checks its model");
+});
+
+test("reopen asks for --reopen-all when more than ten verdicts lapse, and changes nothing until then (#983)", async () => {
+  const { dir, options, dossier, judge, verify, taskFile } = await newRun();
+  const many = ["1.3.4", "1.3.5", "1.4.4", "1.4.5", "1.4.10", "1.4.12", "2.4.2", "2.4.5", "2.4.7", "3.1.1", "3.2.3"];
+  options.only = many;
+  await instrumentTasks(dir, options);
+  await skip(dir, { pageType: "start" }, "Voor deze test is geen rondgang nodig.");
+  await instrumentTasks(dir, options);
+  for (const id of many) await judge(id, [PROBE]);
+  await instrumentTasks(dir, options);
+  for (const id of many) await verify(id, [PROBE]);
+  await instrumentTasks(dir, options);
+  assert.equal((await instrumentPending(dir)).phase, "finishers");
+  const index = taskFile(join("tasks", "index.json"));
+  dossier.value = { ...dossier.value, evidence: { contrast: { changed: true } } };
+  await assert.rejects(instrumentTasks(dir, { ...options, reopen: true }), /dit gooit de oordelen over 11 van de 11 beoordeelde criteria weg \(1\.3\.4, .*\), want het dossier van 11 criteria veranderde.*Er is niets gewijzigd.*draai dan tasks --reopen-all$/);
+  assert.equal(taskFile(join("tasks", "index.json")), index);
+  assert.equal((await instrumentPending(dir)).phase, "finishers");
+  assert.equal((await instrumentTasks(dir, { ...options, reopenAll: true })).reopened?.length, 11);
+  assert.equal((await instrumentPending(dir)).judges.length, 11);
 });

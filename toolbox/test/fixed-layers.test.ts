@@ -99,14 +99,18 @@ const scrolls = (page: Page): Promise<number> => page.evaluate(() => new Promise
 test("a fixed bar that lies over a small link at every scroll position still makes it too close", async () => {
   const page = await open({ width: 320, height: 400 });
   try {
-    // The bar covers the bottom 60 pixels of the window, and the link is the last thing on the page: no scrolling brings it above the bar.
-    await page.setContent(PAGE(`${filler(30)}<p><a href="/laatste" id="laatste" style="font-size: 12px">Laatste</a></p><div class="balk"><button>Menu</button></div>`));
+    // The bar covers the bottom 60 pixels of the window, and the link is the last thing on the page: no scrolling brings it whole above the bar.
+    await page.setContent(PAGE(`${filler(30)}<p style="margin-bottom: 48px"><a href="/laatste" id="laatste" style="font-size: 12px">Laatste</a></p><div class="balk"><button>Menu</button></div>`));
     const targets = await call<Target[]>(page, "targetSizes", { followScroll: true });
     const link = targets.find((target) => target.text === "Laatste")!;
     assert.ok(small(link));
     const room = spacing(link, targets);
     assert.equal(room.tooCloseTo?.text, "Menu", "the bar is too close at every scroll position");
     assert.equal(room.clearsWhenScrolled, undefined);
+    assert.equal(link.covered, undefined, "its upper half can still be pointed at");
+    // The same link wholly under the bar cannot be pointed at: no target, and the dossier names it.
+    await page.setContent(PAGE(`${filler(30)}<p><a href="/laatste" id="laatste" style="font-size: 12px">Laatste</a></p><div class="balk"><button>Menu</button></div>`));
+    assert.equal((await call<Target[]>(page, "targetSizes", { followScroll: true })).find((target) => target.text === "Laatste")!.covered, true);
     // The same link higher up the page has room once the page is scrolled.
     await page.setContent(PAGE(`${filler(8)}<p><a href="/eerder" id="eerder" style="font-size: 12px">Eerder</a></p>${filler(30)}<div class="balk"><button>Menu</button></div>`));
     const higher = await call<Target[]>(page, "targetSizes", { followScroll: true });

@@ -165,8 +165,8 @@ test("a part of the site that did not load gets a finishing round, and stays ope
   assert.equal(derived.statusLine.unfinished, true);
   assert.match(derived.statusLine.openNl, /bleef er 1 open doordat een deel van de site tijdens het onderzoek niet bereikbaar was \([^)]*2\.4\.3[^)]*\)/);
   assert.deepEqual(derived.todo.investigate.unreachable.map((group) => [group.criterion, group.pointsNl]), [[CRITERIA.unreachable, [UNREACHABLE.replace(/^niet bereikbaar: h/, "H")]]]);
-  assert.ok(!derived.todo.investigate.toolbox.some((group) => group.criterion === CRITERIA.unreachable), "not counted as a limit of loep");
-  assert.match(renderMarkdown(withRun), /\*\*Niet bereikbaar tijdens het onderzoek\*\*\n\n[^\n]+\n\n- (<a id="[^"]+"><\/a>)?\[2\.4\.3 [^\n]+\n {2}- Het chatvenster op P2 \(https:\/\/chat\.example\.nl\/widget\) laadde niet, ook los geopend, tussen 14:05 en 14:40/);
+  assert.ok(!derived.todo.investigate.toolboxNl?.includes(CRITERIA.unreachable), "not counted as a limit of loep");
+  assert.match(renderMarkdown(withRun), /### Niet bereikbaar tijdens het onderzoek\n\n[^\n]+\n\n- (<a id="[^"]+"><\/a>)?\[2\.4\.3 [^\n]+\n {2}- Het chatvenster op P2 \(https:\/\/chat\.example\.nl\/widget\) laadde niet, ook los geopend, tussen 14:05 en 14:40/);
 });
 
 test("tasks --again refuses a criterion that is not open with a part that did not load or a probe that did not work", async () => {
@@ -227,7 +227,7 @@ test("tasks --again writes a new finishing round after done, with a session of i
 test("check-verdict refuses a point outside the scope about an address of the run, so one chat does not get two kinds of open point", async () => {
   write("inventory.json", { baseUrl: HOME, origin: "https://www.example.nl", pages: [{ url: HOME }, { url: "https://chat.example.nl/widget" }] });
   const session = "b-145";
-  const verdict = (address: string): Verdict => ({ criterion: CRITERIA.person, outcome: "cantTell", rule: "R9", summaryNl: "Wat de beoordeling vaststelde op de bekeken pagina's.", observations: [seen([observe(session, "look")], "open")], findings: [], missingNl: [`buiten de afbakening: de chat op de contactpagina (P2) haalt haar inhoud op van ${address}, en dat verzoek is tegengehouden.`] });
+  const verdict = (address: string): Verdict => ({ criterion: CRITERIA.person, outcome: "cantTell", rule: "R9", summaryNl: "Wat de beoordeling vaststelde op de bekeken pagina's.", observations: [seen([observe(session, "look")], "open")], findings: [], missingNl: [PERSON, `buiten de afbakening: de inlogknop op de contactpagina (P2) gaat naar ${address}, en dat adres is niet onderzocht.`] });
   write(join("verdicts", CRITERIA.person, "oordeel.json"), verdict("https://chat.example.nl/widget"));
   assert.match((await checkInstrumentVerdict(dir, CRITERIA.person, "judge")).join("\n"), /https:\/\/chat\.example\.nl\/widget is in the scope of this run/);
   write(join("verdicts", CRITERIA.person, "oordeel.json"), verdict("https://data.example.nl/widget"));

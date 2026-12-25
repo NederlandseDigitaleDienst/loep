@@ -102,9 +102,10 @@ test-shard i n:
 test-quick:
     cd {{toolbox}} && node --test $(node scripts/test-shard.ts --light)
 
-# Controleer de types
+# Controleer de types, en dat een mislukte meting geen lege uitkomst wordt (toolbox/scripts/empty-catch.ts)
 check:
     cd {{toolbox}} && npx tsc --noEmit
+    cd {{toolbox}} && node scripts/empty-catch.ts
 
 # Controleer de procedurecatalogus
 procedures:

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { aboutPlace, dossierContradictions, observationContradictions, undoneOnRelease } from "../src/lib/contradictions.ts";
 import { pagesWithMeasurements, ROW_NATURE_PATHS, withRowNature } from "../src/lib/row-nature.ts";
 import { EXTRACTORS } from "../src/lib/extractors.ts";
-import { indexObservations, pagesOfObservation, validateJudgeVerdict, validateVerification, type Finding, type JudgeContext, type ObservationRecordLike, type Verdict, type VerificationContext } from "../src/lib/verdict.ts";
+import { type Finding, indexObservations, type JudgeContext, MAX_FINDING_WORDS, type ObservationRecordLike, pagesOfObservation, validateJudgeVerdict, validateVerification, type Verdict, type VerificationContext, wordsOf } from "../src/lib/verdict.ts";
 
 /*
  * A finding rests on an observation of one's own at its place (#871), and a finding that a
@@ -315,4 +315,17 @@ test("rows of the dossier that can point at a defect say whether code measured t
   assert.equal((evidence.targetSize.smallerThanMinimum[0] as Record<string, unknown>).aard, undefined, "the run data is not changed");
   // Every list named belongs to a part of the dossier that exists.
   for (const path of Object.keys(ROW_NATURE_PATHS)) assert.ok(path.split(".")[0]! in EXTRACTORS, path);
+});
+
+test("a finding says each thing in at most fifty words, and quoted code counts as one (#504)", () => {
+  const good = { ...tabFinding, evidence: ["v-141-0027"] };
+  const words = (count: number): string => Array.from({ length: count }, () => "woord").join(" ");
+  for (const field of ["observedNl", "impactNl", "fixNl"] as const) {
+    assert.deepEqual(validateJudgeVerdict(failedOn("1.4.1", { ...good, [field]: words(MAX_FINDING_WORDS) }), judge141), [], field);
+    const problems = validateJudgeVerdict(failedOn("1.4.1", { ...good, [field]: words(MAX_FINDING_WORDS + 1) }), judge141);
+    assert.equal(problems.length, 1, problems.join("\n"));
+    assert.match(problems[0]!, new RegExp(`^findings\\[0\\]\\.${field}: at most 50 words, and this one has 51 .*what was not done in missingNl$`));
+  }
+  assert.equal(wordsOf('Zet er `<button type="button" aria-label="Zoeken">` op.'), 4);
+  assert.deepEqual(validateJudgeVerdict(failedOn("1.4.1", { ...good, fixNl: `${words(MAX_FINDING_WORDS - 1)} \`<div class="a b c d" id="e">\`` }), judge141), []);
 });

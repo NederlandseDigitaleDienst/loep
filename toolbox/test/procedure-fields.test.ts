@@ -47,7 +47,7 @@ test("the procedures on documents name what the dossier gives for a picture file
   const kind = KIND_NAME_NL.image;
   for (const id of ["1.1.1", "1.4.5", "4.1.1"]) assert.ok(loadProcedure(id).body.includes(`\`kind\` is \`${kind}\``), `${id} does not name the kind ${kind}`);
   const read = runWith(picture(true));
-  namedAndThere("1.1.1", documents(read, "1.1.1"), ["pictureFile", "linkTexts", "images.withoutAlternative", "pictureFile.recognisedText"]);
+  namedAndThere("1.1.1", documents(read, "1.1.1"), ["pictureFile", "linkTexts", "linkedOn", "images.withoutAlternative", "pictureFile.recognisedText"]);
   namedAndThere("1.4.5", documents(read, "1.4.5"), ["pictureFile", "recognisedWords", "recognisedText"]);
   namedAndThere("2.4.2", documents(read, "2.4.2"), ["titleProperty", "notApplicableNl", "linkTexts"]);
   for (const id of ["3.1.1", "3.1.2"]) namedAndThere(id, documents(read, id), ["languageProperty", "notApplicableNl"]);

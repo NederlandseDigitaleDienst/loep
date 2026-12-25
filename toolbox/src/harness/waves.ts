@@ -1,7 +1,9 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, relative, isAbsolute } from "node:path";
 import { AGENTS_LOG, recordJudgedOn } from "../lib/judged-on.ts";
+import { OWNER_ENV, ownerOfAgent, releaseSessionsOf } from "../session/client.ts";
 import { agentArgs, choiceNl, dataHomeFor, finalTextOf, gateFor, isClaude, notReadyNl, programOf, regieEnvOf, sameChoice, secretValues, streamErrorsOf, toChoice, toolsUsed, type Choice, type RawChoice } from "./backend.ts";
 import { ownFailureAnswerNl, ownFailureOf } from "./agent-errors.ts";
 import { AGENT_LOGS_DIR, agentLogIn, openAgentLog, type AgentLog } from "./agent-log.ts";
@@ -50,6 +52,8 @@ interface AgentOptions {
   effort?: string;
   /** Everything the agent wrote, once its output closed: for the log of the agent in the run (agent-log.ts). */
   transcript?: (stdout: string, stderr: string, code: number | null) => void;
+  /** The folder the sessions of the agent run in, when that is not the run: a recheck has one of its own. */
+  sessionsIn?: string;
 }
 
 /** The folder an agent works in: the work folder of the site, next to the run, as the regie has it. */
@@ -207,7 +211,15 @@ export async function runAgent(choice: Choice, prompt: string, options: AgentOpt
     // The request gate may have stopped after an hour without work, or never started on this machine.
     await gateFor(choice);
     // startAgent puts the process in `live` before it returns.
-    const ended = await startAgent(choice, prompt, options, cwd, run);
+    const owner = ownerOfAgent(randomUUID());
+    let ended: Ended;
+    try {
+      ended = await startAgent(choice, prompt, options, cwd, run, owner);
+    } finally {
+      // An agent that is gone cannot stop its session, and the next agent needs the place (#972).
+      const left = await releaseSessionsOf(options.sessionsIn ?? run, owner);
+      if (left.length > 0) log(`${options.label ?? "agent"}: sessie ${left.join(", ")} stond nog open en is gestopt`);
+    }
     // A context that ran full or a limit of turns is the agent, not the model: an attempt without a result (#915).
     if (ended.own !== null) return ownFailureAnswerNl(ended.own);
     if (ended.answer !== null && ended.code === 0) return ended.answer;
@@ -222,7 +234,7 @@ export async function runAgent(choice: Choice, prompt: string, options: AgentOpt
 }
 
 /** One start of the program of an agent, until its output closes. */
-function startAgent(choice: Choice, prompt: string, options: AgentOptions, cwd: string, run: string): Promise<Ended> {
+function startAgent(choice: Choice, prompt: string, options: AgentOptions, cwd: string, run: string, owner: string): Promise<Ended> {
   const program = programOf(choice);
   return new Promise((resolve, reject) => {
     // The model of the run, unless a person gave this role another one with --models. Only the command line
@@ -237,7 +249,7 @@ function startAgent(choice: Choice, prompt: string, options: AgentOptions, cwd: 
       return reject(new Error(`${program} start niet: ${error instanceof Error ? error.message : String(error)}`));
     }
     try {
-      env = regieEnvOf(choice, process.env, dataHome);
+      env = { ...regieEnvOf(choice, process.env, dataHome), [OWNER_ENV]: owner };
     } catch (error) {
       if (dataHome !== null) removeDataHome(dataHome);
       return reject(error instanceof Error ? error : new Error(String(error)));

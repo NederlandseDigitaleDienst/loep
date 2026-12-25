@@ -111,7 +111,7 @@ test("media and voiceover fetch nothing from a blocked origin outside the browse
     assert.match(listened.print.blockade as string, /met 429/);
     assert.deepEqual(
       observation(run, listened.print.id as string).blocked.map((entry) => [entry.kind, entry.resourceType]),
-      [["blockade", "texttrack"], ["blockade", "media"]],
+      [["blockade", "media"], ["blockade", "texttrack"]],
     );
     const read = await loep("voiceover");
     assert.equal(read.ok, false);

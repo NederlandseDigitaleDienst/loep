@@ -363,7 +363,15 @@ const pathIn = (url: string): string => pathOf(url) ?? "";
 async function personalLinksOn(page: Page, shield: Shield, mayOpen: (url: string) => boolean): Promise<string[]> {
   const hrefs = await page
     .locator("[href]")
-    .evaluateAll((elements) => elements.filter((element) => element.localName !== "link").map((element) => (element as HTMLAnchorElement).href || element.getAttribute("href") || ""))
+    .evaluateAll((elements) =>
+      elements
+        .filter((element) => element.localName !== "link")
+        .map((element) => {
+          // The href of a link in an SVG is an object, not an address.
+          const { href } = element as HTMLAnchorElement;
+          return (typeof href === "string" && href) || element.getAttribute("href") || "";
+        }),
+    )
     .catch(() => [] as string[]);
   return [...new Set(hrefs)].flatMap((href) => {
     try {
