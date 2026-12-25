@@ -7,6 +7,7 @@ import { EXEMPTION_DATE_NL, type EvaluationDocuments } from "./documents.ts";
 import { failsOnlyOnExempt, onlyOnExempt, pointsWithoutExempt, type ExemptDocuments } from "./exemption.ts";
 import { sha256, stableId } from "./canonical.ts";
 import type { FindingCutout } from "./cutout.ts";
+import { adjustedVerdict, findingFingerprint, PARTY_NL, type AdjustedBy, type Adjustments, type OutcomeAdjustment, type Withdrawal } from "./adjustment.ts";
 import type { Defect, MergeRecord } from "./defects.ts";
 import type { Weighing, WeighingRecord } from "./weighing.ts";
 import type { SummaryRecord } from "./executive-summary.ts";
@@ -132,6 +133,8 @@ export interface ReportFinding extends Omit<Finding, "owner"> {
    * here so it does not vanish. Absent for every other finding, and in an evaluation from before this was kept.
    */
   moved?: FindingMove;
+  /** Only with a finding under `withdrawnFindings`: who withdrew it, why, and what they checked (#339). */
+  withdrawn?: Withdrawal;
 }
 
 /** The outcomes a person can record for an open point: there is nothing left to leave open. */
@@ -201,6 +204,10 @@ export interface CriterionResult {
    * kept, but no part of the outcome. Absent when there is none.
    */
   exemptFindings?: ReportFinding[];
+  /** Findings a person withdrew before the report was signed (#339): kept and shown, but no part of the outcome. Absent when there is none. */
+  withdrawnFindings?: ReportFinding[];
+  /** What a person made of the outcome the agents gave (#339). Absent when nobody adjusted it. */
+  adjustment?: OutcomeAdjustment;
   /** Recommendations under a rule of the procedure, with any outcome. Absent when there is none, and in an evaluation from before recommendations existed. */
   recommendations?: ReportRecommendation[];
   missingNl: string[];
@@ -492,6 +499,8 @@ export interface CriterionInput {
   oldDocuments?: ExemptDocuments;
   /** Moved findings that stand at this criterion because no round of the criterion they were moved to decided on them (`strandedFindings`, #817). */
   stranded?: { finding: Finding; move: FindingMove }[];
+  /** What a person withdrew or adjusted at this criterion (#339). */
+  adjustments?: Adjustments;
 }
 
 const normalise = (text: string): string => text.toLowerCase().replace(/\s+/g, " ").trim();
@@ -537,11 +546,18 @@ export function resolveCriterion(input: CriterionInput, sitePrefix: string): Cri
   const { criterion, verdicts } = input;
   const verified = verdicts.final;
   const finish = verdicts.finish ?? null;
+  const exempt = (finding: Pick<Finding, "locations" | "pagesAffected">): boolean => onlyOnExempt(finding, input.exemptDocuments);
   // The verdict of an agent that counts: the finishing round's when there is one.
-  const final = finish ?? verified;
+  const given = finish ?? verified;
+  // The same after what a person withdrew or adjusted (#339): that is what the outcome follows from.
+  const final = given ? adjustedVerdict(given, input.adjustments, exempt) : null;
+  const adjustment = given ? (input.adjustments?.outcome ?? null) : null;
+  // A finding under the exemption counts for nothing as it is; a withdrawal of it holds again once its document counts.
+  const withdrawalOf = (finding: Omit<Finding, "owner">): AdjustedBy | undefined => (exempt(finding) ? undefined : input.adjustments?.withdrawals.get(findingFingerprint(finding)));
+  /** Every finding that failed the criterion was withdrawn: nobody established anything about what is left. */
+  const emptied = !adjustment && given?.outcome === "failed" && final?.outcome === "cantTell";
   const answered = final?.outcome === "cantTell" ? applyAnswers(final.missingNl ?? [], input.answers ?? [], input.outsideHeldOpen) : null;
   const byPerson = answered !== null && answered.outcome !== "cantTell";
-  const exempt = (finding: Pick<Finding, "locations" | "pagesAffected">): boolean => onlyOnExempt(finding, input.exemptDocuments);
   // A verdict that fails on nothing but documents under the exemption gives no outcome: nobody looked whether the rest passes (#964).
   const spared = failsOnlyOnExempt(final, input.exemptDocuments) ? final : null;
   // The finishing round that then judged the rest left those findings out. They stay with the criterion, and count when the owner says the document is needed.
@@ -553,8 +569,8 @@ export function resolveCriterion(input: CriterionInput, sitePrefix: string): Cri
   const unruled = input.unruledNl ?? [];
   // A moved finding nobody took over is a finding like any other: it fails the criterion it stands at (#817).
   const stranded = input.stranded ?? [];
-  const strandedHere = stranded.filter((entry) => !exempt(entry.finding));
-  const kept = (strandedHere.length > 0 || carried.some((finding) => !exempt(finding))) && reached !== "failed";
+  const strandedHere = stranded.filter((entry) => !exempt(entry.finding) && !withdrawalOf(entry.finding));
+  const kept = (strandedHere.length > 0 || carried.some((finding) => !exempt(finding) && !withdrawalOf(finding))) && reached !== "failed";
   const undone = !kept && unruled.length > 0 && (reached === "passed" || reached === "inapplicable");
   const outcome: CriterionOutcome = kept ? "failed" : undone ? "cantTell" : reached;
   const beforeFinish = verified ?? verdicts.a;
@@ -565,13 +581,27 @@ export function resolveCriterion(input: CriterionInput, sitePrefix: string): Cri
       ? {
           by: "sessionWatch",
           noteNl: "Vastgesteld door de meting van de sessieduur: het oordeel liet de duur van de sessie achter de inlog open, en een meting die een tweede inlog met rust liet, heeft die vastgesteld. De uitkomst staat in bijlage A.",
-          before: { roundNl: finish ? "aanvullende meting" : "controle", outcome: final.outcome, summaryNl: final.summaryNl, missingNl: final.missingNl ?? [] },
+          before: beforePerson(given!, finish !== null),
         }
       : byPerson
       ? {
           by: "person",
-          noteNl: `Vastgesteld door een persoon, niet door een instrument (functie: ${rolesNl(answered.counted)}). Het onderzoek liet ${answered.counted.length === 1 ? "één punt" : `${answered.counted.length} punten`} open; het antwoord daarop staat in bijlage A.`,
-          before: { roundNl: finish ? "aanvullende meting" : "controle", outcome: final.outcome, summaryNl: final.summaryNl, missingNl: final.missingNl ?? [] },
+          noteNl: `Vastgesteld door een persoon, niet door een instrument (functie: ${rolesNl(answered.counted)}). ${
+            emptied ? "Een persoon liet eerder elke bevinding bij dit criterium vervallen; wat daarna is nagegaan" : adjustment ? "Een persoon zette het oordeel eerder open; het antwoord daarop" : `Het onderzoek liet ${answered.counted.length === 1 ? "één punt" : `${answered.counted.length} punten`} open; het antwoord daarop`
+          } staat in bijlage A.`,
+          before: beforePerson(given!, finish !== null),
+        }
+      : adjustment
+      ? {
+          by: "person",
+          noteNl: `Bijgesteld door een persoon, niet door een instrument (functie: ${adjustment.role}; ${PARTY_NL[adjustment.party]}). De reden staat in bijlage A.`,
+          before: beforePerson(given!, finish !== null),
+        }
+      : emptied
+      ? {
+          by: finish ? "finishing" : "verification",
+          noteNl: "Niet meer vastgesteld: een persoon liet elke bevinding bij dit criterium vervallen. Of de site verder voldoet, heeft het onderzoek niet nagegaan.",
+          before: beforePerson(given!, finish !== null),
         }
       : finish
         ? {
@@ -596,7 +626,8 @@ export function resolveCriterion(input: CriterionInput, sitePrefix: string): Cri
   const [principleKey, guidelineKey] = [criterion.id.split(".")[0]!, criterion.id.split(".").slice(0, 2).join(".")];
   const used = new Set<string>();
   // The moved findings come after those of the verdict, so a finding keeps its place next to the verdict it came from.
-  const failedFindings = [...(final?.outcome === "failed" ? final.findings : []), ...carried, ...stranded.map((entry) => entry.finding)];
+  // A withdrawn finding is among them, so every other one keeps the identifier it had.
+  const failedFindings = [...(given?.outcome === "failed" ? given.findings : []), ...carried, ...stranded.map((entry) => entry.finding)];
   const ownCount = failedFindings.length - stranded.length;
   const byPlace = failedFindings.map((finding) => findingId(sitePrefix, criterion.id, finding));
   const every: ReportFinding[] = failedFindings.map((finding, index) => {
@@ -613,7 +644,14 @@ export function resolveCriterion(input: CriterionInput, sitePrefix: string): Cri
     const { move } = stranded[index - ownCount]!;
     return { ...finding, key: `${move.from}/${move.key}`, component: finding.component ?? null, id, criterion: criterion.id, moved: move };
   });
-  const findings = every.filter((finding) => !exempt(finding));
+  const counting = every.filter((finding) => !exempt(finding));
+  const withdrawnFindings = counting.flatMap((finding, position): ReportFinding[] => {
+    // By what the round wrote: a moved or carried finding has another key here, and the same text.
+    const by = withdrawalOf(finding);
+    return by ? [{ ...finding, withdrawn: { position, ...by } }] : [];
+  });
+  const withdrawnIds = new Set(withdrawnFindings.map((finding) => finding.id));
+  const findings = counting.filter((finding) => !withdrawnIds.has(finding.id));
   const exemptFindings = every.filter(exempt);
   // A recommendation is kept whatever the outcome: it is never part of it.
   const recommendations: ReportRecommendation[] = (final?.recommendations ?? []).map((entry) => {
@@ -639,23 +677,27 @@ export function resolveCriterion(input: CriterionInput, sitePrefix: string): Cri
     en301549: en301549Clause(criterion.id),
     understandingUrl: understandingUrl(criterion),
     outcome,
-    // The rule that failed the exempt document is not the rule of what is left.
-    rule: spared ? null : (final?.rule ?? null),
+    // The rule that failed the exempt document, or a withdrawn finding, is not the rule of what is left; and a person's outcome rests on none.
+    rule: spared || emptied || adjustment ? null : (final?.rule ?? null),
     // What a person established is said first: the summary of the agent was written while the question was open.
-    summaryNl: `${exemptFindings.length > 0 && outcome !== "failed" ? `${exemptNoteNl(exemptFindings, input.exemptDocuments!)} ` : ""}${
+    summaryNl: `${withdrawnFindings.length > 0 ? `${withdrawnNoteNl(withdrawnFindings.length, findings.length)} ` : ""}${exemptFindings.length > 0 && outcome !== "failed" ? `${exemptNoteNl(exemptFindings, input.exemptDocuments!)} ` : ""}${
       kept
         ? `${strandedHere.length > 0 ? strandedSummaryNl(strandedHere.map((entry) => entry.move)) : NEEDED_SUMMARY_NL} Het oordeel zonder ${strandedHere.length === 1 ? "die bevinding" : "die bevindingen"} was ${OUTCOME_LABEL[reached].toLowerCase()}: ${final!.summaryNl}`
         : undone
           ? `Niet vastgesteld: ${unruled.length === 1 ? "een waarneming die een andere beoordelaar doorgaf, is" : `${unruled.length} waarnemingen die een andere beoordelaar doorgaf, zijn`} door niemand beoordeeld. Het oordeel zonder die ${unruled.length === 1 ? "waarneming" : "waarnemingen"} was ${OUTCOME_LABEL[reached].toLowerCase()}: ${final!.summaryNl}`
           : spared
             ? `Of de rest van de site voldoet, is niet nagegaan. Het oordeel met wat niet meetelt erbij was ${OUTCOME_LABEL.failed.toLowerCase()}: ${spared.summaryNl}`
+            : adjustment && !byPerson
+              ? `Een persoon heeft het oordeel bijgesteld van ${OUTCOME_LABEL[adjustment.from].toLowerCase()} naar ${OUTCOME_LABEL[adjustment.to].toLowerCase()}. Dit is niet vastgesteld door een instrument. Het onderzoek zelf schreef: ${final!.summaryNl}`
             : byPerson
-              ? `Een persoon heeft vastgesteld: ${OUTCOME_LABEL[outcome].toLowerCase()}. Dit is vastgesteld door een persoon, niet door een instrument. Het onderzoek zelf kwam niet verder dan: ${final!.summaryNl}`
+              ? `Een persoon heeft vastgesteld: ${OUTCOME_LABEL[outcome].toLowerCase()}. Dit is vastgesteld door een persoon, niet door een instrument. ${emptied || adjustment ? "Het onderzoek zelf schreef" : "Het onderzoek zelf kwam niet verder dan"}: ${final!.summaryNl}`
               : (final?.summaryNl ?? (input.outage ? `Voor dit criterium is geen eindoordeel vastgesteld: ${OUTAGE_NL.toLowerCase()}` : "Voor dit criterium is geen eindoordeel vastgesteld."))
     }`,
     observations: final?.observations ?? [],
     findings,
     ...(exemptFindings.length > 0 ? { exemptFindings } : {}),
+    ...(withdrawnFindings.length > 0 ? { withdrawnFindings } : {}),
+    ...(adjustment ? { adjustment } : {}),
     ...(recommendations.length > 0 ? { recommendations } : {}),
     missingNl: points.openNl,
     ...(points.limitsNl.length > 0 ? { limitsNl: points.limitsNl } : {}),
@@ -673,6 +715,13 @@ export function resolveCriterion(input: CriterionInput, sitePrefix: string): Cri
     ...(input.loops && input.loops.length > 0 ? { crossLoops: input.loops } : {}),
   };
 }
+
+/** The verdict of the agents that a person changed or finished, as the report keeps it next to the outcome. */
+const beforePerson = (given: Verdict, finished: boolean): NonNullable<Established["before"]> => ({ roundNl: finished ? "aanvullende meting" : "controle", outcome: given.outcome, summaryNl: given.summaryNl, missingNl: given.missingNl ?? [] });
+
+/** Said first at a criterion with a withdrawn finding: the summary after it was written while the finding stood, and may still name it. */
+const withdrawnNoteNl = (withdrawn: number, left: number): string =>
+  `Een persoon liet ${withdrawn === 1 ? "één bevinding" : `${withdrawn} bevindingen`} bij dit criterium vervallen${left > 0 ? `; ${left === 1 ? "één bevinding blijft" : `${left} bevindingen blijven`} staan` : ""}. De reden staat in bijlage A. Wat hierna komt, is geschreven toen ${withdrawn === 1 ? "die bevinding nog meetelde" : "die bevindingen nog meetelden"}.`;
 
 /** Before the key of a finding of the verifier that stands next to the verdict of a finishing round: the two rounds number their findings apart. */
 export const CARRIED_KEY = "controle/";

@@ -412,7 +412,7 @@ test("an answer or a decision says how it came about: in the conversation with t
   const recorded = await cli("decide", "--run", run, "--defect", first!.id, "--decision", "onbesloten", "--name", WHO.name, "--role", WHO.role, "--recorded-via", "gesprek", "--confirmation", "Ja, dat klopt.", "--summary", "Er is nog geen besluit over dit gebrek.");
   assert.equal(recorded.code, 0, recorded.stderr);
   assert.equal((JSON.parse(readFileSync(join(run, decisionFile(first!.id)), "utf8")) as DecisionFile).confirmationNl, "Ja, dat klopt.");
-  assert.match((await cli("render", "--run", run, "--confirmation", "Ja.")).stderr, /--recorded-via, --confirmation en --summary horen bij answer en decide/);
+  assert.match((await cli("render", "--run", run, "--confirmation", "Ja.")).stderr, /--recorded-via, --confirmation en --summary horen bij answer, adjust en decide/);
 
   // An answer keeps how it was recorded into the evaluation; the confirmation stays in the file of the run.
   const answers = tempDir("recorded-");
@@ -449,7 +449,7 @@ test("only a person at an interactive terminal signs: the seal is typed back, an
   assert.equal(noTty.code, 1);
   assert.match(noTty.stderr, /sign legt de assistent nooit vast.*interactieve terminal/);
   assert.match((await cli(...args, "--recorded-via", "gesprek")).stderr, /tekenen legt de assistent nooit vast, ook niet na een bevestiging in het gesprek/);
-  assert.match((await cli(...args, "--recorded-via", "terminal")).stderr, /--recorded-via, --confirmation en --summary horen bij answer en decide/);
+  assert.match((await cli(...args, "--recorded-via", "terminal")).stderr, /--recorded-via, --confirmation en --summary horen bij answer, adjust en decide/);
   assert.equal(existsSync(join(fresh, SIGNATURE_FILE)), false);
 });
 

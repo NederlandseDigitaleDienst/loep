@@ -211,6 +211,17 @@ const AUDIT_USAGE = `loep audit <stap> [options]
   answer --run <run> --document <label> --did <text> --outcome needed|exempt --name <who> --role <function>
                                          For an office file from before 23 September 2018, which the law exempts: record that it
                                          is needed for a running process, so its findings count after all, or that it is not
+  adjust --run <run> [--criterion <id>]  Before signing: list the findings, of one criterion or all, with which were withdrawn
+  adjust --run <run> --finding <id> --reason <text> --did <text> --party owner|other --name <who> --role <function>
+                                         Withdraw a finding that a person found to be wrong, without a new round of agents. It is
+                                         kept, and the report says that it was withdrawn, why, what was checked, in what function
+                                         and whether that person belongs to the owner of the site. A criterion that loses its
+                                         last finding stays open until a person closes it with answer. --restore undoes it. The
+                                         name stays in bijstellingen/<criterion>.json of the run. Counts at the next evaluate
+  adjust --run <run> --criterion <id> --outcome passed|failed|inapplicable|cantTell --reason <text> --did <text>
+         --party owner|other --name <who> --role <function>
+                                         The same for the outcome of a criterion without findings; --restore puts back what the
+                                         agents gave. Confirmed at an interactive terminal, or --recorded-via gesprek (see below)
   render --run <run>                     Write the report (Markdown and PDF) from evaluation.json; after signing with the
                                          decisions about each defect
   render --run <run> --embedded         Write only the HTML report as a fragment to stdout, for a page of a site with its
@@ -543,9 +554,9 @@ async function main(): Promise<void> {
   const recording = { recordedVia: values["recorded-via"], confirmation: values.confirmation, summary: values.summary };
   if (recordedVia === "gesprek" && (command === "sign" || command === "inventory")) throw new Error(`${command === "sign" ? "tekenen" : "de verklaring dat er verstuurd mag worden"} legt de assistent nooit vast, ook niet na een bevestiging in het gesprek. ${HUMAN_AT_TERMINAL_NL}`);
   // A re-seal records who approved the change, so `seal --again` may say how that approval came about.
-  // The confirmation and summary of a conversation belong to an answer and a decision alone.
-  const recordingAllowed = command === "answer" || command === "decide" || command === "writes" || (command === "seal" && values.confirmation === undefined && values.summary === undefined);
-  if ((recordedVia !== undefined || values.confirmation !== undefined || values.summary !== undefined) && !recordingAllowed) throw new Error("--recorded-via, --confirmation en --summary horen bij answer en decide");
+  // The confirmation and summary of a conversation belong to an answer, an adjustment and a decision alone.
+  const recordingAllowed = command === "answer" || command === "adjust" || command === "decide" || command === "writes" || (command === "seal" && values.confirmation === undefined && values.summary === undefined);
+  if ((recordedVia !== undefined || values.confirmation !== undefined || values.summary !== undefined) && !recordingAllowed) throw new Error("--recorded-via, --confirmation en --summary horen bij answer, adjust en decide");
   if (command !== "inventory" && values.mailbox !== undefined) throw new Error("--mailbox hoort bij inventory: daar wordt voor de hele run vastgelegd welke mailbox er is");
   if (values["mail-link-origin"] !== undefined && (command !== "inventory" || values.mailbox === undefined)) throw new Error("--mail-link-origin hoort bij inventory, samen met --mailbox: daar wordt voor de hele run vastgelegd via welke partij links mogen lopen");
   if (command !== "inventory" && values["navigation-delay"] !== undefined) throw new Error("--navigation-delay hoort bij inventory: daar wordt voor de hele run vastgelegd hoeveel tijd er tussen twee navigaties naar de site zit");
@@ -569,7 +580,7 @@ async function main(): Promise<void> {
   // also one that no longer matches: measuring again means opening the seal on purpose. What is
   // derived from the sealed evidence (render, statement, decide, sign, recheck) and what only
   // reads may go on. One list, so every step refuses the same way and a second regie cannot get
-  // past it. `answer` and `purpose` are not here: a person's answer, and the choice of purpose at
+  // past it. `answer`, `adjust` and `purpose` are not here: what a person answers or withdraws, and the choice of purpose at
   // the end of a run, arrive after the seal on purpose. They break it, and the seal that follows
   // says what changed (`seal --again`), so nothing is approved in silence.
   const writesRunEvidence = new Set(["watch-session", "login", "sample", "explore", "check-site", "gate", "sweep", "collect", "contrast", "states", "documents", "tasks", "skip", "unskip", "writes", "merge", "weigh", "waves", "check-gate", "check-merge", "check-walk", "check-verdict", "check-weigh"]);
@@ -1111,6 +1122,15 @@ async function main(): Promise<void> {
       if (result.written === null && result.points.some((point) => point.kindNl === NOT_SENT && point.answered === null)) process.stdout.write(`Een punt [${NOT_SENT}] heeft geen persoon nodig: een nieuw onderzoek met een testomgeving, verklaard bij inventory (--test-environment <origin> --declared-by "<naam>, <functie>"), meet het met een instrument. Die origin mag die van alleen het ingesloten venster zijn. ${LOCAL_TEST_ENVIRONMENT_NL} Legt een persoon het toch vast, dan zegt --did wat er is verstuurd en waar.\n`);
       if (result.written === null) process.stdout.write(`${result.left} van de ${result.points.length} open punten zonder antwoord. Een antwoord vastleggen: --point <nummer> --did "<wat is gedaan of besloten>" --outcome passed|failed|inapplicable --name "<naam>" --role "<functie>". Let op: ${ANSWER_PRIVACY_NL}.\n`);
       else process.stdout.write(`antwoord vastgelegd in ${result.written}; nog ${result.left} open ${result.left === 1 ? "punt" : "punten"} bij dit criterium. Draai evaluate en render opnieuw, en daarna seal: was de run al verzegeld, dan met --again "<wat er is aangeraakt en waarom>", zodat het zegel zegt wat er na het eerste zegel bij kwam. Let op: ${ANSWER_PRIVACY_NL}.\n`);
+      return;
+    }
+    case "adjust": {
+      if (!values.run) throw new Error("adjust needs --run <run>");
+      const { adjust, ADJUST_PRIVACY_NL } = await import("./commands/adjust.ts");
+      const result = await adjust({ run: values.run, finding: values.finding, criterion: values.criterion, outcome: values.outcome, restore: values.restore, reason: values.reason, did: values.did, party: values.party, name: values.name, role: values.role, ...recording });
+      for (const finding of result.findings) process.stdout.write(`${finding.id} [${finding.criterion}, ${finding.severity}] ${finding.titleNl} (${finding.pages.join(", ")})${finding.withdrawn ? ": vervallen" : ""}\n`);
+      if (result.written === null) process.stdout.write(`${result.findings.filter((finding) => !finding.withdrawn).length} van de ${result.findings.length} bevindingen tellen mee. Een onterechte bevinding laten vervallen: --finding <nummer> --reason "<waarom ze niet klopt>" --did "<wat is nagegaan>" --party owner|other --name "<naam>" --role "<functie>". Let op: ${ADJUST_PRIVACY_NL}.\n`);
+      else process.stdout.write(`vastgelegd in ${result.written}. ${result.doneNl}. Draai evaluate en render opnieuw, en daarna seal: was de run al verzegeld, dan met --again "<wat er is aangeraakt en waarom>". Let op: ${ADJUST_PRIVACY_NL}.\n`);
       return;
     }
     case "merge": {
