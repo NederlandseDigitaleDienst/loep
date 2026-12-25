@@ -7,52 +7,37 @@
  * them. For an agent that somebody else starts there is only its task, which tells it not to look.
  */
 import { randomInt } from "node:crypto";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { runOneAgent } from "../harness/agent.ts";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import type { Choice } from "../harness/backend.ts";
 import { toolboxCli } from "../harness/paths.ts";
 import { acquireLock, releaseLock } from "../harness/state.ts";
-import { readJson, writeFileAtomic, writeJson } from "../lib/canonical.ts";
+import { readJson, writeJson } from "../lib/canonical.ts";
 import { answerProblems, judgementOf, judgeTask, VERSIONS, type JudgeAnswer, type Judgement, type Made, type Version } from "../lib/judgement.ts";
 import { CHANGE_FILE, CHANGE_LOG, editsSeen, NO_CHANGE, parseChange, type Change } from "../lib/change.ts";
-import { draftOf, WORK_DIR } from "../lib/workdir.ts";
 import type { TrialComparison } from "../lib/trial.ts";
-import { sessionProcessRunning, stopAllSessions } from "../session/client.ts";
-import { COMPARISON_FILE, dropLinks, FINDING_FILE, JUDGEMENT_FILE, sourceOfTrial, trialRun, WITH, writeProposal } from "./try.ts";
-
-export const TASK_FILE = "opdracht.md";
-export const ANSWER_FILE = "antwoord.json";
+import { answerOf, askAgent, closeDesk, isAnswered, isBusy, keepDesk, openDesk, removeDesk, TASK_FILE, type AskOptions, type Desk } from "./desk.ts";
+import { COMPARISON_FILE, FINDING_FILE, JUDGEMENT_FILE, sourceOfTrial, trialRun, WITH, writeProposal } from "./try.ts";
 
 /** Where the two versions wait for an agent, and which of them has the change. */
-export interface PreparedJudge {
-  dir: string;
+export interface PreparedJudge extends Desk {
   changed: Version;
   urls: string[];
 }
 
 /** Two versions of the pages and the task for one agent. The order is left to chance, so no agent can learn it. */
 export async function prepareJudge(options: { source: string; change: Change; urls: readonly string[]; findingNl: string; neverOpen?: readonly string[] | undefined; changed?: Version }): Promise<PreparedJudge> {
-  // One folder deeper: the folder around a run is where its agent works, and that is not the temporary folder with everything of others.
-  const around = mkdtempSync(join(tmpdir(), "loep-vergelijking-"));
-  const dir = join(around, "zaak");
   const changed = options.changed ?? VERSIONS[randomInt(VERSIONS.length)]!;
-  try {
+  const desk = await openDesk("loep-vergelijking-", VERSIONS, async (dir) => {
     for (const version of VERSIONS) {
-      await trialRun(options.source, join(dir, version), options.urls, version === changed ? { ...options.change, titleNl: NO_CHANGE.titleNl } : null, true);
+      await trialRun(options.source, join(dir, version), options.urls, version === changed ? { ...options.change, titleNl: NO_CHANGE.titleNl } : null, { blind: true });
       // The same files in both, so their names tell nothing and the fence can hide what is in them.
       if (version !== changed) await writeJson(join(dir, version, CHANGE_FILE), NO_CHANGE);
       writeFileSync(join(dir, version, CHANGE_LOG), "");
     }
-    mkdirSync(join(dir, WORK_DIR));
-    await writeFileAtomic(join(dir, TASK_FILE), judgeTask({ dir, cli: toolboxCli, findingNl: options.findingNl, urls: options.urls, neverOpen: options.neverOpen }));
-  } catch (error) {
-    // Nothing names this folder yet, and it links to the session of a person.
-    rmSync(around, { recursive: true, force: true });
-    throw error;
-  }
-  return { dir, changed, urls: [...options.urls] };
+    return judgeTask({ dir, cli: toolboxCli, findingNl: options.findingNl, urls: options.urls, neverOpen: options.neverOpen });
+  });
+  return { ...desk, changed, urls: [...options.urls] };
 }
 
 /** An answer of the server that says nothing about the page: it is down, refuses this visitor or asks for less. */
@@ -83,7 +68,7 @@ export function observationsOn(versionDir: string, urls: readonly string[]): Map
 
 /** The answer of the agent in the prepared folder, held against its observations; an error says what is wrong with it. */
 export async function readJudgement(prepared: PreparedJudge, by: Judgement["by"]): Promise<Judgement> {
-  const answer = await readJson<JudgeAnswer>(draftOf(prepared.dir, ANSWER_FILE));
+  const answer = answerOf(prepared) as JudgeAnswer;
   const made = Object.fromEntries(VERSIONS.map((version) => [version, observationsOn(join(prepared.dir, version), prepared.urls)])) as unknown as Record<Version, Made>;
   const problems = answerProblems(answer, made);
   if (problems.length > 0) throw new Error(`het antwoord van de agent klopt niet: ${problems.join("; ")}`);
@@ -99,27 +84,10 @@ export async function readJudgement(prepared: PreparedJudge, by: Judgement["by"]
 /** The files of the two versions that say which has the change. */
 const TELLING = VERSIONS.flatMap((version) => [CHANGE_FILE, CHANGE_LOG].map((name) => join(version, name)));
 
-/** Take away the folder an agent worked in. */
-const removePrepared = (prepared: PreparedJudge): void => rmSync(dirname(prepared.dir), { recursive: true, force: true });
-
-const isAnswered = (prepared: PreparedJudge): boolean => existsSync(draftOf(prepared.dir, ANSWER_FILE));
-
 /** Start an agent of its own on the task, and wait for its answer. */
-async function runJudge(prepared: PreparedJudge, choice: Choice, options: Pick<JudgeTrialOptions, "neverOpen" | "say" | "run"> & { hide: string[] }): Promise<Judgement> {
-  const { answer, error, logFile } = await (options.run ?? runOneAgent)({ run: prepared.dir, task: join(prepared.dir, TASK_FILE), choice, neverOpen: options.neverOpen ?? [], log: options.say, versions: VERSIONS.map((version) => join(prepared.dir, version)), hide: [...TELLING.map((path) => join(prepared.dir, path)), ...options.hide] });
-  // An agent that wrote its answer and then stopped with an error did judge: its word is not thrown away for another try.
-  if (!isAnswered(prepared)) throw new Error(`${error !== null ? `de agent gaf geen antwoord: ${error}` : `de agent schreef geen antwoord en zei: ${(answer ?? "").slice(0, 300)}`}. Het logboek staat in ${logFile}`);
+async function runJudge(prepared: PreparedJudge, choice: Choice, options: AskOptions & { hide: string[] }): Promise<Judgement> {
+  await askAgent(prepared, choice, { ...options, hide: [...TELLING.map((path) => join(prepared.dir, path)), ...options.hide] });
   return readJudgement(prepared, { agent: choice.agent, model: choice.model });
-}
-
-/** Stop what still runs on the two versions and keep them with the trial, without the session of a person. */
-async function keepJudge(prepared: PreparedJudge, to: string, say: (line: string) => void): Promise<void> {
-  for (const version of VERSIONS) dropLinks(join(prepared.dir, version));
-  for (const version of VERSIONS) await stopAllSessions(join(prepared.dir, version)).catch((error: Error) => say(`een sessie op ${version} stopte niet: ${error.message}`));
-  await writeJson(join(prepared.dir, "volgorde.json"), { changed: prepared.changed });
-  cpSync(prepared.dir, to, { recursive: true });
-  chmodSync(to, 0o700);
-  removePrepared(prepared);
 }
 
 /** In the folder of the trial, while an agent is at work: where its two versions are. The task does not name this place. */
@@ -128,14 +96,11 @@ const PREPARED_FILE = "beoordelaar.json";
 const NO_JUDGEMENT_FILE = "geen-oordeel.json";
 const LOCK_FILE = "beoordelaar.lock";
 
-export interface JudgeTrialOptions {
+export interface JudgeTrialOptions extends AskOptions {
   /** The folder of the trial, as `dev try --out` made it. */
   out: string;
   /** The agent loep starts, or null: then the task waits for one that somebody else starts, such as a subagent. */
   choice: Choice | null;
-  neverOpen?: string[] | undefined;
-  say?: ((line: string) => void) | undefined;
-  run?: typeof runOneAgent | undefined;
 }
 
 export type JudgeTrialResult = { state: "beoordeeld"; judgement: Judgement } | { state: "wacht"; task: string; busy: boolean } | { state: "overgeslagen"; reasonNl: string };
@@ -181,21 +146,15 @@ async function judgeLocked(options: JudgeTrialOptions): Promise<JudgeTrialResult
   }
   const { dir } = prepared;
   // An agent somebody else started works in these folders as long as one of its sessions runs; its answer may not be whole yet.
-  const busy = (await Promise.all(VERSIONS.map((version) => sessionProcessRunning(join(dir, version))))).includes(true);
+  const busy = await isBusy(prepared);
   if (busy || (!isAnswered(prepared) && choice === null)) return { state: "wacht", task: join(dir, TASK_FILE), busy };
-  if (isAnswered(prepared)) {
-    try {
-      JSON.parse(readFileSync(draftOf(dir, ANSWER_FILE), "utf8"));
-    } catch (error) {
-      throw new Error(`${draftOf(dir, ANSWER_FILE)} is geen geldige JSON: ${(error as Error).message}. Laat de agent die het schreef dat herstellen, zonder iets aan zijn oordeel te veranderen`);
-    }
-  }
+  if (isAnswered(prepared)) answerOf(prepared);
   // A stop while the agent works ends this process without the lines below: then nothing may stay that links to the session of a person.
   const current = prepared;
   const onExit = (): void => {
-    for (const version of VERSIONS) dropLinks(join(dir, version));
+    closeDesk(current);
     if (isAnswered(current)) return;
-    removePrepared(current);
+    removeDesk(current);
     rmSync(preparedPath, { force: true });
   };
   process.on("exit", onExit);
@@ -210,7 +169,8 @@ async function judgeLocked(options: JudgeTrialOptions): Promise<JudgeTrialResult
   } finally {
     process.off("exit", onExit);
   }
-  await keepJudge(prepared, kept, options.say ?? (() => undefined));
+  await writeJson(join(dir, "volgorde.json"), { changed: prepared.changed });
+  await keepDesk(prepared, kept, options.say);
   rmSync(preparedPath, { force: true });
   if (judgement === null) throw failure!;
   judgement.earlierNl = earlier.map(String);

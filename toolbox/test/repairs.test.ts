@@ -1,0 +1,237 @@
+import "./harness/no-fence.ts";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
+import { after, test } from "node:test";
+import { repairAll } from "../src/commands/repairs.ts";
+import type { OneAgentOptions, OneAgentResult } from "../src/harness/agent.ts";
+import type { Evaluation } from "../src/lib/evaluation.ts";
+import type { Judgement } from "../src/lib/judgement.ts";
+import { batches, casesOf, confirmationProblems, mergeSame, overviewMarkdown, pagesFor, repairProblems, together, type Repair, type RepairCase, type TriedRepair } from "../src/lib/repairs.ts";
+import type { TrialComparison } from "../src/lib/trial.ts";
+
+const SITE = "https://voorbeeld.nl";
+const temporary: string[] = [];
+after(() => temporary.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+const folder = (): string => {
+  const dir = mkdtempSync(join(tmpdir(), "loep-repairs-"));
+  temporary.push(dir);
+  return dir;
+};
+
+const finding = (id: string, criterion: string, page: string, more: Record<string, unknown> = {}): Record<string, unknown> => ({ id, criterion, titleNl: `Gebrek ${id} op ${page}`, observedNl: `Gezien op ${page}.`, impactNl: "Een bezoeker loopt vast.", fixNl: `Herstel ${id} zo.`, severity: "hoog", owner: "techniek", component: null, locations: [{ page, where: `de knop op ${page}` }], pagesAffected: page, evidence: ["v-1"], ...more });
+const evaluation = (origin: string, findings: Record<string, unknown>[], defects: string[][], paths = ["/a", "/b"]): Evaluation =>
+  ({
+    site: { name: "Voorbeeld", baseUrl: `${origin}/a` },
+    evaluatedAt: "2026-12-25T08:00:00.000Z",
+    sample: { items: paths.map((path) => ({ url: `${origin}${path}`, kind: "structured" })) },
+    criteria: [{ findings }],
+    defects: defects.map((ids, at) => ({ id: `G-${at + 1}`, titleNl: `Gebrek ${at + 1}`, mainCriterion: findings.find((entry) => entry.id === ids[0])!.criterion, alsoCriteria: [], findingIds: ids, owner: "techniek" })),
+  }) as unknown as Evaluation;
+
+const repair = (naam: string, voor: string[], ...edits: [url: string, find: string, replace: string][]): Repair => ({ naam, voor, titleNl: `Herstel ${naam}`, edits: edits.map(([url, find, replace]) => ({ url: `${SITE}${url}`, find, replace })), nagaanNl: [] });
+const texts = new Map([[`${SITE}/a`, "<button></button><p>een</p>"], [`${SITE}/b`, "<button></button><p>twee</p>"], [`${SITE}/stijl.css`, "a{color:red}"]]);
+
+test("a case names addresses instead of labels, keeps the advice apart, and leaves a document out", () => {
+  const cases = casesOf(evaluation(SITE, [finding("F1", "4.1.2", "P1"), finding("F2", "2.1.1", "P2"), finding("F3", "1.1.1", "D05", { pagesAffected: "D05 en P1" })], [["F1", "F2"], ["F3"]]));
+  assert.deepEqual(cases[0]!.urls, [`${SITE}/a`, `${SITE}/b`]);
+  assert.equal(cases[0]!.unfitNl, null);
+  assert.match(cases[0]!.findingNl, /Gezien op https:\/\/voorbeeld\.nl\/a\.[\s\S]*Gezien op https:\/\/voorbeeld\.nl\/b\./);
+  assert.doesNotMatch(cases[0]!.findingNl, /Herstel|\bP1\b/);
+  assert.match(cases[0]!.adviceNl, /Herstel F1 zo/);
+  assert.match(cases[1]!.unfitNl!, /document/);
+  assert.throws(() => casesOf({ ...evaluation(SITE, [], []), defects: undefined } as unknown as Evaluation), /draai evaluate opnieuw/);
+});
+
+const caseOn = (id: string, ...paths: string[]): RepairCase => ({ id, titleNl: `Gebrek ${id}`, criteria: ["4.1.2"], owner: "techniek", pages: paths.map((path) => `${SITE}${path}`), urls: paths.slice(0, 3).map((path) => `${SITE}${path}`), findingNl: "x", adviceNl: "y", unfitNl: null });
+
+test("defects on the same pages go to one agent, those on every page first", () => {
+  const cases = [caseOn("G-1", "/b"), caseOn("G-2", "/a"), caseOn("G-3", "/b"), caseOn("G-4", "/a", "/b", "/c", "/d")];
+  assert.deepEqual(batches(cases, 2).map((group) => group.map((entry) => entry.id)), [["G-4", "G-2"], ["G-1", "G-3"]]);
+});
+
+test("a confirmation holds with an observation on a page of that defect, and every defect has one", () => {
+  const cases = [caseOn("G-1", "/a"), caseOn("G-2", "/b")];
+  const answer = (id: string, klopt = "ja", waarneming = ["main-1"]): Record<string, unknown> => ({ id, klopt, waaromNl: "Gezien.", waarneming });
+  const made = (entry: RepairCase): Map<string, { onPage: boolean }> => new Map([["main-1", { onPage: entry.id === "G-1" }]]);
+  assert.deepEqual(confirmationProblems({ bevindingen: [answer("G-1"), answer("G-2", "kan niet bepalen", [])] }, cases, made), []);
+  assert.match(confirmationProblems({ bevindingen: [answer("G-1"), answer("G-2")] }, cases, made).join(), /G-2\.waarneming noemt geen waarneming op een pagina/);
+  assert.match(confirmationProblems({ bevindingen: [answer("G-1", "ja", ["main-9"])] }, cases, made).join(), /main-9 is geen geslaagde waarneming.*G-2 staat er 0 keer/);
+  assert.match(confirmationProblems({ bevindingen: [answer("G-1", "misschien"), answer("G-1"), answer("G-7")] }, cases, made).join(), /G-7 staat niet in de opdracht.*G-1 staat er 2 keer/);
+  for (const broken of [null, [], {}, { bevindingen: [null] }]) assert.ok(confirmationProblems(broken, cases, made).length > 0);
+});
+
+test("a repair is refused when its text is not in what the site sent, or a defect has none or two", () => {
+  const cases = [caseOn("G-1", "/a"), caseOn("G-2", "/b")];
+  const problems = (oplossingen: unknown[], geenOplossing: unknown[] = []): string => repairProblems({ oplossingen, geenOplossing }, cases, texts).join("; ");
+  const good = repair("knop", ["G-1", "G-2"], ["/*", "<button>", '<button aria-label="Zoeken">']);
+  assert.equal(problems([good]), "");
+  assert.equal(problems([{ ...good, voor: ["G-1"] }], [{ voor: ["G-2"], waaromNl: "Vraagt een nieuw bestand." }]), "");
+  assert.match(problems([{ ...good, voor: ["G-1"] }]), /G-2 staat er 0 keer in/);
+  assert.match(problems([good, repair("twee", ["G-1"], ["/a", "een", "1"])]), /G-1 staat er 2 keer in/);
+  assert.match(problems([repair("weg", ["G-1", "G-2"], ["/a", "drie", "3"])]), /staat 0 keer in https:\/\/voorbeeld\.nl\/a/);
+  assert.match(problems([repair("weg", ["G-1", "G-2"], ["/a", "button", "b"])]), /staat 2 keer/);
+  assert.match(problems([repair("weg", ["G-1", "G-2"], ["/c", "button", "b"])]), /geen adres waarvan de site tekst stuurde/);
+  assert.match(problems([{ ...good, naam: "../weg" }]), /naam moet uit kleine letters/);
+  assert.match(problems([{ ...good, edits: [] }]), /minstens één wijziging/);
+  for (const broken of [null, [], {}, { oplossingen: [null], geenOplossing: [] }, { oplossingen: [{}], geenOplossing: [{}] }]) assert.ok(repairProblems(broken, cases, texts).length > 0);
+});
+
+test("the same edits from two agents are one repair, and a repair that no longer fits after the others is left out by name", () => {
+  const merged = mergeSame([repair("een", ["G-1"], ["/a", "een", "1"]), { ...repair("twee", ["G-2"], ["/a", "een", "1"]), nagaanNl: ["Klopt 1?"] }]);
+  assert.deepEqual(merged.map((entry) => [entry.naam, entry.voor, entry.nagaanNl]), [["een", ["G-1", "G-2"], ["Klopt 1?"]]]);
+  const all = together([repair("rood", ["G-1"], ["/stijl.css", "color:red", "color:blue"]), repair("breed", ["G-2", "G-3"], ["/stijl.css", "a{color:red}", "a{color:green}"]), repair("tekst", ["G-4"], ["/a", "een", "1"])], texts);
+  assert.deepEqual(all.names, ["breed", "tekst"]);
+  assert.deepEqual(all.leftOut, [{ naam: "rood", whyNl: 'raakt dezelfde tekst als "Herstel breed"' }]);
+  assert.equal(all.change.edits.length, 2);
+  // An edit two repairs share is made once.
+  assert.equal(together([repair("a", ["G-1"], ["/a", "een", "1"], ["/b", "twee", "2"]), repair("b", ["G-2"], ["/a", "een", "1"])], texts).change.edits.length, 2);
+});
+
+test("a repair is tried on a page of each of its defects and on every page it names", () => {
+  const cases = [caseOn("G-1", "/a", "/b", "/c"), caseOn("G-2", "/d")];
+  const known = ["/a", "/b", "/c", "/d", "/e", "/f"].map((path) => `${SITE}${path}`);
+  assert.deepEqual(pagesFor(repair("x", ["G-1", "G-2"], ["/stijl.css", "a", "b"]), cases, known), ["/a", "/d", "/b"].map((path) => `${SITE}${path}`));
+  assert.deepEqual(pagesFor(repair("x", ["G-1"], ["/e", "a", "b"], ["/f", "a", "b"], ["/d", "a", "b"]), cases, known), ["/a", "/e", "/f", "/d"].map((path) => `${SITE}${path}`));
+});
+
+const compared = (outcome: TrialComparison["outcome"], more: Partial<TrialComparison> = {}): TrialComparison => ({ outcome, notMade: [], notMeasured: [], worse: [], lost: [], better: [], changed: [], unseen: [], ...more });
+const judged = (outcome: Judgement["outcome"]): Judgement => ({ outcome, changed: "versie-1", withoutNl: "Zonder ging het mis.", withNl: "Met ging het goed.", worseNl: [], uncheckedNl: [], earlierNl: [], by: null });
+
+test("the overview counts every defect once and calls nothing solved that was not judged so", () => {
+  const cases = [caseOn("G-1", "/a"), caseOn("G-2", "/a"), caseOn("G-3", "/a"), caseOn("G-4", "/a"), caseOn("G-5", "/a"), { ...caseOn("G-6"), unfitNl: "Het gebrek zit in een document." }, caseOn("G-7", "/a")];
+  const tried = (naam: string, voor: string[], comparison: TrialComparison, judgement: Judgement | null, inAll: Judgement | null = null): TriedRepair => ({ repair: repair(naam, voor, ["/a", "een", naam]), urls: [`${SITE}/a`], comparison, judgement, inAll });
+  const text = overviewMarkdown({
+    site: { name: "Voorbeeld", baseUrl: SITE },
+    evaluatedAt: "2026-12-25T08:00:00.000Z",
+    cases,
+    confirmations: [{ id: "G-5", klopt: "nee", waaromNl: "De naam is er.", waarneming: ["main-1"] }],
+    tried: [
+      tried("goed", ["G-1", "G-2"], compared("iets verdwenen", { lost: [{ where: "/a", textNl: "een plaatje" }] }), judged("opgelost"), judged("niet opgelost")),
+      tried("stuk", ["G-3"], compared("nieuw gebrek", { worse: [{ where: "/a", textNl: "contrast" }] }), judged("opgelost")),
+      tried("open", ["G-7"], compared("geen schade gezien"), null),
+    ],
+    attempts: new Map([["G-3", 2]]),
+    none: [{ voor: ["G-4"], waaromNl: "Vraagt een ondertiteling." }],
+    all: { comparison: compared("nieuw gebrek", { worse: [{ where: "/b", textNl: "pas samen" }], lost: [{ where: "/a", textNl: "een plaatje" }] }), names: ["goed"], leftOut: [], pages: 2 },
+  });
+  const count = (label: string): string | undefined => new RegExp(`\\| ${label}[^|]*\\| (\\d+) \\|`).exec(text)?.[1];
+  assert.deepEqual(["Opgelost in de proef", "Oplossing geprobeerd", "Geen oplossing te schrijven", "Niet teruggezien", "Niet na te gaan"].map(count), ["2", "2", "2", "1", "0"]);
+  assert.match(text, /\*\*G-3\*\* Gebrek G-3\. 2 pogingen\. Nieuw in de meting: \/a: contrast/);
+  assert.match(text, /\*\*G-7\*\*.*Geen agent gaf er een geldig oordeel over/);
+  assert.match(text, /alleen in de gezamenlijke meting[^\n]*\n\n- \/b: pas samen\n\n/);
+  assert.match(text, /samen met de andere volgens de agent niet meer:\n\n- Oplossing 1: niet opgelost/);
+  assert.match(text, /Mag dit weg\? een plaatje/);
+  assert.equal(text.match(/^### /gm)!.length, 1);
+});
+
+/** Plays every agent of a bundle, by what its task is about. `script` gives the answer, and a session is made up on the way. */
+const played = (seen: string[], script: (kind: string, text: string, dir: string) => unknown) => async ({ run, task }: OneAgentOptions): Promise<OneAgentResult> => {
+  const text = readFileSync(task, "utf8");
+  const kind = /^# (.+)$/m.exec(text)![1]!;
+  seen.push(kind);
+  for (const name of readdirSync(run).filter((entry) => existsSync(join(run, entry, "trial.json")))) {
+    const urls = [...text.matchAll(/^- (http\S+)$/gm)].map((match) => match[1]!);
+    const observations = join(run, name, "observations", "main");
+    mkdirSync(observations, { recursive: true });
+    [...new Set(urls)].forEach((url, at) => writeFileSync(join(observations, `${String(at + 1).padStart(4, "0")}.json`), JSON.stringify({ id: `main-${at + 1}`, command: "open", page: { url }, result: { status: 200 } })));
+    const change = join(run, name, "change.json");
+    if (existsSync(change)) {
+      const { edits } = JSON.parse(readFileSync(change, "utf8")) as { edits: { url: string }[] };
+      writeFileSync(join(run, name, "change-log.jsonl"), edits.map((edit, position) => `${JSON.stringify({ url: edit.url, edit: position, matches: 1 })}\n`).join(""));
+    }
+  }
+  writeFileSync(join(run, "werk", "antwoord.json"), JSON.stringify(script(kind, text, run)));
+  return { answer: "klaar", error: null, logFile: "agent.log" };
+};
+
+/** A site of two pages, each with a button without a name, and a finished evaluation of it. */
+async function site(t: { after: (work: () => void) => void }): Promise<{ origin: string; run: string }> {
+  const server = createServer((request, response) => void response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(`<!doctype html><html lang="nl"><title>Pagina ${request.url}</title><main><h1>Pagina</h1><button class="zoek"></button><p>Tekst op de pagina.</p></main></html>`));
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const origin = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`;
+  const run = join(folder(), "run");
+  mkdirSync(run);
+  const urls = ["/a", "/b"].map((path) => `${origin}${path}`);
+  const write = (name: string, value: unknown): void => writeFileSync(join(run, name), JSON.stringify(value));
+  write("inventory.json", { baseUrl: urls[0], origin, origins: [origin], notFoundProbe: `${origin}/weg`, notFoundProbes: [], pages: urls.map((url) => ({ url })), documents: [] });
+  write("site.json", { pageTypes: [{ id: "gewoon", nameNl: "Gewone pagina", representative: urls[0], pages: urls }], components: [], content: [], blockers: [], processes: [], frames: [] });
+  write("sample.json", { items: urls.map((url, at) => ({ id: `s-${at}`, kind: "structured", url, slug: `p-${at}`, aliases: [], status: 200, title: "Pagina" })) });
+  write("site-check.json", { ok: true, siteSha256: createHash("sha256").update(readFileSync(join(run, "site.json"))).digest("hex"), checkedAt: "2026-12-25T08:00:00.000Z", problems: [], replays: [] });
+  write("manifest.json", { steps: [] });
+  write("evaluation.json", evaluation(origin, [finding("F1", "4.1.2", "P1"), finding("F2", "2.4.6", "P2"), finding("F3", "1.3.1", "P2"), finding("F4", "1.1.1", "D01", { pagesAffected: "D01" })], [["F1"], ["F2"], ["F3"], ["F4"]]));
+  return { origin, run };
+}
+
+test("a whole evaluation: confirm, repair, try again, all together, and one overview", { timeout: 600_000 }, async (t) => {
+  const { origin, run } = await site(t);
+  const out = join(dirname(run), "bundel");
+  const before = readdirSync(run).sort();
+  const seen: string[] = [];
+  let judgements = 0;
+  const script = (kind: string, text: string): unknown => {
+    if (kind.startsWith("Klopt")) {
+      assert.doesNotMatch(text, /Herstel F/);
+      return { bevindingen: ["G-1", "G-2", "G-3"].map((id) => ({ id, klopt: id === "G-3" ? "nee" : "ja", waaromNl: "Zelf gekeken.", waarneming: ["main-1", "main-2"] })) };
+    }
+    if (kind.startsWith("Schrijf")) {
+      const second = text.includes("Een eerdere oplossing was niet goed genoeg");
+      const edit = (path: string, find: string, replace: string): object => ({ url: `${origin}${path}`, find, replace });
+      const heading = { naam: "kop", voor: ["G-2"], titleNl: "Maak de kop duidelijk", edits: [edit("/b", "<h1>Pagina</h1>", `<h1>Pagina ${second ? "over b" : "b"}</h1>`)], nagaanNl: ["Klopt de kop?"] };
+      return { oplossingen: second ? [heading] : [heading, { naam: "knop", voor: ["G-1"], titleNl: "Geef de knop een naam", edits: [edit("/*", '<button class="zoek">', '<button class="zoek" aria-label="Zoeken">')], nagaanNl: [] }], geenOplossing: [] };
+    }
+    judgements += 1;
+    return null;
+  };
+  // The heading is not good the first time: the judge sees its problem in both versions.
+  const play = played(seen, (kind, text, dir) => {
+    const answer = script(kind, text);
+    if (answer !== null) return answer;
+    const has = (version: string, part: string): boolean => readFileSync(join(dir, version, "change.json"), "utf8").includes(part);
+    const good = text.includes("Gebrek F1") ? 'aria-label' : "Pagina over b";
+    return { versies: ["versie-1", "versie-2"].map((versie) => ({ versie, probleem: has(versie, good) ? "nee" : "ja", waaromNl: `Gezien in ${versie}.`, waarneming: ["main-1"] })), verschillen: [], nietNagegaanNl: [] };
+  });
+  const options = { source: run, out, choice: { agent: "claude", model: "proefmodel", command: null, passEnv: [] } as never, atOnce: 2, run: play };
+  const result = await repairAll(options);
+  assert.equal(result.state, "klaar");
+  const text = readFileSync(join(out, "overzicht.md"), "utf8");
+  assert.match(text, /\| Opgelost in de proef, met 2 oplossingen \| 2 \|/);
+  assert.match(text, /\*\*G-3\*\* Gebrek 3: niet gezien/);
+  assert.match(text, /\*\*G-4\*\* Gebrek 4\. Het gebrek zit in een document/);
+  assert.match(text, /2 oplossingen zijn samen gemeten op 2 pagina's: \*\*geen schade gezien\*\*/);
+  assert.match(text, /Pagina over b/);
+  assert.match(text, /Klopt de kop\?/);
+  assert.equal(judgements, 5, "three repairs on their own and two together");
+  assert.equal(seen.filter((kind) => kind.startsWith("Schrijf")).length, 2);
+  assert.deepEqual(readdirSync(run).sort(), before);
+  // Everything is kept, so another start asks no agent and measures nothing.
+  const count = seen.length;
+  assert.equal((await repairAll(options)).state, "klaar");
+  assert.equal(seen.length, count);
+  writeFileSync(join(run, "evaluation.json"), readFileSync(join(run, "evaluation.json"), "utf8").replace("Gezien op", "Gemeten op"));
+  await assert.rejects(repairAll(options), /begin in een nieuwe map/);
+});
+
+test("without an agent of its own it prints the tasks, says what is wrong with an answer, and goes on when it is put right", async (t) => {
+  const { run } = await site(t);
+  const out = join(dirname(run), "bundel");
+  const options = { source: run, out, choice: null };
+  const first = await repairAll(options);
+  assert.ok(first.state === "wacht" && first.tasks.length === 1);
+  t.after(() => rmSync(dirname(dirname(first.tasks[0]!)), { recursive: true, force: true }));
+  assert.deepEqual(await repairAll(options), first);
+  assert.equal(basename(first.tasks[0]!), "opdracht.md");
+  const task = readFileSync(first.tasks[0]!, "utf8");
+  for (const word of [out, run, "D01"]) assert.ok(!task.includes(word), word);
+  writeFileSync(join(dirname(first.tasks[0]!), "werk", "antwoord.json"), JSON.stringify({ bevindingen: [] }));
+  const second = await repairAll(options);
+  assert.ok(second.state === "wacht" && second.tasks.length === 0 && second.problems.some((problem) => problem.includes("G-1 staat er 0 keer in")));
+});

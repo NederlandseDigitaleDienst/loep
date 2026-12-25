@@ -59,7 +59,7 @@ export const AUDIT_COMMANDS = [
 ] as const;
 
 /** The tool for whoever works on loep itself: no run to measure, or a run measured twice to compare. */
-export const DEV_COMMANDS = ["procedures", "compare", "calibrate", "diff", "variant", "compare-variants", "usage", "meting", "try"] as const;
+export const DEV_COMMANDS = ["procedures", "compare", "calibrate", "diff", "variant", "compare-variants", "usage", "meting", "try", "repairs"] as const;
 
 /** The verbs of the harness: loep over a list of sites, a regie per site. They take their own options. */
 export const HARNESS_COMMANDS = ["setup", "add", "run", "status", "pause", "resume", "stop", "log", "watch", "doctor"] as const;

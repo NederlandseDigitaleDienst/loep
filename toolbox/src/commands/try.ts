@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { readJson, sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
 import { CHANGE_FILE, parseChange, TRIAL_FILE, type Change } from "../lib/change.ts";
 import { ignoreSecrets, LOGIN_SESSION_FILE, loginForRun, RUN_SECRETS_FILE, siteOriginOfRun } from "../lib/login.ts";
+import { RECEIVED_DIR } from "../lib/received.ts";
 import { EXTRA_FIXED_READS_FILE, readsForRun } from "../lib/reads.ts";
 import { runNavigationDelayMs, SLOWED_FILE } from "../lib/pace.ts";
 import { BLOCKADES_FILE } from "../session/blockade.ts";
@@ -72,9 +73,10 @@ export function dropLinks(dir: string): void {
 
 /**
  * A run of its own on some pages of another: the same inventory, site model, login and reads, and no permission to send.
- * With `blind` its own files do not name the run it came from or say whether it has a change.
+ * With `blind` its own files do not name the run it came from or say whether it has a change. With `record` the text
+ * the site sends while it is measured is kept beside it, for whoever has to write a repair.
  */
-export async function trialRun(source: string, dir: string, urls: readonly string[], change: Change | null, blind = false): Promise<void> {
+export async function trialRun(source: string, dir: string, urls: readonly string[], change: Change | null, { blind = false, record = false }: { blind?: boolean; record?: boolean } = {}): Promise<void> {
   const startedAt = stepStart();
   mkdirSync(dir, { recursive: true });
   for (const name of COPIED_FILES) if (existsSync(join(source, name))) copyFileSync(join(source, name), join(dir, name));
@@ -92,11 +94,13 @@ export async function trialRun(source: string, dir: string, urls: readonly strin
   const about = blind ? {} : { source: resolve(source), changed: change !== null };
   await writeJson(join(dir, TRIAL_FILE), about);
   if (change) await writeJson(join(dir, CHANGE_FILE), change);
+  if (record) mkdirSync(join(dir, RECEIVED_DIR));
   await writeManifest(dir, { command: "try", startedAt, ...about });
 }
 
 export type TrialStep = "collect" | "contrast" | "states";
-const TRIAL_STEPS: TrialStep[] = ["collect", "contrast", "states"];
+/** What the comparison reads. What `states` records is not compared, so it is left out. */
+const TRIAL_STEPS: TrialStep[] = ["collect", "contrast"];
 
 /** Measure a trial run with the steps a person would give, each a process of its own: the safety of the sweep holds as it does there. */
 export async function measureTrial(dir: string, options: { atOnce?: number | undefined; steps?: readonly TrialStep[]; say?: (line: string) => void }): Promise<void> {
@@ -127,35 +131,48 @@ export interface TryOptions {
 
 export async function tryChange(options: TryOptions): Promise<{ comparison: TrialComparison; proposal: string }> {
   const change = parseChange(readFileSync(options.change, "utf8"), options.change);
+  const known = await pagesToTry(options.run, options.out);
+  if (existsSync(options.out)) throw new Error(`${options.out} bestaat al; elke proef krijgt een eigen map`);
   const findingNl = existsSync(options.finding) ? readFileSync(options.finding, "utf8").trim() : "";
   if (findingNl === "") throw new Error(`${options.finding} is er niet of is leeg; zet er de bevinding in waar de oplossing voor is: wat er mis is, waar, en wie er last van heeft`);
-  const samplePath = join(options.run, "sample.json");
-  if (!existsSync(samplePath)) throw new Error(`${options.run} heeft geen steekproef; een proef meet pagina's van een onderzoek opnieuw`);
-  if (existsSync(join(options.run, CHANGE_FILE))) throw new Error(`${options.run} is zelf een proef; geef het onderzoek op waar de proef over gaat`);
-  if (existsSync(options.out)) throw new Error(`${options.out} bestaat al; elke proef krijgt een eigen map`);
-  const inside = relative(resolve(options.run), resolve(options.out));
-  if (!/^\.\.(?:[\\/]|$)/.test(inside) && !isAbsolute(inside)) throw new Error(`${options.out} ligt in het onderzoek zelf; een proef komt ernaast, want het onderzoek blijft zoals het is`);
-  const origin = siteOriginOfRun(options.run);
-  if (loginForRun(options.run) && !(origin && isLocalHost(new URL(origin).hostname))) throw new Error("een oplossing uitproberen achter een inlog kan nu alleen op een lokaal adres: een proef krijgt de verklaring van de testomgeving niet mee, want daarmee zou hij ook mogen versturen");
-  const known = (await readJson<Sample>(samplePath)).items.map((item) => item.url);
   const urls = options.pages?.length ? options.pages : known;
   const strange = urls.filter((url) => !known.includes(url));
   if (strange.length > 0) throw new Error(`niet in de steekproef van ${options.run}: ${strange.join(", ")}`);
   const [without, withChange, again] = [WITHOUT, WITH, WITHOUT_AGAIN].map((name) => join(options.out, name)) as [string, string, string];
   // The site of now, not the evidence of then. Before and after the change: what differs between those two, the site does by itself.
-  for (const [dir, own] of [[without, null], [withChange, change], [again, null]] as const) {
-    try {
-      await trialRun(options.run, dir, urls, own);
-      // What `states` records is for whoever judges the finding; the second measurement without the change only shows what differs by itself, and states is not compared.
-      await measureTrial(dir, { ...options, ...(dir === again ? { steps: ["collect", "contrast"] } : {}) });
-    } finally {
-      dropLinks(dir);
-    }
-  }
-  const comparison = compareTrial([without, again], withChange, change);
-  await writeJson(join(options.out, COMPARISON_FILE), comparison);
-  await writeFileAtomic(join(options.out, FINDING_FILE), `${findingNl}\n`);
+  for (const [dir, own] of [[without, null], [withChange, change], [again, null]] as const) await measureVersion(options.run, dir, urls, own, options);
+  const comparison = await finishTrial(options.out, [without, again], change, findingNl);
   return { comparison, proposal: await writeProposal(options.out) };
+}
+
+/** The pages of a run that a change can be tried on, or an error that says why it cannot be tried there. */
+export async function pagesToTry(run: string, out: string): Promise<string[]> {
+  const samplePath = join(run, "sample.json");
+  if (!existsSync(samplePath)) throw new Error(`${run} heeft geen steekproef; een proef meet pagina's van een onderzoek opnieuw`);
+  if (existsSync(join(run, CHANGE_FILE))) throw new Error(`${run} is zelf een proef; geef het onderzoek op waar de proef over gaat`);
+  const inside = relative(resolve(run), resolve(out));
+  if (!/^\.\.(?:[\\/]|$)/.test(inside) && !isAbsolute(inside)) throw new Error(`${out} ligt in het onderzoek zelf; een proef komt ernaast, want het onderzoek blijft zoals het is`);
+  const origin = siteOriginOfRun(run);
+  if (loginForRun(run) && !(origin && isLocalHost(new URL(origin).hostname))) throw new Error("een oplossing uitproberen achter een inlog kan nu alleen op een lokaal adres: een proef krijgt de verklaring van de testomgeving niet mee, want daarmee zou hij ook mogen versturen");
+  return (await readJson<Sample>(samplePath)).items.map((item) => item.url);
+}
+
+/** One measurement of a trial: a run of its own with or without the change, which keeps no link to the session of a person. */
+export async function measureVersion(source: string, dir: string, urls: readonly string[], change: Change | null, options: { atOnce?: number | undefined; say?: (line: string) => void; record?: boolean }): Promise<void> {
+  try {
+    await trialRun(source, dir, urls, change, { record: options.record ?? false });
+    await measureTrial(dir, options);
+  } finally {
+    dropLinks(dir);
+  }
+}
+
+/** Hold the measurement with the change in the folder of a trial against those without it, and keep what came out with the finding. */
+export async function finishTrial(out: string, without: readonly string[], change: Change, findingNl: string): Promise<TrialComparison> {
+  const comparison = compareTrial(without, join(out, WITH), change);
+  await writeFileAtomic(join(out, FINDING_FILE), `${findingNl}\n`);
+  await writeJson(join(out, COMPARISON_FILE), comparison);
+  return comparison;
 }
 
 /** The run a trial is about. */

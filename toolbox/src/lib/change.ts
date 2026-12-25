@@ -137,9 +137,11 @@ export function editsSeen(runDir: string, change: Change): { made: number; misse
   const path = join(runDir, CHANGE_LOG);
   const attempts = existsSync(path) ? readFileSync(path, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as EditAttempt) : [];
   const seen = { made: 0, missed: 0, notAsked: 0 };
-  change.edits.forEach((_edit, position) => {
+  change.edits.forEach((edit, position) => {
     const own = attempts.filter((attempt) => attempt.edit === position);
-    seen[own.length === 0 ? "notAsked" : own.some((attempt) => attempt.matches === 1) ? "made" : "missed"]++;
+    // On a pattern an answer without the text is no fault: it is another page than the one the edit is for.
+    const met = edit.url.endsWith("*") ? own.filter((attempt) => attempt.matches > 0) : own;
+    seen[met.length === 0 ? "notAsked" : met.some((attempt) => attempt.matches === 1) ? "made" : "missed"]++;
   });
   return seen;
 }

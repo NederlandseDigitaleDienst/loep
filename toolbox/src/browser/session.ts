@@ -7,6 +7,7 @@ import { isPrivateHost } from "../lib/origins.ts";
 import { CHALLENGE_RULE, isChallenge, servedByCloudflare } from "../lib/challenge.ts";
 import { LoginExpired, loginForRun, logsOut, registerSessionSecrets, runLoginMark, runLoginState, runOfLogin, sessionWithAliases, throwIfLoginExpired, watchLogin } from "../lib/login.ts";
 import { environmentReadFor, inTestEnvironment, type EnvironmentRead, type TestEnvironment } from "../lib/environment-reads.ts";
+import { recordReceived } from "../lib/received.ts";
 import { addressOf, fixedReadFor, noteFixedRead, noteRefusedRead, readDecision, readRuleFor, runReads, type ReadRequest } from "../lib/reads.ts";
 import { claimInTurn, claimLink, isThisMachine, isWriteOrigin, runWrites, testEnvironmentsForRun, SocketFrames, type PassedWrite, type SendDeadline, type WriteAccess } from "../lib/writes.ts";
 import { NO_ANSWER } from "../lib/no-answer.ts";
@@ -665,6 +666,7 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
     // Chromium does not count an answer given here as one from the local network, and then keeps the page from the parts another local address serves.
     if (browser.browserType().name() === "chromium" && change.edits.some((edit) => isPrivateHost(new URL(edit.url).hostname))) await context.grantPermissions(["local-network-access"]);
   }
+  if (trialRun !== undefined) recordReceived(context, trialRun);
   if (boundary.proxy) await markInsideBoundary(context, runDir!, boundary.proxy);
   context.setDefaultNavigationTimeout(RENDERING.navigationTimeoutMs);
   await watchWorkers(context);

@@ -435,7 +435,7 @@ const MEANING_NL: Record<TrialOutcome, string> = {
   "geen schade gezien": "De metingen vinden geen nieuw gebrek en niets wat verdween.",
 };
 
-const code = (text: string): string => {
+export const code = (text: string): string => {
   const fence = "`".repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map((match) => match[0].length + 1)));
   return `${fence}\n${text}\n${fence}`;
 };
