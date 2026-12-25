@@ -52,6 +52,7 @@ test/looks-operable.test.ts
 test/mailbox-boundary.test.ts
 test/mailbox.test.ts
 test/mailroute.test.ts
+test/new-window.test.ts
 test/no-false-failures.test.ts
 test/operables.test.ts
 test/opinions.test.ts

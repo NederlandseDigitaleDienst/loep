@@ -52,7 +52,7 @@ export interface CollectOptions {
   only?: string | undefined;
   /** Measure everything again, also what an earlier sweep measured and is still valid. */
   fresh?: Fresh;
-  /** Pages measured at the same time, at most what the session process of the run allows sessions. Default 1. */
+  /** Pages measured at the same time, at most what the session process of the run allows sessions. Default `DEFAULT_AT_ONCE`. */
   atOnce?: number | undefined;
 }
 
@@ -391,7 +391,7 @@ async function collectRecorded(options: CollectOptions): Promise<void> {
   const startedAt = stepStart();
   const sample = await readJson<Sample>(join(options.run, "sample.json"));
   const pages = sample.items.filter((item) => !options.only || item.url.includes(options.only));
-  const settings = sweepAtOnce(options.run, options.atOnce ?? 1);
+  const settings = sweepAtOnce(options.run, options.atOnce);
   if (settings.noteNl) process.stderr.write(`collect: ${settings.noteNl}\n`);
   const browser = await launchBrowser();
   const summaries: Record<string, unknown>[] = [];
@@ -509,7 +509,7 @@ async function collectRecorded(options: CollectOptions): Promise<void> {
       : null;
     if (captured) progress.end("siteStates");
     const kept = reused + sweep.reusedStates.length > 0 ? { reusedPages: reused, reusedStates: sweep.reusedStates.length } : {};
-    await writeManifest(options.run, { command: "collect", startedAt, pages: pages.length, only: options.only ?? null, ...(settings.atOnce > 1 ? { atOnce: settings.atOnce } : {}), laneSeconds: progress.finish(), ...(captured ? { siteStates: captured.states.length, siteStatesReached: captured.states.filter((state) => state.reached).length } : {}), ...kept }, browser.version());
+    await writeManifest(options.run, { command: "collect", startedAt, pages: pages.length, only: options.only ?? null, atOnce: settings.atOnce, laneSeconds: progress.finish(), ...(captured ? { siteStates: captured.states.length, siteStatesReached: captured.states.filter((state) => state.reached).length } : {}), ...kept }, browser.version());
   } finally {
     await browser.close();
   }

@@ -55,6 +55,10 @@ export function planSteps(steps: Step[], values: Record<string, string> = TEST_V
     const refuse = (reason: string): void => void unplayable.push({ step: index + 1, command: step.command, reason });
     const value = (kind: string | undefined): string | null => (kind !== undefined && kind in values ? values[kind]! : null);
     const before = planned.length;
+    if (step.options?.follow === true) {
+      refuse("de toestand gaat verder in een nieuw venster; de proefpagina is één pagina");
+      continue;
+    }
     switch (step.command) {
       case "click":
         planned.push({ ...base, how: "click" });

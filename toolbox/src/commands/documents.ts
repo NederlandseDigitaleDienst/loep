@@ -197,7 +197,7 @@ export async function documents(runDir: string, options: { fresh?: Fresh } = {})
     }
     if (guard.blocked.length > 0) await writeEvidence(runDir, RUN_FILES, "documentsBlocked", guard.blocked);
   }
-  const listened = await withSpacing(sweepAtOnce(runDir), () => listenToRunMedia(runDir, { fresh: options.fresh, say: (line) => process.stderr.write(`${line}\n`) }));
+  const listened = await withSpacing(sweepAtOnce(runDir, 1), () => listenToRunMedia(runDir, { fresh: options.fresh, say: (line) => process.stderr.write(`${line}\n`) }));
   if (listened.files.length > 0) result.media = { files: listened.files.length, listened: listened.files.filter((row) => row.status === "listened").length, notRead: listened.files.filter((row) => row.status === "notRead").length, notExamined: listened.files.filter((row) => row.status === "notExamined").length };
   // Which programs measured, with their versions: a report must be able to say what ran.
   await writeManifest(runDir, { command: "documents", startedAt, ...result, ...(chosen.length > 0 ? { tools } : {}) });

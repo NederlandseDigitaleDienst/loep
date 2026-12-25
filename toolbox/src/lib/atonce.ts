@@ -25,17 +25,24 @@ export interface SweepAtOnce {
 }
 
 /**
- * How many at once the sweep of this run may measure. Never more than the session process of the
+ * How many agents work at the same time when nobody says, and how many pages the sweep then measures: next to the
+ * session of whoever leads, three fill the four sessions a site gets by default. A page of the sweep is mostly waiting (for
+ * the network to be quiet, for what scrolls into view), so three at once take far less time and ask the same of the site.
+ */
+export const DEFAULT_AT_ONCE = 3;
+
+/**
+ * How many at once the sweep of this run may measure: what was asked, or without a number the default. Never more than the session process of the
  * run allows sessions (`session start --max-sessions`), or than it allows by default when no
  * session was started yet. The time between navigations is the one that process uses.
  */
-export function sweepAtOnce(runDir: string, asked = 1): SweepAtOnce {
-  if (!Number.isInteger(asked) || asked < 1) throw new Error("--at-once is een geheel aantal pagina's, 1 of meer");
+export function sweepAtOnce(runDir: string, asked?: number): SweepAtOnce {
+  if (asked !== undefined && (!Number.isInteger(asked) || asked < 1)) throw new Error("--at-once is een geheel aantal pagina's, 1 of meer");
   const limits = sessionLimits(runDir);
   const limit = limits?.maxSessions ?? DEFAULT_DAEMON_LIMITS.maxSessions;
-  const atOnce = Math.min(asked, limit);
+  const atOnce = Math.min(asked ?? DEFAULT_AT_ONCE, limit);
   const noteNl =
-    asked > limit
+    asked !== undefined && asked > limit
       ? `--at-once ${asked} is meer dan de ${limit} sessies die ${limits ? "het sessieproces van deze run" : "het sessieproces zonder --max-sessions"} toelaat: de veegronde meet er ${limit} tegelijk. Meer kan alleen als de eigenaar van de site het toestaat; start het sessieproces dan met session start --max-sessions <aantal>`
       : null;
   // A delay the run was given wins over a shorter one of a session process started before it was set.

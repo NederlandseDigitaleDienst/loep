@@ -89,7 +89,7 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          that arrives the same. --fresh measures everything again. --at-once measures n pages
                                          (contrast: passes, states: groups of probes) at the same time, never more than the
                                          session process of the run allows sessions, with the same time between navigations;
-                                         what is written is the same as with one at a time (default 1)
+                                         what is written is the same as with one at a time (default 3)
   contrast --run <run> [--fresh] [--at-once <n>]
                                          Measure text contrast on screenshots, in light and dark
   states --run <run> [--fresh] [--at-once <n>]
