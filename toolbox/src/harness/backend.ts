@@ -334,6 +334,10 @@ export function regieEnvOf(choice: Choice, source: NodeJS.ProcessEnv = process.e
       CLAUDE_CONFIG_DIR: join(stateDir(), "claude-home"),
       CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: BG_WAIT_CEILING_MS,
       BASH_MAX_OUTPUT_LENGTH: BASH_OUTPUT_CHARS,
+      // Usage metrics, error reports, feedback and update checks go to Anthropic and others, whichever model judges.
+      // Any value turns them off, "0" too, so this stands after the variables of the person and cannot be undone by one.
+      // https://code.claude.com/docs/en/env-vars (read on 25 December 2026)
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
     };
   }
   // Without its own data folder OpenCode would write every session into the database of the person.

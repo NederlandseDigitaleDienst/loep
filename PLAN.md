@@ -35,6 +35,7 @@ Hoe wijzigingen nu binnenkomen (een merge queue, de meeste door agents, zonder v
 Bij de opdrachtgever, niet bij wie bouwt:
 
 - De verzameling van meetbladen ([docs/meetblad.md](docs/meetblad.md)): wie toetst haar aan de Woo en de AVG voordat mensen buiten het eigen team insturen, wie haar beheert en toegang geeft, en of ze ooit openbaar kan. Op een meetblad staat geen site, maar het blijft een verzameling bij een overheidsdienst.
+- De verantwoording onder de AVG en de AI-verordening ([docs/verantwoording.md](docs/verantwoording.md)): welke FG en welke jurist het concept toetsen, en wie hun antwoorden verwerkt.
 - Het budget voor de metingen van het verbruik, ongeveer 500 tot 700 dollar, en of de beoordelaars ook op Sonnet gemeten worden ([validatie/verbruik/README.md](validatie/verbruik/README.md#gevraagd-besluit)).
 - Een proef met NVDA op een Windows-machine van GitHub Actions, de schermlezer die de meeste mensen gebruiken.
 - Een site met een testomgeving en een testaccount voor de eerste meting achter een inlog.
