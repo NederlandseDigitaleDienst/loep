@@ -2,7 +2,8 @@ import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { canonicalJson, readJson, sha256, sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
-import { applyProposal, carryDefectIds, MERGE_RULES_VERSION, mergeFindings, proposalInput, validateProposal, type Defect, type MergeProposal } from "../lib/defects.ts";
+import { withdrawnFindings, withWithdrawn } from "../lib/adjustment.ts";
+import { applyProposal, carryDefectIds, defectsThatCount, MERGE_RULES_VERSION, mergeFindings, proposalInput, validateProposal, type Defect, type MergeProposal } from "../lib/defects.ts";
 import type { Evaluation } from "../lib/evaluation.ts";
 import { stepStart, writeManifest } from "../lib/manifest.ts";
 import { readTemplate } from "../lib/templates.ts";
@@ -88,22 +89,27 @@ async function writeTask(runDir: string, evaluation: Evaluation, byRules: Defect
  * this prompt; without one the result of the rules stands and the evaluation says so.
  */
 export async function mergeInto(runDir: string, evaluation: Evaluation, previous?: Evaluation): Promise<MergeResult> {
+  const earlierDefects = previous?.merge?.allDefects ?? previous?.defects;
   // Grouping reads the severities the judges gave; an evaluation that was weighed holds those of its defects.
   clearWeighing(evaluation);
-  const byRules = mergeFindings(evaluation);
-  const inputSha256 = await writeTask(runDir, evaluation, byRules);
+  // The step was done, or will be, for every finding the agents gave: with the withdrawn ones in it a proposal still holds, and
+  // withdrawing a finding needs no agent to group the others again (#339).
+  const whole = withWithdrawn(evaluation);
+  const byRules = mergeFindings(whole);
+  const inputSha256 = await writeTask(runDir, whole, byRules);
   let defects = byRules;
   evaluation.merge = { rulesVersion: MERGE_RULES_VERSION, proposal: { status: "not-run" } };
   if (await proposalIsCurrent(runDir, inputSha256)) {
     const proposal = await readJson<MergeProposal>(join(runDir, PROPOSAL));
-    const applied = applyProposal(evaluation, byRules, proposal);
+    const applied = applyProposal(whole, byRules, proposal);
     defects = applied.defects;
     evaluation.merge.proposal = { status: "applied", templateSha256: sha256(template()), proposalSha256: await sha256File(join(runDir, PROPOSAL)), joined: applied.joined, mainOverridden: applied.mainOverridden };
   }
-  if (previous?.defects) carryDefectIds(defects, previous.defects);
-  evaluation.defects = defects;
+  if (earlierDefects) carryDefectIds(defects, earlierDefects);
+  if (withdrawnFindings(evaluation).length > 0) evaluation.merge.allDefects = defects;
+  evaluation.defects = defectsThatCount(evaluation, defects);
   const findings = evaluation.criteria.flatMap((criterion) => criterion.findings);
-  return { findings: findings.length, criteria: new Set(findings.map((finding) => finding.criterion)).size, byRules: byRules.length, defects: defects.length, proposal: evaluation.merge.proposal.status, task: join(runDir, TASK) };
+  return { findings: findings.length, criteria: new Set(findings.map((finding) => finding.criterion)).size, byRules: byRules.length, defects: evaluation.defects.length, proposal: evaluation.merge.proposal.status, task: join(runDir, TASK) };
 }
 
 /** Run the step on an evaluation that exists already, for instance after the proposal was validated. */
@@ -128,8 +134,9 @@ export async function merge(runDir: string, previousPath?: string): Promise<Merg
 export async function checkMerge(runDir: string): Promise<string[]> {
   const evaluation = await readJson<Evaluation>(join(runDir, "evaluation.json"));
   clearWeighing(evaluation);
-  const byRules = mergeFindings(evaluation);
-  const input = proposalInput(evaluation, byRules);
+  const whole = withWithdrawn(evaluation);
+  const byRules = mergeFindings(whole);
+  const input = proposalInput(whole, byRules);
   if (!existsSync(join(runDir, INPUT)) || canonicalJson(await readJson(join(runDir, INPUT))) !== canonicalJson(input)) return [`${INPUT} does not match the evaluation; run "merge" first`];
   let proposal: unknown;
   try {
@@ -137,7 +144,7 @@ export async function checkMerge(runDir: string): Promise<string[]> {
   } catch (error) {
     return [`cannot read ${PROPOSAL}: ${(error as Error).message}`];
   }
-  const problems = validateProposal(proposal, evaluation, byRules);
+  const problems = validateProposal(proposal, whole, byRules);
   if (problems.length === 0) await writeJson(join(runDir, STAMP), { ...(await currentStamp(runDir, sha256(canonicalJson(input)))), stampedAt: new Date().toISOString() });
   return problems;
 }

@@ -39,6 +39,7 @@ import { mergeInto } from "./merge.ts";
 import { summaryInto, summaryLineNl } from "./summarize.ts";
 import { weighInto, weighingLineNl } from "./weigh.ts";
 import { neededDocuments } from "../lib/exemption.ts";
+import { adjustmentsFile, standingAdjustments, storedAdjustments, withdrawnFindings, withWithdrawn, type Adjustments, findingFingerprint } from "../lib/adjustment.ts";
 import { countingVerdict, loadAnswers } from "./answer.ts";
 import { verdictStanding, isInstrumentRun, loadInstrumentIndex, crossLoops, loadObservations, NO_TASKS_NL, skippedForOutage, strandedFindings, unruledCrossPoints, type InstrumentTask, type MeasuredRecords } from "./instrument-tasks.ts";
 
@@ -88,6 +89,8 @@ export interface GatheredVerdicts {
   answers: PointAnswer[];
   /** See `CriterionInput.outsideHeldOpen`. */
   outsideHeldOpen?: boolean;
+  /** What a person withdrew or adjusted at this criterion (#339). */
+  adjustments?: Adjustments;
   /** Verdicts and answers that are there but do not count, each with the reason. */
   rejected: string[];
   /** Verdicts that count although the rules of now refuse them (see `VerdictStanding`), each with the first reason. */
@@ -144,12 +147,15 @@ export async function gatherVerdicts(runDir: string, task: InstrumentTask, obser
   // A finishing round that ran again with `tasks --again`: the verdict of the round before it is kept, to show what stood before.
   const earlierFinish = task.finish?.earlier?.at(-1);
   if (verdicts.finish && earlierFinish && existsSync(join(runDir, earlierFinish))) verdicts.finishBefore = await readJson<Verdict>(join(runDir, earlierFinish));
-  const { answers, stale } = await loadAnswers(runDir, task.criterion, await countingVerdict(runDir, task, observations));
+  const current = await countingVerdict(runDir, task, observations);
+  const { answers, stale } = await loadAnswers(runDir, task.criterion, current);
   if (stale > 0) rejected.push(`${task.criterion}/answer: ${stale} given to an earlier verdict`);
+  const { staleOutcome, ...adjustments } = standingAdjustments(await storedAdjustments(runDir, task.criterion), current?.sha256 ?? null);
+  if (staleOutcome) rejected.push(`${task.criterion}/adjust: the outcome was adjusted at an earlier verdict`);
   // What the agent of the verdict that counts was told about a point outside the scope stands in its task. Without it nobody knows, and the point keeps the criterion open.
   const counting = verdicts.finish ? task.finish : task.verify;
   const told = counting && existsSync(join(runDir, counting.prompt)) ? readFileSync(join(runDir, counting.prompt), "utf8") : null;
-  return { verdicts, hashes, answers, rejected, olderRules, ...(counting && (told === null || !OUTSIDE_HOLDS_NOTHING_NL.test(told)) ? { outsideHeldOpen: true } : {}) };
+  return { verdicts, hashes, answers, rejected, olderRules, ...(adjustments.outcome || adjustments.withdrawals.size > 0 ? { adjustments } : {}), ...(counting && (told === null || !OUTSIDE_HOLDS_NOTHING_NL.test(told)) ? { outsideHeldOpen: true } : {}) };
 }
 
 /** The name of the trial on the evaluation that is in the run, or undefined. */
@@ -171,7 +177,8 @@ function trialOfRun(runDir: string): string | undefined {
  * at is no open point there as well. In the same order as `inputs`.
  */
 export function withStrandedFindings(inputs: CriterionInput[], passing: Map<string, RoundVerdicts>, records: MeasuredRecords, prefix: string): CriterionInput[] {
-  const failing = new Set(inputs.filter((input) => resolveCriterion(input, prefix).outcome === "failed").map((input) => input.criterion.id));
+  // By what the agents found: where a moved finding stands does not change when a person withdraws another one (#339).
+  const failing = new Set(inputs.filter(({ adjustments: _adjustments, ...input }) => resolveCriterion(input, prefix).outcome === "failed").map((input) => input.criterion.id));
   const stranded = strandedFindings(passing, records, (id) => failing.has(id));
   return inputs.map((input) => {
     const here = stranded.filter((entry) => entry.criterion === input.criterion.id);
@@ -228,6 +235,7 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
       // The open point about the duration of the session is closed by the watch, when it finished without the session running out.
       answers: criterion.id === "2.2.1" ? [...gathered.answers, ...sessionWatchAnswers(watch, (verdicts.finish ?? verdicts.final)?.missingNl ?? [])] : gathered.answers,
       ...(gathered.outsideHeldOpen ? { outsideHeldOpen: true } : {}),
+      ...(gathered.adjustments ? { adjustments: gathered.adjustments } : {}),
       // A limit that says no screen reader was used, or nobody logged in, holds only when that is so for this criterion in this run.
       procedure: procedure ? { version: procedure.version, sha256: procedure.sha256, class: procedure.class, limitsNl: procedure.limitsNl === null ? null : runLimitsNl(procedure.limitsNl, { screenReader: [instrumentTask?.judge.session, instrumentTask?.verify?.session, instrumentTask?.finish?.session].some((session) => session !== undefined && readAloud.has(session)), loggedIn: Boolean(run.login) }) } : null,
       provenance: { dossierSha256: instrumentTask?.dossierSha256 ?? null, verdictSha256: hashes },
@@ -243,13 +251,16 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
   const placed = withStrandedFindings(inputs.map(({ input }) => ({ ...input, exemptDocuments, oldDocuments })), passing, observations.records, prefix);
   for (const [at, { instrumentTask, verdicts }] of inputs.entries()) {
     const resolved = resolveCriterion(placed[at]!, prefix);
+    const withdrawnHere = resolved.withdrawnFindings ?? [];
+    const lost = (placed[at]!.adjustments?.withdrawals.size ?? 0) - new Set(withdrawnHere.map(findingFingerprint)).size;
+    if (lost > 0) rejected.push(`${resolved.id}/adjust: ${lost} withdrawn at an earlier verdict, or on a document that does not count (${adjustmentsFile(resolved.id)})`);
     // The findings in the evaluation are those of the verdict that counts: the finishing round's when there is one.
     const counted = verdicts.finish ?? verdicts.final;
     if (instrumentTask && counted && (counted.verification || counted.finish)) {
       // Where a finding is, read from the observations it cites; and whether it was seen again from a fresh page.
       const checks = counted.verification?.findings ?? [];
       const repeats = counted.finish?.findings ?? [];
-      for (const finding of [...resolved.findings, ...(resolved.exemptFindings ?? [])]) {
+      for (const finding of [...resolved.findings, ...(resolved.exemptFindings ?? []), ...withdrawnHere]) {
         // One the verifier confirmed stands next to the verdict of a finishing round that judged the rest (#964).
         const carried = finding.key?.startsWith(CARRIED_KEY) ?? false;
         const key = carried ? finding.key!.slice(CARRIED_KEY.length) : finding.key;
@@ -276,7 +287,7 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
     // Which elements of the vendor a finding touches. Where it is does not say whose fault it is, so the owner stays
     // what the judge said, unless the advice is about the inside of such an element: that only the vendor can change.
     const vendor = run.inventory.vendor;
-    if (vendor) for (const finding of resolved.findings) markVendor(finding, vendor);
+    if (vendor) for (const finding of [...resolved.findings, ...withdrawnHere]) markVendor(finding, vendor);
     // What the outcome rests on, from what the verdict cites (#318).
     resolved.basis = criterionBasis(resolved, observations.index);
     resolved.placeBasis = resolved.observations.map((observation) => placeBasis(observation.evidence, observations.index));
@@ -289,6 +300,7 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
   // A criterion the finishing round left open was not established by it, so it is not counted here.
   const finished = criteria.filter((criterion) => criterion.established?.by === "finishing" && criterion.outcome !== "cantTell").map((criterion) => criterion.id);
   const byPerson = criteria.filter((criterion) => criterion.established?.by === "person").map((criterion) => criterion.id);
+  const adjusted = criteria.filter((criterion) => criterion.adjustment).map((criterion) => criterion.id);
   const answered = criteria.some((criterion) => (criterion.answers ?? []).length > 0);
 
   const technologies = new Set<string>(["HTML", "CSS", "JavaScript"]);
@@ -357,6 +369,7 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
     ...(byPerson.length > 0
       ? [`Bij ${byPerson.length === 1 ? "1 criterium" : `${byPerson.length} criteria`} (${byPerson.join(", ")}) is de uitkomst vastgesteld door een persoon, niet door een instrument. Het onderzoek heeft dat antwoord vastgelegd en niet gecontroleerd; de functie van die persoon staat bij het criterium.`]
       : []),
+    ...withdrawnLinesNl(criteria),
     ...criteria.filter((criterion) => criterion.procedure?.limitsNl).map((criterion) => `${criterion.id} ${criterion.titleNl}: ${criterion.procedure!.limitsNl}`),
   ];
 
@@ -444,7 +457,7 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
     aiGenerated: aiGeneratedMark({ model: options.model, models: agentModels }, criteria),
     versionAccuracy: readVersionAccuracy(manifest.toolbox.version),
     judgedOn: readJudgedOn(options.run),
-    judgment: { model: options.model, ...(agentModels.length > 0 ? { models: agentModels } : {}), ...(extensions.length > 0 ? { extensions } : {}), rounds: ["rondgang per paginatype", "beoordeling met instrumenten", "verificatie en eindoordeel", ...(criteria.some((criterion) => criterion.rounds.finish !== undefined) ? ["afmaakronde voor wat het onderzoek zelf open liet"] : []), ...(answered ? ["antwoorden van een persoon op open punten"] : [])], promptTemplates: templates },
+    judgment: { model: options.model, ...(agentModels.length > 0 ? { models: agentModels } : {}), ...(extensions.length > 0 ? { extensions } : {}), rounds: ["rondgang per paginatype", "beoordeling met instrumenten", "verificatie en eindoordeel", ...(criteria.some((criterion) => criterion.rounds.finish !== undefined) ? ["afmaakronde voor wat het onderzoek zelf open liet"] : []), ...(answered ? ["antwoorden van een persoon op open punten"] : []), ...(adjusted.length > 0 || criteria.some((criterion) => criterion.withdrawnFindings) ? ["bijstelling door een persoon"] : [])], promptTemplates: templates },
     criteria,
     summary: summarise(criteria),
     limitationsNl: limitations,
@@ -455,7 +468,7 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
   };
   if (earlier) {
     // A finding at the same place under the same criterion keeps its identifier.
-    const result = carryFindingIds(criteria, matchFindings(sideOf(evaluation), sideOf(earlier)));
+    const result = carryFindingIds(criteria, matchFindings(sideOf(withWithdrawn(evaluation)), sideOf(withWithdrawn(earlier))));
     process.stderr.write(`${result.carried} bevindingen houden hun identificatie, ${result.fresh} zijn nieuw\n`);
     // Only a signed evaluation is named in the report: nobody can look up a concept.
     await keepEarlierRound(evaluation, earlier, dirname(options.previous!));
@@ -502,6 +515,9 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
   const by = (kind: keyof typeof ESTABLISHED_BY_NL): CriterionResult[] => criteria.filter((criterion) => criterion.established?.by === kind);
   const shown = (list: CriterionResult[]): string => list.map((criterion) => `${criterion.id} ${OUTCOME_LABEL[criterion.outcome].toLowerCase()}`).join("; ");
   for (const kind of Object.keys(ESTABLISHED_BY_NL) as (keyof typeof ESTABLISHED_BY_NL)[]) if (by(kind).length > 0) process.stderr.write(`vastgesteld door ${ESTABLISHED_BY_NL[kind]} (${by(kind).length}): ${shown(by(kind))}\n`);
+  const withdrawn = withdrawnFindings(evaluation);
+  if (withdrawn.length > 0) process.stderr.write(`vervallen door een persoon (${withdrawn.length}): ${withdrawn.map((finding) => finding.id).join("; ")}\n`);
+  if (adjusted.length > 0) process.stderr.write(`bijgesteld door een persoon (${adjusted.length}): ${adjusted.join("; ")}\n`);
   for (const entry of extensions.filter((role) => role.extended > 0)) process.stderr.write(`budget verlengd, ${entry.roleNl}: ${entry.extended} van de ${entry.sessions} sessies (${entry.extensions} keer)\n`);
   const without = criteria.filter((criterion) => !criterion.established);
   if (without.length > 0) process.stderr.write(`zonder oordeel (${without.length}): ${without.map((criterion) => criterion.id).join("; ")}\n`);
@@ -520,8 +536,19 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
   if (inFailed !== null) process.stderr.write(`${inFailed}\n`);
   for (const line of heldBackSearchesNl(options.run, observations.records.values(), instrumentTasks, open.evaluation)) process.stderr.write(`${line}\n`);
   // The phases with agents leave no step of their own: what their sessions say about begin, end and time per agent is kept here.
-  await writeManifest(options.run, { command: "evaluate", startedAt, criteria: criteria.length, rejectedVerdicts: rejected.length, ...(rejected.length > 0 ? { rejected } : {}), defects: merged.defects, mergeProposal: merged.proposal, establishedBy: { verification: by("verification").length, finishing: finished.length, person: byPerson.length }, open, extensions, agentPhases: agentPhaseTimings(options.run) });
+  await writeManifest(options.run, { command: "evaluate", startedAt, criteria: criteria.length, rejectedVerdicts: rejected.length, ...(rejected.length > 0 ? { rejected } : {}), defects: merged.defects, mergeProposal: merged.proposal, establishedBy: { verification: by("verification").length, finishing: finished.length, person: byPerson.length }, ...(withdrawn.length > 0 ? { withdrawnFindings: withdrawn.length } : {}), ...(adjusted.length > 0 ? { adjusted } : {}), open, extensions, agentPhases: agentPhaseTimings(options.run) });
   return evaluation;
+}
+
+/** Says that a person withdrew findings (#339): how many, at which criteria, how many by the owner, and that loep did not check it. Empty when there are none. */
+function withdrawnLinesNl(criteria: CriterionResult[]): string[] {
+  const at = criteria.filter((criterion) => criterion.withdrawnFindings);
+  const all = at.flatMap((criterion) => criterion.withdrawnFindings!);
+  if (all.length === 0) return [];
+  const byOwner = all.filter((finding) => finding.withdrawn!.party === "owner").length;
+  const one = all.length === 1;
+  const whoNl = byOwner === 0 ? "Geen van hen hoort bij de eigenaar van de site" : byOwner === all.length ? `${one ? "Die persoon hoort" : "Elke keer hoort die persoon"} bij de eigenaar van de site` : `Bij ${byOwner} van de ${all.length} hoort die persoon bij de eigenaar van de site`;
+  return [`${one ? "1 bevinding is" : `${all.length} bevindingen zijn`} vervallen door een persoon (${at.map((criterion) => criterion.id).join(", ")}) en ${one ? "telt" : "tellen"} niet mee. ${one && byOwner === 0 ? "Die persoon hoort niet bij de eigenaar van de site" : whoNl}. Het onderzoek heeft de reden vastgelegd en niet gecontroleerd; ${one ? "ze staat met de bevinding" : "de redenen staan met de bevindingen"} in bijlage A.`];
 }
 
 /** Which verdicts of a run from before the rules had a version would be refused now. `verdicts` holds "<criterion>/<round>". */

@@ -2,9 +2,10 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { readJson, sha256File, writeJson } from "../lib/canonical.ts";
 import { processTerminal, recordStatement, type RecordingFlags, type Terminal } from "../lib/recorded.ts";
+import { adjustedVerdict, standingAdjustments, storedAdjustments } from "../lib/adjustment.ts";
 import { ANSWER_OUTCOMES, type AnswerOutcome, OUTCOME_LABEL, type PointAnswer } from "../lib/evaluation.ts";
 import { exemptByDate, EXEMPTION_DATE_NL, type SampleDocument } from "../lib/documents.ts";
-import { DOCUMENT_CHOICES, exemptDocumentsOf, NEEDED_DOCUMENTS_FILE, storedDocuments, type DocumentChoice, type StoredDocumentAnswer } from "../lib/exemption.ts";
+import { DOCUMENT_CHOICES, exemptDocumentsOf, onlyOnExempt, NEEDED_DOCUMENTS_FILE, storedDocuments, type DocumentChoice, type StoredDocumentAnswer } from "../lib/exemption.ts";
 import { openPoint, type Verdict } from "../lib/verdict.ts";
 import { instrumentVerdictIsCurrent, isInstrumentRun, loadInstrumentIndex, loadObservations, NO_TASKS_NL, pointsToFinish, skipped, standingVerdict, type InstrumentTask } from "./instrument-tasks.ts";
 
@@ -104,8 +105,11 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
   const observations = loadObservations(options.run);
   const counting = await countingVerdict(options.run, task, observations);
   if (!counting) throw new Error(`criterium ${options.criterion} heeft nog geen geldig eindoordeel: een antwoord hoort bij een open punt van een oordeel`);
-  const missing = counting.verdict.missingNl ?? [];
-  if (counting.verdict.outcome !== "cantTell" || missing.length === 0) throw new Error(`criterium ${options.criterion} heeft de uitkomst "${OUTCOME_LABEL[counting.verdict.outcome]}" en geen open punt om te beantwoorden`);
+  // What a person withdrew or adjusted can open a criterion the agents had closed: the point that leaves is answered here too (#339).
+  const exempt = exemptDocumentsOf(options.run);
+  const standing = adjustedVerdict(counting.verdict, standingAdjustments(await storedAdjustments(options.run, options.criterion), counting.sha256), (finding) => onlyOnExempt(finding, exempt));
+  const missing = standing.missingNl ?? [];
+  if (standing.outcome !== "cantTell" || missing.length === 0) throw new Error(`criterium ${options.criterion} heeft de uitkomst "${OUTCOME_LABEL[standing.outcome]}" en geen open punt om te beantwoorden`);
   // What the evaluation itself left open is first for the finishing round: a person answers what no instrument could.
   const finishing = counting.round === "final" && pointsToFinish(await standingVerdict(options.run, task, observations), null, false, exemptDocumentsOf(options.run)) !== null;
   const givenUp = task.finish ? skipped(options.run, task.finish.output) : false;

@@ -43,6 +43,8 @@ export const CLI_OPTIONS = {
   "reopen-all": { type: "boolean", default: false },
   point: { type: "string" },
   did: { type: "string" },
+  party: { type: "string" },
+  restore: { type: "boolean" },
   outcome: { type: "string" },
   reason: { type: "string" },
   defect: { type: "string" },

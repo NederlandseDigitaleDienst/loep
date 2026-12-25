@@ -365,12 +365,13 @@ De regie schrijft dan `vraag.md` in `~/onderzoeken/.loep/<slug>/`: de vraag, het
 ```
 loep audit login <site>          # het testaccount, als de site achter een inlog zit
 loep audit answer <site> --criterion 1.4.3 ...
+loep audit adjust <site> --finding <nummer> ...
 loep audit sign <site>
 loep audit decide <site>
 loep statement <site>
 ```
 
-Die vijf geven de terminal aan loep zelf, met de opties die je erachter zet. loep typt niets voor je in, want loep wil dat een mens het bevestigt. loep onthoudt wel wat je deed en zegt het de regie bij de volgende `resume`: na een antwoord draait die stap 7 opnieuw (`audit evaluate`, `audit render`, `audit seal`), na een handtekening `audit render` en `audit verify`. Daarna:
+Die zes geven de terminal aan loep zelf, met de opties die je erachter zet. loep typt niets voor je in, want loep wil dat een mens het bevestigt. loep onthoudt wel wat je deed en zegt het de regie bij de volgende `resume`: na een antwoord of een bijstelling draait die stap 7 opnieuw (`audit evaluate`, `audit render`, `audit seal`), na een handtekening `audit render` en `audit verify`. Daarna:
 
 ```
 loep resume <site> --what "de gebruiker bevestigde dat docs.voorbeeld.nl erbij hoort"

@@ -389,6 +389,8 @@ test("de regie draait de stappen van het onderzoek, alleen op haar site en zonde
     ["audit", "export", "--run", run, "--format", "csv", "--out", "/tmp/uit.csv"],
     ["audit", "writes", "--run", run, "--max-writes", "500", "--recorded-via", "gesprek"],
     ["audit", "decide", "--run", run, "--recorded-via=gesprek"],
+    ["audit", "adjust", "--run", run],
+    ["audit", "adjust", "--run", run, "--finding", "1.4.3-1", "--restore", "--recorded-via=gesprek"],
     ["audit", "sign", "--run", run],
     ["audit", "publish", "--run", run, "--out", run],
     ["audit", "gaps", "--run", run, "/etc"],
