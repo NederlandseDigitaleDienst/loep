@@ -77,8 +77,10 @@ jobs:
         if: always()
         shell: bash
         run: |
+          # Of the log of NVDA only the end: that is where it says why it stopped.
+          for log in nvda-uit/nvda-*.log; do tail -c 40000 "$log" > "${log%.log}-eind.txt"; done
           echo "BEGIN-UITKOMST"
-          tar -cz -C nvda-uit $(cd nvda-uit && ls | grep '\.json$') | base64 -w 1000
+          tar -cz -C nvda-uit $(cd nvda-uit && ls | grep -E '\.json$|-eind\.txt$') | base64 -w 1000
           echo "EIND-UITKOMST"
       - uses: actions/upload-artifact@v7
         if: always()

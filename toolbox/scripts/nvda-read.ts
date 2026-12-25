@@ -32,6 +32,7 @@ const PORT = 4790;
 const BROWSER = "Google Chrome";
 /** How long is listened after the last key of a case, as with VoiceOver (docs/voiceover.md) less one. */
 const LISTEN_MS = 5000;
+const NO_ANSWER = "NVDA gaf 15 seconden geen antwoord";
 const MOST_LINES = 400;
 const MOST_PRESSES = 60;
 
@@ -77,6 +78,8 @@ export interface Round {
   windows: string;
   startMs: number;
   ms: number;
+  /** Where NVDA stopped answering and was started anew; that reading was then done again. */
+  hung: string[];
   pages: PageReading[];
   cases: CaseReading[];
 }
@@ -98,6 +101,8 @@ class Reader {
   constructor(socket: Socket) {
     this.#socket = socket;
     let rest = "";
+    // A reader that went away shows as a request without an answer.
+    socket.on("error", () => undefined);
     socket.setEncoding("utf8").on("data", (chunk: string) => {
       const lines = (rest + chunk).split("\n");
       rest = lines.pop()!;
@@ -113,7 +118,7 @@ class Reader {
     const id = this.#next++;
     const answer = new Promise<{ result?: unknown; error?: string }>((done) => this.#waiting.set(id, done));
     this.#socket.write(`${JSON.stringify({ id, ...request })}\n`);
-    const given = await Promise.race([answer, sleep(15_000, { error: "NVDA gaf 15 seconden geen antwoord" })]);
+    const given = await Promise.race([answer, sleep(15_000, { error: NO_ANSWER })]);
     this.#waiting.delete(id);
     if (given.error) throw new Error(`${request.do}: ${given.error}`);
     return "result" in given ? given.result : undefined;
@@ -163,7 +168,7 @@ const reach = (port: number): Promise<Socket | null> =>
     socket.once("error", failed);
   });
 
-async function startReader(portable: string, out: string, round: number): Promise<{ reader: Reader; process: ChildProcess }> {
+async function startReader(portable: string, out: string, round: string): Promise<{ reader: Reader; process: ChildProcess }> {
   const config = join(tmpdir(), `loep-nvda-${round}`);
   rmSync(config, { recursive: true, force: true });
   mkdirSync(join(config, "scratchpad", "globalPlugins"), { recursive: true });
@@ -265,22 +270,42 @@ const sitesOf = (item: Case): Site[] => Object.keys(item.key) as Site[];
 
 async function round(number: number, portable: string, origins: Origins, out: string): Promise<Round> {
   const start = Date.now();
-  const { reader, process: nvda } = await startReader(portable, out, number);
+  let nvda = await startReader(portable, out, `${number}`);
   const startMs = Date.now() - start;
   const browser = await chromium.launch({ channel: "chrome", headless: false, args: ["--start-maximized"] });
+  const end = async (): Promise<void> => {
+    nvda.reader.close();
+    if (nvda.process.exitCode !== null) return;
+    const gone = new Promise((done) => nvda.process.once("exit", done));
+    nvda.process.kill();
+    await gone;
+  };
   try {
     const page = await (await browser.newContext({ viewport: null, locale: "nl-NL" })).newPage();
-    await until("Chrome naar voren", 20, async () => ((await reader.front(BROWSER)) ? true : null));
-    const result: Round = { nvda: (await reader.state()).nvda, browser: `Chrome ${browser.version()}`, windows: release(), startMs, ms: 0, pages: [], cases: [] };
-    const keep = (): void => writeFileSync(join(out, `round-${number}.json`), `${JSON.stringify({ ...result, ms: Date.now() - start }, null, 1)}\n`);
+    await until("Chrome naar voren", 20, async () => ((await nvda.reader.front(BROWSER)) ? true : null));
+    const result: Round = { nvda: (await nvda.reader.state()).nvda, browser: `Chrome ${browser.version()}`, windows: release(), startMs, ms: 0, hung: [], pages: [], cases: [] };
+    const keep = (): void => {
+      result.ms = Date.now() - start;
+      writeFileSync(join(out, `round-${number}.json`), `${JSON.stringify(result, null, 1)}\n`);
+    };
+    /** Do a reading; when NVDA stops answering, start it anew and do it once more. */
+    const once = async <T extends { failed?: string }>(what: string, reading: () => Promise<T>): Promise<T> => {
+      const first = await reading();
+      if (!first.failed?.includes(NO_ANSWER)) return first;
+      result.hung.push(what);
+      process.stderr.write(`ronde ${number}: ${what}: NVDA antwoordt niet meer en start opnieuw\n`);
+      await end();
+      nvda = await startReader(portable, out, `${number}-${result.hung.length}`);
+      return reading();
+    };
     for (const { path, sites } of PAGES) for (const site of sites) {
-      const reading = await readPage(reader, page, origins, site, path);
+      const reading = await once(`${site} ${path}`, () => readPage(nvda.reader, page, origins, site, path));
       result.pages.push(reading);
       process.stderr.write(`ronde ${number}: ${site} ${path}: ${reading.lines.length} regels, ${Math.round(reading.ms / 1000)} s${reading.failed ? `, ${reading.failed}` : ""}\n`);
       keep();
     }
     for (const item of CASES.filter((candidate) => candidate.act)) for (const site of sitesOf(item)) {
-      const reading = await doCase(reader, page, origins, site, item);
+      const reading = await once(`${site} ${item.id}`, () => doCase(nvda.reader, page, origins, site, item));
       result.cases.push(reading);
       process.stderr.write(`ronde ${number}: ${site} ${item.id}: ${JSON.stringify(reading.said.at(-1))}${reading.failed ? `, ${reading.failed}` : ""}\n`);
       keep();
@@ -288,8 +313,7 @@ async function round(number: number, portable: string, origins: Origins, out: st
     return result;
   } finally {
     await browser.close();
-    reader.close();
-    nvda.kill();
+    await end();
   }
 }
 
