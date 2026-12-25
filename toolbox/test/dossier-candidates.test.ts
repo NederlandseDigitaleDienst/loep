@@ -49,6 +49,13 @@ test("what the norm allows is no candidate", () => {
   none("2.5.2", press({ undoneByReleasingElsewhere: true }), "letting go elsewhere undid it");
   none("2.5.2", press({ kind: "select" }), "a list of the browser opens on pressing");
   assert.equal(dossierCandidates(run, "2.5.2", press({ undoneByReleasingElsewhere: false })).length, 1);
+  const presses = (...rows: object[]) => ({ pointer: { downEventProbe: { actedOnDown: rows } } });
+  const closes = { page: "P01", state: "component-menu", kind: "a", changeOnDown: "tekst verdwenen: \"Uitleg\"", details: { onDown: { appeared: [], dialogs: null, navigated: false, url: null } } };
+  const alike = (...controls: string[]) => presses(...controls.map((control) => ({ page: "P01", kind: "a", control, changeOnDown: "tekst verschenen: \"Nieuws\"" })));
+  none("2.5.2", alike("Home", "Routes", "Contact"), "the page moved on by itself");
+  assert.equal(dossierCandidates(run, "2.5.2", alike("Ja", "Nee"))[0]!.places!.length, 2, "two buttons may give the same answer");
+  none("2.5.2", presses({ ...closes, control: "Home" }), "a press beside what was open closed it");
+  assert.equal(dossierCandidates(run, "2.5.2", presses({ ...closes, state: undefined, control: "Home" })).length, 1);
   const focus = (extra: object) => ({ uiContrast: { focusIndicators: { below3to1: [{ tag: "a", name: "Home", pages: "P01", ...extra }] } } });
   none("1.4.11", focus({ ratio: null }), "no indicator at all is 2.4.7");
   none("1.4.11", focus({ ratio: 1.4, tag: "iframe" }), "an embedded window has no fixed background");

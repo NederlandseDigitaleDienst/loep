@@ -17,8 +17,8 @@ interface MeasuredList {
   /** Runs through objects and lists, as in `ROW_NATURE_PATHS`. */
   path: string;
   noteNl: string;
-  /** Which rows of the list count; without it, all. */
-  only?: (row: Row) => boolean;
+  /** Which rows of the list count, seen next to the others; without it, all. */
+  only?: (row: Row, rows: Row[]) => boolean;
   /** Leaves out an embedded window, which the sweep opened as a page of its own. */
   notEmbedded?: true;
 }
@@ -34,6 +34,19 @@ const TABLE_PARTS = new Set(["table", "caption", "thead", "tbody", "tfoot", "tr"
 /** Whether a page scrolls sideways at 320 pixels by more than a few pixels, for something else than a table. */
 const scrollsPastATable = (row: Row): boolean =>
   Number(row.scrollWidth) > SIDEWAYS_AT_320 && !(Array.isArray(row.pastEdge) && row.pastEdge.length > 0 && row.pastEdge.every((part) => isRow(part) && TABLE_PARTS.has(String(part.tag))));
+
+/**
+ * Whether pressing set off the function of this control. Not so: what letting go elsewhere undid, a slider or list of
+ * the browser that moves on pressing by itself (#867), a change that three controls or more had alike, such as news that moves
+ * on ("Ja" and "Nee" may give the same answer, so two say nothing), and in an opened state a press that only made something go away.
+ */
+function actsOnDown(row: Row, rows: Row[]): boolean {
+  if (row.undoneByReleasingElsewhere === true || (typeof row.kind === "string" && /^(input|select|textarea)\b/.test(row.kind))) return false;
+  if (new Set(rows.filter((other) => other.changeOnDown === row.changeOnDown).map((other) => other.control)).size > 2) return false;
+  const down = isRow(row.details) && isRow(row.details.onDown) ? row.details.onDown : null;
+  const onlyClosed = down !== null && Array.isArray(down.appeared) && down.appeared.length === 0 && !down.dialogs && !down.navigated && !down.url;
+  return !(typeof row.state === "string" && onlyClosed);
+}
 
 const TOO_LITTLE_CONTRAST_NL = "loep mat tekst met minder contrast dan de eis. Ga per rij na of een uitzondering geldt; kijk ook of de tekst op die plek echt te zien is.";
 const TOO_CLOSE_NL = "loep mat bedieningselementen kleiner dan 24 bij 24 pixels, te dicht bij een ander doel. Ga per rij na of een uitzondering geldt.";
@@ -56,8 +69,7 @@ const MEASURED_LISTS: MeasuredList[] = [
   { criterion: "1.4.4", path: "zoom.textScaling.newlyClippedText", noteNl: TEXT_LOST_NL, only: (row) => row.textLost !== false && row.alsoClippedAt200PercentZoom !== false },
   { criterion: "1.4.4", path: "zoom.textScaling.textGone", noteNl: TEXT_LOST_NL, only: (row) => row.alsoNotVisibleAt200PercentZoom !== false },
   { criterion: "1.4.4", path: "zoom.textScaling.byNeither", noteNl: TEXT_LOST_NL },
-  // What letting go elsewhere undid is allowed; a slider or list of the browser moves on pressing by itself (#867).
-  { criterion: "2.5.2", path: "pointer.downEventProbe.actedOnDown", noteNl: "Dit onderdeel deed al iets bij het indrukken van de muis, en loslaten ernaast draaide het niet terug. Ga na of dat hier niet anders kan.", only: (row) => row.undoneByReleasingElsewhere !== true && !(typeof row.kind === "string" && /^(input|select|textarea)\b/.test(row.kind)) },
+  { criterion: "2.5.2", path: "pointer.downEventProbe.actedOnDown", noteNl: "Dit onderdeel deed al iets bij het indrukken van de muis, en loslaten ernaast draaide het niet terug. Ga na of dat hier niet anders kan.", only: actsOnDown },
   // In an embedded window the key was pressed with the focus inside it, which the norm allows.
   { criterion: "2.1.4", path: "singleKeys.reactions", noteNl: KEY_NL, notEmbedded: true },
   { criterion: "2.1.4", path: "singleKeys.states.reactions", noteNl: KEY_NL },
@@ -100,8 +112,10 @@ export function dossierCandidates(run: RunData, criterion: string, evidence: Row
   const embedded = new Set(run.pages.filter((page) => page.item.kind === "embedded").map((page) => page.label));
   return MEASURED_LISTS.flatMap((list, index) => {
     if (list.criterion !== criterion) return [];
-    const found = rowsAt(evidence, list.path.split("."), null)
-      .filter(({ row }) => list.only?.(row) ?? true)
+    const listed = rowsAt(evidence, list.path.split("."), null);
+    const rows = listed.map(({ row }) => row);
+    const found = listed
+      .filter(({ row }) => list.only?.(row, rows) ?? true)
       .flatMap(({ row, state }) => {
         const opened = state === null ? undefined : run.siteStates?.states.find((entry) => entry.id === state);
         const page = pageIn(row, labels) ?? (opened ? (pageOfState(run, opened)?.label ?? null) : null);
