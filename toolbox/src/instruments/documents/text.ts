@@ -1,5 +1,5 @@
-import { readFile } from "node:fs/promises";
 import { charsetOf, decodeText, type DocumentFacts, type DocumentHeading, type DocumentImage, type DocumentLink, type DocumentTable, type PlainTextFacts } from "../../lib/documents.ts";
+import { startOf } from "./bounds.ts";
 
 /**
  * Plain text offered as a file: Markdown, txt, csv, and agenda items and business cards (ics, vcf). The file has no properties: no title, no
@@ -8,12 +8,14 @@ import { charsetOf, decodeText, type DocumentFacts, type DocumentHeading, type D
  */
 
 export interface TextMeasurement {
-  facts: Pick<DocumentFacts, "title" | "language" | "pages" | "headings" | "images" | "tables" | "links" | "fields" | "notMeasuredNl"> & { plain: PlainTextFacts };
+  facts: Pick<DocumentFacts, "title" | "language" | "pages" | "headings" | "images" | "tables" | "links" | "fields" | "notMeasuredNl" | "partialNl"> & { plain: PlainTextFacts };
   /** The text as decoded, under one page marker so `document <label> --page 1` finds it. */
   text: string;
 }
 
 const MAX_ITEMS = 400;
+/** A data file of hundreds of megabytes says nothing more about itself than its start does. */
+const MAX_TEXT_MB = 32;
 const clean = (value: string): string => value.replace(/\s+/g, " ").trim();
 
 function formatOf(url: string, contentType: string | null): PlainTextFacts["format"] {
@@ -70,15 +72,18 @@ export function readMarkdown(text: string): { headings: DocumentHeading[]; image
 }
 
 /** Read one plain text file. `contentType` is what the server said when it was fetched. */
-export async function measureText(file: string, url: string, contentType: string | null): Promise<TextMeasurement> {
-  const bytes = await readFile(file);
+export async function measureText(file: string, url: string, contentType: string | null, maxBytes = MAX_TEXT_MB * 1024 * 1024): Promise<TextMeasurement> {
+  const { bytes, cut, size } = await startOf(file, maxBytes);
   const charset = charsetOf(contentType);
-  const { text, validUtf8, decodedAs } = decodeText(bytes, charset);
+  const { text, validUtf8, decodedAs } = decodeText(bytes, charset, cut);
   const format = formatOf(url, contentType);
   const nonAscii = bytes.some((byte) => byte > 0x7f);
   const markdown = format === "markdown" ? readMarkdown(text) : { headings: [], images: [], links: [], tables: [] };
   const cap = <T>(items: T[]): T[] => items.slice(0, MAX_ITEMS);
   const notMeasuredNl = ["Gelezen is wat in het bestand staat: de tekst en, in Markdown, de koppen, links, afbeeldingen en tabellen zoals de opmaaktekens ze schrijven. Hoe een teksteditor of browser het bestand toont, is niet gemeten."];
+  const mb = (count: number): string => (count / 1024 / 1024).toLocaleString("nl-NL", { maximumFractionDigits: 1 });
+  const partialNl = cut ? [`Het bestand is ${mb(size)} MB. Gelezen is het begin, ${mb(maxBytes)} MB; de tekst daarna niet.`] : [];
+  notMeasuredNl.push(...partialNl);
   return {
     facts: {
       title: null,
@@ -90,6 +95,7 @@ export async function measureText(file: string, url: string, contentType: string
       links: cap(markdown.links),
       fields: [],
       notMeasuredNl,
+      ...(cut ? { partialNl } : {}),
       plain: { format, contentType, charset, validUtf8, nonAscii, decodedAs, lines: text.split(/\r?\n/).length },
     },
     text: `=== pagina 1 ===\n${text}${text.endsWith("\n") ? "" : "\n"}`,

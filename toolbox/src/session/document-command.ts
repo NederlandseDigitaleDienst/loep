@@ -1,6 +1,8 @@
 import { existsSync } from "node:fs";
-import { copyFile, readFile } from "node:fs/promises";
+import { copyFile, mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Bounds } from "../instruments/documents/bounds.ts";
 import { renderPage } from "../instruments/documents/pdf.ts";
 import { readJson } from "../lib/canonical.ts";
 import { charsetNoteNl, KIND_NAME_NL, loadDocuments, originalPath, type DocumentData, type SampleDocument } from "../lib/documents.ts";
@@ -53,7 +55,7 @@ export async function documentOutcome(runDir: string, args: string[], options: O
   if (!document) throw new UsageError(`document verwacht het label van een document: ${all.map((entry) => entry.label).join(", ")}`);
   const facts = document.facts;
   if (!facts) throw new Error(`${document.label} is nog niet gemeten; draai eerst: documents --run <run>`);
-  const head = { document: document.label, kind: KIND_NAME_NL[facts.kind], url: facts.url, status: facts.status };
+  const head = { document: document.label, kind: KIND_NAME_NL[facts.kind], url: facts.url, status: facts.status, ...(facts.partialNl ? { partlyRead: facts.partialNl } : {}) };
   if (facts.status !== "read") return { result: facts, print: { ...head, reason: facts.reasonNl, note: "dit document is niet ingelezen; dat is een open punt, geen goedkeuring" } };
 
   const text = facts.files.text && existsSync(join(runDir, facts.files.text)) ? await readFile(join(runDir, facts.files.text), "utf8") : "";
@@ -93,7 +95,8 @@ export async function documentOutcome(runDir: string, args: string[], options: O
     let image: string | null = null;
     let imageNote: string | null = null;
     if (facts.kind === "pdf") {
-      const picture = await renderPage(join(runDir, originalPath(document.item)), page, images.image(), LOOK_DPI);
+      const scratch = await mkdtemp(join(tmpdir(), "loep-page-"));
+      const picture = await renderPage(join(runDir, originalPath(document.item)), page, images.image(), new Bounds(scratch), LOOK_DPI).finally(() => rm(scratch, { recursive: true, force: true }));
       if (picture) image = images.relative(picture);
       else imageNote = "geen beeld: pdftoppm (poppler) is niet geïnstalleerd of kon de pagina niet tekenen";
     } else if (facts.kind === "image" && facts.files.pageImages[0]) {
@@ -119,15 +122,21 @@ export async function documentOutcome(runDir: string, args: string[], options: O
         ...(image ? { image } : { imageNote }),
         ...pageFacts,
         text: cut(sections.join("\n").trim(), MAX_TEXT) || "(geen tekst)",
-        ...(tree ? { tags: [...tags.slice(0, MAX_TAG_LINES), ...(tags.length > MAX_TAG_LINES ? [`(+${tags.length - MAX_TAG_LINES} regels; zie ${facts.files.tagTree})`] : [])] } : facts.kind === "pdf" ? { tags: "het bestand heeft geen tags" } : {}),
+        ...(tree ? { tags: [...tags.slice(0, MAX_TAG_LINES), ...(tags.length > MAX_TAG_LINES ? [`(+${tags.length - MAX_TAG_LINES} regels; zie ${facts.files.tagTree})`] : [])] } : facts.kind === "pdf" ? { tags: facts.pdf?.structureRead === false ? "de tags zijn niet gelezen" : "het bestand heeft geen tags" } : {}),
       },
     };
   }
 
   if (options.tags === true) {
-    if (!tree) throw new UsageError(facts.kind === "pdf" ? "dit pdf-bestand heeft geen tags" : "de tagboom bestaat alleen voor een pdf; gebruik document <label> --page n");
+    if (!tree) throw new UsageError(facts.pdf?.structureRead === false ? "de tags van dit pdf-bestand zijn niet gelezen" : facts.kind === "pdf" ? "dit pdf-bestand heeft geen tags" : "de tagboom bestaat alleen voor een pdf; gebruik document <label> --page n");
     const lines = tree.split("\n").filter(Boolean);
     return { result: { ...head, tags: lines }, print: { ...head, lines: lines.length, tags: [...lines.slice(0, MAX_TAG_LINES), ...(lines.length > MAX_TAG_LINES ? [`(+${lines.length - MAX_TAG_LINES} regels; zie ${facts.files.tagTree}, of vraag een pagina met --page n)`] : [])], note: "per regel: tag [pagina, tekstalternatief, taal, bereik van een kopcel, doel van een link] en de eigen tekst" } };
+  }
+
+  // The objects of the pdf were not read: an empty list or a missing language would read as a finding.
+  if (facts.pdf?.structureRead === false) {
+    const known = { title: facts.title, pages: facts.pages, tagged: facts.pdf.tagged, scanPages: facts.pdf.scanPages, files: facts.files };
+    return { result: { ...head, ...known, text: cut(text, 40_000) }, print: { ...head, ...known, note: "de taal, tags, koppen, afbeeldingen, tabellen, links en formuliervelden zijn niet gelezen; dat ze hier ontbreken, is geen bevinding en geen goedkeuring. Met --page n zie je één pagina met beeld en tekst" } };
   }
 
   return {

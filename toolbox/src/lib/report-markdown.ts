@@ -643,7 +643,7 @@ function deriveDocuments(evaluation: Evaluation): DocumentsDerived | null {
         title: item.title || decodeURIComponent(new URL(item.url).pathname.split("/").pop() || item.url),
         url: item.url,
         kindNl: KIND_NAME_NL[item.kind],
-        statusNl: item.limit ? notReadByLimitNl(item.reasonNl).replace(/^n/, "N") : `${DOCUMENT_STATUS_NL[item.status]}${item.status !== "read" && item.reasonNl ? `: ${item.reasonNl}` : ""}${item.exempt ? `. Van voor ${EXEMPTION_DATE_NL}: valt onder de wettelijke uitzondering` : item.needed ? `. Van voor ${EXEMPTION_DATE_NL}, maar nodig voor een lopend proces: telt mee` : ""}`,
+        statusNl: item.limit ? notReadByLimitNl(item).replace(/^n/, "N") : `${item.partialNl ? `Voor een deel ingelezen: ${item.partialNl.join(" ").replace(/\.$/, "")}` : DOCUMENT_STATUS_NL[item.status]}${item.status !== "read" && item.reasonNl ? `: ${item.reasonNl}` : ""}${item.exempt ? `. Van voor ${EXEMPTION_DATE_NL}: valt onder de wettelijke uitzondering` : item.needed ? `. Van voor ${EXEMPTION_DATE_NL}, maar nodig voor een lopend proces: telt mee` : ""}`,
         reasonNl: item.reason,
         here: evaluation.defects ? defects.map((defect) => ({ id: defect.id, titleNl: defect.titleNl })) : here.map((finding) => ({ id: finding.id, titleNl: finding.titleNl })),
         exemptNl: exemptHere(item.label),
@@ -783,8 +783,10 @@ function openCount(evaluation: Evaluation): { openNl: string; unfinished: boolea
   if (total === 0) {
     // A document nobody read has no verdict, so "none open" says nothing about it.
     const unread = (evaluation.documents?.items ?? []).filter((item) => item.status !== "read").length;
+    const partly = (evaluation.documents?.items ?? []).filter((item) => item.partialNl !== undefined).map((item) => item.label);
+    const partlyNl = partly.length === 0 ? "" : ` Van ${partly.length === 1 ? "document" : "de documenten"} ${partly.join(", ")} geldt het oordeel alleen voor het deel dat is ingelezen.`;
     const unreadNl = unread === 0 ? "" : ` Dat oordeel geldt niet voor ${unread === 1 ? "het document uit de steekproef dat niet is" : `de ${unread} documenten uit de steekproef die niet zijn`} ingelezen.`;
-    return { openNl: `Open criteria: geen. Elk criterium heeft een oordeel.${unreadNl}`, unfinished: false };
+    return { openNl: `Open criteria: geen. Elk criterium heeft een oordeel.${unreadNl}${partlyNl}`, unfinished: false };
   }
   // The count is across WCAG 2.1 and 2.2 together, the summary sentence counts WCAG 2.2 alone: an id in one version says so, or the two numbers seem to disagree.
   const list = (ids: string[]): string => ` (${idsAcrossVersionsNl(ids, evaluation.criteria)})`;

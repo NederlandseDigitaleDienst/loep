@@ -113,7 +113,7 @@ describe("fixture site", () => {
     for (const served of DOCUMENTS.filter((each) => each.path.endsWith(".pdf"))) {
       for (const file of new Set([served.defect, served.clean])) assert.match(readFileSync(join(FIXTURES, "src", "documenten", file), "latin1"), /\/DisplayDocTitle true/, file);
     }
-    for (const size of Object.values(LARGE_DOCUMENTS)) assert.ok(size > MAX_DOCUMENT_BYTES, "a large document stays above the limit of the toolbox");
+    for (const size of Object.values(LARGE_DOCUMENTS)) assert.ok(size > 250 * 1024 * 1024 && size < MAX_DOCUMENT_BYTES, "a large document stays within what the toolbox fetches, and too large to take into memory");
   });
 
   test("a padded PDF has the size asked for and a cross-reference section that points at the object and back at the original", () => {

@@ -1,6 +1,6 @@
 /**
  * The documents of the fixture site: which file in src/documenten/ each site serves at which
- * address, and the budget that the server makes larger than the toolbox reads. The files are
+ * address, and the budget that the server makes as large as a budget full of photos and maps. The files are
  * made once by src/documenten/bron/make.sh and committed; build.ts copies them, serve.ts pads
  * the large one. Node built-ins only, because the server imports this file.
  */
@@ -29,8 +29,8 @@ export const DOCUMENTS: FixtureDocument[] = [
 
 /**
  * Served documents that the server makes larger than they are in the repository, with the size
- * they get. Above the 250 MB up to which the toolbox fetches a document (MAX_DOCUMENT_BYTES in
- * src/commands/documents.ts); a test keeps it there.
+ * they get. The toolbox has to read it from disk in parts, below the size it fetches at all
+ * (MAX_DOCUMENT_BYTES in src/commands/documents.ts); a test keeps it there.
  */
 export const LARGE_DOCUMENTS: Record<string, number> = { "/documenten/begroting-2027.pdf": 262 * 1024 * 1024 };
 
