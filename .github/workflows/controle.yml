@@ -263,7 +263,8 @@ jobs:
     if: needs.wijziging.outputs.ja == 'true'
     name: tests zonder browser (Node 22.18)
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # Seven to ten minutes on an ordinary runner: with ten, a slow runner cut off a job whose tests all passed.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7

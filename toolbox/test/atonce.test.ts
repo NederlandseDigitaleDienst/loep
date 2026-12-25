@@ -222,13 +222,16 @@ describe("how many at once a run allows", () => {
     return run;
   };
 
-  test("without a session the default of the session process holds, and more is lowered with a reason", () => {
+  test("without a session the default of the session process holds, without a number three go at once, and more is lowered with a reason", () => {
     const run = runWith(null);
-    assert.deepEqual(sweepAtOnce(run), { atOnce: 1, limit: DEFAULT_DAEMON_LIMITS.maxSessions, limitSource: "default", navigationDelayMs: DEFAULT_DAEMON_LIMITS.navigationDelayMs, noteNl: null });
+    assert.deepEqual(sweepAtOnce(run), { atOnce: 3, limit: DEFAULT_DAEMON_LIMITS.maxSessions, limitSource: "default", navigationDelayMs: DEFAULT_DAEMON_LIMITS.navigationDelayMs, noteNl: null });
     const lowered = sweepAtOnce(run, 9);
     assert.equal(lowered.atOnce, DEFAULT_DAEMON_LIMITS.maxSessions);
     assert.match(lowered.noteNl!, /--at-once 9 is meer dan de 4 sessies .* --max-sessions/);
+    assert.equal(sweepAtOnce(run, 1).atOnce, 1, "one page after the other when asked");
     assert.throws(() => sweepAtOnce(run, 0), /geheel aantal/);
+    const single = runWith({ maxSessions: 1, navigationDelayMs: 1000 });
+    assert.deepEqual([sweepAtOnce(single).atOnce, sweepAtOnce(single).noteNl], [1, null], "never more than the run allows, and nothing to say about a number nobody gave");
   });
 
   test("with a session the limit and the time between navigations are those of its session process", () => {
