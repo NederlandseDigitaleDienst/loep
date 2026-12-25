@@ -8,7 +8,7 @@ import { resolveCriterion } from "../src/lib/evaluation.ts";
 import { loadAllProcedures } from "../src/lib/procedures.ts";
 import { deriveReport, renderMarkdown } from "../src/lib/report-markdown.ts";
 import { renderHtml } from "../src/lib/report-html.ts";
-import { disputedReadingsOf, readingDifferences, readingName, readingsNamedIn, SHARED_READINGS, sharedReadingProblems, type SharedReadings } from "../src/lib/shared-readings.ts";
+import { disputedReadingsOf, readingDifferences, readingName, readingsNamedIn, SHARED_READINGS, sharedReadingProblems, statusLabelOf, type SharedReadings, type SharedRepository } from "../src/lib/shared-readings.ts";
 import { tool } from "../src/lib/typst.ts";
 import type { Verdict } from "../src/lib/verdict.ts";
 import { criterionById } from "../src/lib/wcag.ts";
@@ -23,8 +23,9 @@ test("every procedure names the shared readings of its criterion with the status
 });
 
 test("a procedure with another status, or an issue that is not in the list, is a problem", () => {
-  assert.deepEqual(sharedReadingProblems({ id: "2.5.3", body: "## Gedeelde lezing\n\n- NL-BE #39 (consensus): ...\n" }), ['the section "## Gedeelde lezing" has no line "- NL-BE #39 (consensus onduidelijk): ..."']);
-  assert.deepEqual(sharedReadingProblems({ id: "1.1.1", body: "Zie NL-BE #39.\n" }), ["NL-BE #39 is not in toolbox/data/shared-readings.json for 1.1.1"]);
+  const only39 = { ...SHARED_READINGS, readings: SHARED_READINGS.readings.filter((reading) => reading.criterion === "2.5.3" && reading.number === 39) };
+  assert.deepEqual(sharedReadingProblems({ id: "2.5.3", body: "## Gedeelde lezing\n\n- NL-BE #39 (consensus): ...\n" }, only39), ['the section "## Gedeelde lezing" has no line "- NL-BE #39 (consensus onduidelijk): ..."']);
+  assert.deepEqual(sharedReadingProblems({ id: "1.1.1", body: "Zie NL-BE #39.\n" }, only39), ["NL-BE #39 is not in toolbox/data/shared-readings.json for 1.1.1"]);
 });
 
 test("issues are read in each way a procedure or finding writes them", () => {
@@ -49,9 +50,10 @@ test("a changed label, a missing issue and a new one are each named; the rest is
     readings: [
       { repository: "NL-BE", number: 1, criterion: "1.3.1", label: "Consensus", disputed: false, statusNl: "consensus" },
       { repository: "NL-BE", number: 2, criterion: "1.4.10", label: "Feedback gevraagd", disputed: true, statusNl: "feedback gevraagd" },
+      { repository: "NL-BE", number: 2, criterion: "2.4.8", label: "Feedback gevraagd", disputed: true, statusNl: "feedback gevraagd" },
       { repository: "NL-BE", number: 3, criterion: "2.5.3", label: "Consensus onduidelijk", disputed: true, statusNl: "consensus onduidelijk" },
     ],
-    elsewhere: { "NL-BE": [4], "notulen-obnl": [] },
+    elsewhere: { "NL-BE": { "4": "gaat over de werkwijze" }, "notulen-obnl": {} },
   };
   const { changed, unknown } = readingDifferences(
     "NL-BE",
@@ -63,8 +65,25 @@ test("a changed label, a missing issue and a new one are each named; the rest is
     ],
     list,
   );
-  assert.deepEqual(changed.map(({ reading, now, gone }) => [reading.number, now, gone]), [[2, "Consensus", false], [3, null, true]]);
+  assert.deepEqual(changed.map(({ reading, criteria, now, gone }) => [reading.number, criteria, now, gone]), [[2, ["1.4.10", "2.4.8"], "Consensus", false], [3, ["2.5.3"], null, true]]);
   assert.deepEqual(unknown.map(({ issue, label, criteria }) => [issue.number, label, criteria]), [[5, "Consensus", ["1.4.13"]]]);
+});
+
+test("an issue with two status labels has the one that says most", () => {
+  const status = (...labels: string[]) => statusLabelOf({ number: 1, title: "", labels });
+  assert.equal(status("Feedback gevraagd", "Consensus"), "Consensus");
+  assert.equal(status("Feedback gevraagd", "Consensus onduidelijk"), "Consensus onduidelijk");
+  assert.equal(status("1.4.10"), null);
+});
+
+test("the list has an issue once per criterion, and an issue without a criterion only with a reason", () => {
+  const names = SHARED_READINGS.readings.map((reading) => `${readingName(reading)} ${reading.criterion}`);
+  assert.deepEqual(names.filter((name, index) => names.indexOf(name) !== index), []);
+  for (const [repository, reasons] of Object.entries(SHARED_READINGS.elsewhere) as [SharedRepository, Record<string, string>][])
+    for (const [number, reason] of Object.entries(reasons)) {
+      assert.ok(reason.length > 0, `${repository} #${number}`);
+      assert.ok(!SHARED_READINGS.readings.some((reading) => reading.repository === repository && reading.number === Number(number)), `${repository} #${number} is in the list too`);
+    }
 });
 
 test("the report lists the findings on a disputed reading apart, after the defects, and changes nothing else", () => {

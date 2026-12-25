@@ -36,11 +36,11 @@ const lines: string[] = [];
 for (const repository of Object.keys(SHARED_READINGS.repositories) as SharedRepository[]) {
   const issues = await issuesOf(repository);
   const { changed, unknown } = readingDifferences(repository, issues);
-  for (const { reading, now, gone } of changed) lines.push(`${readingName(reading)} (${reading.criterion}): ${gone ? "bestaat niet meer" : `was "${reading.label ?? "geen label"}", is nu "${now ?? "geen label"}"`}. ${readingUrl(reading)}`);
+  for (const { reading, criteria, now, gone } of changed) lines.push(`${readingName(reading)} (${criteria.join(", ")}): ${gone ? "bestaat niet meer" : `was "${reading.label ?? "geen label"}", is nu "${now ?? "geen label"}"`}. ${readingUrl(reading)}`);
   for (const { issue, label, criteria } of unknown) lines.push(`${readingName({ repository, number: issue.number })} staat niet in de lijst: "${issue.title}", ${label ?? "geen label"}${criteria.length > 0 ? `, criterium ${criteria.join(", ")}` : ""}. ${readingUrl({ repository, number: issue.number })}`);
   process.stdout.write(`${repository}: ${issues.length} issues gelezen, ${changed.length} veranderd, ${unknown.length} niet in de lijst\n`);
 }
 if (lines.length > 0) {
-  process.stdout.write(`\n${lines.map((line) => `- ${line}`).join("\n")}\n\nWerk toolbox/data/shared-readings.json bij en daarna het kopje "Gedeelde lezing" in de procedure. Een issue dat bij geen procedure hoort, komt onder "elsewhere".\n`);
+  process.stdout.write(`\n${lines.map((line) => `- ${line}`).join("\n")}\n\nWerk toolbox/data/shared-readings.json bij en daarna het kopje "Gedeelde lezing" in de procedure. Een issue dat bij geen procedure hoort, komt met de reden onder "elsewhere".\n`);
   process.exitCode = 1;
 }

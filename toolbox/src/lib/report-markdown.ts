@@ -168,7 +168,7 @@ export const REPORT_TEXT = {
   personFound: "Vastgesteld door een persoon",
   personAdjusted: "Bijgesteld door een persoon",
   disputed: "Bevindingen op een betwiste lezing",
-  disputedIntro: "Nederlandse en Belgische onderzoeksbureaus zijn het over de lezing van de norm bij deze bevindingen niet eens. Een ander bureau kan hier dus anders oordelen. De bevindingen tellen gewoon mee. De status achter elk punt komt uit de lijst in deze versie van loep.",
+  disputedIntro: "Bij deze bevindingen zijn Nederlandse en Belgische onderzoeksbureaus het niet eens over de lezing van de norm, of wijkt loep af van wat zij hebben afgesproken. Een ander bureau kan hier dus anders oordelen. De bevindingen tellen gewoon mee. De status achter elk punt komt uit de lijst in deze versie van loep.",
   personFailed: "Door een persoon vastgesteld",
   personFailedIntro: "Bij deze criteria heeft een persoon vastgesteld dat de site niet voldoet. Er staat geen bevinding van een instrument achter: wat er mis is, staat in het antwoord van die persoon, of in de reden waarom die het oordeel bijstelde.",
   answers: "Vastgesteld door een persoon, niet door een instrument",

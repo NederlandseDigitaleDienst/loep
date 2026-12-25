@@ -508,9 +508,9 @@ Een regel die strenger is dan de letter van het criterium, hoort hier en niet on
 
 ## Betwiste lezingen
 
-Nederlandse en Belgische onderzoeksbureaus leggen in [WCAG-Audit-Discussions](https://github.com/WCAG-Audit-Discussions/NL-BE) vast hoe zij een criterium lezen, en ook waar ze het niet eens worden. Een procedure noemt die issues onder het kopje "Gedeelde lezing", met hun status en met wat loep doet: volgen, of afwijken met de reden erbij. Rust een bevinding op een lezing waar de bureaus het niet over eens zijn, dan noemt ze het issue. Het rapport zet die bevindingen aan het eind van het hoofdstuk met gebreken apart op een rij. Ze tellen gewoon mee; wie tekent, ziet zo welke afkeuringen een ander bureau misschien niet geeft.
+Nederlandse en Belgische onderzoeksbureaus leggen in [WCAG-Audit-Discussions](https://github.com/WCAG-Audit-Discussions/NL-BE) vast hoe zij een criterium lezen, en ook waar ze het niet eens worden. Een procedure noemt die issues onder het kopje "Gedeelde lezing", met hun status en met wat loep doet: volgen, of afwijken met de reden erbij. Een issue staat bij de criteria waar de tekst over gaat, ook als het label een ander criterium noemt. Rust een bevinding op een lezing waar de bureaus het niet over eens zijn, of op een punt waar loep van hun afspraak afwijkt, dan noemt ze het issue. Het rapport zet die bevindingen aan het eind van het hoofdstuk met gebreken apart op een rij. Ze tellen gewoon mee; wie tekent, ziet zo welke afkeuringen een ander bureau misschien niet geeft.
 
-De lijst staat in `toolbox/data/shared-readings.json`. `just shared-readings` vergelijkt haar met de issues op GitHub en faalt als er iets veranderde. Dat gebeurt ook elke week vanzelf.
+De lijst staat in `toolbox/data/shared-readings.json`, met daarin ook de issues die bij geen criterium horen en waarom niet. `just shared-readings` vergelijkt haar met de issues op GitHub en faalt als er iets veranderde. Dat gebeurt ook elke week vanzelf.
 
 ## Een volgend onderzoek
 
