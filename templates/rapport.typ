@@ -684,7 +684,8 @@
 #let outcome-note(criterion) = {
   let brief = derived.briefs.at(criterion.id)
   let notes = criterion.findings.map(finding => derived.details.at(finding.id).cardId).dedup().map(id => link(label(id), card-by-id.at(id).titleNl))
-  if criterion.at("established", default: none) != none and criterion.established.by == "person" { notes.push(t.personFound) }
+  if brief.personNl != none { notes.push(brief.personNl) }
+  if brief.withdrawnCountNl != none { notes.push(appendix-link(criterion.id)[#brief.withdrawnCountNl]) }
   if brief.openWhyNl != none { notes.push(if brief.openListedNl != none { link(label("open-" + criterion.id), brief.openWhyNl) } else { brief.openWhyNl }) }
   notes.join(linebreak())
 }
@@ -762,6 +763,10 @@
   par[#label-text[Zekerheid:] #brief.certaintyNl]
   if brief.coverageNl != none { par[#label-text[#t.measured:] #brief.coverageNl] }
   for finding in criterion.findings { finding-detail(finding) }
+  for entry in brief.adjustedNl {
+    par(label-text(prose(entry.titleNl)))
+    plain-list(entry.linesNl)
+  }
   for (index, observation) in criterion.observations.enumerate() {
     // What the place came to stands first, in words; a place from before verdicts said so has none.
     let place = derived.briefs.at(criterion.id).placesNl.at(index, default: none)

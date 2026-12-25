@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { exportWorkList, workListCsv, workListIssues } from "../src/commands/export.ts";
+import { exportWorkList, workList, workListCsv as csvOf, workListIssues as issuesOf, type AfterSigning } from "../src/commands/export.ts";
 import { readEvaluation } from "../src/commands/sign.ts";
 import { canonicalJson } from "../src/lib/canonical.ts";
 import { mergeFindings } from "../src/lib/defects.ts";
@@ -50,6 +50,11 @@ function evaluation(): Evaluation {
   return result;
 }
 
+/** The repairs alone: the example also has criteria to check, which the tests below about them read. */
+const repairs = (from: Evaluation) => workList(from).lines.filter((line) => line.kind === "herstellen");
+const workListCsv = (from: Evaluation): string => csvOf(repairs(from));
+const workListIssues = (from: Evaluation) => issuesOf(from, repairs(from));
+
 /** The fields of a CSV text, as RFC 4180 reads them. */
 function parseCsv(text: string): string[][] {
   const rows: string[][] = [[]];
@@ -71,7 +76,7 @@ function parseCsv(text: string): string[][] {
 
 test("the CSV has a row per line of the work list: three findings on one element are one row with the three criteria", () => {
   const rows = parseCsv(workListCsv(evaluation()));
-  assert.deepEqual(rows[0], ["gebrek", "titel", "ernst", "eigenaar", "hoofdcriterium", "criteria", "paginas", "onderdeel", "element", "wat_is_er_mis", "wie_heeft_er_last_van", "oplossing", "bevindingen", "groepen", "kerntaak"]);
+  assert.deepEqual(rows[0], ["gebrek", "titel", "ernst", "eigenaar", "hoofdcriterium", "criteria", "paginas", "onderdeel", "element", "wat_is_er_mis", "wie_heeft_er_last_van", "oplossing", "bevindingen", "groepen", "kerntaak", "soort", "hoe_na_te_gaan", "besluit"]);
   assert.equal(rows.length, 3, "a header and two lines");
   // The heaviest first, as in the report.
   const [link, block] = rows.slice(1);
@@ -110,10 +115,10 @@ test("the issues have a title and a body per line, and export writes them to fil
 
   writeFileSync(join(dir, "evaluation.json"), canonicalJson(evaluation()));
   const csv = await exportWorkList({ run: dir, format: "csv" });
-  assert.equal(csv.text!.split("\r\n")[0], "gebrek,titel,ernst,eigenaar,hoofdcriterium,criteria,paginas,onderdeel,element,wat_is_er_mis,wie_heeft_er_last_van,oplossing,bevindingen,groepen,kerntaak");
+  assert.equal(csv.text!.split("\r\n")[0], "gebrek,titel,ernst,eigenaar,hoofdcriterium,criteria,paginas,onderdeel,element,wat_is_er_mis,wie_heeft_er_last_van,oplossing,bevindingen,groepen,kerntaak,soort,hoe_na_te_gaan,besluit");
   const out = join(dir, "issues");
   const written = await exportWorkList({ run: dir, format: "issues", out });
-  assert.equal(written.written.length, 2);
+  assert.deepEqual([written.repairs, written.written.length], [2, 2 + written.checks]);
   // The evaluation as it was read from the file, as render reads it: its hash is the one the report shows.
   const read = workListIssues(await readEvaluation(join(dir, "evaluation.json")))[1]!;
   const file = readFileSync(written.written.find((path) => path.endsWith(`${read.id}.md`))!, "utf8");
@@ -121,4 +126,75 @@ test("the issues have a title and a body per line, and export writes them to fil
   assert.equal(file.split("\n").slice(2).join("\n"), read.body);
   assert.ok(read.body.includes(`evaluatie ${deriveReport(await readEvaluation(join(dir, "evaluation.json"))).hashShort}.`), "the issue names the version of the evaluation as the report does");
   await assert.rejects(exportWorkList({ run: dir, format: "xlsx" }), /export verwacht --format csv of issues/);
+});
+
+/** The example with one criterion of each kind of open point, and nothing else open. */
+function withOpenPoints(): Evaluation {
+  const result = evaluation();
+  const open: Record<string, string[]> = {
+    "1.2.5": ["mens nodig: Luister op P02 of de audiodescriptie vertelt wat er in beeld gebeurt."],
+    "2.2.1": ["proef werkte niet: de sessieproef stopte na een minuut."],
+    "3.3.4": ["versturen niet toegestaan: het formulier op P03 is niet verstuurd.", "keuze nodig: Is de aanvraag juridisch bindend?"],
+  };
+  for (const criterion of result.criteria) {
+    const points = open[criterion.id];
+    criterion.outcome = points ? "cantTell" : criterion.outcome === "cantTell" || criterion.outcome === "untested" ? "passed" : criterion.outcome;
+    criterion.missingNl = points ?? [];
+    delete criterion.limitsNl;
+  }
+  result.summary = summarise(result.criteria);
+  return result;
+}
+
+test("after the repairs stands what somebody has to check, with how; what waits for a new measurement is named apart (#339)", () => {
+  const { lines, leftOutNl } = workList(withOpenPoints());
+  assert.deepEqual(lines.map((line) => [line.kind, line.mainCriterion]), [["herstellen", "2.4.4"], ["herstellen", "1.4.1"], ["nagaan", "1.2.5"], ["nagaan", "3.3.4"]]);
+  const [listen, send] = lines.slice(2);
+  assert.deepEqual([listen!.id, listen!.severity, listen!.pages], ["nagaan-1.2.5", null, ["P02"]]);
+  assert.deepEqual(listen!.observedNl, ["Luister op P02 of de audiodescriptie vertelt wat er in beeld gebeurt."]);
+  assert.match(listen!.checkNl.join(" "), /https:\/\/www\.w3\.org\/.*audit answer --run <run> --criterion 1\.2\.5/);
+  assert.equal(send!.observedNl.length, 2, "one line per criterion, with every point");
+  assert.match(send!.checkNl.join(" "), /voor aan wie daarover gaat.*zodra dat mag/);
+  assert.deepEqual(leftOutNl, ["1 criterium (2.2.1): open door het onderzoek zelf, dat vraagt een nieuwe meting en geen werk van het team"]);
+
+  const rows = parseCsv(csvOf(lines));
+  assert.deepEqual([rows[1]![15], rows[3]![2], rows[3]![15]], ["herstellen", "", "nagaan"]);
+  const issue = issuesOf(withOpenPoints(), lines).find((entry) => entry.id === "nagaan-1.2.5")!;
+  assert.match(issue.body, /^- Soort: nagaan\n/);
+  assert.match(issue.body, /## Wat na te gaan is\n\nLuister op P02.*\n\n## Hoe na te gaan\n\n- /);
+  assert.ok(!/Ernst|Gebrek:|## Oplossing|## Bevindingen/.test(issue.body), "nothing empty and nothing that only a defect has");
+});
+
+test("a criterion a person found failing is a repair, though no instrument has a finding for it (#339)", () => {
+  const result = withOpenPoints();
+  const criterion = result.criteria.find((entry) => entry.id === "1.2.5")!;
+  Object.assign(criterion, { outcome: "failed", missingNl: [], established: { by: "person", noteNl: "Vastgesteld door een persoon." }, answers: [{ pointNl: "mens nodig: Luister", didNl: "Beluisterd op P02: de beschrijving ontbreekt", outcome: "failed", role: "toetser", answeredAt: "2026-12-01T10:00:00Z" }] });
+  const line = workList(result).lines.find((entry) => entry.mainCriterion === "1.2.5")!;
+  assert.deepEqual([line.kind, line.pages, line.observedNl], ["herstellen", ["P02"], ["Beluisterd op P02: de beschrijving ontbreekt (functie: toetser)"]]);
+});
+
+test("after signing only what is left to do stands on the list: a decision and a recheck both count (#339)", () => {
+  const result = withOpenPoints();
+  const [link, block] = repairs(result);
+  const decision = (id: string, kind: string, date: string | null = null) => ({ defect: { id, titleNl: "", mainCriterion: "" }, decision: kind, whatNl: "De beheerder paste het aan", date, alternativeNl: null, name: "Voorbeeld", role: "beheerder", decidedAt: "2026-12-02T10:00:00Z", sealSha256: "0" }) as AfterSigning["decisions"][number];
+  const recheck = (finding: string, outcome: "opgelost" | "nog aanwezig", measuredAt = "2026-12-03T10:00:00Z") => ({ finding, outcome, measuredAt });
+  const kinds = (after: AfterSigning) => workList(result, after).lines.filter((line) => line.findings.length > 0).map((line) => [line.id, line.kind]);
+  const both = [[link!.id, "herstellen"], [block!.id, "herstellen"]];
+  const ids = block!.findings.map((finding) => finding.id);
+
+  assert.deepEqual(kinds({ decisions: [], rechecks: [] }), both);
+  assert.deepEqual(kinds({ decisions: [decision(link!.id, "gepland", "2027-03-01"), decision(block!.id, "onbesloten")], rechecks: [] }), both);
+  assert.match(workList(result, { decisions: [decision(link!.id, "gepland", "2027-03-01")], rechecks: [] }).lines[0]!.decisionNl, /^Herstel gepland \(1 maart 2027\): De beheerder/);
+  // Said to be repaired, and nobody measured all of it: something to check, after the repairs.
+  const solved = decision(block!.id, "opgelost");
+  assert.deepEqual(kinds({ decisions: [solved], rechecks: [] }), [both[0], [block!.id, "nagaan"]]);
+  assert.deepEqual(kinds({ decisions: [solved], rechecks: [recheck(ids[0]!, "opgelost")] }), [both[0], [block!.id, "nagaan"]]);
+  // The latest recheck counts: still there is a repair again, gone everywhere is no work any more.
+  assert.deepEqual(kinds({ decisions: [solved], rechecks: [recheck(ids[0]!, "opgelost"), recheck(ids[0]!, "nog aanwezig", "2026-12-04T10:00:00Z")] }), both);
+  assert.deepEqual(kinds({ decisions: [solved], rechecks: ids.map((id) => recheck(id, "opgelost")) }), [both[0]]);
+  const declined = workList(result, { decisions: [decision(link!.id, "zienswijze"), solved], rechecks: ids.map((id) => recheck(id, "opgelost")) });
+  assert.deepEqual(declined.lines.map((line) => line.kind), ["nagaan", "nagaan"]);
+  assert.match(declined.leftOutNl.join("\n"), new RegExp(`1 gebrek \\(${block!.id}\\): opgelost, en dat is nagemeten\\n1 gebrek \\(${link!.id}\\): de organisatie besloot`));
+  // The run is signed: an answer would break the seal.
+  assert.ok(!declined.lines[0]!.checkNl.join(" ").includes("audit answer"));
 });

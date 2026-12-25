@@ -1,4 +1,5 @@
 import { EXEMPTION_DATE_NL, KIND_NAME_NL, kindsNl, notReadByLimitNl } from "./documents.ts";
+import { PARTY_NL, withdrawnFindings, type AdjustedBy } from "./adjustment.ts";
 import { BASIS_NL } from "./basis.ts";
 import { pageIndex, type Defect } from "./defects.ts";
 import { aiGeneratedMark, changedSinceCommit, closeCutQuote, versionAccuracyNl, complianceStatus, evaluationHash, idsAcrossVersionsNl, knownCommit, madeWith, sweepMadeWith, openCriteria, OUTAGE_NL, OUTCOME_LABEL, type ComplianceStatus, type CriterionOutcome, type CriterionResult, type Evaluation, type ReportFinding, type Signature } from "./evaluation.ts";
@@ -165,8 +166,9 @@ export const REPORT_TEXT = {
   ownerOpenSendingBoth: "Daar is geen oordeel van een persoon voor nodig. Waar het budget op was, meet een nieuwe afmaakronde ze zodra het budget omhoog gaat; de andere meet een instrument in een nieuw onderzoek dat mag versturen. Zie \"Nog uitzoeken\".",
   ownerOpenMixed: "Die meet een instrument in een nieuw onderzoek dat mag versturen, zie \"Nog uitzoeken\". Bij de andere kan geen instrument verder: een persoon legt het antwoord vast, en daarna telt het mee in de uitkomst.",
   personFound: "Vastgesteld door een persoon",
+  personAdjusted: "Bijgesteld door een persoon",
   personFailed: "Door een persoon vastgesteld",
-  personFailedIntro: "Bij deze criteria heeft een persoon vastgesteld dat de site niet voldoet. Er staat geen bevinding van een instrument achter: wat er mis is, staat in het antwoord van die persoon.",
+  personFailedIntro: "Bij deze criteria heeft een persoon vastgesteld dat de site niet voldoet. Er staat geen bevinding van een instrument achter: wat er mis is, staat in het antwoord van die persoon, of in de reden waarom die het oordeel bijstelde.",
   answers: "Vastgesteld door een persoon, niet door een instrument",
   before: "Het oordeel dat hiervoor stond",
   exempt: "Telt niet mee: op een document van voor 23 september 2018, dat de wet uitzondert zolang het niet nodig is voor een lopend proces",
@@ -286,6 +288,12 @@ export interface ChainText {
 export interface CriterionBrief {
   /** What a person recorded about open points of this criterion, one line per answer. Empty when there is none. */
   answersNl: string[];
+  /** That the outcome is a person's, in a few words for the table of outcomes; null when it is not. */
+  personNl: string | null;
+  /** What a person withdrew or adjusted (#339): what it is about, and why, what was checked and by whom. Empty when there is nothing. */
+  adjustedNl: { titleNl: string; linesNl: string[] }[];
+  /** How many findings were withdrawn, in a few words for the table of outcomes; null when there are none. */
+  withdrawnCountNl: string | null;
   /** The verdict that stood before the one that counts: what it concluded and what it left open. Empty when the verifier's verdict counts. */
   beforeNl: string[];
   /** How firm the verdict is, in one line. */
@@ -724,7 +732,7 @@ function certainty(criterion: CriterionResult): string {
   const { a, final } = criterion.rounds;
   const established = criterion.established;
   // An outcome that did not come from the verifier says so first: that is what a reader has to weigh.
-  if (established && established.by !== "verification") {
+  if (established && (established.by !== "verification" || emptied(criterion))) {
     const before = established.before ? ` Daarvoor kwam de ${established.before.roundNl} op ${roundLabel(established.before.outcome)}.` : "";
     return `${established.noteNl}${before}`;
   }
@@ -741,6 +749,9 @@ function certainty(criterion: CriterionResult): string {
   return parts.length > 0 ? `${verdict} ${parts.join(", ").replace(/^./, (letter) => letter.toUpperCase())}.` : verdict;
 }
 
+/** Whether a person withdrew every finding a round failed this criterion on (#339), and nobody said since what is left. */
+const emptied = (criterion: CriterionResult): boolean => (criterion.withdrawnFindings ?? []).length > 0 && (criterion.rounds.finish ?? criterion.rounds.final) === "failed" && criterion.outcome !== "failed" && criterion.established?.by !== "person";
+
 const roundName = (outcome: Outcome | null): string => (outcome ? OUTCOME_LABEL[outcome] : "geen oordeel");
 
 function roundsLine(criterion: CriterionResult): string {
@@ -748,10 +759,12 @@ function roundsLine(criterion: CriterionResult): string {
   const by = criterion.established?.by ?? "verification";
   // Without the documents under the exemption the outcome is another than that of the round: then no round gave the final word (#964).
   const spared = (criterion.exemptFindings ?? []).length > 0 && (finish ?? final) === "failed" && criterion.outcome !== "failed";
-  const last = spared ? "met de oude documenten erbij" : "tevens eindoordeel";
+  const withdrawn = emptied(criterion);
+  const last = withdrawn ? "met de vervallen bevindingen erbij" : spared ? "met de oude documenten erbij" : "tevens eindoordeel";
   const parts = [`Eerste beoordeling: ${roundName(a)}.`, `Controle${by === "verification" ? `, ${last}` : ""}: ${roundName(final)}.`];
   if (finish !== undefined) parts.push(`Aanvullende meting${by === "finishing" ? `, ${last}` : ""}: ${roundName(finish)}.`);
-  if (spared) parts.push(`Zonder wat onder de uitzondering voor oude documenten valt: ${OUTCOME_LABEL[criterion.outcome]}.`);
+  if (withdrawn) parts.push(`Zonder wat een persoon liet vervallen: ${OUTCOME_LABEL[criterion.outcome]}.`);
+  else if (spared) parts.push(`Zonder wat onder de uitzondering voor oude documenten valt: ${OUTCOME_LABEL[criterion.outcome]}.`);
   if (by === "person") parts.push(`Een persoon, niet een instrument, ${last}: ${OUTCOME_LABEL[criterion.outcome]}.`);
   if (by === "sessionWatch") parts.push(`Meting van de sessieduur, ${last}: ${OUTCOME_LABEL[criterion.outcome]}.`);
   return parts.join(" ");
@@ -836,6 +849,8 @@ function chainText(evaluation: Evaluation): ChainText {
   const added = findings.filter((finding) => finding.verification?.status === "unverified").length;
   const repeated = findings.filter((finding) => finding.verification?.status === "repeated").length;
   const finishedCount = evaluation.criteria.filter((criterion) => criterion.rounds.finish !== undefined).length;
+  const withdrawnCount = withdrawnFindings(evaluation).length;
+  const adjustedCount = evaluation.criteria.filter((criterion) => criterion.adjustment).length;
   const personCount = evaluation.criteria.filter((criterion) => criterion.established?.by === "person").length;
   const answeredCount = evaluation.criteria.filter((criterion) => (criterion.answers ?? []).length > 0).length;
   const dropped = evaluation.criteria.reduce((total, criterion) => total + (criterion.dropped?.length ?? criterion.droppedNl.length), 0);
@@ -855,6 +870,7 @@ function chainText(evaluation: Evaluation): ChainText {
     agreementNl:
       (finishedCount > 0 ? `Bij ${criteriaCount(finishedCount)} bleef het oordeel na de controle open door een beperking van het onderzoek; daar heeft een aanvullende meting het eindoordeel vastgesteld. Die wordt niet nog eens gecontroleerd: ${repeated === 0 ? "ze leverde geen bevinding op" : `de ${findingsCount(repeated)} uit die meting ${repeated === 1 ? "is" : "zijn"} twee keer door dezelfde beoordelaar vastgelegd, de tweede keer vanaf een verse pagina`}, en een goedkeuring uit die meting is niet door een tweede beoordelaar aangevallen. ` : "") +
       (personCount > 0 ? `Bij ${criteriaCount(personCount)} is de uitkomst vastgesteld door een persoon, niet door een instrument; dat staat bij het criterium, met de functie van die persoon. ` : "") +
+      (withdrawnCount > 0 ? `Een persoon liet ${findingsCount(withdrawnCount)} vervallen; ${withdrawnCount === 1 ? "die telt" : "die tellen"} niet mee en ${withdrawnCount === 1 ? "staat" : "staan"} met de reden in bijlage A. ` : "") +
       `Elk oordeel is in een tweede ronde gecontroleerd: de controle. Die ronde begint met een schone context en kent de eerste beoordeling: ze is een controle, geen tweede blinde beoordeling. Bij ${criteriaCount(changed)} kwam de controle op een andere uitkomst dan de eerste beoordeling; de uitkomst van de controle telt. ` +
       `Van de ${findingsCount(findings.length)} in dit rapport ${reproduced === 1 ? "is" : "zijn"} er ${reproduced} bij de controle bevestigd (een tweede beoordelaar zag het gebrek zelf opnieuw, vanaf een verse pagina) en ${added} bij de controle toegevoegd; die laatste zijn dus één keer gezien. ` +
       `${dropped === 0 ? "Geen bevinding uit de eerste beoordeling is vervallen." : `${findingsCount(dropped).replace(/^./, (letter) => letter.toUpperCase())} uit de eerste beoordeling ${dropped === 1 ? "is" : "zijn"} vervallen; de reden staat per criterium in bijlage A.`}`,
@@ -880,6 +896,7 @@ function chainText(evaluation: Evaluation): ChainText {
       { nameNl: "Verifiëren", textNl: "Een tweede ronde controleert elke bevinding vanaf een verse pagina en probeert elke goedkeuring onderuit te halen. Een bevinding is bevestigd als de tweede beoordelaar het gebrek zelf opnieuw zag. Wat niet is bevestigd, vervalt. Het oordeel van deze ronde is het eindoordeel. In het rapport heet dit de controle." },
       ...(finishedCount > 0 ? [{ nameNl: "Afmaken", textNl: "Bleef een criterium na de controle open door een beperking van het onderzoek (iets was niet gemeten, een proef stopte bij een grens, de tijd was op), dan meet een aparte beoordelaar met meer tijd wat ontbrak en komt tot een oordeel. Dat oordeel is dan het eindoordeel; het eerdere blijft bewaard. In het rapport heet dit de aanvullende meting." }] : []),
       ...(answeredCount > 0 ? [{ nameNl: "Antwoord van een persoon", textNl: "Wat geen instrument kan vaststellen, of wat een keuze van de eigenaar vraagt, heeft een persoon vastgelegd: wat is gedaan of besloten, en wat dat betekent voor het criterium. Zo'n uitkomst is vastgesteld door een persoon, niet door een instrument." }] : []),
+      ...(withdrawnCount + adjustedCount > 0 ? [{ nameNl: "Bijstellen door een persoon", textNl: "Een persoon heeft voor het tekenen een bevinding laten vervallen die niet klopte, of een oordeel bijgesteld. Vastgelegd is waarom, wat die persoon heeft nagegaan, in welke functie, en of die bij de eigenaar van de site hoort. Een taalmodel beslist dit nooit. Vervalt de laatste bevinding bij een criterium, dan voldoet het daarmee nog niet: het staat open tot een persoon vaststelt of de rest voldoet." }] : []),
       ...(evaluation.defects ? [{ nameNl: "Samenvoegen", textNl: "Bevindingen over dezelfde plek worden één gebrek. De bevindingen en de uitkomst per criterium blijven zoals ze zijn." }] : []),
       ...(weighed ? [{ nameNl: "Wegen", textNl: "Per bevinding legt een taalmodel vast welke groepen bezoekers ze hindert en wat er voor elke groep gebeurt. Daarbij staat ook of bezoekers dit deel nodig hebben voor een kerntaak van de site. Het model werkt vanuit de bevindingen en bezoekt de site niet; de ernst in het rapport volgt met een vaste tabel uit wat het vastlegde." }] : []),
     ],
@@ -941,6 +958,21 @@ function exemptLine(finding: ReportFinding, documents: Evaluation["documents"]):
   return `${sentence(finding.titleNl)} Document: ${places.join("; ")}. ${sentence(finding.observedNl)} Oplossing: ${sentence(finding.fixNl)}`;
 }
 
+/** Who changed something, how it was recorded, why and after what. */
+const adjustedLines = (by: AdjustedBy): string[] => [`Reden: ${by.reasonNl}`, `Nagegaan: ${by.didNl}`, `Door een persoon (functie: ${by.role}; ${PARTY_NL[by.party]}), ${recordedNl(by, by.adjustedAt)}`];
+
+/** What a person withdrew or adjusted at a criterion. A withdrawn finding keeps what loep saw, so a reader can weigh the reason against it. */
+function adjustedOf(criterion: CriterionResult): CriterionBrief["adjustedNl"] {
+  const { adjustment } = criterion;
+  return [
+    ...(adjustment ? [{ titleNl: `Oordeel bijgesteld van "${OUTCOME_LABEL[adjustment.from]}" naar "${OUTCOME_LABEL[adjustment.to]}"`, linesNl: adjustedLines(adjustment) }] : []),
+    ...(criterion.withdrawnFindings ?? []).map((finding) => ({
+      titleNl: `Vervallen bevinding ${finding.id}: ${finding.titleNl}`,
+      linesNl: [...adjustedLines(finding.withdrawn!), `Wat het onderzoek schreef: ${finding.observedNl}`, `Waar: ${finding.locations.map((location) => `${location.page}, ${location.where}`).join("; ")}`],
+    })),
+  ];
+}
+
 function brief(criterion: CriterionResult, documents: Evaluation["documents"]): CriterionBrief {
   const points = openPoints(criterion);
   // The points about the evaluation itself stand in appendix A alone.
@@ -948,6 +980,9 @@ function brief(criterion: CriterionResult, documents: Evaluation["documents"]): 
   const before = criterion.established?.before;
   return {
     answersNl: (criterion.answers ?? []).map(answerLine),
+    personNl: criterion.established?.by !== "person" ? null : criterion.adjustment && !(criterion.answers ?? []).length ? REPORT_TEXT.personAdjusted : REPORT_TEXT.personFound,
+    adjustedNl: adjustedOf(criterion),
+    withdrawnCountNl: criterion.withdrawnFindings?.length ? `${findingsCount(criterion.withdrawnFindings.length)} vervallen door een persoon` : null,
     beforeNl: before ? [`De ${before.roundNl} kwam op ${roundLabel(before.outcome)}: ${before.summaryNl}`, ...before.missingNl.map((point) => `Stond open: ${point.replace(/\s+/g, " ").trim()}`)] : [],
     certaintyNl: criterion.basis && criterion.basis !== "open" ? `${upperFirst(BASIS_NL[criterion.basis])}. ${certainty(criterion)}` : certainty(criterion),
     roundsNl: roundsLine(criterion),
@@ -964,8 +999,9 @@ function brief(criterion: CriterionResult, documents: Evaluation["documents"]): 
       if (!ruling || !(ruling in REPORT_TEXT.ruling)) return null;
       const finding = ruling === "finding" ? criterion.findings.find((entry) => entry.key !== undefined && entry.key === observation.finding) : undefined;
       const spared = ruling === "finding" && (criterion.exemptFindings ?? []).some((entry) => entry.key !== undefined && entry.key === observation.finding);
+      const withdrawn = ruling === "finding" && (criterion.withdrawnFindings ?? []).some((entry) => entry.key !== undefined && entry.key === observation.finding);
       const basis = criterion.placeBasis?.[criterion.observations.indexOf(observation)];
-      return { labelNl: `${REPORT_TEXT.ruling[ruling]}${basis ? ` (${basis === "measured" ? "gemeten" : "waarneming van een agent"})` : ""}${spared ? ", telt niet mee door de uitzondering voor oude documenten" : ""}`, findingId: finding?.id ?? null };
+      return { labelNl: `${REPORT_TEXT.ruling[ruling]}${basis ? ` (${basis === "measured" ? "gemeten" : "waarneming van een agent"})` : ""}${spared ? ", telt niet mee door de uitzondering voor oude documenten" : ""}${withdrawn ? ", vervallen door een persoon" : ""}`, findingId: finding?.id ?? null };
     }),
   };
 }
@@ -1056,7 +1092,7 @@ function forStatusB(evaluation: Evaluation, layer: DecisionLayer): ReportDerived
 function todo(evaluation: Evaluation): ReportDerived["todo"] {
   const findings = sortedFindings(evaluation);
   return {
-    person: evaluation.criteria.filter((criterion) => criterion.established?.by === "person" && criterion.outcome === "failed").map((criterion) => ({ criterion: criterion.id, textNl: (criterion.answers ?? []).filter((answer) => answer.outcome === "failed").map((answer) => `${answer.didNl.replace(/\.$/, "")} (functie: ${answer.role})`).join("; ") })),
+    person: evaluation.criteria.filter((criterion) => criterion.established?.by === "person" && criterion.outcome === "failed").map((criterion) => ({ criterion: criterion.id, textNl: [...(criterion.answers ?? []).filter((answer) => answer.outcome === "failed").map((answer) => ({ textNl: answer.didNl, role: answer.role })), ...(criterion.adjustment?.to === "failed" ? [{ textNl: criterion.adjustment.reasonNl, role: criterion.adjustment.role }] : [])].map((entry) => `${entry.textNl.replace(/\.$/, "")} (functie: ${entry.role})`).join("; ") })),
     vendor: evaluation.vendor
       ? {
           nameNl: evaluation.vendor.nameNl,
@@ -1861,7 +1897,8 @@ function outcomeNote(criterion: CriterionResult, derived: ReportDerived): string
   const cards = [...new Set(criterion.findings.map((finding) => derived.details[finding.id]!.cardId))].map((id) => derived.cards.find((card) => card.id === id)!);
   return [
     ...cards.map((card) => `[${esc(card.titleNl)}](#${card.id})`),
-    ...(criterion.established?.by === "person" ? [REPORT_TEXT.personFound] : []),
+    ...(short.personNl ? [short.personNl] : []),
+    ...(short.withdrawnCountNl ? [`[${esc(short.withdrawnCountNl)}](#${appendixAnchor(criterion.id)})`] : []),
     ...(short.exemptCountNl ? [`[${esc(short.exemptCountNl)}](#${appendixAnchor(criterion.id)})`] : []),
     ...(short.openWhyNl ? [short.openListedNl ? `[${esc(short.openWhyNl)}](#${openAnchor(criterion.id)})` : esc(short.openWhyNl)] : []),
   ].join("<br>");
@@ -1887,6 +1924,7 @@ function appendixEntry(criterion: CriterionResult, derived: ReportDerived, pictu
     "",
     ...(short.coverageNl ? [`${REPORT_TEXT.measured}: ${esc(short.coverageNl)}`, ""] : []),
     ...criterion.findings.flatMap((finding) => findingLines(finding, derived, pictures)),
+    ...short.adjustedNl.flatMap((entry) => [`**${esc(entry.titleNl)}**`, "", ...bullets(entry.linesNl.map(esc)), ""]),
     ...(short.exemptNl.length > 0 ? [`${REPORT_TEXT.exempt}:`, "", ...bullets(short.exemptNl.map(esc)), ""] : []),
   ];
   if (criterion.observations.length > 0) {
