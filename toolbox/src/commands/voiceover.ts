@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { cliArgs } from "../lib/commands.ts";
-import { awaitStop, enterUser, inUse, leaveUser, markStopping, type InUse } from "../lib/voiceover-users.ts";
-import { COPIED_FILES, GUEST_DIR, GuestQueue, isReady, lumeGuest, markStarting, putFile, read, realClock, recordedStart, shutdown, start, statusNl, VM_NAME, voiceoverStatus, type Clock, type Guest } from "../lib/voiceover.ts";
+import { awaitStart, awaitStop, enterUser, inUse, leaveUser, markStopping, type InUse } from "../lib/voiceover-users.ts";
+import { COPIED_FILES, GUEST_DIR, GuestQueue, isReady, lumeGuest, markStarting, putFile, read, realClock, recordedStart, runningReading, shutdown, start, statusNl, VM_NAME, voiceoverStatus, type Clock, type Guest, type StopClaim } from "../lib/voiceover.ts";
 import { otherSessionProcesses, type SessionProcess } from "../session/client.ts";
 
 const run = promisify(execFile);
@@ -15,6 +15,8 @@ export const VOICEOVER_USAGE = `loep audit voiceover <command>
 
   start [--run <run>]                    Boot the virtual Mac and warm it up: three spoken sentences, then VoiceOver on and off
                                          once. A boot whose warm-up fails is shut down and done again, at most three boots.
+                                         Without a route to a virtual Mac that runs, it is stopped and booted again once,
+                                         unless another run uses it. Waits for a start of another process that still runs.
                                          Progress with times on stderr; 9 minutes, 20 to 30 with a restart. Leave it running during an evaluation.
                                          Leaves word on this machine while it runs and how it ended, for status. --run enters
                                          the run as a user of the virtual Mac until stop --run, or until it writes nothing for 6 hours
@@ -45,14 +47,44 @@ const IMAGE = "macos-tahoe-vanilla:latest";
 const CPUS = "4";
 const MEMORY = "6GB";
 
+/**
+ * What `start` asks before it stops a virtual Mac it cannot see into: the same users as `stop` looks
+ * at, and a reading that runs now, also one by hand. A start that ran already was waited for
+ * (`awaitStart`); one that began at the same moment is found in the file of a start that runs.
+ */
+export function stopClaim(run: string | undefined, others: () => Promise<SessionProcess[]> = () => otherSessionProcesses(run)): StopClaim {
+  let done = (): void => undefined;
+  const release = (): void => {
+    done();
+    done = () => undefined;
+  };
+  return {
+    release,
+    async take() {
+      done = markStopping();
+      const found = inUse(run);
+      const users = found.users;
+      const starting = found.starting?.pid === process.pid ? null : found.starting;
+      const reading = runningReading();
+      const sessions = users.length > 0 || starting || reading ? [] : await others();
+      const why = [usersNl({ users, starting }), reading ? `een voorlezing loopt nog (proces ${reading})` : "", sessions.length > 0 ? `${sessions.length === 1 ? "een ander onderzoek heeft" : `${sessions.length} andere onderzoeken hebben`} nog sessies lopen` : ""].filter(Boolean).join(" en ");
+      if (why === "") return null;
+      release();
+      return why;
+    },
+  };
+}
+
 /** `loep audit voiceover start`: exit 0 when VoiceOver is ready to read. With a run, the run is entered as a user first. */
-export async function voiceoverStart(flags: { run?: string | undefined } = {}, guest: Guest = lumeGuest()): Promise<number> {
+export async function voiceoverStart(flags: { run?: string | undefined } = {}, guest: Guest = lumeGuest(), clock: Clock = realClock, others?: () => Promise<SessionProcess[]>): Promise<number> {
   if (flags.run) enterUser(flags.run);
+  await awaitStart(undefined, undefined, clock, (pid) => process.stderr.write(`een andere start loopt nog (proces ${pid}); deze wacht tot die klaar is\n`));
+  const claim = stopClaim(flags.run, others);
   // Entered and the file of a start written, then a stop that runs now is waited for: see markStopping.
   const started = await recordedStart(async () => {
     if (await awaitStop()) process.stderr.write("een stop liep nog; de virtuele Mac is nu afgesloten en start opnieuw\n");
-    return start(guest, (line) => process.stderr.write(`${line}\n`));
-  });
+    return start(guest, (line) => process.stderr.write(`${line}\n`), clock, undefined, claim);
+  }).finally(claim.release);
   process.stdout.write(`${JSON.stringify({ ok: started.ok, boots: started.boots, seconds: started.seconds, attempts: started.attempts, ...(started.versions ? { versions: started.versions } : {}), ...(started.error ? { error: started.error } : {}) })}\n`);
   return started.ok ? 0 : 1;
 }
@@ -104,11 +136,16 @@ export function stopRefusedNl(others: SessionProcess[]): string {
   return `geweigerd: de virtuele Mac blijft aan. Op deze machine ${others.length === 1 ? "heeft een ander onderzoek" : `hebben ${others.length} andere onderzoeken`} nog sessies lopen, en ${others.length === 1 ? "dat kan" : "die kunnen"} VoiceOver nog nodig hebben.${runs} Het onderzoek dat als laatste klaar is, stopt de virtuele Mac. Is het je eigen run, geef die dan mee: loep audit voiceover stop --run <run>. Weet je zeker dat geen onderzoek hem nog gebruikt, stop hem dan met: loep audit voiceover stop --force`;
 }
 
-/** Why `voiceover stop` leaves the virtual Mac up because another run is entered or a start runs, and what to do. */
-export function inUseNl({ users, starting }: InUse): string {
+/** Who uses the virtual Mac, after "want"; empty when nobody does. */
+function usersNl({ users, starting }: InUse): string {
   const runs = users.length === 0 ? "" : `${users.length === 1 ? "een ander onderzoek gebruikt" : `${users.length} andere onderzoeken gebruiken`} hem nog (${users.map((user) => user.run).join(" en ")})`;
   const start = starting ? `een start loopt nog (proces ${starting.pid})` : "";
-  return `geweigerd: de virtuele Mac blijft aan, want ${[runs, start].filter(Boolean).join(" en ")}. Het onderzoek dat als laatste klaar is, stopt de virtuele Mac. Is het je eigen run, geef die dan mee: loep audit voiceover stop --run <run>. Een onderzoek dat 6 uur niets schreef, telt niet meer mee. Weet je zeker dat niemand hem nog gebruikt, stop hem dan met: loep audit voiceover stop --force`;
+  return [runs, start].filter(Boolean).join(" en ");
+}
+
+/** Why `voiceover stop` leaves the virtual Mac up because another run is entered or a start runs, and what to do. */
+export function inUseNl(found: InUse): string {
+  return `geweigerd: de virtuele Mac blijft aan, want ${usersNl(found)}. Het onderzoek dat als laatste klaar is, stopt de virtuele Mac. Is het je eigen run, geef die dan mee: loep audit voiceover stop --run <run>. Een onderzoek dat 6 uur niets schreef, telt niet meer mee. Weet je zeker dat niemand hem nog gebruikt, stop hem dan met: loep audit voiceover stop --force`;
 }
 
 /**
@@ -132,6 +169,10 @@ export async function voiceoverStop(flags: StopFlags = {}, guest: Guest = lumeGu
       }
     }
     const how = await shutdown(guest);
+    if (how === "still-running") {
+      process.stdout.write(`${JSON.stringify({ ok: false, stopped: "niet gestopt", error: "de virtuele Mac draait nog, ook na lume stop" })}\n`);
+      return 1;
+    }
     process.stdout.write(`${JSON.stringify({ ok: true, stopped: how === "clean" ? "netjes afgesloten" : how === "forced" ? "afsluiten in de gast lukte niet: hard gestopt" : "de virtuele Mac draaide niet" })}\n`);
     return 0;
   } finally {

@@ -579,37 +579,78 @@ function silentGuest(reach: Omit<Reach, "state">) {
   return { guest, api };
 }
 
-test("start: a guest the host keeps this process from ends the start at once, with the setting to look at, and is not booted again", async () => {
-  const refused = { address: "192.0.2.7", port22: "EHOSTUNREACH" };
-  // Running already: nothing to wait for.
-  const ran = silentGuest(refused);
+/** A guest without a route to it until it is stopped and booted again, `cures` times over; its plug can only be pulled. */
+function unreachableGuest(cures = 1) {
+  const { guest, api } = fakeGuest({ state: "running" });
+  const seen = { shutdownsAsked: 0 };
+  const cut = (): boolean => guest.boots < cures;
+  const cutOff: Guest = {
+    ...api,
+    exec: async (command, seconds) => {
+      if (!cut()) return api.exec(command, seconds);
+      if (command.includes("shutdown")) seen.shutdownsAsked += 1;
+      return null;
+    },
+    reach: async () => ({ state: guest.state, address: "192.0.2.7", port22: cut() ? "EHOSTUNREACH" : "open" }),
+  };
+  return { guest, seen, api: cutOff };
+}
+
+test("start: a running guest without a route to it is stopped and booted again once, and then warmed up", async () => {
+  const { guest, seen, api } = unreachableGuest();
   const clock = fakeClock();
   const lines: string[] = [];
-  const started = await start(ran.api, (line) => lines.push(line), clock, () => Buffer.from(""));
+  const calls: string[] = [];
+  const claim = { take: async () => (calls.push(`take, halts ${guest.halts}`), null), release: () => void calls.push(`release, ${guest.state}, boots ${guest.boots}`) };
+  const started = await start(api, (line) => lines.push(line), clock, files, claim);
+  assert.equal(started.ok, true, started.error);
+  assert.deepEqual([guest.halts, guest.boots], [1, 1]);
+  assert.equal(seen.shutdownsAsked, 0, "a command to shut down cannot arrive, so it is not waited for");
+  assert.ok(clock.slept < (LIMITS.refusedSeconds + 60) * 1000);
+  assert.deepEqual(started.attempts[0], "start 1: geen route naar de virtuele Mac");
+  assert.match(started.attempts[1]!, /^start 2: opgewarmd/);
+  assert.deepEqual(calls, ["take, halts 0", "release, running, boots 1"], "who else uses it is asked before the stop, and the word of the stop stays until it runs again");
+  assert.ok(lines.some((line) => /No route to host.*loep stopt hem en start hem één keer opnieuw/.test(line)));
+});
+
+test("start: when another boot does not help, the setting is named, and there is no second one", async () => {
+  const refused = { address: "192.0.2.7", port22: "EHOSTUNREACH" };
+  const ran = silentGuest(refused);
+  const clock = fakeClock();
+  const started = await start(ran.api, () => undefined, clock, files);
   assert.equal(started.ok, false);
-  assert.match(started.error!, /niet bereikbaar/);
-  assert.match(started.error!, /poort 22 van 192\.0\.2\.7 geeft "No route to host"/);
-  assert.match(started.error!, /Privacy en beveiliging > Lokaal netwerk/);
+  assert.match(started.error!, /poort 22 van 192\.0\.2\.7 geeft "No route to host".*Stoppen en opnieuw starten hielp niet.*Privacy en beveiliging > Lokaal netwerk/);
   assert.doesNotMatch(started.error!, /bureaublad|automatisch in/);
-  assert.equal(clock.slept, 0, "no wait for a desktop that cannot be seen");
-  assert.equal(ran.guest.boots, 0);
-  assert.equal(ran.guest.halts, 0, "the guest is fine and stays up");
-  assert.ok(!ran.guest.commands.some((command) => command.includes("shutdown")));
-  assert.deepEqual(started.attempts, ["start 1: de host weigert het verkeer naar de virtuele Mac"]);
-  assert.ok(lines.some((line) => line.includes("Lokaal netwerk")));
+  assert.deepEqual([ran.guest.halts, ran.guest.boots, ran.guest.state], [1, 1, "running"]);
+  assert.equal(clock.slept, (LIMITS.refusedSeconds + LIMITS.desktopSeconds) * 1000, "a guest booted here gets the whole wait a boot may take");
+  assert.deepEqual(started.attempts, ["start 1: geen route naar de virtuele Mac", "start 2: geen route naar de virtuele Mac"]);
 
-  assert.match(started.error!, /loep audit voiceover stop/, "the way out when the setting is on and the guest hangs");
+  // A guest that lume does not stop is not booted a second time next to itself.
+  const stuck = silentGuest(refused);
+  const left = await start({ ...stuck.api, halt: async () => undefined }, () => undefined, fakeClock(), files);
+  assert.match(left.error!, /Stoppen lukte niet: de virtuele Mac draait nog/);
+  assert.equal(stuck.guest.boots, 0);
+});
 
-  // Booted here: a guest that boots has no network yet, so it gets the whole wait a boot may take.
-  const booted = silentGuest(refused);
-  booted.guest.state = "stopped";
-  const second = fakeClock();
-  const again = await start(booted.api, () => undefined, second, () => Buffer.from(""));
-  assert.match(again.error!, /Lokaal netwerk/);
-  assert.equal(booted.guest.boots, 1, "one boot, not three");
-  assert.equal(booted.guest.halts, 0);
-  assert.equal(second.slept, LIMITS.desktopSeconds * 1000);
-  assert.equal(booted.guest.reaches, 1, "the port is not tried before the guest had time to come up");
+test("start: a guest it cannot see into is never stopped while another run uses it", async () => {
+  for (const port22 of ["EHOSTUNREACH", "timeout"]) {
+    const { guest, api } = silentGuest({ address: "192.0.2.7", port22 });
+    const started = await start(api, () => undefined, fakeClock(), files, { take: async () => "een ander onderzoek gebruikt hem nog (/runs/other)", release: () => undefined });
+    assert.equal(started.ok, false);
+    assert.match(started.error!, /want een ander onderzoek gebruikt hem nog \(\/runs\/other\)\. Draai deze start opnieuw/);
+    assert.deepEqual([guest.halts, guest.boots, guest.state], [0, 0, "running"], port22);
+    assert.ok(!guest.commands.some((command) => command.includes("shutdown")));
+  }
+});
+
+test("start: a running guest that has no route for a moment is not stopped for it", async () => {
+  const { guest, api } = fakeGuest({ state: "running" });
+  const clock = fakeClock();
+  const back = clock.now() + 30_000;
+  const cut = (): boolean => clock.now() < back;
+  const started = await start({ ...api, exec: async (command, seconds) => (cut() ? null : api.exec(command, seconds)), reach: async () => ({ state: guest.state, address: "192.0.2.7", port22: cut() ? "EHOSTUNREACH" : "open" }) }, () => undefined, clock, files);
+  assert.equal(started.ok, true, started.error);
+  assert.deepEqual([guest.halts, guest.boots], [0, 0]);
 });
 
 test("start: a guest booted here that has no route for its first minutes and then comes up is warmed up, not called refused", async () => {
@@ -629,12 +670,23 @@ test("start: a guest booted here that has no route for its first minutes and the
   assert.equal(reaches, 0);
 });
 
+test("start: a running guest that stands still for four minutes, as at the first speech, is waited for and not stopped", async () => {
+  const { guest, api } = fakeGuest({ state: "running" });
+  const clock = fakeClock();
+  const back = clock.now() + 260_000;
+  let asked = 0;
+  const still = (): boolean => clock.now() < back;
+  const started = await start({ ...api, exec: async (command, seconds) => (still() ? null : api.exec(command, seconds)), reach: async () => ({ state: guest.state, address: "192.0.2.7", port22: still() ? ["timeout", "EHOSTDOWN", "EHOSTUNREACH"][(asked += 1) % 3]! : "open" }) }, () => undefined, clock, files);
+  assert.equal(started.ok, true, started.error);
+  assert.deepEqual([guest.halts, guest.boots], [0, 0]);
+});
+
 test("start: a guest that gives no answer over ssh is not called a guest without a desktop, and what port 22 said is told", async () => {
   for (const [reach, told] of [
-    [{ address: "192.0.2.7", port22: "open" }, /geen antwoord over ssh binnen 240 seconden; poort 22 van 192\.0\.2\.7 neemt wel een verbinding aan/],
-    [{ address: "192.0.2.7", port22: "ECONNREFUSED" }, /geen antwoord over ssh binnen 240 seconden; een verbinding naar poort 22 van 192\.0\.2\.7 geeft ECONNREFUSED/],
-    [{ address: "192.0.2.7", port22: "timeout" }, /geen antwoord over ssh binnen 240 seconden; poort 22 van 192\.0\.2\.7 neemt binnen 5 seconden geen verbinding aan/],
-    [{ address: null, port22: null }, /geen antwoord over ssh binnen 240 seconden; lume geeft geen adres voor de virtuele Mac/],
+    [{ address: "192.0.2.7", port22: "open" }, /geen antwoord over ssh binnen (300|240) seconden; poort 22 van 192\.0\.2\.7 neemt wel een verbinding aan/],
+    [{ address: "192.0.2.7", port22: "ECONNREFUSED" }, /geen antwoord over ssh binnen (300|240) seconden; een verbinding naar poort 22 van 192\.0\.2\.7 geeft ECONNREFUSED/],
+    [{ address: "192.0.2.7", port22: "timeout" }, /geen antwoord over ssh binnen (300|240) seconden; poort 22 van 192\.0\.2\.7 neemt binnen 5 seconden geen verbinding aan/],
+    [{ address: null, port22: null }, /geen antwoord over ssh binnen (300|240) seconden; lume geeft geen adres voor de virtuele Mac/],
   ] as const) {
     const { guest, api } = silentGuest(reach);
     const started = await start(api, () => undefined, fakeClock(), () => Buffer.from(""));
@@ -688,7 +740,7 @@ test("status: a running guest the host keeps this process from is said to be out
     const status = await voiceoverStatus(silentGuest({ address: "192.0.2.7", port22: "EHOSTUNREACH" }).api, "vm", dir);
     assert.deepEqual(status.refused, { state: "running", address: "192.0.2.7", port22: "EHOSTUNREACH" });
     assert.equal(isReady(status), false);
-    assert.match(statusNl(status), /^draait maar is vanuit dit proces niet bereikbaar: .*Privacy en beveiliging > Lokaal netwerk/);
+    assert.match(statusNl(status), /^draait maar is vanuit dit proces niet bereikbaar: .*Draai loep audit voiceover start.*één keer opnieuw.*Helpt dat niet.*Privacy en beveiliging > Lokaal netwerk/);
     // While a start runs the guest may still boot: the port says nothing then.
     markStarting(process.pid, "vm", dir);
     const starting = await voiceoverStatus(silentGuest({ address: "192.0.2.7", port22: "EHOSTUNREACH" }).api, "vm", dir);

@@ -12,7 +12,7 @@ process.env.LOEP_VOICEOVER_VM = "loep-voiceover-test";
 after(() => rmSync(home, { recursive: true, force: true }));
 
 const { voiceoverStart, voiceoverStop } = await import("../src/commands/voiceover.ts");
-const { awaitStop, enterUser, leaveUser, markStopping, otherUsers, renewUser, USER_IDLE_MS } = await import("../src/lib/voiceover-users.ts");
+const { awaitStart, awaitStop, enterUser, leaveUser, markStopping, otherUsers, renewUser, USER_IDLE_MS } = await import("../src/lib/voiceover-users.ts");
 const { stateDir, VM_NAME } = await import("../src/lib/voiceover.ts");
 type Guest = import("../src/lib/voiceover.ts").Guest;
 type GuestState = import("../src/lib/voiceover.ts").GuestState;
@@ -195,4 +195,100 @@ test("with no run entered, the sessions of another run still keep the virtual Ma
   const entered = await printed(() => voiceoverStop({}, api, async () => assert.fail("the entries already refuse")));
   assert.match(entered.out.error as string, /een ander onderzoek gebruikt hem nog/);
   assert.equal(seen.shutdowns, 0);
+});
+
+test("an entry of a run that was sealed or packed after it was entered is removed; a seal of an earlier round is not the end", () => {
+  clearUsers();
+  const hourAgo = new Date(Date.now() - 60 * 60_000);
+  const [sealed, packed, again, open] = [makeRun(), makeRun(), makeRun(), makeRun()];
+  writeFileSync(join(again, "evidence-index.json"), "{}");
+  utimesSync(join(again, "evidence-index.json"), new Date(hourAgo.getTime() - 60_000), new Date(hourAgo.getTime() - 60_000));
+  for (const run of [sealed, packed, again, open]) enterUser(run, VM_NAME(), stateDir(), hourAgo);
+  writeFileSync(join(sealed, "evidence-index.json"), "{}");
+  writeFileSync(join(packed, "gepakt.json"), "{}");
+  assert.deepEqual(otherUsers().map((user) => user.run).sort(), [again, open].sort());
+  assert.equal(readdirSync(join(stateDir(), `${VM_NAME()}.users`)).length, 2, "the entries of the runs that are done are removed");
+});
+
+/** A running guest without a route to it, that boots into one that is not there: the start ends at once after the boot. */
+function cutOffGuest() {
+  const seen = { state: "running" as GuestState, halts: 0, boots: 0, stoppingAtHalt: false };
+  const api: Guest = {
+    state: async () => seen.state,
+    boot: async () => void ((seen.boots += 1), (seen.state = "running")),
+    halt: async () => void ((seen.halts += 1), (seen.state = "stopped"), (seen.stoppingAtHalt = readdirSync(stateDir()).includes(`${VM_NAME()}.stopping.json`))),
+    exec: async () => null,
+    reach: async () => ({ state: seen.state, address: "192.0.2.7", port22: "EHOSTUNREACH" }),
+  };
+  let time = Date.now();
+  const clock = { now: () => time, sleep: async (ms: number) => void (time += ms) };
+  return { seen, api, clock };
+}
+
+test("start stops a guest without a route only when no other run, reading or session uses it", async () => {
+  clearUsers();
+  const own = makeRun();
+  const lock = join(stateDir(), `${VM_NAME()}.lock`);
+  const other = makeRun();
+  const cases: [string, RegExp, () => void, () => void, (() => Promise<{ run: string; sessions: number }[]>)?][] = [
+    ["run", /een ander onderzoek gebruikt hem nog/, () => enterUser(other), () => leaveUser(other)],
+    // The parent of this test stands in for another process that is alive.
+    ["reading", /een voorlezing loopt nog/, () => writeFileSync(lock, `${process.ppid} ${Date.now()}\n`), () => rmSync(lock, { force: true })],
+    ["session", /een ander onderzoek heeft nog sessies lopen/, () => undefined, () => undefined, async () => [{ run: "/runs/other", sessions: 1 }]],
+  ];
+  for (const [name, why, enter, leave, sessions] of cases) {
+    enter();
+    const { seen, api, clock } = cutOffGuest();
+    const { code, out } = await printed(() => voiceoverStart({ run: own }, api, clock, sessions ?? noSessions));
+    leave();
+    assert.equal(code, 1);
+    assert.match(out.error as string, why);
+    assert.deepEqual([seen.halts, seen.boots, seen.state], [0, 0, "running"], name);
+    assert.ok(!readdirSync(stateDir()).includes(`${VM_NAME()}.stopping.json`), "no word of a stop is left");
+  }
+
+  // The own run, a run that is done and a lock of a process that is gone do not count.
+  enterUser(other);
+  writeFileSync(join(other, "evidence-index.json"), "{}");
+  utimesSync(join(other, "evidence-index.json"), new Date(Date.now() + 1000), new Date(Date.now() + 1000));
+  writeFileSync(lock, `${2 ** 22 + 1} ${Date.now()}\n`);
+  const { seen, api, clock } = cutOffGuest();
+  const { out } = await printed(() => voiceoverStart({ run: own }, api, clock, noSessions));
+  rmSync(lock, { force: true });
+  assert.deepEqual([seen.halts, seen.boots], [1, 1]);
+  assert.equal(seen.stoppingAtHalt, true, "a start of another run at this moment waits");
+  assert.match(out.error as string, /Stoppen en opnieuw starten hielp niet/);
+  assert.ok(!readdirSync(stateDir()).includes(`${VM_NAME()}.stopping.json`));
+});
+
+test("a start waits for a start of another process, and leaves the guest that one warms up alone", async () => {
+  clearUsers();
+  const starting = join(stateDir(), `${VM_NAME()}.starting.json`);
+  const { seen, api, clock } = cutOffGuest();
+  // The parent of this test stands in for the other start: it is done after ten minutes, and the guest is then reachable and warm.
+  writeFileSync(starting, `${JSON.stringify({ pid: process.ppid, since: new Date(clock.now()).toISOString() })}\n`);
+  const done = clock.now() + 600_000;
+  let asked = 0;
+  const { sleep } = clock;
+  clock.sleep = async (ms: number) => {
+    await sleep(ms);
+    if (clock.now() >= done) rmSync(starting, { force: true });
+  };
+  const warm: Guest = {
+    ...api,
+    exec: async (command) => {
+      if (clock.now() < done) asked += 1;
+      if (command.includes(".loep-voiceover-warm")) return "warm";
+      if (command.includes("reader.js")) return "started";
+      return command.startsWith("cat /tmp/") ? '{"ok":true}' : "";
+    },
+  };
+  const { code } = await printed(() => voiceoverStart({}, warm, clock, noSessions));
+  assert.equal(code, 0);
+  assert.equal(asked, 0, "the guest is not touched while the other start runs");
+  assert.deepEqual([seen.halts, seen.boots], [0, 0]);
+  // A record from long ago is of a start that was cut off, also when its process number is in use again.
+  writeFileSync(starting, `${JSON.stringify({ pid: process.ppid, since: new Date(clock.now() - 3 * 60 * 60_000).toISOString() })}\n`);
+  assert.equal(await awaitStart(VM_NAME(), stateDir(), clock), false);
+  rmSync(starting, { force: true });
 });

@@ -85,6 +85,14 @@ test("voiceover stop leaves the virtual Mac up while another run on this machine
   assert.deepEqual([down.code, down.printed.stopped], [0, "de virtuele Mac draaide niet"]);
 });
 
+test("voiceover stop pulls the plug at once when there is no route to the guest", async () => {
+  const cut = fakeGuest("running");
+  const api: Guest = { ...cut.api, reach: async () => ({ state: cut.guest.state, address: "192.0.2.7", port22: "EHOSTUNREACH" }) };
+  const forced = await stop({}, api, async () => [], nobody);
+  assert.deepEqual([forced.code, forced.printed.stopped, cut.guest.state], [0, "afsluiten in de gast lukte niet: hard gestopt", "stopped"]);
+  assert.deepEqual(cut.guest.commands, []);
+});
+
 test("the refusal counts the runs and names the ones that said who they are", () => {
   const text = stopRefusedNl([{ run: "/runs/a", sessions: 1 }, { run: null, sessions: null }]);
   assert.match(text, /hebben 2 andere onderzoeken nog sessies lopen, en die kunnen VoiceOver nog nodig hebben\. Het gaat om \/runs\/a \(1 sessie\)\./);
