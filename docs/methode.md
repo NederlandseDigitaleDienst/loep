@@ -506,6 +506,12 @@ Een aanbeveling mag geen uitweg worden voor wat fout is. Daarom:
 
 Een regel die strenger is dan de letter van het criterium, hoort hier en niet onder de beslisregels. Zo is de regel voor kaarten bij 1.3.2 sinds 0.3.0 aanbeveling A1: daar klopt de leesvolgorde, en de norm vraagt niet meer.
 
+## Betwiste lezingen
+
+Nederlandse en Belgische onderzoeksbureaus leggen in [WCAG-Audit-Discussions](https://github.com/WCAG-Audit-Discussions/NL-BE) vast hoe zij een criterium lezen, en ook waar ze het niet eens worden. Een procedure noemt die issues onder het kopje "Gedeelde lezing", met hun status en met wat loep doet: volgen, of afwijken met de reden erbij. Rust een bevinding op een lezing waar de bureaus het niet over eens zijn, dan noemt ze het issue. Het rapport zet die bevindingen aan het eind van het hoofdstuk met gebreken apart op een rij. Ze tellen gewoon mee; wie tekent, ziet zo welke afkeuringen een ander bureau misschien niet geeft.
+
+De lijst staat in `toolbox/data/shared-readings.json`. `just shared-readings` vergelijkt haar met de issues op GitHub en faalt als er iets veranderde. Dat gebeurt ook elke week vanzelf.
+
 ## Een volgend onderzoek
 
 `audit evaluate --previous` laat een bevinding op dezelfde plek onder hetzelfde criterium haar nummer houden. `dev diff` legt twee evaluaties van dezelfde site naast elkaar en schrijft `verschil.md`: opgelost, gebleven, nieuw, en de criteria met een andere uitkomst, gekoppeld op criterium, pagina en plek. Dat is een werkdocument en geen deel van het rapport. Voor twee concepten, of een concept en een rapport, is dit het enige overzicht.

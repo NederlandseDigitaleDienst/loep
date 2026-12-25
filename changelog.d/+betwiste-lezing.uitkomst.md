@@ -1,0 +1,1 @@
+Zeven procedures hebben een eigen kopje met de gedeelde lezing van Nederlandse en Belgische onderzoeksbureaus. Een bevinding op een lezing waar de bureaus het niet over eens zijn, zegt dat, en het rapport zet die bevindingen apart op een rij. Bij 1.2.5 geldt dat voor een video zonder pauze waarin een beschrijving past. (#969)

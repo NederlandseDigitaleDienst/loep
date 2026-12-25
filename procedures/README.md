@@ -25,6 +25,7 @@ limits: "..."                          # optioneel
 ## Beslisregels
 ## Aanbevelingen                        # optioneel
 ## Bewijs bij goedkeuring
+## Gedeelde lezing                      # optioneel
 ## Valkuilen
 ## Wat de veegronde moet leveren
 ```
@@ -54,6 +55,7 @@ limits: "..."                          # optioneel
 5. **Bewijs bij goedkeuring**: wat er minimaal in de waarnemingen moet staan voordat een goedkeuring telt, uit het dossier en uit wat de beoordelaar zelf heeft gemeten. Altijd met aantallen, en in lijn met `pass_observations`.
 6. **Wat de veegronde moet leveren**: de laatste sectie. Eén regel per dekking die het dossier moet bevatten voordat een goedkeuring kan: welk onderdeel, op welke pagina's, in welke toestanden, breedtes en kleurenschema's, en of het dossier dit nu al heeft ("nieuw" als de veegronde het nog moet gaan leveren). Een goedkeuring rust op die dekking plus een steekproef van de beoordelaar. Mist het dossier een dekking, dan schrijft de beoordelaar `veegronde mist: ...` in `missingNl`. Elk open punt daar begint met zijn soort: `mens nodig:`, `keuze nodig:` of `versturen niet toegestaan:` voor wat de eigenaar van de site moet nagaan, kiezen of toestaan, en `veegronde mist:`, `budget op:` of `proef werkte niet:` voor wat over het onderzoek zelf gaat. Zijn er alleen punten van de tweede groep en is er niets fout gevonden, dan kan het oordeel zeggen "geen afwijking gevonden, niet volledig gemeten"; de uitkomst blijft `cantTell`.
 8. **Aanbevelingen** (optioneel, na de beslisregels): regels A1, A2, enzovoort, voor een patroon dat de site beter maakt en dat de norm niet vraagt, elk met de bron (de gangbare onderzoekspraktijk, een patroon uit een designsysteem). Een aanbeveling verandert de uitkomst nooit, en een regel hier noemt er geen. Wat de norm fout noemt, hoort onder een beslisregel; een regel die strenger is dan de letter van het criterium, hoort hier. Een agent geeft alleen een aanbeveling onder een regel uit deze sectie.
+9. **Gedeelde lezing** (optioneel, vóór de valkuilen): de issues van [WCAG-Audit-Discussions](https://github.com/WCAG-Audit-Discussions/NL-BE) bij dit criterium, elk als `- NL-BE #39 (consensus onduidelijk): ...`, met wat de bureaus vinden en of loep het volgt of ervan afwijkt en waarom. Zijn de bureaus het niet eens, dan staat er welke zin een bevinding meekrijgt. Het rapport zet bevindingen die zo'n issue noemen apart op een rij. De lijst staat in `toolbox/data/shared-readings.json`; `just shared-readings` vergelijkt haar met de bron.
 7. **Valkuilen** (staat in het bestand vóór de vorige sectie): bekende valse meldingen van engines, methoden waarvan bekend is dat ze hier fout meten, en waar dit criterium ophoudt en een ander begint.
 
 Een goedkeuring vraagt positief bewijs. Kan het dossier een deel van het criterium niet aantonen, schrijf dan onder "Zelf nagaan" met welk commando de beoordelaar het wel aantoont. Kan geen instrument het aantonen, schrijf dan een beslisregel die in dat geval op `cantTell` uitkomt, en zet de beperking in `limits`. Een procedure die een criterium laat slagen omdat er niets gevonden is, is fout.

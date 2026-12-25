@@ -815,6 +815,10 @@ function defectsChapter(context: Context): string {
     const cards = derived.cards.filter((card) => card.severity === severity);
     parts.push(spacer(40), title(derived.severityHeadingNl[severity]!, 3, 3), spacer(16), stack(cards.map((card) => defectCard(card, context)).join(""), { gap: 24 }));
   }
+  if (derived.disputed.length > 0) {
+    const items = derived.disputed.map((item) => `${link(`#${ID.criterion(item.criterion)}`, attr(item.criterion))}: ${link(`#${item.cardId}`, inline(item.titleNl))}. ${item.readings.map((reading) => `${link(reading.url, attr(reading.nameNl))}, ${attr(reading.statusNl)}`).join("; ")}`);
+    parts.push(spacer(40), title(REPORT_TEXT.disputed, 3, 3), spacer(8), rich(`<p>${attr(REPORT_TEXT.disputedIntro)}</p>${list(items)}`));
+  }
   return parts.join("");
 }
 

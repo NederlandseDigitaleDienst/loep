@@ -4,6 +4,7 @@ import type { Sample } from "../commands/sample.ts";
 import type { Purpose } from "./purpose.ts";
 import type { Basis } from "./basis.ts";
 import { EXEMPTION_DATE_NL, type EvaluationDocuments } from "./documents.ts";
+import { disputedReadingsOf, readingName, readingUrl } from "./shared-readings.ts";
 import { failsOnlyOnExempt, onlyOnExempt, pointsWithoutExempt, type ExemptDocuments } from "./exemption.ts";
 import { sha256, stableId } from "./canonical.ts";
 import type { FindingCutout } from "./cutout.ts";
@@ -95,6 +96,8 @@ export function markVendor(finding: ReportFinding, vendor: Vendor): void {
 }
 
 export interface ReportFinding extends Omit<Finding, "owner"> {
+  /** The issues in which audit firms disagree on the reading this finding rests on, with the status they had in the list of this loep (#969). Absent when it names none. */
+  disputedReadings?: { nameNl: string; statusNl: string; url: string }[];
   /** Who repairs it. What the judge named, unless the recorded names show that the repair lies inside a component of the vendor. */
   owner: string;
   /** The severity the judge gave, when the weighing step set `severity` from what it recorded. */
@@ -651,7 +654,12 @@ export function resolveCriterion(input: CriterionInput, sitePrefix: string): Cri
     return by ? [{ ...finding, withdrawn: { position, ...by } }] : [];
   });
   const withdrawnIds = new Set(withdrawnFindings.map((finding) => finding.id));
-  const findings = counting.filter((finding) => !withdrawnIds.has(finding.id));
+  const findings = counting
+    .filter((finding) => !withdrawnIds.has(finding.id))
+    .map((finding): ReportFinding => {
+      const disputed = disputedReadingsOf(finding);
+      return disputed.length === 0 ? finding : { ...finding, disputedReadings: disputed.map((reading) => ({ nameNl: readingName(reading), statusNl: reading.statusNl, url: readingUrl(reading) })) };
+    });
   const exemptFindings = every.filter(exempt);
   // A recommendation is kept whatever the outcome: it is never part of it.
   const recommendations: ReportRecommendation[] = (final?.recommendations ?? []).map((entry) => {

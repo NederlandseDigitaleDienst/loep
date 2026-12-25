@@ -1,0 +1,23 @@
+{
+  "sourceNl": "Issue #969 van loep, december 2026. De labels zijn niet bij de bron zelf nagegaan zolang checkedOn leeg is.",
+  "checkedOn": null,
+  "repositories": {
+    "NL-BE": "https://github.com/WCAG-Audit-Discussions/NL-BE",
+    "notulen-obnl": "https://github.com/WCAG-Audit-Discussions/notulen-obnl"
+  },
+  "readings": [
+    { "repository": "notulen-obnl", "number": 16, "criterion": "1.2.5", "label": null, "disputed": true, "statusNl": "geen conclusie" },
+    { "repository": "NL-BE", "number": 5, "criterion": "1.3.1", "label": "Consensus", "disputed": false, "statusNl": "consensus" },
+    { "repository": "NL-BE", "number": 14, "criterion": "1.3.1", "label": "Consensus", "disputed": false, "statusNl": "consensus" },
+    { "repository": "NL-BE", "number": 34, "criterion": "1.3.1", "label": null, "disputed": false, "statusNl": "status niet bekend" },
+    { "repository": "NL-BE", "number": 31, "criterion": "1.4.4", "label": "Consensus", "disputed": false, "statusNl": "consensus" },
+    { "repository": "NL-BE", "number": 37, "criterion": "1.4.4", "label": "Consensus", "disputed": false, "statusNl": "consensus" },
+    { "repository": "NL-BE", "number": 59, "criterion": "1.4.10", "label": "Feedback gevraagd", "disputed": true, "statusNl": "feedback gevraagd" },
+    { "repository": "NL-BE", "number": 87, "criterion": "2.1.4", "label": null, "disputed": true, "statusNl": "geen conclusie" },
+    { "repository": "NL-BE", "number": 90, "criterion": "2.1.4", "label": null, "disputed": true, "statusNl": "geen conclusie" },
+    { "repository": "NL-BE", "number": 23, "criterion": "2.4.1", "label": "Consensus", "disputed": false, "statusNl": "consensus" },
+    { "repository": "NL-BE", "number": 24, "criterion": "2.4.1", "label": "Consensus", "disputed": false, "statusNl": "consensus" },
+    { "repository": "NL-BE", "number": 39, "criterion": "2.5.3", "label": "Consensus onduidelijk", "disputed": true, "statusNl": "consensus onduidelijk" }
+  ],
+  "elsewhere": { "NL-BE": [], "notulen-obnl": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] }
+}

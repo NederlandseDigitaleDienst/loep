@@ -167,6 +167,8 @@ export const REPORT_TEXT = {
   ownerOpenMixed: "Die meet een instrument in een nieuw onderzoek dat mag versturen, zie \"Nog uitzoeken\". Bij de andere kan geen instrument verder: een persoon legt het antwoord vast, en daarna telt het mee in de uitkomst.",
   personFound: "Vastgesteld door een persoon",
   personAdjusted: "Bijgesteld door een persoon",
+  disputed: "Bevindingen op een betwiste lezing",
+  disputedIntro: "Nederlandse en Belgische onderzoeksbureaus zijn het over de lezing van de norm bij deze bevindingen niet eens. Een ander bureau kan hier dus anders oordelen. De bevindingen tellen gewoon mee. De status achter elk punt komt uit de lijst in deze versie van loep.",
   personFailed: "Door een persoon vastgesteld",
   personFailedIntro: "Bij deze criteria heeft een persoon vastgesteld dat de site niet voldoet. Er staat geen bevinding van een instrument achter: wat er mis is, staat in het antwoord van die persoon, of in de reden waarom die het oordeel bijstelde.",
   answers: "Vastgesteld door een persoon, niet door een instrument",
@@ -375,7 +377,18 @@ export function recommendationItems(evaluation: Evaluation): RecommendationItem[
     .flatMap((criterion) => (criterion.recommendations ?? []).map((entry) => ({ id: entry.id, criterion: criterion.id, rule: entry.rule, titleNl: entry.titleNl, observedNl: entry.observedNl, recommendationNl: entry.recommendationNl, placesNl: entry.locations.map(recommendationPlaceNl) })));
 }
 
+/** A finding that rests on a reading the audit firms disagree on: whoever signs sees which those are (#969). */
+export interface DisputedItem {
+  cardId: string;
+  findingId: string;
+  criterion: string;
+  titleNl: string;
+  readings: { nameNl: string; statusNl: string; url: string }[];
+}
+
 export interface ReportDerived {
+  /** The findings on a disputed reading, in the order of the criteria. Empty when there is none. */
+  disputed: DisputedItem[];
   hash: string;
   hashShort: string;
   dateNl: string;
@@ -1723,6 +1736,9 @@ export function deriveReport(input: Evaluation, decisions: DecisionLayer = { dec
     disagreementNl: chain.agreementNl,
     briefs: Object.fromEntries(evaluation.criteria.map((criterion) => [criterion.id, brief(criterion, evaluation.documents)])),
     recommendations: recommendationItems(evaluation),
+    disputed: [...evaluation.criteria]
+      .sort((a, b) => compareCriterionIds(a.id, b.id))
+      .flatMap((criterion) => criterion.findings.flatMap((finding) => (finding.disputedReadings ? [{ cardId: cards.details[finding.id]!.cardId, findingId: finding.id, criterion: criterion.id, titleNl: finding.titleNl, readings: finding.disputedReadings }] : []))),
     todo: work,
     defects,
     weighing,
@@ -2100,6 +2116,10 @@ function reportBlocks(input: Evaluation, decisions: DecisionLayer = { decisions:
       if (card.severity !== derived.cards[index - 1]?.severity) part(derived.severityHeadingNl[card.severity]!);
       lines.push(...cardLines(card, derived, pictures));
     });
+    if (derived.disputed.length > 0) {
+      part(REPORT_TEXT.disputed);
+      lines.push(REPORT_TEXT.disputedIntro, "", ...bullets(derived.disputed.map((item) => `${criterionLink(item.criterion)}: [${esc(item.titleNl)}](#${item.cardId}). ${item.readings.map((reading) => `[${reading.nameNl}](${reading.url}), ${reading.statusNl}`).join("; ")}`)), "");
+    }
   }
 
   begin("investigate");
