@@ -105,7 +105,6 @@ export function compare(rounds: Round[], references: References): string {
     "|---|---|",
     `| Gevallen, elk per site geteld | ${rows.length} |`,
     `| Mislukte metingen | ${failed} van ${rows.length * rounds.length} |`,
-    `| NVDA hing en is opnieuw gestart | ${rounds.reduce((sum, round) => sum + round.hung.length, 0)} keer (${[...new Set(rounds.flatMap((round) => round.hung))].join(", ") || "nergens"}) |`,
     `| Zelfde antwoord in alle rondes | ${settled.length} van ${rows.length} |`,
     `| Ook woord voor woord gelijk in alle rondes | ${sameWords} van ${rows.length} |`,
     `| Voorgelezen regels die in elke ronde gelijk zijn | ${same} van ${of} (${percent(same, of)}) |`,

@@ -4,7 +4,7 @@ import { CASES, PAGES } from "../scripts/nvda-cases.ts";
 import { compare, heardIn, sharedLines } from "../scripts/nvda-compare.ts";
 import type { References, Round } from "../scripts/nvda-read.ts";
 
-const round = (change: Partial<Round> = {}): Round => ({ nvda: "1", browser: "Chrome 1", windows: "10", startMs: 1000, ms: 2000, hung: [], pages: [], cases: [], ...change });
+const round = (change: Partial<Round> = {}): Round => ({ nvda: "1", browser: "Chrome 1", windows: "10", startMs: 1000, ms: 2000, pages: [], cases: [], ...change });
 const thanks = CASES.find((item) => item.id === "bedankt")!;
 const box = CASES.find((item) => item.id === "vinkje")!;
 const references: References = { browser: "1", pages: [], cases: [{ id: "bedankt", site: "clean", spoken: ["polite: Bedankt voor uw reactie."], revealed: [] }] };

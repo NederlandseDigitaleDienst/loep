@@ -121,6 +121,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				connection, _ = self.server.accept()
 			except OSError:
 				return
+			# NVDA gives every socket a limit of ten seconds; here a silence between two requests is normal.
+			connection.settimeout(None)
 			with self.lock:
 				self.connection = connection
 			try:
