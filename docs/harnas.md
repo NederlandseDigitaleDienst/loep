@@ -234,7 +234,7 @@ profile bwrap /usr/bin/bwrap flags=(unconfined) {
 
 Laad het met `sudo apparmor_parser -r /etc/apparmor.d/bwrap`. Op die computer kan dan elk programma via bubblewrap een eigen omgeving maken, zoals op Debian en Fedora.
 
-Op macOS gebruikt loep `sandbox-exec`, dat al op je computer staat. **Dat profiel is nog op geen enkele Mac gedraaid.** Draai daarom eerst `loep doctor`.
+Op macOS gebruikt loep `sandbox-exec`, dat al op je computer staat. Dat profiel is alleen beproefd met OpenCode, op één Mac (macOS 26.7, Apple silicon), en nog niet met Claude Code. Draai daarom eerst `loep doctor`.
 
 ### Nagaan of de grens staat
 
