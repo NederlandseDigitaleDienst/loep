@@ -285,7 +285,7 @@ export const CASES: HardCase[] = [
     id: "2.5.8-stappen", criterion: "2.5.8", pages: ["/veelgesteld.html"], selector: "#lopende-tekst", issues: [],
     goodNl: "Drie links in een zin zijn lager dan 24 pixels en staan dicht bij elkaar.",
     normNl: "Een doel in een zin valt onder de uitzondering (begrip target size minimum, inline).", normUrl: `${UNDERSTANDING}target-size-minimum.html`,
-    wrong: { selector: ".stap a", wrongNl: "Drie links van 16 bij 16 pixels staan los naast elkaar, met 2 pixels ertussen." },
+    wrong: { selector: ".stap a", wrongNl: "Twee links van 16 bij 16 pixels staan los naast elkaar, met 2 pixels ertussen, en een andere weg naar die berichten staat er op de pagina niet." },
   },
   {
     id: "2.5.8-verborgen-bericht", criterion: "2.5.8", pages: ["/veelgesteld.html"], selector: ".verborgen-bericht button", issues: [982], notUnder: ["4.1.2"],

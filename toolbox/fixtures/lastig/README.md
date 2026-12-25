@@ -17,7 +17,7 @@ Wie een run beoordeelt, leest deze map niet, en de bestanden `reference-vennewaa
 
 `cases.ts` noemt per geval de plek, waarom die goed is met de bron in de norm, wat er op Hollerwoude fout aan is, en het issue waaruit het komt. Van de 49 komen er 37 uit bevindingen op echte sites die onterecht bleken (#971, #973, #974, #976, #977, #979, #981 en #982). De andere 12 zijn patronen uit de ARIA Authoring Practices en de WCAG-technieken. Drie gevallen hebben geen eigen tegenhanger, omdat een ander geval die al is.
 
-`test/hard-pages.test.ts` controleert elk geval in een gewone browser zonder loep: op Vennewaard voldoet het, op Hollerwoude niet. Zo telt een fout in de sleutel niet als fout van loep.
+`test/hard-pages.test.ts` controleert elk geval in een gewone browser zonder loep: op Vennewaard voldoet het, op Hollerwoude niet. Dezelfde test gaat ook na dat Vennewaard buiten de gevallen om geen gebrek heeft. Dat had de site eerst wel: zes van de zeven bevindingen in de eerste meting met agents bleken terecht, zoals een menu dat over de focus bleef staan. Zo telt een fout in de sleutel niet als fout van loep.
 
 ## De toets zonder taalmodel
 

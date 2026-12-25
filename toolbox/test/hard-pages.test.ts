@@ -311,5 +311,49 @@ describe("elk geval in een gewone browser", { concurrency: 4 }, () => {
     });
   }
 
+  // What blind agents found on Vennewaard and was right: the site has to be good outside its cases too, or a right finding counts as unfounded.
+  test("de goede site heeft geen gebrek buiten de gevallen om", async () => {
+    const menu = await open("clean", "/routes.html");
+    await menu.locator("#melding button").click();
+    await menu.locator("#menuknop").click();
+    await menu.locator("#menu a").last().focus();
+    await menu.keyboard.press("Tab");
+    assert.equal(await menu.locator("#menu").isVisible(), false, "het menu bedekt de volgende link niet (2.4.11)");
+    await menu.close();
+
+    const low = await open("clean", "/veelgesteld.html");
+    await low.setViewportSize({ width: 320, height: 256 });
+    await low.locator("#melding button").click();
+    await low.locator("#menuknop").click();
+    const last = low.locator("#menu a").last();
+    await last.scrollIntoViewIfNeeded();
+    assert.ok((await last.evaluate((link) => link.getBoundingClientRect().bottom - innerHeight)) <= 0, "de laatste link van het menu is te bereiken in een laag venster (1.4.10)");
+    await low.close();
+
+    const term = await open("clean", "/openingstijden.html");
+    await term.setViewportSize({ width: 320, height: 640 });
+    await term.locator("#bloktijd").focus();
+    const note = await term.locator("#toelichting-1").evaluate((element) => element.getBoundingClientRect().toJSON() as { left: number; right: number });
+    assert.ok(note.left >= 0 && note.right <= 320, "de toelichting past op een smal scherm (1.4.10)");
+    await term.close();
+
+    const form = await open("clean", "/reserveren.html");
+    const example = form.locator("#voorbeeld");
+    assert.equal(await example.getAttribute("aria-expanded"), "false");
+    await example.click();
+    assert.equal(await example.getAttribute("aria-expanded"), "true", "de knop zegt dat het voorbeeld open is (4.1.2)");
+    await form.locator("#email").fill("geen-adres");
+    await form.locator("#email").blur();
+    assert.match(await form.getByRole("alert").innerText(), /^Vul een e-mailadres in/, "de foutmelding wordt voorgelezen (4.1.3)");
+    const knob = await form.locator("#uitlegknop span").evaluate((element) => ({ circle: element.getBoundingClientRect().toJSON() as { width: number; bottom: number }, field: document.querySelector("#personen")!.getBoundingClientRect().top }));
+    assert.ok(knob.circle.width / Math.SQRT2 >= 24 && knob.circle.bottom <= knob.field, "in de ronde knop past een vierkant van 24 pixels, en hij ligt vrij van het veld (2.5.8)");
+    await form.close();
+
+    const map = await open("clean", "/kaart.html");
+    await map.locator("#lagen input").first().uncheck();
+    assert.doesNotMatch((await map.getByRole("img", { name: /lijst onder de kaart/ }).getAttribute("aria-label"))!, /zwemplek/, "de naam van de kaart blijft waar als een laag uit staat (1.1.1, F20)");
+    await map.close();
+  });
+
   test("niets verstuurt iets naar een site", () => assert.deepEqual(sites.writes(), []));
 });
