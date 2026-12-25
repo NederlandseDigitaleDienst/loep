@@ -58,6 +58,7 @@ Wat er per versie van loep is veranderd. De versie staat op het voorblad en onde
 - `audit recheck` werkt nu ook bij een site achter een inlog die niet lokaal is. De nameting neemt van het onderzoek over welke adressen tot testomgeving zijn verklaard; eerst weigerde loep elke pagina en eindigde elke bevinding op `niet na te gaan`. Versturen mag een nameting nog steeds niet. ([#988](https://github.com/NederlandseDigitaleDienst/loep/issues/988))
 - Een pagina met een link in een SVG-afbeelding laat `audit tasks` niet meer stoppen met `href.indexOf is not a function`. loep legt van zo'n link nu het volledige adres vast, zoals bij elke andere link. ([#990](https://github.com/NederlandseDigitaleDienst/loep/issues/990))
 - Starten twee runs tegelijk en draait er nog een verzoekpoort met een oud token, dan komt er altijd één goede poort. Een poort die nog aan het starten was, kon eerst de vrijgekomen plaats pakken met het oude token; loep gaf het dan op.
+- Een stop met Ctrl-C precies terwijl loep de agent start voor de controle van het model, laat die agent niet meer doorlopen en geen proefafbeelding achter.
 
 ## 0.47.1 (2026-12-24)
 
