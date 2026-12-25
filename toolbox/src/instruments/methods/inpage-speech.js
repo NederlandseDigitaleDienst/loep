@@ -154,8 +154,8 @@
    * Start listening for what is said by itself: a change in a live region. Of what the reader
    * takes for a change only this goes on to it: a change of content or name, in a region that
    * assistive technology had before the change and still has. What was hidden stays unsaid.
-   * A region that was hidden and is shown now is kept apart: the standard does not say
-   * whether that is spoken, and real screen readers differ.
+   * A region that was hidden and is shown now, or that comes into the page with its text, is kept
+   * apart: the standard does not say whether that is spoken, and real screen readers differ.
    */
   async function listen() {
     const reader = new Virtual();
@@ -180,12 +180,32 @@
     const atStart = exposure();
     for (const element of everyElement(document)) if (element.matches(LIVE_SELECTOR)) note(element, atStart);
 
+    /** An element that came into the page and everything in it, also inside open shadow roots. */
+    function* branch(element) {
+      yield element;
+      if (element.shadowRoot) yield* everyElement(element.shadowRoot);
+      yield* everyElement(element);
+    }
+
     /** The mutations the reader gets; what is said about the others is written down here. */
     function sift(mutations, position) {
       const kept = [];
       const shown = new Set();
       const touched = new Set();
       const exposed = exposure();
+      // A region that comes into the page is no change in a region that was there. What happens to it in the same turn (made empty, then filled) still belongs to its coming.
+      for (const mutation of mutations) {
+        for (const added of mutation.addedNodes) {
+          if (added.nodeType !== 1 || !added.isConnected || regionOf(parentOf(added))) continue;
+          for (const element of branch(added)) {
+            // An element that only moved was known already.
+            if (shownBefore.has(element) || !element.matches(LIVE_SELECTOR) || politeness(element) === "off") continue;
+            shownBefore.set(element, false);
+            touched.add(element);
+            if (exposed(element) && regionOf(parentOf(element)) === null) shown.add(element);
+          }
+        }
+      }
       for (const mutation of mutations) {
         const target = mutation.target.nodeType === 1 ? mutation.target : mutation.target.parentElement;
         const region = target ? regionOf(target) : null;

@@ -66,8 +66,9 @@ import type { Blocker, Postcondition } from "./sitemodel.ts";
  * 27: a walk from the top follows a positive tabindex, a page is walked back with Shift+Tab (`tabwalk.back`), the facts have the item
  * above a nested list, the caption of a figure, the columns of a table and a block styled as a heading, a page says where all
  * the skip links it starts with point, a state which text came up outside a live region, and a player is no longer stopped before its button is tried.
+ * 28: what is said by itself also names a live region that comes into the page with its text (`spokenByItself.revealed`, 4.1.3).
  */
-export const SWEEP_STAMP_VERSION = 27;
+export const SWEEP_STAMP_VERSION = 28;
 
 /**
  * How the content of a page is read for its stamp. Raise when that changes: an older hash can then never match,
