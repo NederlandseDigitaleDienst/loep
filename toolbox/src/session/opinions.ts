@@ -18,6 +18,7 @@ import { readChangeState, scrollChange, stateChanges, styleChanges } from "../in
 import { ensureHelpers } from "../instruments/methods/capsule.ts";
 import { canonicalJson, sha256, sha256File, writeFileAtomic } from "../lib/canonical.ts";
 import { writeManifestTools } from "../lib/manifest.ts";
+import { autocompleteDoubt, autocompleteLineNl, type AutocompleteField } from "../lib/autocomplete.ts";
 import { criterionById } from "../lib/wcag.ts";
 import { UsageError, type Context, type Handler, type Options, type Outcome } from "./commands.ts";
 import type { Jobs } from "./jobs.ts";
@@ -58,8 +59,15 @@ async function liveState(surface: Surface): Promise<Live> {
   return surface.page.evaluate(() => ({ ...(window as unknown as { __loepm: { liveState: () => { hover: string | null; focus: string | null } } }).__loepm.liveState(), scroll: [window.scrollX, window.scrollY] as [number, number] }));
 }
 
+/** The same, right before a measurement that can move them: `restoreLive` puts back what this returns, and where the next Tab starts. */
+export async function holdLive(surface: Surface): Promise<Live | null> {
+  const held = await liveState(surface).catch(() => null); // empty: nothing to put back; the measurement itself meets the page that does not answer
+  if (held) await tgs(surface, "holdStart");
+  return held;
+}
+
 /** Put the pointer, focus and scroll position back where they were. A measurement may scroll or inject scripts; the state an agent built up must outlast it. */
-async function restoreLive(surface: Surface, held: Live): Promise<void> {
+export async function restoreLive(surface: Surface, held: Live): Promise<void> {
   const { page } = surface;
   const now = await liveState(surface).catch(() => null); // empty: on a page that does not answer nothing can be put back
   if (!now) return;
@@ -74,13 +82,15 @@ async function restoreLive(surface: Surface, held: Live): Promise<void> {
     // Something took focus that had none: an engine that tries what an element does with it.
     await page.evaluate(() => (window as unknown as { __loep: { deepActiveElement: () => HTMLElement | null } }).__loep.deepActiveElement()?.blur()).catch(() => undefined);
   }
+  // An engine that gives every control focus leaves the start of the Tab key at the last one, also after the blur.
+  await tgs(surface, "restoreStart").catch(() => undefined);
 }
 
 /** A measuring command that leaves pointer, focus and scroll position as it found them. */
 function holding(handler: Handler): Handler {
   return async (context, args, options) => {
     if (!context.services) return handler(context, args, options);
-    const held = await liveState(context.surface).catch(() => null); // empty: nothing to put back; the command itself meets the page that does not answer
+    const held = await holdLive(context.surface);
     try {
       return await handler(context, args, options);
     } finally {
@@ -117,7 +127,7 @@ const alfaShare = (surface: Surface): Promise<{ alfaPage?: AlfaPage }> => memo(s
 
 async function rulesRun(context: Context): Promise<{ run: RulesRun; cached: boolean }> {
   const share = await alfaShare(context.surface);
-  const held = await liveState(context.surface).catch(() => null); // empty: nothing to put back; the engines themselves meet the page that does not answer
+  const held = await holdLive(context.surface);
   const found = await memo(context.surface, "rules", () => runRuleEngines(context.surface.page, browsersOf(context), share, async () => void (held && (await restoreLive(context.surface, held)))));
   return { run: found.value, cached: found.cached };
 }
@@ -356,6 +366,37 @@ function mergeCriteria(elements: ElementGroup[]): (ElementGroup & { criteria: st
   return [...sameOutcome.values()].flatMap((group) => (group.length > SAME_OUTCOME_LISTED ? [{ ...group[0]!, others: group.slice(1).map((element) => element.where) }] : group));
 }
 
+/** The fields that `rules` reads for 1.3.5: everything a user fills in, also what is hidden now, on the page or in the element asked about. */
+async function autocompleteFields(surface: Surface, target: string | null): Promise<AutocompleteField[]> {
+  return surface.page.evaluate((within) => {
+    const { deepQueryAll, isVisible } = (window as unknown as { __loep: { deepQueryAll: (selector: string) => HTMLInputElement[]; isVisible: (element: Element) => boolean } }).__loep;
+    const { where, relate } = (window as unknown as { __loepm: { where: (element: Element) => string; relate: (target: string, places: string[]) => (string | null)[] } }).__loepm;
+    const none = new Set(["hidden", "submit", "button", "reset", "image", "checkbox", "radio", "file", "range", "color", "search"]);
+    const plain = (text: string | null | undefined): string => (text ?? "").replace(/\s+/g, " ").trim();
+    /** The words of a label without those of the field in it, such as the options of a list. */
+    const wordsOf = (label: Element): string => {
+      const copy = label.cloneNode(true) as Element;
+      for (const inner of copy.querySelectorAll("select,textarea,option,script,style")) inner.remove();
+      return plain(copy.textContent);
+    };
+    const fields = deepQueryAll("input,select,textarea")
+      .filter((element) => element.localName !== "input" || !none.has(element.type))
+      .map((element) => {
+        const root = element.getRootNode() as Document | ShadowRoot;
+        const labelledBy = (element.getAttribute("aria-labelledby") ?? "").split(/\s+/).map((id) => (id ? plain(root.getElementById(id)?.textContent) : "")).filter(Boolean).join(" ");
+        const label = labelledBy || plain(element.getAttribute("aria-label")) || [...(element.labels ?? [])].map(wordsOf).filter(Boolean).join(" ") || plain(element.title) || plain(element.placeholder);
+        return { where: where(element), type: element.type, autocomplete: element.getAttribute("autocomplete"), label, visible: isVisible(element) };
+      });
+    if (within === null) return fields;
+    const relations = relate(within, fields.map((field) => field.where));
+    return fields.filter((_field, index) => relations[index] !== null);
+  }, target);
+}
+
+const MAX_FIELD_LINES = 20;
+const PASSED_NOTE = "geslaagd zegt dat de regels van de engines geen fout vonden, niet dat aan het criterium is voldaan: ze toetsen de vorm, en niet of een naam, waarde of taal bij de inhoud past";
+const SILENT_NOTE = "geen engine heeft hier een regel die iets zegt: dat is geen goedkeuring en geen afkeuring";
+
 export const rules: Handler = holding(async (context, _args, options) => {
   const { surface } = context;
   const criterion = typeof options.criterion === "string" ? options.criterion : undefined;
@@ -376,8 +417,13 @@ export const rules: Handler = holding(async (context, _args, options) => {
     return `${entry.criterion}: ${[by("failed").length > 0 ? `failed ${by("failed").join(", ")}` : null, by("cantTell").length > 0 ? `cantTell ${by("cantTell").join(", ")}` : null, by("passed").length > 0 ? `passed ${by("passed").join(", ")}` : null].filter(Boolean).join("; ")}`;
   };
   const differences = said.filter((entry) => entry.flag === "contradiction" || entry.flag === "alone").map(sayCriterion);
-  const measured = measuredBy(run.methods, differences, { failed: run.failed });
   const narrowed = criterion !== undefined || places !== undefined;
+  // An engine without a rule for what was asked did not agree with anybody.
+  const quiet = narrowed ? run.methods.map(engineOf).filter((engine) => said.every((entry) => (entry.verdicts[engine] ?? "silent") === "silent")) : [];
+  const measured = measuredBy(run.methods, differences, { failed: run.failed, noOpinion: quiet.map((engine) => `${engine}: geen regel zegt hier iets`) });
+  // The engines pass any value of autocomplete that exists: what the label asks for is laid next to it.
+  const fields = criterion === "1.3.5" ? await autocompleteFields(surface, context.target ? where(context.target.path) : null) : null;
+  fields?.sort((a, b) => Number(autocompleteDoubt(b)) - Number(autocompleteDoubt(a)));
   const lines = mergeCriteria(grouped.elements.filter((element) => narrowed || element.flag !== "cantTell")).sort((a, b) => FLAG_ORDER.indexOf(a.flag) - FLAG_ORDER.indexOf(b.flag));
   const share = matchShare(run);
   const of = (flag: string): typeof said => said.filter((entry) => entry.flag === flag);
@@ -403,7 +449,7 @@ export const rules: Handler = holding(async (context, _args, options) => {
     for (const finding of findings) if (finding.outcome === "passed") (passed[finding.rule] ??= []).push(finding.where);
     return { ...method, result: { counts: method.result.counts, matching: method.result.matching, ...(method.result.notes ? { notes: method.result.notes } : {}), rules: narrowed ? {} : Object.fromEntries(Object.entries(method.result.rules).map(([rule, info]) => [rule, { criteria: info.criteria, act: info.act }])), findings: findings.filter((finding) => finding.outcome !== "passed"), passed } };
   });
-  const result = { ...measured, methods: forRecord, grouped, matching: share, domUnchanged: run.domUnchanged, ...(criterion ? { criterion } : {}), cached };
+  const result = { ...measured, methods: forRecord, grouped, matching: share, domUnchanged: run.domUnchanged, ...(criterion ? { criterion } : {}), ...(fields ? { autocomplete: fields } : {}), cached };
   return {
     result,
     print: {
@@ -417,6 +463,10 @@ export const rules: Handler = holding(async (context, _args, options) => {
       ...(of("agree").length > 0 ? { agree: of("agree").map(sayCriterion) } : {}),
       ...(of("cantTell").length > 0 ? { cantTell: of("cantTell").map((entry) => entry.criterion).join(" ") } : {}),
       ...(narrowed ? {} : { passed: of("passed").length }),
+      ...(narrowed && said.length === 0 && run.methods.length > 0 ? { note: SILENT_NOTE } : narrowed && said.some((entry) => Object.values(entry.verdicts).includes("passed")) ? { note: PASSED_NOTE } : {}),
+      ...(fields && fields.length > 0
+        ? { autocomplete: [...fields.slice(0, MAX_FIELD_LINES).map(autocompleteLineNl), ...(fields.length > MAX_FIELD_LINES ? [`(+${fields.length - MAX_FIELD_LINES}, vraag door met een ref)`] : [])], autocompleteNote: "een aanwijzing op de woorden van het label: stel zelf vast waar het veld om vraagt, of dat een gegeven van de bezoeker zelf is, en of de waarde daarbij past" }
+        : {}),
       elements: lines.slice(0, MAX_ELEMENT_LINES).map(elementLine),
       ...(lines.length > MAX_ELEMENT_LINES ? { moreElements: `${lines.length - MAX_ELEMENT_LINES} (vraag door met --criterion of een ref)` } : {}),
       ...(Object.keys(grouped.unlocated).length > 0 ? { notLocated: grouped.unlocated } : {}),
