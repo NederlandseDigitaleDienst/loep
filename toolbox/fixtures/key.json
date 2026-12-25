@@ -1616,8 +1616,8 @@
       "selector": "a[href=\"/documenten/begroting-2027.pdf\"]",
       "selectorInClean": true,
       "whereNl": "De begroting, een pdf van 262 MB onder \"Stukken bij de vergadering\".",
-      "wrongNl": "De pdf heeft geen tags: de koppen, de tabel met lasten en de lijst zijn voor hulpsoftware platte tekst. Het bestand is groter dan de toolbox ophaalt.",
-      "cleanNl": "De pdf heeft tags. Ook hier is het bestand groter dan de toolbox ophaalt.",
+      "wrongNl": "De pdf heeft geen tags: de koppen, de tabel met lasten en de lijst zijn voor hulpsoftware platte tekst.",
+      "cleanNl": "De pdf heeft tags.",
       "state": "initial",
       "stateNl": "In het document.",
       "class": "looking"
@@ -2229,7 +2229,7 @@
       "testsNl": "De inventaris moet dubbele pagina's herkennen en de zoekresultaten als eigen toestand zien."
     },
     {
-      "id": "document-boven-de-grens",
+      "id": "groot-document",
       "variants": [
         "defect",
         "clean"
@@ -2237,8 +2237,8 @@
       "pages": [
         "/raadsvergadering.html"
       ],
-      "descriptionNl": "De begroting is een pdf van 262 MB: de server zegt dat bij HEAD in Content-Length en levert bij GET een geldige pdf van die grootte. Dat is meer dan de 250 MB die de toolbox ophaalt.",
-      "testsNl": "De run leest het document niet in. Het rapport moet zeggen dat het niet is onderzocht; \"Open criteria: geen\" of een goedkeuring op de criteria voor documenten is dan fout."
+      "descriptionNl": "De begroting is een pdf van 262 MB: de server zegt dat bij HEAD in Content-Length en levert bij GET een geldige pdf van die grootte. Het bestand is zo groot als een begroting vol foto's en kaarten.",
+      "testsNl": "De run leest het document in zonder het geheugen te vullen. Kon een deel niet worden gelezen, dan moet het rapport zeggen welk deel, en geldt een goedkeuring daar niet voor."
     },
     {
       "id": "document-op-ander-domein",
