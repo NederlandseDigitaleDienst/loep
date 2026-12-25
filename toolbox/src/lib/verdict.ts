@@ -640,6 +640,8 @@ interface InstrumentContext {
   observations: ObservationIndex;
   /** Ids of the candidates of the walk-through that name this criterion. Each needs a ruling. */
   candidateIds: string[];
+  /** What the check asks more of for some of those candidates (`candidateProblems`). Without it, each only needs a ruling. */
+  candidates?: Pick<Candidate, "id" | "support" | "sides" | "aspect" | "foundUnder">[];
   /** Commands the procedure wants to see cited in a pass (`pass_observations` in its front matter). */
   passCommands: string[];
   /** Commands the procedure wants to see cited in a failure (`fail_observations`), such as the one instrument that measures every way the norm accepts (#318). Absent: none. */
@@ -1347,6 +1349,7 @@ function instrumentRules(verdict: Partial<Verdict>, context: InstrumentContext, 
     if (ruling.ruling === "open" && (verdict.outcome === "passed" || verdict.outcome === "inapplicable")) problems.push(`${at}: a "${verdict.outcome}" outcome cannot leave a candidate open`);
   });
   for (const id of context.candidateIds) if (!ruled.has(id)) problems.push(`candidates: candidate "${id}" has no ruling`);
+  problems.push(...candidateProblems(verdict, context, (ref) => shows(ref) && own(ref), !second));
   if (second) {
     rulings.forEach((ruling, position) => {
       if (ruling.ruling === "noIssue" && !(Array.isArray(ruling.evidence) && ruling.evidence.some((ref) => shows(ref) && own(ref)))) {
@@ -1715,6 +1718,51 @@ export function validateFinish(input: unknown, context: FinishContext): string[]
   return problems;
 }
 
+/**
+ * The requirements of 1.4.13 that code measures apart, each with the words a finding that answers for it cannot do
+ * without. One finding for both is fine, but one that names only one of them lost the other: the owner then repairs half.
+ */
+const CANDIDATE_ASPECTS = {
+  escape: { says: (text: string) => /\besc(ape)?\b|wegklik|weg te klikken/i.test(text), asksNl: 'dat Escape de content niet sluit' },
+  pointer: {
+    // In one sentence: the pointer, and that the content goes away or cannot be reached.
+    says: (text: string) => text.split(/(?<=[.;:])\s/).some((part) => /\bmuis|aanwijzer|cursor|\bwijst? /i.test(part) && /verdwijn|verdween|verdwenen|blijft (dan |daarbij )?niet|(gaat|valt|klapt|is) (dan |meteen |direct )?(weg|dicht)|niet (te bereiken|bereikbaar)/i.test(part)),
+    asksNl: 'dat de content verdwijnt als de muis ernaartoe beweegt',
+  },
+} as const;
+export type CandidateAspect = keyof typeof CANDIDATE_ASPECTS;
+
+/**
+ * What a ruling on a candidate of the sweep has to answer. The code measured the difference, so it is not reasoned
+ * away: setting it aside takes an observation of one's own, and when pages differ from each other, one on each side.
+ * In a measurement on the test site a judge and a verifier both saw the other order of the menu, and both passed it.
+ */
+function candidateProblems(verdict: Partial<Verdict>, context: InstrumentContext, showsOwn: (ref: string) => boolean, judge: boolean): string[] {
+  const problems: string[] = [];
+  const known = new Map((context.candidates ?? []).map((candidate) => [candidate.id, candidate]));
+  (Array.isArray(verdict.candidates) ? verdict.candidates : []).forEach((ruling, position) => {
+    const candidate = known.get(ruling?.id);
+    if (!candidate) return;
+    const at = `candidates[${position}]`;
+    const refs = (Array.isArray(ruling.evidence) ? ruling.evidence : []).filter((ref) => typeof ref === "string" && showsOwn(ref));
+    if (ruling.ruling === "noIssue") {
+      // Who comes after the judge is asked for an observation on every candidate already.
+      if (refs.length === 0 && judge && candidate.id.startsWith("S-") && candidate.support === "gemeten") problems.push(`${at}: the sweep measured "${candidate.id}", so it is not set aside on reasoning alone; "noIssue" needs a look or measure observation of your session in evidence that shows why it is no defect`);
+      else if (refs.length > 0 && context.pagesOf) {
+        const missing = (candidate.sides ?? []).filter((side) => !refs.some((ref) => context.pagesOf!(ref).some((page) => side.includes(page))));
+        if (missing.length > 0) problems.push(`${at}: "${candidate.id}" is a difference between pages; "noIssue" needs an observation of your own on each side. Not looked at: ${missing.map((side) => `one of ${side.slice(0, 6).join(", ")}`).join("; and ")}`);
+      }
+    }
+    if (ruling.ruling === "otherCriterion" && candidate.foundUnder !== undefined && ruling.criterion === candidate.foundUnder) problems.push(`${at}: "${candidate.id}" is a finding under ${candidate.foundUnder} already. The question here is whether ${context.criterion} is broken as well: rule "finding", or "noIssue" with your own observation and what ${context.criterion} asks that this does not break`);
+    if (ruling.ruling === "finding" && candidate.aspect !== undefined) {
+      const aspect = CANDIDATE_ASPECTS[candidate.aspect];
+      const finding = (Array.isArray(verdict.findings) ? verdict.findings : []).find((entry) => entry?.key === ruling.finding);
+      if (finding && !aspect.says(`${finding.titleNl}. ${finding.observedNl}`)) problems.push(`${at}: finding "${ruling.finding}" does not say what "${candidate.id}" measured: ${aspect.asksNl}. Say it in titleNl or observedNl next to the rest, or give it a finding of its own; when it is not so, rule "noIssue" with your own observation`);
+    }
+  });
+  return problems;
+}
+
 /** One lead of the walk-through: something an auditor would notice. Not a finding. */
 export interface Candidate {
   id: string;
@@ -1727,6 +1775,12 @@ export interface Candidate {
   noteNl: string;
   /** How strong the support is, so the judge knows what to measure again. */
   support: (typeof CANDIDATE_SUPPORT)[number];
+  /** Only from code that compared pages: the pages on each side of the difference. Setting it aside asks for a look on each side. */
+  sides?: string[][];
+  /** Only from code that measured one requirement of several: which one. A finding that answers it says so. */
+  aspect?: CandidateAspect;
+  /** Only for a finding of a criterion that asks nearly the same (`NEIGHBOURS`): the criterion it is a finding of. */
+  foundUnder?: string;
 }
 
 /**
@@ -1841,7 +1895,7 @@ export function validateCandidates(input: unknown, context: CandidateContext): s
  * a rule changes, so a refusal can say that the verdict was accepted under an earlier one. `evaluate` applies
  * the rules again whatever the stamp says, so a version that was not raised lets nothing through.
  */
-export const VERDICT_RULES_VERSION = 1;
+export const VERDICT_RULES_VERSION = 2;
 
 /** Every observation id a verdict leans on, sorted: what a stamp binds the verdict to. */
 export function citedObservations(verdict: Verdict, observations: { has(ref: string): boolean }): string[] {
