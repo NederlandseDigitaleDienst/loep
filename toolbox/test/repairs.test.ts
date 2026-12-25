@@ -144,7 +144,9 @@ test("the overview tells once what differs with more repairs, and what only the 
   });
   assert.equal(text.match(/het menu verandert/g)!.length, 1);
   assert.match(text, /- een andere kop \(\/c en nog 1 plek\)/);
-  assert.equal(text.match(/Kon de agent niet nagaan: de agent opende geen pagina/g)!.length, 2);
+  // What an agent could not see in the version with everything is mostly about the other repairs, so it is said once.
+  assert.equal(text.match(/Niet elke wijziging is zo in de gezamenlijke versie bekeken/g)!.length, 1);
+  assert.doesNotMatch(text, /de agent opende geen pagina/);
 });
 
 test("a second repair for a part of the defects of the first counts each defect once, with why the rest has none", () => {

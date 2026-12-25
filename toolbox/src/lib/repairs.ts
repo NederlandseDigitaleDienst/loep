@@ -394,7 +394,7 @@ export function whyNotNl(tried: TriedRepair): string[] {
   const at = (lines: TrialLine[]): string[] => lines.map((line) => `${line.where}: ${line.textNl}`);
   if (comparison.outcome === "niet toegepast") return comparison.notMade;
   if (comparison.outcome === "niet gemeten") return at(comparison.notMeasured).map((line) => `Niet gemeten: ${line}`);
-  const lines = comparison.outcome === "nieuw gebrek" ? at(comparison.worse).map((line) => `Nieuw in de meting: ${line}`) : [];
+  const lines = comparison.outcome === "nieuw gebrek" ? [`Nieuw in de meting: ${at(comparison.worse).join("; ")}.`] : [];
   if (judgement === null) return [...lines, "Geen agent gaf er een geldig oordeel over."];
   if (judgement.outcome === "opgelost") return lines;
   return [...lines, `De agent die de pagina gebruikte zegt: ${judgement.outcome}. Zonder de wijziging: ${judgement.withoutNl} Met de wijziging: ${judgement.withNl}`, ...judgement.worseNl.map((line) => `Slechter met de wijziging: ${line}`)];
@@ -444,7 +444,7 @@ export function overviewMarkdown(overview: Overview): string {
   const grouped = (lines: TrialLine[]): string[] => {
     const places = new Map<string, string[]>();
     for (const { where, textNl } of lines) places.set(textNl, [...(places.get(textNl) ?? []), where]);
-    return [...places].map(([textNl, all]) => `- ${line(textNl)} (${all[0]}${all.length > 1 ? ` en nog ${plural(all.length - 1, "plek", "plekken")}` : ""})`);
+    return [...places].map(([textNl, all]) => `${line(textNl)} (${all[0]}${all.length > 1 ? ` en nog ${plural(all.length - 1, "plek", "plekken")}` : ""})`);
   };
   const sub = (titleNl: string, lines: string[]): string[] => (lines.length === 0 ? [] : [titleNl, "", ...lines, ""]);
   // Seen with all of them on every page, and with none of them on its own pages.
@@ -454,7 +454,7 @@ export function overviewMarkdown(overview: Overview): string {
   const keyOf = ({ where, textNl }: TrialLine): string => `${where} ${textNl}`;
   const changedBy = new Map<string, number>();
   for (const entry of tried) for (const key of new Set(entry.comparison.changed.map(keyOf))) changedBy.set(key, (changedBy.get(key) ?? 0) + 1);
-  const asked = (questionNl: string, lines: TrialLine[]): string[] => (lines.length === 0 ? [] : [`${questionNl} ${[...new Set(lines.map(({ where, textNl }) => `${textNl} (${where})`))].join("; ")}`]);
+  const asked = (questionNl: string, lines: TrialLine[]): string[] => (lines.length === 0 ? [] : [`${questionNl} ${grouped(lines).join("; ")}`]);
   const triedOn = (entry: TriedRepair): string => {
     const pages = new Set(entry.lastFor.flatMap((id) => caseOf(id).pages));
     const known = entry.urls.filter((url) => pages.has(url)).length;
@@ -490,10 +490,11 @@ export function overviewMarkdown(overview: Overview): string {
     ...section("Op alle pagina's gemeten", all === null ? [] : [
       `${plural(all.names.length, "goede oplossing is", "goede oplossingen zijn samen")} gemeten op ${plural(all.pages, "pagina", "pagina's")}: **${all.comparison.outcome}**.`,
       "",
-      ...sub("Deze meting zag het volgende, en de losse metingen niet. Het kan van één oplossing komen, op een pagina waar zij niet apart is gemeten, of van een combinatie. Kijk ernaar voordat je iets doorvoert:", grouped(onlyInAll)),
-      ...sub("Anders dan eerst, en volgens loep geen schade. loep kan zich daarin vergissen, dus loop het na:", grouped(all.comparison.changed.filter(({ textNl }) => !textNl.includes(NO_REQUIREMENT_NL)))),
+      ...sub("Deze meting zag het volgende, en de losse metingen niet. Het kan van één oplossing komen, op een pagina waar zij niet apart is gemeten, of van een combinatie. Kijk ernaar voordat je iets doorvoert:", grouped(onlyInAll).map((entry) => `- ${entry}`)),
+      ...sub("Anders dan eerst, en volgens loep geen schade. loep kan zich daarin vergissen, dus loop het na:", grouped(all.comparison.changed.filter(({ textNl }) => !textNl.includes(NO_REQUIREMENT_NL))).map((entry) => `- ${entry}`)),
       ...sub("Hier kon loep niet kijken. Open het zelf, met de oplossingen erin:", at(all.comparison.unseen)),
       ...sub("Niet toegepast of niet gemeten:", [...all.comparison.notMade.map((entry) => `- ${line(entry)}`), ...at(all.comparison.notMeasured)]),
+      ...(good.some((entry) => entry.inAll) ? ["Of een oplossing ook met de andere samen werkt, bekeek een agent op een paar pagina's van die oplossing. Niet elke wijziging is zo in de gezamenlijke versie bekeken.", ""] : []),
       ...sub("Deze werkten apart wel, en samen met de andere volgens de agent niet meer. Staat bij meer oplossingen dezelfde schade, dan heeft die meestal één oorzaak:", setBack.map((entry) => `- Oplossing ${number.get(entry.repair.naam)}: ${entry.inAll!.outcome}. ${[entry.inAll!.withNl, ...entry.inAll!.worseNl].join(" ")}`)),
       ...sub("Deze zijn niet samen met de rest geprobeerd. Voer ze apart door en meet dan opnieuw:", all.leftOut.map((entry) => `- Oplossing ${number.get(entry.naam)}: ${line(entry.whyNl)}.`)),
     ]),
@@ -514,7 +515,7 @@ export function overviewMarkdown(overview: Overview): string {
           ...asked("Niet bekeken:", leftOut.has(entry.repair.naam) ? entry.comparison.unseen : []),
           ...entry.lastFor.flatMap((id) => (caseOf(id).documents.length > 0 ? [`${id} zit ook in een document (${caseOf(id).documents.join("; ")}). Dat is hiermee niet opgelost.`] : [])),
           ...(entry.judgement!.earlierNl.length > 0 ? [`Dit is het oordeel van agent ${entry.judgement!.earlierNl.length + 1}; de eerdere gaven geen geldig oordeel.`] : []),
-          ...[...new Set([...(entry.judgement?.uncheckedNl ?? []), ...(entry.inAll?.uncheckedNl ?? [])])].map((text) => `Kon de agent niet nagaan: ${text}`),
+          ...(entry.judgement!.uncheckedNl.length > 0 ? [`Kon de agent niet nagaan: ${entry.judgement!.uncheckedNl.join(" ")}`] : []),
         ];
         return own.length === 0 ? [] : [`- Oplossing ${number.get(entry.repair.naam)}, ${line(entry.repair.titleNl)}`, ...own.map((text) => `  - ${line(text)}`)];
       })),
