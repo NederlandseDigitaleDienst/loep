@@ -399,11 +399,18 @@ function agentFactory(choice: Choice, cwd: string, run: string, log: (line: stri
   };
 }
 
+let listening = false;
+let stopWrite: (line: string) => void = () => undefined;
+
 /**
  * A person stops the waves, or one agent, with a signal: the agents that run stop with it, and the process ends
  * once they are gone, or after a minute. A second Ctrl-C does not wait.
  */
 export function listenForStop(write: (line: string) => void): void {
+  stopWrite = write;
+  // Once for the process: of two listeners one would send the signal on, and the other would swallow it.
+  if (listening) return;
+  listening = true;
   const signals: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
   let stoppedAt = 0;
   const forward = (signal: NodeJS.Signals): void => {
@@ -430,7 +437,7 @@ export function listenForStop(write: (line: string) => void): void {
     for (const put of [...live.values(), ...ending]) put?.stopPlaced(signalled);
     if (live.size > 0) {
       try {
-        write(`gestopt; loep wacht hooguit een minuut tot ${live.size === 1 ? "de agent" : `de ${String(live.size)} agents`} klaar ${live.size === 1 ? "is" : "zijn"}${signal === "SIGINT" ? ". Na een seconde kun je met nog een Ctrl-C het wachten overslaan" : ""}`);
+        stopWrite(`gestopt; loep wacht hooguit een minuut tot ${live.size === 1 ? "de agent" : `de ${String(live.size)} agents`} klaar ${live.size === 1 ? "is" : "zijn"}${signal === "SIGINT" ? ". Na een seconde kun je met nog een Ctrl-C het wachten overslaan" : ""}`);
       } catch {
         // A log that fails must not hold up the stop.
       }

@@ -653,11 +653,13 @@ Niet zo uit te proberen: een document, een video of ondertitels, wat de server z
 4. **Nog één poging.** Was een oplossing niet goed, dan schrijft een agent een tweede, met wat er mis was erbij. Een derde komt er niet: wie doorgaat tot een agent tevreden is, heeft niets getoetst. Dezelfde wijziging nog eens indienen kan ook niet.
 5. **Samen.** Alle goede oplossingen gaan in één wijziging, die loep op de hele steekproef meet. Zo komt ook schade boven op een pagina waar een oplossing niet apart is gemeten. Per oplossing kijkt weer een agent of het gebrek ook dan weg is. Een oplossing die dezelfde tekst raakt als een andere doet niet mee, en het overzicht zegt dat.
 
+Is een oplossing voor meer gebreken, dan kijkt en antwoordt de agent voor elk gebrek apart, op een pagina waar dat gebrek staat. Het slechtste antwoord telt.
+
 Goed is een oplossing als de agent `opgelost` zegt en de meting `geen schade gezien` of `iets verdwenen`. In dat laatste geval vraagt het overzicht aan een mens of het weg mag.
 
 Zonder agent drukt elke stap de opdrachten af. Geef ze elk aan een eigen agent en draai daarna hetzelfde commando: het gaat verder waar het was. Bij de laatste stap is de beoordelaar minder blind dan bij een losse oplossing, want de versie met alle wijzigingen verschilt op veel plekken van de andere.
 
-Geeft een agent helemaal geen antwoord, bijvoorbeeld omdat het model weigert, dan stopt het commando en legt het niets vast. Hetzelfde commando gaat daarna verder.
+Geeft een agent helemaal geen antwoord, bijvoorbeeld omdat het model weigert, dan probeert loep het nog één keer. Daarna stopt het commando, zonder voor die taak iets vast te leggen. Hetzelfde commando gaat daarna verder.
 
 Een gebrek in een document, een ondertiteling of een nieuw bestand valt buiten wat zo uit te proberen is. Het staat in het overzicht met wat er wel moet gebeuren.
 

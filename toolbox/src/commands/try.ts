@@ -4,7 +4,7 @@
  * (src/lib/change.ts), and can never become an evaluation.
  */
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readJson, sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
@@ -28,6 +28,8 @@ export const WITHOUT_AGAIN = "zonder-nogmaals";
 /** In `--out`: what was compared, the finding the change is for, and what the agent said that used the page. */
 export const COMPARISON_FILE = "uitkomst.json";
 export const FINDING_FILE = "bevinding.md";
+/** For a trial for more than one defect: which, each with its pages. An agent answers for each of them. */
+export const DEFECTS_FILE = "gebreken.json";
 export const JUDGEMENT_FILE = "beoordeling.json";
 export const PROPOSAL_FILE = "voorstel.md";
 /** With the pace a 429 left behind and what the site refused: a trial asks no more of a site than the run may. */
@@ -69,7 +71,13 @@ async function copyModel(source: string, dir: string, urls: readonly string[]): 
 /** The folders this process put a link in to the session of a person, until it takes it out or leaves the folder to an agent. */
 const linked = new Set<string>();
 const removeLinks = (dir: string): void => LINKED_FILES.forEach((name) => rmSync(join(dir, name), { force: true }));
-const onEnd = (): void => linked.forEach(removeLinks);
+/** The measurement that runs in a process of its own. */
+const measuring = new Set<ChildProcess>();
+const onEnd = (): void => {
+  // Left alone it would go on in a folder the next start fills again.
+  for (const child of measuring) child.kill("SIGTERM");
+  linked.forEach(removeLinks);
+};
 const STOPS = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 } as const;
 const onStop = (signal: NodeJS.Signals): void => {
   onEnd();
@@ -77,7 +85,8 @@ const onStop = (signal: NodeJS.Signals): void => {
   if (process.listenerCount(signal) === 1) process.exit(STOPS[signal as keyof typeof STOPS]);
 };
 
-function watchLinks(dir: string): void {
+/** Take the links in this folder out when this process is stopped before it does so itself. */
+export function watchLinks(dir: string): void {
   if (linked.size === 0) {
     process.on("exit", onEnd);
     for (const signal of Object.keys(STOPS)) process.on(signal, onStop);
@@ -136,10 +145,14 @@ export async function measureTrial(dir: string, options: { atOnce?: number | und
     options.say?.(`${step} in ${dir}`);
     const { code, stderr } = await new Promise<{ code: number; stderr: string }>((done) => {
       const child = spawn(process.execPath, [CLI, "audit", step, "--run", dir, ...(options.atOnce ? ["--at-once", String(options.atOnce)] : [])], { stdio: ["ignore", "ignore", "pipe"] });
+      measuring.add(child);
       let text = "";
       child.stderr.on("data", (chunk: Buffer) => (text += chunk.toString("utf8")));
       child.on("error", (error) => done({ code: 1, stderr: error.message }));
-      child.on("close", (exit) => done({ code: exit ?? 1, stderr: text }));
+      child.on("close", (exit) => {
+        measuring.delete(child);
+        done({ code: exit ?? 1, stderr: text });
+      });
     });
     if (code !== 0) throw new Error(`${step} is mislukt in ${dir}: ${/^loep: .*/m.exec(stderr)?.[0].slice(6) ?? stderr.trim().split("\n").at(-1)}`);
   }

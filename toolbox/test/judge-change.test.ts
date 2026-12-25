@@ -67,15 +67,34 @@ test("the outcome follows from both versions, whichever had the change", () => {
   }
 });
 
+test("a change for two defects is judged on each of them, on a page where it is", () => {
+  const defects = [{ id: "G-1", urls: ["https://voorbeeld.nl/a"] }, { id: "G-2", urls: ["https://voorbeeld.nl/d"] }];
+  const seen = new Map([["main-1", { onPage: true, page: "https://voorbeeld.nl/a" }], ["main-2", { onPage: true, page: "https://voorbeeld.nl/d" }]]);
+  const made = { "versie-1": seen, "versie-2": seen };
+  const entry = (versie: "versie-1" | "versie-2", bevinding: string, probleem: "ja" | "nee", waarneming: string): JudgeAnswer["versies"][number] => ({ versie, bevinding, probleem, waaromNl: `Gezien in ${versie}.`, waarneming: [waarneming] });
+  const whole = (secondWith: "ja" | "nee", secondWithout: "ja" | "nee", at = "main-2"): JudgeAnswer => ({ versies: [entry("versie-1", "G-1", "nee", "main-1"), entry("versie-2", "G-1", "ja", "main-1"), entry("versie-1", "G-2", secondWith, at), entry("versie-2", "G-2", secondWithout, at)], verschillen: [], nietNagegaanNl: [] });
+  assert.deepEqual(answerProblems(whole("nee", "ja"), made, defects), []);
+  assert.match(answerProblems(whole("nee", "ja", "main-1"), made, defects).join(), /versie-1 voor G-2\.waarneming: geen ervan is op een pagina van die bevinding/);
+  assert.match(answerProblems(answer("versie-1", "ja", "nee"), made, defects).join(), /versie-1 voor G-1 staat er 0 keer/);
+  const outcome = (secondWith: "ja" | "nee", secondWithout: "ja" | "nee"): string => judgementOf(whole(secondWith, secondWithout), "versie-1", null, defects).outcome;
+  assert.equal(outcome("nee", "ja"), "opgelost");
+  assert.equal(outcome("ja", "ja"), "niet opgelost");
+  assert.equal(outcome("nee", "nee"), "gebrek niet teruggezien");
+  assert.match(judgementOf(whole("nee", "ja"), "versie-1", null, defects).withNl, /^G-1: .* G-2: /);
+  const task = judgeTask({ dir: "MAP", cli: "cli.ts", findingNl: FINDING, urls: [PAGE], defects });
+  assert.match(task, /voor elke bevinding apart/);
+  assert.equal(task.match(/"bevinding": "G-2"/g)!.length, 2);
+});
+
 test("an answer holds only with an observation the agent made on that version", () => {
-  const seen = new Map([["main-0001", { onPage: true }]]);
+  const seen = new Map([["main-0001", { onPage: true, page: PAGE }]]);
   const made = { "versie-1": seen, "versie-2": new Map() };
   assert.match(answerProblems(answer("versie-1", "ja", "nee"), made).join(), /geen geslaagde waarneming op de site in versie-2/);
   const both = { ...made, "versie-2": seen };
   assert.deepEqual(answerProblems(answer("versie-1", "ja", "nee", ["versie-1"]), both), []);
   assert.match(answerProblems(answer("versie-1", "ja", "misschien"), both).join(), /probleem moet zijn/);
   assert.match(answerProblems({ ...answer("versie-1", "ja", "nee"), versies: [] }, both).join(), /versie-1 staat er 0 keer/);
-  const away = { ...both, "versie-2": new Map([["main-0001", { onPage: false }]]) };
+  const away = { ...both, "versie-2": new Map([["main-0001", { onPage: false, page: `${new URL(PAGE).origin}/elders` }]]) };
   assert.match(answerProblems(answer("versie-1", "ja", "nee"), away).join(), /geen ervan is op een pagina uit de opdracht/);
   for (const broken of [null, [], {}, { versies: [null], verschillen: [null], nietNagegaanNl: [1] }]) assert.ok(answerProblems(broken, both).length > 0);
 });
@@ -138,7 +157,7 @@ test("a page that did not come is no evidence, nor is what was seen on it, until
   see(5, "look", "https://elders.nl/");
   see(6, "open", `${PAGE}weg`, 404);
   see(7, "look", `${PAGE}?wijk=noord`);
-  assert.deepEqual([...observationsOn(dir, [PAGE])], [["main-0003", { onPage: true }], ["main-0004", { onPage: false }], ["main-0006", { onPage: false }], ["main-0007", { onPage: true }]]);
+  assert.deepEqual([...observationsOn(dir, [PAGE])], [["main-0003", { onPage: true, page: PAGE }], ["main-0004", { onPage: false, page: `${new URL(PAGE).origin}/zoeken` }], ["main-0006", { onPage: false, page: `${new URL(PAGE).origin}/weg` }], ["main-0007", { onPage: true, page: PAGE }]]);
 });
 
 test("what the agent writes stays one line and does not name a version by its number", () => {

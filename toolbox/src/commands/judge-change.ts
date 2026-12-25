@@ -13,20 +13,22 @@ import type { Choice } from "../harness/backend.ts";
 import { toolboxCli } from "../harness/paths.ts";
 import { acquireLock, releaseLock } from "../harness/state.ts";
 import { readJson, writeJson } from "../lib/canonical.ts";
-import { answerProblems, judgementOf, judgeTask, VERSIONS, type JudgeAnswer, type Judgement, type Made, type Version } from "../lib/judgement.ts";
+import { answerProblems, barePage, judgementOf, judgeTask, VERSIONS, type JudgeAnswer, type Judgement, type Made, type TrialDefect, type Version } from "../lib/judgement.ts";
 import { CHANGE_FILE, CHANGE_LOG, editsSeen, NO_CHANGE, parseChange, type Change } from "../lib/change.ts";
 import type { TrialComparison } from "../lib/trial.ts";
-import { answerOf, askAgent, closeDesk, isAnswered, isBusy, keepDesk, leaveDesk, NoAnswer, openDesk, removeDesk, TASK_FILE, type AskOptions, type Desk } from "./desk.ts";
-import { COMPARISON_FILE, FINDING_FILE, JUDGEMENT_FILE, sourceOfTrial, trialRun, WITH, writeProposal } from "./try.ts";
+import { answerOf, askAgent, closeDesk, isAnswered, isBusy, keepDesk, leaveDesk, NoAnswer, openDesk, removeDesk, takeDesk, TASK_FILE, type AskOptions, type Desk } from "./desk.ts";
+import { COMPARISON_FILE, DEFECTS_FILE, FINDING_FILE, JUDGEMENT_FILE, sourceOfTrial, trialRun, WITH, writeProposal } from "./try.ts";
 
 /** Where the two versions wait for an agent, and which of them has the change. */
 export interface PreparedJudge extends Desk {
   changed: Version;
   urls: string[];
+  defects: TrialDefect[];
 }
 
 /** Two versions of the pages and the task for one agent. The order is left to chance, so no agent can learn it. */
-export async function prepareJudge(options: { source: string; change: Change; urls: readonly string[]; findingNl: string; neverOpen?: readonly string[] | undefined; changed?: Version }): Promise<PreparedJudge> {
+export async function prepareJudge(options: { source: string; change: Change; urls: readonly string[]; findingNl: string; neverOpen?: readonly string[] | undefined; changed?: Version; defects?: TrialDefect[] }): Promise<PreparedJudge> {
+  const defects = options.defects ?? [];
   const changed = options.changed ?? VERSIONS[randomInt(VERSIONS.length)]!;
   const desk = await openDesk("loep-vergelijking-", VERSIONS, async (dir) => {
     for (const version of VERSIONS) {
@@ -35,22 +37,20 @@ export async function prepareJudge(options: { source: string; change: Change; ur
       if (version !== changed) await writeJson(join(dir, version, CHANGE_FILE), NO_CHANGE);
       writeFileSync(join(dir, version, CHANGE_LOG), "");
     }
-    return judgeTask({ dir, cli: toolboxCli, findingNl: options.findingNl, urls: options.urls, neverOpen: options.neverOpen });
+    return judgeTask({ dir, cli: toolboxCli, findingNl: options.findingNl, urls: options.urls, neverOpen: options.neverOpen, defects });
   });
-  return { ...desk, changed, urls: [...options.urls] };
+  return { ...desk, changed, urls: [...options.urls], defects };
 }
 
 /** An answer of the server that says nothing about the page: it is down, refuses this visitor or asks for less. */
 const noPage = (status: unknown): boolean => typeof status === "number" && (status >= 500 || [401, 403, 429].includes(status));
 
 /** The observations of every session on a version that worked, on the site of the trial. After a page that did not come, nothing counts until another one is opened. */
-export function observationsOn(versionDir: string, urls: readonly string[]): Map<string, { onPage: boolean }> {
+export function observationsOn(versionDir: string, urls: readonly string[]): Map<string, { onPage: boolean; page: string }> {
   const root = join(versionDir, "observations");
-  const found = new Map<string, { onPage: boolean }>();
+  const found = new Map<string, { onPage: boolean; page: string }>();
   if (!existsSync(root)) return found;
-  // A form or a script can add a question to the address; it is still the same page.
-  const bare = (url: string): string => url.split(/[?#]/)[0]!;
-  const pages = new Set(urls.map(bare));
+  const pages = new Set(urls.map(barePage));
   const origins = new Set(urls.map((url) => new URL(url).origin));
   for (const session of readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory())) {
     let failedAt: string | null = null;
@@ -60,7 +60,7 @@ export function observationsOn(versionDir: string, urls: readonly string[]): Map
       if (url === undefined) continue;
       if (noPage(seen.result?.status)) failedAt = url;
       else if (seen.command === "open" || url !== failedAt) failedAt = null;
-      if (failedAt === null && seen.id && !seen.error && URL.canParse(url) && origins.has(new URL(url).origin)) found.set(seen.id, { onPage: pages.has(bare(url)) });
+      if (failedAt === null && seen.id && !seen.error && URL.canParse(url) && origins.has(new URL(url).origin)) found.set(seen.id, { onPage: pages.has(barePage(url)), page: barePage(url) });
     }
   }
   return found;
@@ -70,13 +70,13 @@ export function observationsOn(versionDir: string, urls: readonly string[]): Map
 export async function readJudgement(prepared: PreparedJudge, by: Judgement["by"]): Promise<Judgement> {
   const answer = answerOf(prepared) as JudgeAnswer;
   const made = Object.fromEntries(VERSIONS.map((version) => [version, observationsOn(join(prepared.dir, version), prepared.urls)])) as unknown as Record<Version, Made>;
-  const problems = answerProblems(answer, made);
+  const problems = answerProblems(answer, made, prepared.defects);
   if (problems.length > 0) throw new Error(`het antwoord van de agent klopt niet: ${problems.join("; ")}`);
   // The site can have changed since it was measured, and then both versions were the site as it is.
   const changedDir = join(prepared.dir, prepared.changed);
   const seen = editsSeen(changedDir, parseChange(readFileSync(join(changedDir, CHANGE_FILE), "utf8"), CHANGE_FILE));
   if (seen.missed > 0 || seen.made === 0) throw new Error("de wijziging paste niet meer op wat de site stuurt toen de agent keek, dus het oordeel gaat er niet over");
-  const judgement = judgementOf(answer, prepared.changed, by);
+  const judgement = judgementOf(answer, prepared.changed, by, prepared.defects);
   if (seen.notAsked > 0) judgement.uncheckedNl.push(`${seen.notAsked} van de ${seen.made + seen.notAsked} aanpassingen; de agent opende geen pagina die ze gebruikt.`);
   return judgement;
 }
@@ -141,10 +141,10 @@ async function judgeLocked(options: JudgeTrialOptions): Promise<JudgeTrialResult
     const trial = join(out, WITH);
     const source = await sourceOfTrial(out);
     const { items } = await readJson<{ items: { url: string }[] }>(join(trial, "sample.json"));
-    prepared = await prepareJudge({ source, change: parseChange(readFileSync(join(trial, CHANGE_FILE), "utf8"), CHANGE_FILE), urls: items.map((item) => item.url), findingNl: readFileSync(join(out, FINDING_FILE), "utf8"), neverOpen: options.neverOpen });
+    prepared = await prepareJudge({ source, change: parseChange(readFileSync(join(trial, CHANGE_FILE), "utf8"), CHANGE_FILE), urls: items.map((item) => item.url), findingNl: readFileSync(join(out, FINDING_FILE), "utf8"), neverOpen: options.neverOpen, defects: existsSync(join(out, DEFECTS_FILE)) ? await readJson<TrialDefect[]>(join(out, DEFECTS_FILE)) : [] });
     await writeJson(preparedPath, prepared);
     if (choice === null) leaveDesk(prepared);
-  }
+  } else if (choice !== null) takeDesk(prepared);
   const { dir } = prepared;
   // An agent somebody else started works in these folders as long as one of its sessions runs; its answer may not be whole yet.
   const busy = await isBusy(prepared);
@@ -170,12 +170,16 @@ async function judgeLocked(options: JudgeTrialOptions): Promise<JudgeTrialResult
   } finally {
     process.off("exit", onExit);
   }
+  closeDesk(prepared);
+  // Before the folder is moved: a stop in between may not cost a judgement that was given.
+  if (judgement !== null) {
+    judgement.earlierNl = earlier.map(String);
+    await writeJson(join(out, JUDGEMENT_FILE), judgement);
+    await writeProposal(out);
+  }
   await writeJson(join(dir, "volgorde.json"), { changed: prepared.changed });
   await keepDesk(prepared, kept, options.say);
   rmSync(preparedPath, { force: true });
   if (judgement === null) throw failure!;
-  judgement.earlierNl = earlier.map(String);
-  await writeJson(join(out, JUDGEMENT_FILE), judgement);
-  await writeProposal(out);
   return { state: "beoordeeld", judgement };
 }

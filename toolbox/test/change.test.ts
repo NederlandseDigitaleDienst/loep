@@ -313,14 +313,18 @@ test("a trial that is stopped leaves no link to the session of a person", { skip
   write("sample.json", { items: [{ url: PAGE }] });
   write("site.json", { pageTypes: [], components: [] });
   write("secrets.json", { schema: "loep/secrets/1", secrets: [], guarded: [], private: {} });
-  const script = `import { trialRun } from ${JSON.stringify(new URL("../src/commands/try.ts", import.meta.url).href)}; await trialRun(${JSON.stringify(dir)}, ${JSON.stringify(join(dir, "met"))}, [${JSON.stringify(PAGE)}], null); process.stdout.write("klaar"); setInterval(() => undefined, 1000);`;
-  const child = spawn(process.execPath, ["--input-type=module", "--eval", script], { stdio: ["ignore", "pipe", "inherit"] });
-  const ended = once(child, "exit");
-  await once(child.stdout, "data");
-  assert.ok(lstatSync(join(dir, "met", "secrets.json")).isSymbolicLink());
-  child.kill("SIGINT");
-  assert.deepEqual(await ended, [130, null]);
-  assert.throws(() => lstatSync(join(dir, "met", "secrets.json")), /ENOENT/);
+  // The second has two agents of loep that listen for a stop as well.
+  for (const [at, [signal, agents, end]] of ([["SIGINT", 0, [130, null]], ["SIGTERM", 2, [143, null]]] as const).entries()) {
+    const out = join(dir, `met-${at}`);
+    const script = `import { listenForStop } from ${JSON.stringify(new URL("../src/harness/waves.ts", import.meta.url).href)}; for (let agent = 0; agent < ${agents}; agent++) listenForStop(() => undefined); import { trialRun } from ${JSON.stringify(new URL("../src/commands/try.ts", import.meta.url).href)}; await trialRun(${JSON.stringify(dir)}, ${JSON.stringify(out)}, [${JSON.stringify(PAGE)}], null); process.stdout.write("klaar"); setInterval(() => undefined, 1000);`;
+    const child = spawn(process.execPath, ["--input-type=module", "--eval", script], { stdio: ["ignore", "pipe", "inherit"] });
+    const ended = once(child, "exit");
+    await once(child.stdout, "data");
+    assert.ok(lstatSync(join(out, "secrets.json")).isSymbolicLink());
+    child.kill(signal);
+    assert.deepEqual(await ended, end);
+    assert.throws(() => lstatSync(join(out, "secrets.json")), /ENOENT/);
+  }
 });
 
 test("an edit on a pattern that a visited page does not have is not asked for, and no miss", () => {

@@ -49,7 +49,7 @@ test("a case names addresses instead of labels, keeps the advice apart, and leav
   assert.throws(() => casesOf({ ...evaluation(SITE, [], []), defects: undefined } as unknown as Evaluation), /draai evaluate opnieuw/);
 });
 
-const caseOn = (id: string, ...paths: string[]): RepairCase => ({ id, titleNl: `Gebrek ${id}`, criteria: ["4.1.2"], owner: "techniek", pages: paths.map((path) => `${SITE}${path}`), morePages: false, urls: paths.slice(0, 3).map((path) => `${SITE}${path}`), findingNl: "x", adviceNl: "y", unfitNl: null });
+const caseOn = (id: string, ...paths: string[]): RepairCase => ({ id, titleNl: `Gebrek ${id}`, criteria: ["4.1.2"], owner: "techniek", pages: paths.map((path) => `${SITE}${path}`), morePages: false, urls: paths.slice(0, 3).map((path) => `${SITE}${path}`), findingNl: "x", adviceNl: "y", documents: [], unfitNl: null });
 
 test("defects on the same pages go to one agent, those on every page first", () => {
   const cases = [caseOn("G-1", "/b"), caseOn("G-2", "/a"), caseOn("G-3", "/b"), caseOn("G-4", "/a", "/b", "/c", "/d")];
@@ -59,7 +59,7 @@ test("defects on the same pages go to one agent, those on every page first", () 
 test("a confirmation holds with an observation on a page of that defect, and every defect has one", () => {
   const cases = [caseOn("G-1", "/a"), caseOn("G-2", "/b")];
   const answer = (id: string, klopt = "ja", waarneming = ["main-1"]): Record<string, unknown> => ({ id, klopt, waaromNl: "Gezien.", waarneming });
-  const made = (entry: RepairCase): Map<string, { onPage: boolean }> => new Map([["main-1", { onPage: entry.id === "G-1" }]]);
+  const made = (entry: RepairCase): Map<string, { onPage: boolean; page: string }> => new Map([["main-1", { onPage: entry.id === "G-1", page: `${SITE}/a` }]]);
   assert.deepEqual(confirmationProblems({ bevindingen: [answer("G-1"), answer("G-2", "kan niet bepalen", [])] }, cases, made), []);
   assert.match(confirmationProblems({ bevindingen: [answer("G-1"), answer("G-2")] }, cases, made).join(), /G-2\.waarneming noemt geen waarneming op een pagina/);
   assert.match(confirmationProblems({ bevindingen: [answer("G-1", "ja", ["main-9"])] }, cases, made).join(), /main-9 is geen geslaagde waarneming.*G-2 staat er 0 keer/);
@@ -210,6 +210,7 @@ test("a whole evaluation: confirm, repair, try again, all together, and one over
   const before = readdirSync(run).sort();
   const seen: string[] = [];
   let judgements = 0;
+  let aboutButton = 0;
   const script = (kind: string, text: string): unknown => {
     if (kind.startsWith("Klopt")) {
       assert.doesNotMatch(text, /Herstel F/);
@@ -230,12 +231,14 @@ test("a whole evaluation: confirm, repair, try again, all together, and one over
     const answer = script(kind, text);
     if (answer !== null) return answer;
     const has = (version: string, part: string): boolean => readFileSync(join(dir, version, "change.json"), "utf8").includes(part);
-    const good = text.includes("Gebrek F1") ? 'aria-label' : "Pagina over b";
-    return { versies: ["versie-1", "versie-2"].map((versie) => ({ versie, probleem: has(versie, good) ? "nee" : "ja", waaromNl: `Gezien in ${versie}.`, waarneming: ["main-1"] })), verschillen: [], nietNagegaanNl: [] };
+    const good = text.includes("Gebrek F1") ? "aria-label" : "Pagina over b";
+    // The first word about the button rests on nothing, so another agent is asked and the overview says so.
+    const waarneming = good === "aria-label" && aboutButton++ === 0 ? [] : ["main-1"];
+    return { versies: ["versie-1", "versie-2"].map((versie) => ({ versie, probleem: has(versie, good) ? "nee" : "ja", waaromNl: `Gezien in ${versie}.`, waarneming })), verschillen: [], nietNagegaanNl: [] };
   }, hidden);
   const options = { source: run, out, choice: { agent: "claude", model: "proefmodel", command: null, passEnv: [] } as never, atOnce: 2, run: play };
   // A model that is down says nothing about a defect, so nothing is written down and the next start asks again.
-  await assert.rejects(repairAll({ ...options, run: async () => ({ answer: null, error: "limiet bereikt", logFile: "agent.log" }) }), /limiet bereikt.*Draai hetzelfde commando opnieuw/);
+  await assert.rejects(repairAll({ ...options, run: async () => { throw new Error("limiet bereikt"); } }), /limiet bereikt.*Draai hetzelfde commando opnieuw/);
   assert.ok(!existsSync(join(out, "taken", "nagaan-1.json")));
   const result = await repairAll(options);
   assert.equal(result.state, "klaar");
@@ -249,16 +252,15 @@ test("a whole evaluation: confirm, repair, try again, all together, and one over
   assert.match(text, /2 goede oplossingen zijn samen gemeten op 2 pagina's: \*\*geen schade gezien\*\*/);
   assert.match(text, /Pagina over b/);
   assert.match(text, /Klopt de kop\?/);
-  assert.equal(judgements, 5, "three repairs on their own and two together");
+  assert.match(text, /Dit is het oordeel van agent 2/);
+  assert.equal(judgements, 6, "three repairs on their own, one of them twice, and two together");
   assert.equal(seen.filter((kind) => kind.startsWith("Schrijf")).length, 2);
   assert.deepEqual(readdirSync(run).sort(), before);
   // Everything is kept, so another start asks no agent and measures nothing.
   const count = seen.length;
-  // Not even for a judgement that is missing: the next round and the change with all of them were planned without it.
-  const round = readdirSync(join(out, "oplossingen")).find((name) => name.startsWith("1-") && name.endsWith("kop"))!;
-  rmSync(join(out, "oplossingen", round, "beoordeling.json"));
   assert.equal((await repairAll(options)).state, "klaar");
   assert.equal(seen.length, count);
+  assert.equal(readFileSync(join(out, "overzicht.md"), "utf8"), text);
   writeFileSync(join(run, "evaluation.json"), readFileSync(join(run, "evaluation.json"), "utf8").replace("Gezien op", "Gemeten op"));
   await assert.rejects(repairAll(options), /begin in een nieuwe map/);
 });

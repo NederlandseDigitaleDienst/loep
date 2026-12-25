@@ -2,7 +2,7 @@
  * The folder one agent of a trial works in, outside everything it may not know about: runs of its own on the pages it
  * has to look at, its task, and `werk/` for its answer. When it is done the folder goes to the trial.
  */
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { runOneAgent } from "../harness/agent.ts";
@@ -10,7 +10,7 @@ import type { Choice } from "../harness/backend.ts";
 import { writeFileAtomic } from "../lib/canonical.ts";
 import { draftOf, WORK_DIR } from "../lib/workdir.ts";
 import { sessionProcessRunning, stopAllSessions } from "../session/client.ts";
-import { dropLinks, leaveLinks } from "./try.ts";
+import { dropLinks, leaveLinks, watchLinks } from "./try.ts";
 
 export const TASK_FILE = "opdracht.md";
 export const ANSWER_FILE = "antwoord.json";
@@ -45,6 +45,9 @@ export async function openDesk(prefix: string, runs: readonly string[], fill: (d
   return { dir, runs: [...runs] };
 }
 
+/** This process works with a desk an earlier one made, so it takes the links out when it is stopped. */
+export const takeDesk = (desk: Desk): void => desk.runs.forEach((name) => watchLinks(join(desk.dir, name)));
+
 /** Written down where it is, so it can wait for an agent that somebody else starts. */
 export const leaveDesk = (desk: Desk): void => desk.runs.forEach((name) => leaveLinks(join(desk.dir, name)));
 
@@ -68,7 +71,8 @@ export function answerOf(desk: Desk): unknown {
 
 /** Start an agent of its own on the task and wait until it wrote its answer. */
 export async function askAgent(desk: Desk, choice: Choice, options: AskOptions): Promise<void> {
-  const { answer, error, logFile } = await (options.run ?? runOneAgent)({ run: desk.dir, task: join(desk.dir, TASK_FILE), choice, neverOpen: options.neverOpen ?? [], log: options.say, versions: desk.runs.map((name) => join(desk.dir, name)), hide: options.hide ?? [] });
+  // A model that is at its limit or a harness that is not signed in does not come back with an error, it throws.
+  const { answer, error, logFile } = await (options.run ?? runOneAgent)({ run: desk.dir, task: join(desk.dir, TASK_FILE), choice, neverOpen: options.neverOpen ?? [], log: options.say, versions: desk.runs.map((name) => join(desk.dir, name)), hide: options.hide ?? [] }).catch((error: Error) => { throw new NoAnswer(`de agent kon niet starten: ${error.message}`); });
   // An agent that wrote its answer and then stopped with an error did answer: its word is not thrown away for another try.
   if (!isAnswered(desk)) throw new NoAnswer(`${error !== null ? `de agent gaf geen antwoord: ${error}` : `de agent schreef geen antwoord en zei: ${(answer ?? "").slice(0, 300)}`}. Het logboek staat in ${logFile}`);
 }
@@ -83,7 +87,11 @@ export const removeDesk = (desk: Desk): void => rmSync(dirname(desk.dir), { recu
 export async function keepDesk(desk: Desk, to: string, say: (line: string) => void = () => undefined): Promise<void> {
   closeDesk(desk);
   for (const name of desk.runs) await stopAllSessions(join(desk.dir, name)).catch((error: Error) => say(`een sessie op ${basename(name)} stopte niet: ${error.message}`));
-  cpSync(desk.dir, to, { recursive: true });
-  chmodSync(to, 0o700);
+  // Under its own name only once it is whole: half an attempt would look like one that gave a judgement.
+  const part = `${to}.deel`;
+  for (const path of [part, to]) rmSync(path, { recursive: true, force: true });
+  cpSync(desk.dir, part, { recursive: true });
+  chmodSync(part, 0o700);
+  renameSync(part, to);
   removeDesk(desk);
 }

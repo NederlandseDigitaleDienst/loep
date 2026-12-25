@@ -13,15 +13,15 @@ import { toolboxCli } from "../harness/paths.ts";
 import { acquireLock, releaseLock } from "../harness/state.ts";
 import { readJson, sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
 import type { Evaluation } from "../lib/evaluation.ts";
-import type { Judgement } from "../lib/judgement.ts";
+import type { Judgement, TrialDefect } from "../lib/judgement.ts";
 import { siteOriginOfRun } from "../lib/login.ts";
 import { RECEIVED_DIR, receivedIn } from "../lib/received.ts";
 import { batches, casesOf, changeOf, confirmationProblems, confirmTask, isGood, mergeSame, overviewMarkdown, pagesFor, repairProblems, repairTask, together, whyNotNl, type Confirmation, type Earlier, type Overview, type Repair, type RepairAnswer, type RepairCase, type Together, type TriedRepair } from "../lib/repairs.ts";
 import type { TrialComparison } from "../lib/trial.ts";
 import { isLocalHost } from "../lib/writes.ts";
-import { answerOf, askAgent, closeDesk, isAnswered, isBusy, keepDesk, leaveDesk, NoAnswer, openDesk, removeDesk, TASK_FILE, type AskOptions, type Desk } from "./desk.ts";
+import { answerOf, askAgent, closeDesk, isAnswered, isBusy, keepDesk, leaveDesk, NoAnswer, openDesk, removeDesk, takeDesk, TASK_FILE, type AskOptions, type Desk } from "./desk.ts";
 import { judgeTrial, observationsOn } from "./judge-change.ts";
-import { COMPARISON_FILE, dropLinks, FINDING_FILE, finishTrial, JUDGEMENT_FILE, measureVersion, pagesToTry, trialRun, WITH, WITHOUT, WITHOUT_AGAIN } from "./try.ts";
+import { COMPARISON_FILE, DEFECTS_FILE, dropLinks, FINDING_FILE, finishTrial, JUDGEMENT_FILE, measureVersion, pagesToTry, trialRun, WITH, WITHOUT, WITHOUT_AGAIN } from "./try.ts";
 
 export const OVERVIEW_FILE = "overzicht.md";
 const PLAN_FILE = "bundel.json";
@@ -88,9 +88,19 @@ const hiddenOf = (options: RepairsOptions): string[] => [resolve(options.out), r
 
 async function lanes<T>(count: number, items: readonly T[], work: (item: T) => Promise<void>): Promise<void> {
   const left = [...items];
-  await Promise.all(Array.from({ length: count }, async () => {
-    for (let item = left.shift(); item !== undefined; item = left.shift()) await work(item);
+  const ends = await Promise.allSettled(Array.from({ length: count }, async () => {
+    for (let item = left.shift(); item !== undefined; item = left.shift()) {
+      try {
+        await work(item);
+      } catch (error) {
+        // Nothing new is taken up, and the others finish what they have: whoever starts again finds nobody at work here.
+        left.length = 0;
+        throw error;
+      }
+    }
   }));
+  const failed = ends.find((end) => end.status === "rejected");
+  if (failed) throw failed.reason;
 }
 
 /** The answers to these tasks. Each is kept once it holds, so it is asked once. */
@@ -112,7 +122,7 @@ async function askAll<T>(whatNl: string, asks: readonly Ask<T>[], options: Repai
         desk = await ask.open();
         await writeJson(openPath, desk);
         if (options.choice === null) leaveDesk(desk);
-      }
+      } else if (options.choice !== null) takeDesk(desk);
       const current = desk;
       const onExit = (): void => {
         closeDesk(current);
@@ -138,7 +148,6 @@ async function askAll<T>(whatNl: string, asks: readonly Ask<T>[], options: Repai
           failure = (error as Error).message;
           options.say?.(`${ask.key}: ${failure}`);
           const kept = join(dir, `${ask.key}-mislukt-${start}`);
-          rmSync(kept, { recursive: true, force: true });
           await keepDesk(desk, kept, options.say);
           rmSync(openPath, { force: true });
           // Without an answer nothing is known: the next start asks again.
@@ -148,9 +157,9 @@ async function askAll<T>(whatNl: string, asks: readonly Ask<T>[], options: Repai
           process.off("exit", onExit);
         }
       }
-      const answer = answerOf(desk);
+      closeDesk(desk);
+      await writeJson(donePath, answerOf(desk));
       await keepDesk(desk, join(dir, ask.key), options.say);
-      await writeJson(donePath, answer);
       rmSync(openPath, { force: true });
     }
     if (existsSync(donePath)) answers.push(await readJson<T>(donePath));
@@ -175,11 +184,14 @@ async function measureOnce(dir: string, measure: () => Promise<void>): Promise<v
 /** The site as it is, for an agent to look at, on a desk of its own. */
 const siteOnDesk = (source: string, dir: string, cases: readonly RepairCase[]): Promise<void> => trialRun(source, join(dir, SITE), [...new Set(cases.flatMap((entry) => entry.urls))], null, { blind: true });
 
+/** In the folder of a trial for which no agent gave a judgement that holds: that it was asked often enough. */
+const NO_JUDGE_FILE = "zonder-oordeel.json";
+
 /** Judge the trials in these folders, each by an agent of its own. */
 async function judgeAll(whatNl: string, dirs: readonly string[], options: RepairsOptions): Promise<void> {
   const [waiting, problems]: [string[], string[]] = [[], []];
   for (const dir of dirs) {
-    for (let start = 1; start <= STARTS && !existsSync(join(dir, JUDGEMENT_FILE)); start++) {
+    for (let start = 1; start <= STARTS && ![JUDGEMENT_FILE, NO_JUDGE_FILE].some((name) => existsSync(join(dir, name))); start++) {
       try {
         const judged = await judgeTrial({ ...options, out: dir, hide: hiddenOf(options) });
         if (judged.state === "wacht") waiting.push(judged.task);
@@ -187,7 +199,10 @@ async function judgeAll(whatNl: string, dirs: readonly string[], options: Repair
       } catch (error) {
         options.say?.((error as Error).message);
         if (error instanceof NoAnswer && start === STARTS) throw new Error(`${(error as Error).message}. Draai hetzelfde commando opnieuw als de agent weer werkt; wat klaar is, blijft staan`);
-        if (options.choice !== null) continue;
+        if (options.choice !== null) {
+          if (start === STARTS) await writeJson(join(dir, NO_JUDGE_FILE), { reasonNl: (error as Error).message });
+          continue;
+        }
         problems.push((error as Error).message);
         break;
       }
@@ -198,7 +213,15 @@ async function judgeAll(whatNl: string, dirs: readonly string[], options: Repair
 
 const judgementIn = async (dir: string): Promise<Judgement | null> => (existsSync(join(dir, JUDGEMENT_FILE)) ? readJson<Judgement>(join(dir, JUDGEMENT_FILE)) : null);
 
-const findingOf = (repair: Repair, cases: readonly RepairCase[]): string => cases.filter((entry) => repair.voor.includes(entry.id)).map((entry) => entry.findingNl).join("\n\n");
+/** What an agent judges the repair on. Of more than one defect each is under its own id, because it answers for each. */
+const findingOf = (repair: Repair, cases: readonly RepairCase[]): string => {
+  const own = cases.filter((entry) => repair.voor.includes(entry.id));
+  return own.map((entry) => (own.length > 1 ? `Bevinding ${entry.id}:\n\n${entry.findingNl}` : entry.findingNl)).join("\n\n");
+};
+
+/** Keep which defects a trial is for, so its agent answers for each of them on a page where it is. */
+const writeDefects = (dir: string, repair: Repair, urls: readonly string[], cases: readonly RepairCase[]): Promise<string> =>
+  writeJson(join(dir, DEFECTS_FILE), cases.filter((entry) => repair.voor.includes(entry.id)).map((entry): TrialDefect => ({ id: entry.id, urls: entry.pages.filter((url) => urls.includes(url)) })));
 
 export async function repairAll(options: RepairsOptions): Promise<RepairsResult> {
   if (!existsSync(join(options.source, "evaluation.json"))) throw new Error(`${options.source} heeft geen evaluation.json; oplossingen horen bij een afgerond onderzoek`);
@@ -299,10 +322,12 @@ async function goOn(options: RepairsOptions, known: readonly string[]): Promise<
       // Before and after them: what differs between those two, the site does by itself.
       const after = join(out, `${WITHOUT}-na-ronde-${round}`);
       await measureOnce(after, () => measureVersion(run, after, known.filter((url) => repairs.some((repair) => repair.urls.includes(url))), null, measure));
-      for (const repair of uncompared) await finishTrial(repair.dir, [before, after], changeOf(repair), findingOf(repair, cases));
+      for (const repair of uncompared) {
+        await writeDefects(repair.dir, repair, repair.urls, cases);
+        await finishTrial(repair.dir, [before, after], changeOf(repair), findingOf(repair, cases));
+      }
     }
-    // Once a later step has begun, a repair without a judgement stays without one: that step was planned on it.
-    if (!existsSync(plan(round + 1)) && !existsSync(join(out, ALL_DIR, PLAN_FILE))) await judgeAll("beoordelen of het gebrek weg is", repairs.map((repair) => repair.dir), options);
+    await judgeAll("beoordelen of het gebrek weg is", repairs.map((repair) => repair.dir), options);
     for (const { dir, urls, ...repair } of repairs) {
       const tried: Tried = { repair, lastFor: [], urls, dir, comparison: await readJson<TrialComparison>(join(dir, COMPARISON_FILE)), judgement: await judgementIn(dir), inAll: null };
       for (const id of repair.voor) {
@@ -349,6 +374,7 @@ async function tryTogether(good: readonly Tried[], { options, cases, known, text
         dropLinks(join(own, WITH));
       }
       copyFileSync(join(dir, COMPARISON_FILE), join(own, COMPARISON_FILE));
+      await writeDefects(own, repair, urls, cases);
       await writeFileAtomic(join(own, FINDING_FILE), `${findingOf(repair, cases)}\n`);
     }
     await judgeAll("beoordelen of het gebrek ook weg is met alle oplossingen samen", included.map((entry) => join(dir, entry.repair.naam)), options);

@@ -26,6 +26,8 @@ export interface RepairCase {
   findingNl: string;
   /** What the evaluation advises. Only for whoever writes the repair. */
   adviceNl: string;
+  /** The documents it is in as well; a change in a page does not repair those. */
+  documents: string[];
   /** Why no change in what the site sends can be tried for it, or null. */
   unfitNl: string | null;
 }
@@ -36,6 +38,8 @@ export const PAGES_PER_CASE = 3;
 export const CASES_PER_AGENT = 6;
 
 const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
+
+const isDocument = (label: string): boolean => /^D\d+$/.test(label);
 
 /** The defects of an evaluation as it merged them: findings with the same cause are one defect there. */
 export function casesOf(evaluation: Evaluation): RepairCase[] {
@@ -71,7 +75,8 @@ export function casesOf(evaluation: Evaluation): RepairCase[] {
       urls: pages.slice(0, PAGES_PER_CASE),
       findingNl: own.flatMap(describe).join("\n").trim(),
       adviceNl: own.map((finding) => `- ${finding.criterion}: ${addressed(finding.fixNl)}`).join("\n"),
-      unfitNl: pages.length === 0 || labels.every((label) => /^D\d+$/.test(label)) ? "Het gebrek zit in een document. loep kan alleen uitproberen wat een webpagina stuurt." : null,
+      documents: [...new Set(own.flatMap((finding) => finding.locations.filter((location) => isDocument(location.page)).map((location) => addressed(location.where))))],
+      unfitNl: labels.length > 0 && labels.every(isDocument) ? "Het gebrek zit in een document. loep kan alleen uitproberen wat een webpagina stuurt." : pages.length === 0 ? "Het onderzoek noemt er geen pagina uit de steekproef bij, dus loep kan het nergens uitproberen." : null,
     };
   });
 }
@@ -432,6 +437,7 @@ export function overviewMarkdown(overview: Overview): string {
     "| | Gebreken |",
     "|---|---|",
     `| Opgelost in de proef, met ${plural(good.length, "oplossing", "oplossingen")} | ${good.flatMap((entry) => entry.lastFor).length} |`,
+    ...(setBack.length > 0 ? [`| Waarvan niet meer opgelost of met nieuwe schade zodra alle oplossingen samen erin zitten | ${setBack.flatMap((entry) => entry.lastFor).length} |`] : []),
     `| Oplossing geprobeerd, niet goed genoeg | ${bad.flatMap((entry) => entry.lastFor).length} |`,
     `| Niet op te lossen met een wijziging in wat de site stuurt | ${count(untried.filter((entry) => !entry.noAgent)) + unfit.length} |`,
     ...(untried.some((entry) => entry.noAgent) ? [`| Geen agent schreef een oplossing die past | ${count(untried.filter((entry) => entry.noAgent))} |`] : []),
@@ -440,6 +446,7 @@ export function overviewMarkdown(overview: Overview): string {
     "",
     "Opgelost betekent: een agent die de oplossing niet schreef zag het gebrek zonder de wijziging wel en met de wijziging niet meer, en de metingen vonden geen nieuw gebrek op de pagina's waarop de oplossing apart is geprobeerd. Dat oordeel komt van een taalmodel en kan fout zijn. Laat een mens elke oplossing nalopen voordat je haar doorvoert.",
     "",
+    ...(all !== null && all.comparison.outcome !== "geen schade gezien" ? [`Voer niet alles in één keer door zonder "Op alle pagina's gemeten" te lezen: de uitkomst van alle goede oplossingen samen is "${all.comparison.outcome}".`, ""] : []),
     ...section("Oplossingen die in de proef werkten", good.length === 0 ? [] : [
       "| Nr. | Oplossing | Voor | Wie | Meting | Met alle andere samen |",
       "|---|---|---|---|---|---|",
@@ -465,6 +472,11 @@ export function overviewMarkdown(overview: Overview): string {
         const own = [
           ...entry.repair.nagaanNl,
           ...(entry.comparison.lost.length > 0 ? [`Mag dit weg? ${[...new Set(entry.comparison.lost.map(({ textNl }) => textNl))].join("; ")}.`] : []),
+          ...(entry.comparison.changed.length > 0 ? [`Anders dan eerst, en volgens loep geen schade: ${[...new Set(entry.comparison.changed.map(({ textNl }) => textNl))].join("; ")}. Klopt dat?`] : []),
+          // What the measurement of all of them could not see is told there; this one was not in it.
+          ...(leftOut.has(entry.repair.naam) && entry.comparison.unseen.length > 0 ? [`Niet bekeken: ${[...new Set(entry.comparison.unseen.map(({ where, textNl }) => `${where} (${textNl})`))].join("; ")}.`] : []),
+          ...entry.lastFor.flatMap((id) => (caseOf(id).documents.length > 0 ? [`${id} zit ook in een document (${caseOf(id).documents.join("; ")}). Dat is hiermee niet opgelost.`] : [])),
+          ...(entry.judgement!.earlierNl.length > 0 ? [`Dit is het oordeel van agent ${entry.judgement!.earlierNl.length + 1}; de eerdere gaven geen geldig oordeel.`] : []),
           ...(entry.judgement?.uncheckedNl ?? []).map((text) => `Kon de agent niet nagaan: ${text}`),
         ];
         return own.length === 0 ? [] : [`- Oplossing ${number.get(entry.repair.naam)}, ${line(entry.repair.titleNl)}`, ...own.map((text) => `  - ${line(text)}`)];
