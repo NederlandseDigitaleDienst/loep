@@ -88,7 +88,7 @@ test("de spelregels noemen de werkstroom, de tool en de stop bij een mens", () =
   assert.match(text, /vraag\.md/);
   assert.match(text, /uitvoer\.log/);
   assert.match(text, /curl en wget zijn geweigerd/);
-  // De omgeving van de regie houdt de sleutel van de agent en het wachtwoord van de mailbox; de enige
+  // De omgeving van de regie houdt de sleutel van de agent; de enige
   // regel die die uit de run houdt staat hier (#741).
   assert.match(text, /Schrijf je omgeving niet in de run/);
 });

@@ -424,6 +424,12 @@ function shortFormInSession(argv: string[]): string[] {
 }
 
 async function main(): Promise<void> {
+  // An agent behind the fence: loep outside runs the command, when an agent may give it. Help reads nothing and needs nobody.
+  const fenceSocket = process.env["LOEP_FENCE_SOCKET"];
+  if (fenceSocket !== undefined && process.argv.length > 2 && !process.argv.includes("--help") && !process.argv.includes("-h")) {
+    process.exitCode = await (await import("./harness/fence/relay.ts")).relay(fenceSocket, process.argv.slice(2));
+    return;
+  }
   const argv = withNamespace(shortFormInSession(process.argv));
   const named = /^help:(audit|dev)$/.exec(argv[2] ?? "")?.[1];
   if (named === "audit") {

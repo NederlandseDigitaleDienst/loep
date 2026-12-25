@@ -8,6 +8,7 @@ import { probeProblemNl } from "./probe.ts";
 import { freeFloorGb, freeGb } from "./doctor.ts";
 import { isPacked } from "../lib/pack.ts";
 import { cliArgs, homeDir, reportsDir, runDirFor, siteDir, stateDir, statePath, toolboxCli } from "./paths.ts";
+import { fence, fenceNl, type Fence } from "./fence/fence.ts";
 import { continueNl, regiePrompt } from "./regie.ts";
 import { isSealed, lastErrorLine, readQuestion, runSnapshot, startRegie } from "./run.ts";
 import { changeSite, readStateOrThrow, regieRuns, siteState, updateSite, type SiteState } from "./state.ts";
@@ -456,6 +457,7 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
       const own = choice.opencodeProvider ? `, met provider ${choice.model.split("/")[0]!} uit je eigen configuratie, vastgelegd bij de run` : "";
       log(`regie: OpenCode draait op de configuratie van loep${own}`);
     }
+    log(`regie: ${fenceNl()}`);
     log(`regie start${resumeNl ? " (hervat)" : ""}: ${run}`);
 
     let continues = options.byPerson === true ? 0 : known.continues;
@@ -466,14 +468,17 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
       let result: Awaited<ReturnType<typeof startRegie>>;
       // The data folder of opencode for this turn: a resume starts a new session, so nothing in it outlives the regie.
       let dataHome: string | null = null;
+      let fenced: Fence | null = null;
       try {
         await gateFor(choice);
         dataHome = dataHomeFor(choice, run);
+        // `audit waves` reads the choice of this run from the state, so the regie and the waves cannot differ.
+        const env = { ...regieEnvOf(choice, process.env, dataHome), [STARTED_ENV]: started };
+        fenced = fence(env, { agent: choice.agent, model: choice.model, role: "regie", run, cwd: dir, origins: [site.url, ...site.alsoOrigins] });
         result = await startRegie({
           choice,
           args: regieArgs(choice, regiePrompt({ site, run, atOnce: site.atOnce, resumeNl }), run),
-          // `audit waves` reads the choice of this run from the state, so the regie and the waves cannot differ.
-          env: { ...regieEnvOf(choice, process.env, dataHome), [STARTED_ENV]: started },
+          env: fenced.env,
           cwd: dir,
           transcript: transcriptPath(site),
           onStep: (found) => {
@@ -492,6 +497,7 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
         });
       } catch (error) {
         if (dataHome !== null) removeDataHome(dataHome, log);
+        fenced?.close();
         log(`de regie startte niet: ${error instanceof Error ? error.message : String(error)}`);
         return settle({ phase: "fout", pid: null, regiePid: null, regieSince: null, step: "start" });
       }
@@ -509,7 +515,10 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
       // The regie is gone. Only after a stop can it still be stopping in its group, and then loep stops too: the
       // next start of the site sweeps the folder. After a normal turn whatever stays in the group (a tunnel of a
       // start script) does not use it, and a run of many turns would otherwise keep a database for every turn.
-      if (dataHome !== null && !(interrupted && agentRuns())) removeDataHome(dataHome, log);
+      if (!(interrupted && agentRuns())) {
+        if (dataHome !== null) removeDataHome(dataHome, log);
+        fenced.close();
+      }
       if (interrupted) {
         // Somebody stopped loep: no next turn and no next site. The run stays for resume.
         log(`regie onderbroken (code ${String(result.code)}${result.signal ? `, signaal ${result.signal}` : ""}, laatste stap ${step ?? "geen"}); de run blijft staan`);

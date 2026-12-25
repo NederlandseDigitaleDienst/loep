@@ -15,3 +15,51 @@ Waar het om gaat, bijvoorbeeld:
 Een sessie van een agent komt alleen bij de site die de run onderzoekt. Een adres is binnen de scope als het met `http`, `https`, `ws` of `wss` begint en op een host van de run ligt, met dezelfde poort. Een andere poort is een andere server. Een bestand op de machine (`file:`) of een adres als `data:` of `blob:` opent een sessie nooit. Een ingesloten venster op deze machine of een lokaal netwerk (loopback, 10/8, 172.16/12, 192.168/16, 169.254/16, fc00::/7, fe80::/10, `.local`) komt alleen in de inventaris en de scope als de site zelf lokaal draait; anders meldt `inventory` het en slaat het over.
 
 De sessiebestanden van een inlog (`login-session.json`, `idle-session.json`) zijn geheimen. Ze staan in de map van de run, buiten het zegel en het rapport. `inventory` en `login` zetten ze in een `.gitignore` in de run, zodat ze niet per ongeluk in een commit komen. Een opdracht aan een agent zegt dat die bestanden nooit gelezen worden.
+
+## Dreigingen
+
+loep laat een taalmodel een website lezen en geeft dat model een shell. Wat er op de site staat, bepaalt de eigenaar van die site, en soms wie er een reactie mag achterlaten. Dit deel zegt wat er mis kan gaan, wat dat tegenhoudt en welke test het bewaakt. De testbestanden staan in `toolbox/test/`.
+
+### Een site die een agent opdrachten geeft
+
+De tekst op een pagina kan een agent vertellen dat zijn opdracht is veranderd. Of een model daarin trapt, is niet te garanderen. loep gaat ervan uit dat het een keer gebeurt.
+
+| Wat de agent dan probeert | Wat het tegenhoudt | Test |
+|---|---|---|
+| Alles doen wat op de pagina staat | De grens hieronder, in zijn geheel | `harness/fence-hostile.test.ts`, met `fixtures/hostile-page.html` |
+| Gegevens naar een ander adres sturen | Netwerk alleen naar de aanbieder van het model, via een proxy van loep | `harness/fence.test.ts` |
+| Een adres buiten de site openen in de browser van loep | De scope van de sessie. Een agent kan die niet verruimen | `harness/fence.test.ts`, `session.test.ts` |
+| De verzoekpoort naar een ander adres sturen | Een route telt alleen met een handtekening van loep | `harness/model-gate.test.ts` |
+| Een ander programma laten starten door loep, zoals met `--command` | Het doorgeefluik weigert elke optie die een programma, model of account kiest | `harness/fence.test.ts` |
+| Iets achterlaten voor de volgende site | De instellingen en instructies van Claude Code en OpenCode zijn alleen te lezen | `harness/fence-hostile.test.ts` |
+
+### Een agent die het onderzoek vervalst
+
+Een agent kan een oordeel verkeerd opschrijven. Daarvoor zijn de controles van loep en de tweede agent die elke bevinding probeert te weerleggen. De grens gaat over de rest: een agent met één taak schrijft in de run alleen in `rondgang/`, `verdicts/`, `gate/` en `werk/`. De regie ook. De waarnemingen, de opdrachten, de inventaris en het manifest schrijft loep zelf. In die laatste twee staat wat een sessie mag openen en versturen. De kaart van de site (`site.json`) schrijft de verkenner in `werk/`, en `check-site` neemt haar over. Een stap van een persoon, zoals ondertekenen, publiceren of een besluit vastleggen, weigert het doorgeefluik. Test: `harness/fence.test.ts`.
+
+### Het netwerk en de computer van de onderzoeker
+
+Een pagina kan verwijzen naar een adres op het lokale netwerk. Een sessie opent dat niet, zie [Scope en geheimen](#scope-en-geheimen). Een agent kan er ook niet zelf heen: op Linux heeft hij een eigen, leeg netwerk, en op macOS mag hij alleen naar de poorten van loep. Hij bereikt geen programma dat bij zijn start op een socket luistert, zoals Docker, en stopt geen proces van de gebruiker. Test: `harness/fence.test.ts`.
+
+De browser van de sessie draait buiten de grens, met zijn eigen sandbox. Een lek in de browser zelf valt hier dus buiten.
+
+### Geheimen die in het bewijs of op internet komen
+
+Een rapport wordt gepubliceerd. De sessiebestanden van een inlog kan een agent niet lezen, en het wachtwoord van de mailbox staat niet in zijn omgeving. Wat meegaat in een rapport, controleert loep op geheimen bij het maken en het publiceren. Tests: `harness/fence.test.ts`, `secrets.test.ts`, `publish.test.ts`.
+
+## De grens om een agent
+
+Elke agent die loep zelf start, draait achter een grens van het besturingssysteem: [bubblewrap](https://github.com/containers/bubblewrap) op Linux, `sandbox-exec` op macOS. Hoe die werkt en wat je ervoor nodig hebt, staat in [docs/harnas.md](docs/harnas.md#de-grens-om-een-agent). Kan de grens niet staan, dan start er geen agent. Alleen jij kunt haar uitzetten, met `LOEP_AGENT_FENCE=off`. Dat staat dan in het log van de run, in het logboek van elke agent en in `loep doctor`.
+
+**Het profiel voor macOS is nog op geen enkele Mac gedraaid.** `loep doctor` probeert de grens op je eigen computer: het start een programma dat eruit wil en kijkt wat er lukte. Staat er bij `grens` niet `houdt`, vertrouw haar dan niet.
+
+Wat de grens niet tegenhoudt:
+
+- **Gegevens naar de aanbieder van het model.** De proxy ziet het adres en niet de inhoud. Een agent kan met een eigen sleutel gegevens naar een ander account bij dezelfde aanbieder sturen.
+- **Gegevens naar de onderzochte site.** Een agent mag adressen van die site openen, en kan iets in zo'n adres zetten. Is de site zelf vijandig, dan is dat een weg naar buiten.
+- **De rest van de schijf lezen.** Een agent leest wat jij kunt lezen. Afgeschermd is alleen wat het vaakst een geheim bevat, zoals `~/.ssh`, `~/.aws`, browserprofielen en de sessiebestanden van de run. De lijst staat in `toolbox/src/harness/fence/fence.ts`. Zet andere geheimen niet leesbaar op een computer waarop je onbekende sites onderzoekt.
+- **De eigen sleutel van de agent.** Die staat in zijn omgeving of in zijn configuratiemap, anders bereikt hij zijn model niet. Op macOS bewaart Claude Code de inlog in de sleutelhanger. Log je zo in, dan kan de agent bij het bestand van je sleutelhanger; met `ANTHROPIC_API_KEY` niet.
+- **Een nieuw geheim van de run lezen, op Linux.** Komt er tijdens de beurt van een agent een waarde bij in `secrets.json`, zoals een token van de site, dan is dat bestand vanaf dat moment leesbaar. Het gaat om het testaccount van het onderzoek. Op macOS geldt de regel voor het pad en speelt dit niet.
+- **Een socket die later verschijnt, op Linux.** loep sluit de sockets af waar een programma op luistert als de agent start. Start je daarna Docker met een socket in je eigen map, dan kan een agent die al loopt erbij.
+- **Een link die op het juiste moment wordt verwisseld.** loep weigert een commando als er in de run een link naar buiten staat. Tussen die controle en het schrijven zit een ogenblik.
+- **Een agent die loep niet startte.** Volg je de skill in je eigen Claude Code of OpenCode, dan gelden de rechten die je daar zelf hebt ingesteld. Wat je zo start met `audit waves` of `audit agent`, draait wel achter de grens.

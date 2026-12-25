@@ -6,6 +6,8 @@ import { numberOf, pictureOf } from "./picture.ts";
 import { stateDir } from "./paths.ts";
 import { groupRuns, letSignalsIn, signalGroup } from "./process.ts";
 import { redact } from "./redact.ts";
+import { fence, PAST_FENCE_NL, type Fence } from "./fence/fence.ts";
+import { isFenceNote } from "./fence/relay.ts";
 import { removeDataHome } from "./opencode-data.ts";
 import { putAgent, startedClosed } from "./started.ts";
 
@@ -53,7 +55,7 @@ function reasonOf(stdout: string, stderr: string): string {
       // Not a line of the stream.
     }
   }
-  return stderr.trim().split("\n").at(-1) ?? "";
+  return stderr.trim().split("\n").findLast((line) => !isFenceNote(line)) ?? "";
 }
 
 export interface ProbeOptions {
@@ -121,6 +123,7 @@ function askOnce(choice: Choice, { timeoutMs = PROBE_MS, signal, run }: ProbeOpt
   const number = numberOf(5);
   let cwd: string | null = null;
   let dataHome: string | null = null;
+  let fenced: Fence | null = null;
   const cleanUp = (): void => {
     try {
       if (cwd !== null) rmSync(cwd, { recursive: true, force: true });
@@ -129,6 +132,7 @@ function askOnce(choice: Choice, { timeoutMs = PROBE_MS, signal, run }: ProbeOpt
     }
     if (dataHome !== null) removeDataHome(dataHome);
     dataHome = null;
+    fenced?.close();
   };
   let picture: string;
   let env: NodeJS.ProcessEnv;
@@ -140,7 +144,9 @@ function askOnce(choice: Choice, { timeoutMs = PROBE_MS, signal, run }: ProbeOpt
     picture = join(cwd, "beeld.png");
     writeFileSync(picture, pictureOf(number));
     dataHome = dataHomeFor(choice, run ?? null);
-    env = probeEnvOf(choice, process.env, dataHome);
+    // Behind the same fence as the agents of a run, so what does not work there shows before anything starts.
+    fenced = fence(probeEnvOf(choice, process.env, dataHome), { agent: choice.agent, model: choice.model, role: "probe", run: null, cwd });
+    env = fenced.env;
   } catch (error) {
     // A full disk, say. It is a reason not to start, as every other one, and not an error of loep.
     cleanUp();
@@ -255,6 +261,7 @@ function askOnce(choice: Choice, { timeoutMs = PROBE_MS, signal, run }: ProbeOpt
       if (other) return finish("de controle draaide niet met alleen Read. Kijk of je startscript de configuratie van loep vervangt (OPENCODE_CONFIG of XDG_CONFIG_HOME), of iets in ~/.opencode de agent van de controle uitzet");
       const answer = code === 0 ? finalTextOf(choice.agent, stdout) : null;
       if (answer !== null) {
+        if (fenced?.entered() === false) return finish(PAST_FENCE_NL);
         // One number, perhaps more than once, and the right one: "12 345" counts, and a number inside a longer one or between guesses
         // does not. A shorter one, as in "5 cijfers: 12345", says nothing.
         const numbers = (answer.match(/\d(?:[ .,]?\d)*/g) ?? []).map((found) => found.replace(/\D/g, "")).filter((found) => found.length >= number.length);
