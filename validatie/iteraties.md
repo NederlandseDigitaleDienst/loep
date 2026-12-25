@@ -408,3 +408,15 @@ Issue #546. Gemeten is de kandidaat voor 0.29.0 (branch `meting/0.29.0`, commit 
 - **Marge gehaald** op elk punt. Geen derde run nodig: L1 en L2 hadden bij alle 56 criteria en alle 79 gebreken dezelfde uitkomst. Op de tweeling één afkeuring in plaats van drie, beide vergelijkers noemen haar discutabel.
 - **Verkenner.** Bediende dit keer het controlevenster en de externe videospeler wel. Op de tweeling is 1.2.1 daardoor vermoedelijk niet meer open.
 - **Weeklimiet.** L1 en B1 pauzeerden op de weeklimiet van het abonnement en gingen daarna verder zonder iets over te slaan.
+
+## Meting met agents op de lastige testsite, 25 december 2026
+
+De eerste meting op Vennewaard (49 goede plekken die fout lijken) en Hollerwoude (46 echte gebreken). De uitwerking staat in [testsite/2026-12-25-lastige-paginas/](testsite/2026-12-25-lastige-paginas/uitkomst.md).
+
+| | Eerste ronde, 27 criteria | Na herstel, 11 criteria |
+|---|---|---|
+| Bevindingen op Vennewaard | 7, waarvan 1 onterecht | 3, waarvan 1 onterecht |
+| Gebreken gevonden op Hollerwoude | 43 van 46 | 26 van 26 |
+
+- **Acht van de tien bevindingen op de goede site klopten.** Het waren gebreken van de testsite zelf. Ze zijn hersteld en een test bewaakt ze.
+- **De onterechte van 1.3.1 is weg, die van 2.5.8 staat nog open.** Dat criterium was apart gehouden, dus daar is niet op bijgesteld.
