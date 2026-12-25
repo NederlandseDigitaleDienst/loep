@@ -325,7 +325,7 @@ export interface CheckedRecheck {
   evaluationToolboxVersion: string;
 }
 
-/** Every recheck of the run whose outcome passed its check and is unchanged since, and how many did not. */
+/** Every recheck of the run whose outcome passed its check, is unchanged since and passes that check now, and how many did not. */
 export function loadRechecks(runDir: string): { checked: CheckedRecheck[]; unchecked: number } {
   const root = join(runDir, RECHECKS_DIR);
   const checked: CheckedRecheck[] = [];
@@ -340,7 +340,7 @@ export function loadRechecks(runDir: string): { checked: CheckedRecheck[]; unche
       const stamp = existsSync(join(dir, STAMP)) ? (JSON.parse(readFileSync(join(dir, STAMP), "utf8")) as { outputSha256: string; observations: Record<string, string | null> }) : null;
       const text = existsSync(join(dir, OUTPUT)) ? readFileSync(join(dir, OUTPUT), "utf8") : null;
       const observations = loadObservations(dir);
-      const holds = stamp !== null && text !== null && stamp.outputSha256 === sha256(text) && Object.entries(stamp.observations).every(([id, hash]) => observations.sha(id) === hash);
+      const holds = stamp !== null && text !== null && stamp.outputSha256 === sha256(text) && Object.entries(stamp.observations).every(([id, hash]) => hash !== null && observations.sha(id) === hash) && validateRecheck(JSON.parse(text), order, observations.records as unknown as Map<string, RecordLike>).length === 0;
       if (!holds) {
         unchecked++;
         continue;
