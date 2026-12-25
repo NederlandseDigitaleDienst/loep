@@ -141,14 +141,15 @@ test("the sweep measures the pages behind the login, stops when the session runs
   assert.equal(pages.length, ACCOUNT_PAGES.length);
   const [first, second] = [pages[0]!, pages[1]!];
 
-  // The session ends the moment the first page is measured: the second page is the login screen.
+  // The session ends the moment the first page is measured: the second page is the login screen. One page at a time,
+  // as beside the first one the second can be done before the session ends, and then it is rightly kept.
   const watch = setInterval(() => {
     if (!existsSync(pageStampPath(run, first.slug))) return;
     clearInterval(watch);
     fixture.expireSessions();
   }, 25);
   try {
-    await assert.rejects(collect({ run }), (error: Error) => {
+    await assert.rejects(collect({ run, atOnce: 1 }), (error: Error) => {
       assert.ok(error instanceof LoginExpired);
       assert.match(error.message, /de inlogsessie is verlopen: .* viel terug op het inlogscherm .*Wat al gemeten is, blijft staan\. Laat een mens opnieuw inloggen met loep audit login --run .* en geef dit commando daarna opnieuw/);
       return true;
