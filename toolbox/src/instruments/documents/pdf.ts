@@ -1,7 +1,7 @@
 import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { DocumentFacts, DocumentHeading, DocumentImage, DocumentLink, DocumentTable, PdfFacts } from "../../lib/documents.ts";
-import { pdfUa, tool } from "../../lib/typst.ts";
+import { pdfinfoField as field, pdfUa, tool } from "../../lib/typst.ts";
 import { ocr } from "../methods/ocr.ts";
 import { readableTagCopy } from "./marked-content.ts";
 
@@ -243,8 +243,6 @@ export interface PdfMeasurement {
   tagTree: string | null;
 }
 
-const field = (output: string, label: string): string => new RegExp(`^${label}:\\s*(.*)$`, "m").exec(output)?.[1]?.trim() ?? "";
-
 /** Render one page of a PDF as a PNG; null when poppler is missing or the page does not render. */
 export async function renderPage(pdf: string, page: number, to: string, dpi = PREVIEW_DPI): Promise<string | null> {
   const prefix = to.replace(/\.png$/, "");
@@ -298,7 +296,8 @@ export async function measurePdf(pdf: string, scratch: string): Promise<PdfMeasu
   const tags: Record<string, number> = {};
   for (const node of all) tags[node.type] = (tags[node.type] ?? 0) + 1;
   const infoDict = (deref(trailer["/Info"]) as Dict | undefined) ?? {};
-  const title = field(info.output, "Title") || text(infoDict["/Title"]) || null;
+  // A title of only spaces is no title, in pdfinfo and in the Info dictionary alike (#980).
+  const title = field(info.output, "Title") || text(infoDict["/Title"])?.trim() || null;
   const language = text(catalog["/Lang"]);
   const viewer = deref(catalog["/ViewerPreferences"]);
 
