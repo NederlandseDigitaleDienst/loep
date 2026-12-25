@@ -43,6 +43,7 @@ import { entriesIn, logInOn, typeAccountKeepNotice } from "../fixtures/login.ts"
 import { EVIDENCE, isAgentOnly, type Look, type ScriptEvidence } from "../fixtures/evidence.ts";
 import { DEFAULT_PORTS, defaultOrigin, type LogEntry, type SiteKey, startFixture } from "../fixtures/serve.ts";
 import { DISRUPTED_PAGES, DISRUPTIONS, GATE_CHECKS } from "../fixtures/disruptions.ts";
+import { DEFAULT_AT_ONCE } from "../src/lib/atonce.ts";
 import { readBlockades, setRunBlockade } from "../src/session/blockade.ts";
 import { setRunScope } from "../src/session/safety.ts";
 import { launchBrowser } from "../src/browser/session.ts";
@@ -545,7 +546,7 @@ export async function evaluate(runs: Partial<Record<Variant, string>>, measuredP
 }
 
 async function main(): Promise<void> {
-  const { values } = parseArgs({ options: { out: { type: "string" }, runs: { type: "string" }, variant: { type: "string" }, "from-report": { type: "string", multiple: true }, "evidence-report": { type: "string", multiple: true }, "at-once": { type: "string", default: "1" }, "fixed-ports": { type: "boolean", default: false }, "allow-writes": { type: "boolean", default: false }, "max-writes": { type: "string" }, disruptions: { type: "boolean", default: false }, "only-disruptions": { type: "boolean", default: false }, "update-baseline": { type: "boolean", default: false } } });
+  const { values } = parseArgs({ options: { out: { type: "string" }, runs: { type: "string" }, variant: { type: "string" }, "from-report": { type: "string", multiple: true }, "evidence-report": { type: "string", multiple: true }, "at-once": { type: "string", default: String(DEFAULT_AT_ONCE) }, "fixed-ports": { type: "boolean", default: false }, "allow-writes": { type: "boolean", default: false }, "max-writes": { type: "string" }, disruptions: { type: "boolean", default: false }, "only-disruptions": { type: "boolean", default: false }, "update-baseline": { type: "boolean", default: false } } });
   const out = resolve(values.out ?? join(tmpdir(), `loep-sweep-check-${process.pid}`));
   const atOnce = Number(values["at-once"]);
   if (!Number.isInteger(atOnce) || atOnce < 1) throw new Error("--at-once is een geheel aantal pagina's, 1 of meer");
