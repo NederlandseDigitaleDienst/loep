@@ -1,1 +1,0 @@
-Een doel waar iets anders helemaal overheen ligt, zoals een link achter een geopend menu, telt bij 2.5.8 niet mee in die toestand, ook niet als buur van een ander doel. Het dossier telt deze doelen en noemt de kleine (`targetsCovered`). (#982)
