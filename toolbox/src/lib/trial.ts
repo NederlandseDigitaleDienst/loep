@@ -68,22 +68,25 @@ interface View {
   engines: [file: string, nameNl: string][];
   probes: string;
   /** Contrast as it was counted, per window. */
-  contrast: { nameNl: string; failed: number; cantTell: number }[];
+  contrast: { nameNl: string; failed: number; cantTell: number; reasons: string[] }[];
 }
+
+/** Which text failed on contrast, without its place. Behind a window that is open in a state it is not counted there. */
+const contrastReasons = (measurements: unknown): string[] => list(measurements).filter((entry) => entry.outcome === "failed" && !entry.behindOverlay).map((entry) => `${entry.text} ${entry.foreground} op ${entry.background}`);
 
 const pageView = (run: string, slug: string, url: string): View => ({
   engines: [["light", "licht"], ["dark", "donker"]].map(([scheme, nameNl]) => [join(run, "pages", slug, `engines-${scheme}.json`), nameNl!]),
   probes: join(run, "pages", slug, "probes"),
   contrast: list(readJsonOrNull(join(run, "contrast.json"))).filter((entry) => entry.url === url).map((entry) => {
     const count = (outcome: string): number => list(entry.measurements).filter((measurement) => measurement.outcome === outcome).length;
-    return { nameNl: `${entry.width ?? ""} ${entry.scheme ?? ""}`.trim(), failed: count("failed"), cantTell: count("cantTell") };
+    return { nameNl: `${entry.width ?? ""} ${entry.scheme ?? ""}`.trim(), failed: count("failed"), cantTell: count("cantTell"), reasons: contrastReasons(entry.measurements) };
   }),
 });
 
 const stateView = (run: string, state: Entry): View => ({
   engines: [[join(run, String(state.dir), "engines.json"), "in deze toestand"]],
   probes: join(run, String(state.dir)),
-  contrast: ([["", state.contrast], ["dark", state.contrastDark]] as const).flatMap(([nameNl, counted]) => (counted ? [{ nameNl, failed: counted.failed ?? 0, cantTell: counted.cantTell ?? 0 }] : [])),
+  contrast: ([["", state.contrast, "contrast.json"], ["dark", state.contrastDark, "contrast-dark.json"]] as const).flatMap(([nameNl, counted, file]) => (counted ? [{ nameNl, failed: counted.failed ?? 0, cantTell: counted.cantTell ?? 0, reasons: contrastReasons(readJsonOrNull(join(run, String(state.dir), file))?.measurements) }] : [])),
 });
 
 const PROBES: [file: string, textNl: string, fails: (probe: Entry) => boolean][] = [
@@ -111,9 +114,9 @@ function failuresOf(view: View): Map<string, Failures> {
       add(failures, result.rule, `${result.engine}, regel ${result.rule}${criteria ? ` (${criteria})` : ""}, ${nameNl}`, result.nodeCount ?? list(result.nodes).length, list(result.nodes).map((node) => String(node.target)), list(result.nodes).map(reasonOf), (result.criteria ?? []).some((id: string) => ASKED.has(id)));
     }
   }
-  for (const { nameNl, failed } of view.contrast) {
+  for (const { nameNl, failed, reasons } of view.contrast) {
     const failures: Failures = new Map();
-    if (failed > 0) add(failures, "contrast", `te weinig contrast${nameNl ? ` (${nameNl})` : ""}`, failed);
+    if (failed > 0) add(failures, "contrast", `te weinig contrast${nameNl ? ` (${nameNl})` : ""}`, failed, [], [...reasons]);
     measured.set(`contrast${nameNl ? ` (${nameNl})` : ""}`, failures);
   }
   for (const [file, textNl, fails] of PROBES) {

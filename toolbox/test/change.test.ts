@@ -103,14 +103,16 @@ interface Side {
   /** Files of the page that are left out, as when a measurement was not made. */
   without?: string[];
   contrast?: { failed: number; cantTell: number };
-  state?: { reached?: boolean; failed?: Record<string, unknown>[]; text?: string; controls?: { role: string; name: string; hidden?: boolean }[]; aria?: string; stops?: number; openWith?: string; url?: string };
+  /** Text that fails on contrast on the page; in a state, what an open window covers starts with "achter ". */
+  pale?: string[];
+  state?: { reached?: boolean; pale?: string[]; failed?: Record<string, unknown>[]; text?: string; controls?: { role: string; name: string; hidden?: boolean }[]; aria?: string; stops?: number; openWith?: string; url?: string };
   /** Lines a timer of the page put there or took away. */
   timed?: string[];
 }
 
 const ENGINES_OK = { "axe-core": { ok: true }, alfa: { ok: true } };
 
-function side(dir: string, name: string, { controls = [], text = "", failed = [], collectError, facts = {}, broken, without = [], contrast, state, timed }: Side): string {
+function side(dir: string, name: string, { controls = [], text = "", failed = [], collectError, facts = {}, broken, without = [], pale, contrast = pale && { failed: 0, cantTell: 0 }, state, timed }: Side): string {
   const run = join(dir, name);
   const page = join(run, "pages", "a");
   mkdirSync(join(page, "probes"), { recursive: true });
@@ -119,6 +121,7 @@ function side(dir: string, name: string, { controls = [], text = "", failed = []
   };
   const results = (entries: Record<string, unknown>[]): unknown[] => entries.map((entry) => ({ engine: "axe-core", outcome: "failed", criteria: ["4.1.2"], nodes: [], ...entry }));
   writeFileSync(join(run, "sample.json"), JSON.stringify({ items: [{ slug: "a", url: PAGE }] }));
+  const paleRows = (texts: string[]) => texts.map((text) => ({ outcome: "failed", text: text.replace("achter ", ""), foreground: "#999999", background: "#ffffff", ...(text.startsWith("achter ") ? { behindOverlay: "#venster" } : {}) }));
   const controlFacts = (entries: NonNullable<Side["controls"]>) => entries.map(({ role, name: label, hidden = false }, position) => ({ path: [String(position)], ariaHidden: hidden, ax: { ignored: hidden, role, name: label } }));
   write("facts.json", { controls: controlFacts(controls), ...(collectError ? { collectError } : {}), ...facts });
   write("text.txt", text);
@@ -127,7 +130,7 @@ function side(dir: string, name: string, { controls = [], text = "", failed = []
   for (const probe of ["tabwalk", "tabwalk-narrow", "reflow", "zoom200"]) write(`probes/${probe}.json`, {});
   write("probes/timelimits.json", { timers: timed ? [{ shownText: timed, removedText: [] }] : [] });
   if (contrast) {
-    const measurements = (["failed", "cantTell"] as const).flatMap((outcome) => Array.from({ length: contrast[outcome] }, () => ({ outcome })));
+    const measurements = [...(["failed", "cantTell"] as const).flatMap((outcome) => Array.from({ length: contrast[outcome] }, () => ({ outcome }))), ...paleRows(pale ?? [])];
     writeFileSync(join(run, "contrast.json"), JSON.stringify([null, 320].flatMap((width) => ["light", "dark"].map((scheme) => ({ url: PAGE, scheme, ...(width ? { width } : {}), measurements })))));
   }
   if (state) {
@@ -137,7 +140,8 @@ function side(dir: string, name: string, { controls = [], text = "", failed = []
     if (state.stops !== undefined) writeFileSync(join(run, "site-states", "menu", "tabwalk.json"), JSON.stringify({ stops: Array.from({ length: state.stops }, () => ({})) }));
     writeFileSync(join(run, "site-states", "menu", "aria.yaml"), state.aria ?? "");
     writeFileSync(join(run, "site-states", "menu", "facts.json"), JSON.stringify({ controls: controlFacts(state.controls ?? []) }));
-    writeFileSync(join(run, "site-states.json"), JSON.stringify({ states: [{ id: "menu", dir: "site-states/menu", url: state.url ?? PAGE, openWith: state.openWith ?? "open", reached: state.reached ?? true }] }));
+    writeFileSync(join(run, "site-states.json"), JSON.stringify({ states: [{ id: "menu", dir: "site-states/menu", url: state.url ?? PAGE, openWith: state.openWith ?? "open", reached: state.reached ?? true, ...(state.pale ? { contrast: { failed: state.pale.filter((text) => !text.startsWith("achter ")).length, cantTell: 0 } } : {}) }] }));
+    if (state.pale) writeFileSync(join(run, "site-states", "menu", "contrast.json"), JSON.stringify({ measurements: paleRows(state.pale) }));
   }
   return run;
 }
@@ -252,6 +256,10 @@ test("a failure the page already had is not new when a window no longer lies ove
   assert.equal(compared([on("#a"), on("#b")], on("#a", "#b")).outcome, "nieuw gebrek");
   const because = (message: string) => [{ ...failing, nodes: [{ target: "/html[1]/p[1]", message }] }];
   assert.equal(compared({ failed: because("2.6:1"), state: {} }, { failed: because("2.6:1"), state: { failed: because("1.3:1") } }).outcome, "nieuw gebrek");
+  // A change that makes the page longer can move text with too little contrast out from behind the window.
+  const pale = (...texts: string[]) => ({ pale: ["12 mei", "28 april"], state: { pale: texts } });
+  assert.equal(compared(pale("12 mei", "achter 28 april"), pale("12 mei", "28 april")).outcome, "geen schade gezien");
+  assert.equal(compared(pale("12 mei"), pale("12 mei", "Sluiten")).outcome, "nieuw gebrek");
   // What only failed in dark colours is new in a state in light ones.
   assert.equal(compared({ failed: [failing], state: { openWith: "open --scheme dark" } }, { failed: [failing], state: { openWith: "open --scheme dark", failed: [failing] } }).outcome, "nieuw gebrek");
 });
