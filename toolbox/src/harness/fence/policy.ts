@@ -35,6 +35,8 @@ export interface Policy {
   places: string[];
   /** Inside those, what only loep writes. */
   keep: string[];
+  /** Folders inside the run that are small runs of their own, on which this agent may hold sessions. */
+  versions?: string[];
   /** What the agent may not read. */
   hide: string[];
   /** The origins an inventory may be of; empty when loep does not know the site, and then an inventory is refused. */
@@ -214,8 +216,8 @@ export function decide(policy: Policy, request: Request, { outside, home }: Plac
       const path = inPlace(value);
       const isRun = name === "run" || (name === "out" && step === "inventory");
       if (isRun) {
-        // A recheck has a folder of its own in the run, with a session process of its own.
-        if (path !== run && !within(path, join(run, "rechecks"))) return refused(`--${name} is een andere map dan die van deze run`);
+        // An agent that compares two versions of a site has a run for each. A recheck has a folder of its own in the run, with a session process of its own.
+        if (path !== run && !within(path, join(run, "rechecks")) && !(session && policy.versions?.includes(path))) return refused(`--${name} is een andere map dan die van deze run`);
         runGiven = true;
       } else if (!roots.some((root) => within(path, root)) && !(EARLIER.has(name) && within(path, realPathOf(home)))) return refused(`--${name} ligt buiten de run en de werkmap`);
       place(path);

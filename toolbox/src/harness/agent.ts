@@ -41,6 +41,10 @@ export interface OneAgentOptions {
   choice: Choice;
   /** Sites that this agent may not open. */
   neverOpen?: string[] | null;
+  /** Folders in the run that are runs of their own, on which this agent holds its sessions. */
+  versions?: string[] | undefined;
+  /** What this agent may not read, besides what the fence hides from every agent. */
+  hide?: string[] | undefined;
   /** What came of the question to the model; left out, the model is asked. */
   probe?: ((choice: Choice, options?: ProbeOptions) => Promise<Answer>) | undefined;
   /** Lines of progress, for the terminal. */
@@ -116,7 +120,7 @@ export async function runOneAgent(options: OneAgentOptions): Promise<OneAgentRes
     const answer = await runAgent(
       choice,
       workPrompt(task, options.neverOpen ?? []),
-      { label: basename(task), transcript: agentLog.transcript, ...(isRecheckTask(run, task) ? { sessionsIn: dirname(task) } : {}), ...(relative(run, dirname(task)) === COMPARE_DIR ? { compares: dirname(task) } : {}) },
+      { label: basename(task), transcript: agentLog.transcript, versions: options.versions, hide: options.hide, ...(isRecheckTask(run, task) ? { sessionsIn: dirname(task) } : {}), ...(relative(run, dirname(task)) === COMPARE_DIR ? { compares: dirname(task) } : {}) },
       cwd,
       run,
     );

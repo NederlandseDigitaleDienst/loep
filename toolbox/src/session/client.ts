@@ -120,6 +120,15 @@ export async function sessionProcessRunning(runDir: string): Promise<boolean> {
   return socket !== null && (await alive(socket));
 }
 
+/** Stop every session of this run and wait until its process is gone, with the browser it holds; nothing when none runs. */
+export async function stopAllSessions(runDir: string): Promise<void> {
+  const socket = runningSocket(runDir);
+  if (socket === null || !(await alive(socket))) return;
+  await send(socket, { op: "stop" });
+  // The process takes its pointer away last, after the browser.
+  for (let attempt = 0; attempt < 150 && existsSync(pointerPath(runDir)); attempt++) await new Promise((resolve) => setTimeout(resolve, 100));
+}
+
 /** In the environment of an agent of the waves: which agent it is, so its sessions can be stopped once it is gone. */
 export const OWNER_ENV = "LOEP_AGENT";
 /** The process that started an agent, and the agent itself: every start of an agent is another owner. */

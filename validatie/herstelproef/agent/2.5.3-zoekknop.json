@@ -1,0 +1,11 @@
+{
+  "schema": "loep/change/1",
+  "titleNl": "Laat de zoekknop heten zoals er op de knop staat",
+  "edits": [
+    {
+      "url": "http://127.0.0.1:4710/*",
+      "find": "<button type=\"submit\" aria-label=\"Opdracht versturen\">Zoeken</button>",
+      "replace": "<button type=\"submit\">Zoeken</button>"
+    }
+  ]
+}

@@ -83,6 +83,10 @@ export interface FenceOptions {
   recheck?: string | undefined;
   /** The folder of a comparison of two rounds, for an agent that makes one. */
   compares?: string | undefined;
+  /** The folders of the versions of a site in the run, for an agent that holds sessions on each. */
+  versions?: string[] | undefined;
+  /** What this agent may not read besides what no agent may, such as the answer to its question. */
+  hide?: string[] | undefined;
   /** The site of the run, for the regie: the only origins an inventory may be of. */
   origins?: string[] | undefined;
 }
@@ -168,7 +172,8 @@ export function fence(env: NodeJS.ProcessEnv, options: FenceOptions): Fence {
     join(homeDir(), "secrets"),
     // The token with which the request gate knows a route of loep.
     gateDir(env),
-    ...(run === null ? [] : [LOGIN_SESSION_FILE, IDLE_SESSION_FILE, RUN_SECRETS_FILE, MAIL_PRIVATE].map((name) => join(run, name))),
+    ...(run === null ? [] : [run, ...(options.versions ?? [])]).flatMap((dir) => [LOGIN_SESSION_FILE, IDLE_SESSION_FILE, RUN_SECRETS_FILE, MAIL_PRIVATE].map((name) => join(dir, name))),
+    ...(options.hide ?? []),
   ];
 
   const box = realPathOf(mkdtempSync(join(tmpdir(), "loep-grens-")));
@@ -185,6 +190,7 @@ export function fence(env: NodeJS.ProcessEnv, options: FenceOptions): Fence {
     write: present(write),
     places,
     keep: present(keep),
+    versions: (options.versions ?? []).map(realPathOf),
     // Also what is not there yet: on macOS a rule for a path holds for what comes to be there.
     hide: hide.map(realPathOf),
     origins: (options.origins ?? []).map((address) => new URL(address).origin),

@@ -2,9 +2,12 @@ import { fileURLToPath } from "node:url";
 import { timelineBound } from "../lib/timeline.ts";
 import { chromium, type APIResponse, type Browser, type BrowserContext, type Page, type Request, type Response, type Route } from "playwright";
 import type { Crowd } from "../lib/atonce.ts";
+import { applyChange, changeCovers, changeOfRun, recordAttempts, type Change } from "../lib/change.ts";
+import { isPrivateHost } from "../lib/origins.ts";
 import { CHALLENGE_RULE, isChallenge, servedByCloudflare } from "../lib/challenge.ts";
 import { LoginExpired, loginForRun, logsOut, registerSessionSecrets, runLoginMark, runLoginState, runOfLogin, sessionWithAliases, throwIfLoginExpired, watchLogin } from "../lib/login.ts";
 import { environmentReadFor, inTestEnvironment, type EnvironmentRead, type TestEnvironment } from "../lib/environment-reads.ts";
+import { recordReceived } from "../lib/received.ts";
 import { addressOf, fixedReadFor, noteFixedRead, noteRefusedRead, readDecision, readRuleFor, runReads, type ReadRequest } from "../lib/reads.ts";
 import { claimInTurn, claimLink, isThisMachine, isWriteOrigin, runWrites, testEnvironmentsForRun, SocketFrames, type PassedWrite, type SendDeadline, type WriteAccess } from "../lib/writes.ts";
 import { NO_ANSWER } from "../lib/no-answer.ts";
@@ -121,15 +124,50 @@ async function inTurn(context: BrowserContext, origin: string, work: () => Promi
   }
 }
 
+/** Contexts of a trial, with the change that is made in what the site sends them. */
+const trials = new WeakMap<BrowserContext, { change: Change; runDir: string }>();
+
+/** The trial a request belongs to, when its change is about the answer to it. */
+function trialOf(route: Route, context: BrowserContext): { change: Change; runDir: string } | null {
+  const trial = trials.get(context);
+  return trial && route.request().method() === "GET" && changeCovers(trial.change, route.request().url()) ? trial : null;
+}
+
+/** The text with the edits of the trial made in it. What became of each edit is written down. */
+function editedText(trial: { change: Change; runDir: string }, url: string, text: string): string {
+  const edited = applyChange(trial.change, url, text);
+  recordAttempts(trial.runDir, edited.attempts);
+  return edited.text;
+}
+
+/** An answer as the browser gets it: with the change of a trial made in its text, or as it came. */
+async function giveAnswer(route: Route, response: APIResponse, context: BrowserContext): Promise<void> {
+  const trial = trialOf(route, context);
+  // A redirect or "not changed" has no text to change; an error page has, and a visitor sees it.
+  if (trial === null || (response.status() >= 300 && response.status() < 400)) return route.fulfill({ response });
+  const bytes = await response.body();
+  const read = bytes.toString("utf8");
+  // Text in another encoding would come back damaged, so no edit is made in it: its attempt says the text was not found.
+  const isWhole = Buffer.from(read, "utf8").equals(bytes);
+  const text = editedText(trial, route.request().url(), isWhole ? read : "");
+  // An answer no edit was made in goes on as it came, byte for byte.
+  if (!isWhole || text === read) return route.fulfill({ response });
+  // The text here is unpacked and has another length; an answer kept under its old tag would come back unchanged.
+  const { "content-encoding": _encoding, "content-length": _length, etag: _etag, "last-modified": _modified, ...headers } = response.headers();
+  return route.fulfill({ status: response.status(), headers, body: Buffer.from(text, "utf8") });
+}
+
 /** Let a request go on: to the network, or in a context that opens no connection, through the proxy from here. The one way a request of a browser leaves, other than what a page holds already. */
 export async function proceed(route: Route, context: BrowserContext, mayFollow: MayGo = () => true): Promise<void> {
   const url = route.request().url();
+  const trial = trialOf(route, context);
   if (/^https?:/i.test(url) && asksWorkerScript(route.request())) {
+    const edit = trial === null ? undefined : (script: string): string => editedText(trial, url, script);
     // The page went away while the script was on its way; there is nobody left to answer.
-    return answerWorkerScript(route, mayFollow, RENDERING.navigationTimeoutMs).catch(() => route.abort("failed").catch(() => undefined));
+    return answerWorkerScript(route, mayFollow, RENDERING.navigationTimeoutMs, edit).catch(() => route.abort("failed").catch(() => undefined));
   }
-  if (!withoutConnections.has(context) || !/^https?:/i.test(url)) return route.continue();
-  await inTurn(context, new URL(url).origin, async () => {
+  if (trial === null && (!withoutConnections.has(context) || !/^https?:/i.test(url))) return route.continue();
+  const fetched = async (): Promise<void> => {
     try {
       const response = await route.fetch({ maxRedirects: 0, timeout: RENDERING.navigationTimeoutMs });
       await fulfillAnswer(route, response, context, mayFollow);
@@ -138,7 +176,8 @@ export async function proceed(route: Route, context: BrowserContext, mayFollow: 
       // The page went away while the answer was on its way; there is nobody left to answer.
       await route.abort("failed").catch(() => undefined);
     }
-  });
+  };
+  await (withoutConnections.has(context) ? inTurn(context, new URL(url).origin, fetched) : fetched());
 }
 
 /** How many pages that send the browser on came after each other, per context. */
@@ -156,17 +195,17 @@ const noAnswer = (route: Route, whyNl: string): Promise<void> => route.fulfill({
  * keeps its method is repeated here too, once.
  */
 export async function fulfillAnswer(route: Route, response: APIResponse, context: BrowserContext, mayFollow: MayGo = () => true): Promise<void> {
-  if (context.browser()?.browserType().name() === "chromium") return route.fulfill({ response });
+  if (context.browser()?.browserType().name() === "chromium") return giveAnswer(route, response, context);
   const request = route.request();
   const status = response.status();
   if (status < 300 || status >= 400) {
     if (request.isNavigationRequest()) onwardPages.delete(context);
-    return route.fulfill({ response });
+    return giveAnswer(route, response, context);
   }
   // The browser has no copy of what it asked for here: it asked because the route answers, so ask once more without the condition.
   if (status === 304) {
     const { "if-none-match": _match, "if-modified-since": _since, ...headers } = request.headers();
-    return route.fulfill({ response: await route.fetch({ headers, maxRedirects: 0, timeout: RENDERING.navigationTimeoutMs }) });
+    return giveAnswer(route, await route.fetch({ headers, maxRedirects: 0, timeout: RENDERING.navigationTimeoutMs }), context);
   }
   const location = response.headers()["location"];
   if (location === undefined || !REDIRECTS.has(status)) return noAnswer(route, `de site antwoordde met ${status}, en dat kan de browser via de route niet krijgen`);
@@ -620,6 +659,14 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
     serviceWorkers: "block",
   });
   if (boundary.proxy && browser.browserType().name() === "webkit") withoutConnections.add(context);
+  const trialRun = runDir ?? runScope()?.runDir;
+  const change = changeOfRun(trialRun);
+  if (change) {
+    trials.set(context, { change, runDir: trialRun! });
+    // Chromium does not count an answer given here as one from the local network, and then keeps the page from the parts another local address serves.
+    if (browser.browserType().name() === "chromium" && change.edits.some((edit) => isPrivateHost(new URL(edit.url).hostname))) await context.grantPermissions(["local-network-access"]);
+  }
+  if (trialRun !== undefined) recordReceived(context, trialRun);
   if (boundary.proxy) await markInsideBoundary(context, runDir!, boundary.proxy);
   context.setDefaultNavigationTimeout(RENDERING.navigationTimeoutMs);
   await watchWorkers(context);

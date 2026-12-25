@@ -1,0 +1,11 @@
+{
+  "schema": "loep/change/1",
+  "titleNl": "Zet het mobiele menu direct na de menuknop",
+  "edits": [
+    {
+      "url": "http://127.0.0.1:4710/site.js",
+      "find": "  if (menuButton && menuPanel) {\n",
+      "replace": "  if (menuButton && menuPanel) {\n    // Directly after the button, so that Tab goes from the button into the menu.\n    menuButton.insertAdjacentElement('afterend', menuPanel);\n"
+    }
+  ]
+}

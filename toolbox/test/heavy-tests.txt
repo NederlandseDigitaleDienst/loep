@@ -12,6 +12,7 @@ test/busy-commands.test.ts
 test/busy-page.test.ts
 test/calibration.test.ts
 test/challenge.test.ts
+test/change-browser.test.ts
 test/check-login.test.ts
 test/check-site-page-types.test.ts
 test/colouronly.test.ts
@@ -36,6 +37,7 @@ test/forms-in-states.test.ts
 test/frames.test.ts
 test/gestures.test.ts
 test/harness/fence-hostile.test.ts
+test/harness/fence-judge.test.ts
 test/harness/started.test.ts
 test/hard-pages.test.ts
 test/hover-pointer.test.ts
@@ -69,6 +71,7 @@ test/quick-testsite.test.ts
 test/reads.test.ts
 test/recheck.test.ts
 test/recipe-effect.test.ts
+test/repairs.test.ts
 test/replay-blockade.test.ts
 test/retry-alone.test.ts
 test/second-browsers.test.ts

@@ -58,6 +58,10 @@ interface AgentOptions {
   sessionsIn?: string;
   /** The folder of a comparison of two rounds, for an agent that makes one. */
   compares?: string;
+  /** Folders in the run that are runs of their own, on which this agent holds its sessions. */
+  versions?: string[] | undefined;
+  /** What this agent may not read, besides what the fence hides from every agent. */
+  hide?: string[] | undefined;
 }
 
 /** The folder an agent works in: the work folder of the site, next to the run, as the regie has it. */
@@ -94,7 +98,7 @@ export function choiceOfRun(run: string, given: Partial<RawChoice>, command = "w
 }
 
 /** What the harness started this run on, or null when it did not start it. */
-function keptChoice(run: string): Choice | null {
+export function keptChoice(run: string): Choice | null {
   // An unreadable state may well hold this run, so nothing else can stand in for what it says.
   const state = readStateOrThrow(statePath());
   const wanted = realPath(run);
@@ -254,7 +258,7 @@ function startAgent(choice: Choice, prompt: string, options: AgentOptions, cwd: 
     }
     try {
       const env = { ...regieEnvOf(choice, process.env, dataHome), [OWNER_ENV]: owner };
-      fenced = fence(env, { agent: choice.agent, model: own.model, role: "agent", run, cwd, recheck: options.sessionsIn, compares: options.compares });
+      fenced = fence(env, { agent: choice.agent, model: own.model, role: "agent", run, cwd, recheck: options.sessionsIn, compares: options.compares, versions: options.versions, hide: options.hide });
     } catch (error) {
       if (dataHome !== null) removeDataHome(dataHome);
       return reject(error instanceof Error ? error : new Error(String(error)));
@@ -395,11 +399,18 @@ function agentFactory(choice: Choice, cwd: string, run: string, log: (line: stri
   };
 }
 
+let listening = false;
+let stopWrite: (line: string) => void = () => undefined;
+
 /**
  * A person stops the waves, or one agent, with a signal: the agents that run stop with it, and the process ends
  * once they are gone, or after a minute. A second Ctrl-C does not wait.
  */
 export function listenForStop(write: (line: string) => void): void {
+  stopWrite = write;
+  // Once for the process: of two listeners one would send the signal on, and the other would swallow it.
+  if (listening) return;
+  listening = true;
   const signals: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
   let stoppedAt = 0;
   const forward = (signal: NodeJS.Signals): void => {
@@ -426,7 +437,7 @@ export function listenForStop(write: (line: string) => void): void {
     for (const put of [...live.values(), ...ending]) put?.stopPlaced(signalled);
     if (live.size > 0) {
       try {
-        write(`gestopt; loep wacht hooguit een minuut tot ${live.size === 1 ? "de agent" : `de ${String(live.size)} agents`} klaar ${live.size === 1 ? "is" : "zijn"}${signal === "SIGINT" ? ". Na een seconde kun je met nog een Ctrl-C het wachten overslaan" : ""}`);
+        stopWrite(`gestopt; loep wacht hooguit een minuut tot ${live.size === 1 ? "de agent" : `de ${String(live.size)} agents`} klaar ${live.size === 1 ? "is" : "zijn"}${signal === "SIGINT" ? ". Na een seconde kun je met nog een Ctrl-C het wachten overslaan" : ""}`);
       } catch {
         // A log that fails must not hold up the stop.
       }

@@ -588,6 +588,81 @@ Alles van een nameting staat in `rechecks/<bevinding of criterium>/<moment>/`: e
 
 Een nameting valt niet onder de controle op de versie van loep (`--other-toolbox`). Ze meet de site zoals die nu is, niet de veegronde of de oordelen van de run, en schrijft niets in de run zelf. Wie een bevinding natoetst, hoeft dus niet de oude versie te bewaren. Is de versie anders dan die van het onderzoek, dan noemt de bijlage beide: een andere uitkomst kan dan ook uit de instrumenten komen.
 
+### Een oplossing uitproberen
+
+Meestal heeft wie een site onderzoekt geen toegang tot de broncode. `loep dev try --run <run> --change <bestand> --finding <bestand> --out <map>` probeert een oplossing daarom uit in de browser van loep. Dit is een proef om aan loep te werken, geen stap van een onderzoek.
+
+Een wijziging is een bestand met per bewerking een adres, de tekst die er nu staat (`find`) en de tekst die ervoor in de plaats komt (`replace`). Die tekst moet precies één keer staan in wat de site stuurt. Een adres geldt letterlijk; met een `*` aan het eind geldt het ook voor adressen die zo beginnen, zoals dezelfde pagina met een zoekvraag erachter:
+
+```json
+{
+  "schema": "loep/change/1",
+  "titleNl": "Geef de zoekknop een naam",
+  "edits": [
+    { "url": "https://voorbeeld.nl/", "find": "<button class=\"zoek\">", "replace": "<button class=\"zoek\" aria-label=\"Zoeken\">" }
+  ]
+}
+```
+
+Het bestand bij `--finding` zegt wat er mis is, waar, en wie er last van heeft. Schrijf er niet in hoe het op te lossen is: een agent die later oordeelt krijgt die tekst te lezen.
+
+loep past het antwoord van de server aan voordat de browser het krijgt. De scripts en de vormgeving van de site werken dus op de gewijzigde pagina. De site krijgt geen andere verzoeken dan bij een gewone meting, in het tempo van het onderzoek. loep meet de pagina's drie keer: zonder de wijziging, met de wijziging, en nog eens zonder. Wat tussen de twee metingen zonder wijziging al verschilt, zoals een blok dat vanzelf van bericht wisselt, telt niet mee. Elke meting bestaat uit de stappen `collect` en `contrast`. Reken op een paar minuten per pagina. Er zijn vijf uitkomsten:
+
+- **niet toegepast**: de tekst stond er niet, of meer dan één keer, of het adres is niet opgevraagd;
+- **niet gemeten**: een pagina, een regelset of een meting gaf geen uitkomst, of een stylesheet of script kwam niet binnen;
+- **nieuw gebrek**: een regelset of een meting van loep keurt vaker iets af dan zonder de wijziging, op de pagina of in een toestand die loep opent, zoals een menu. Alleen regels bij een eis van niveau A of AA tellen;
+- **iets verdwenen**: er is minder tekst, beeld, media of bediening, hulpsoftware krijgt minder koppen, afbeeldingen of andere onderdelen, of contrast is niet meer te bepalen. Wie een element verbergt, is het gebrek ook kwijt; daarom staat dit er altijd bij. Het kan de bedoeling zijn, en dan zegt een mens dat;
+- **geen schade gezien**.
+
+Vier verschillen telt loep niet als schade. Ze staan in het voorstel onder "Anders met de wijziging", dus lees ook dat deel:
+
+- een afbeelding die een bedieningselement met dezelfde naam werd;
+- onderdelen achter een venster dat met de wijziging een dialoog is geworden, als de pagina ze zonder dat venster nog heeft;
+- tekst die een timer van de site zelf al liet komen en gaan;
+- een gebrek in een toestand dat zonder de wijziging al op de pagina zelf stond. Bij contrast geldt dat alleen voor tekst die in die toestand eerst achter het venster lag.
+
+Een toestand die loep niet kon openen of niet kon vergelijken, zoals de tweede stap van een formulier, staat onder "Niet bekeken, dus onbekend".
+
+Geen van de vijf zegt dat het gebrek is opgelost voor een bezoeker. Op de testsite kregen tien van dertien slimme schijnoplossingen, zoals een nietszeggend tekstalternatief, "geen schade gezien". Daarom komt er een agent achteraan die de oplossing niet schreef.
+
+Die agent krijgt de bevinding en twee versies van de pagina's, een met en een zonder de wijziging, in willekeurige volgorde. In de opdracht staat niet welke welke is, dat het om een oplossing gaat, of wat loep heeft gemeten. Hij zegt per versie of het probleem er is, met de waarnemingen waarop dat rust, en wat er in de ene versie slechter werkt dan in de andere. Daaruit volgt een van deze oordelen:
+
+- **opgelost**: het probleem was er zonder de wijziging wel en ermee niet;
+- **opgelost, met nieuwe schade**;
+- **niet opgelost**, ook als het voor een deel weg is;
+- **gebrek niet teruggezien**: de agent zag het zonder de wijziging ook niet. Dan klopt de bevinding misschien niet, en zegt het oordeel niets over de oplossing;
+- **kan niet bepalen**.
+
+Met `--agent` en `--model`, of bij een onderzoek van het harnas met de agent daarvan, start loep zelf een nieuwe agent. Anders drukt loep af waar de opdracht staat. Geef die aan een agent die de oplossing niet schreef, zonder er iets bij te zeggen, en draai daarna `loep dev try --judge <map>`. Een proef krijgt één oordeel. Een antwoord dat niet klopt, bijvoorbeeld zonder waarneming op de pagina, mag opnieuw, en het voorstel noemt die eerdere poging.
+
+De versies staan tijdens het oordelen in een map buiten de proef. Een agent die loep zelf start, zit achter [de grens](harnas.md#de-grens-om-een-agent): hij kan de proef, het onderzoek en de bestanden die zeggen welke versie de wijziging heeft niet lezen. Voor een agent die iemand anders start staat dat alleen in de opdracht, en dwingt niets het af. VoiceOver werkt in een proef niet, omdat die de pagina zelf ophaalt.
+
+Het voorstel houdt drie dingen uit elkaar: wat loep heeft gemeten, wat een agent heeft beoordeeld, en wat een mens nog moet nagaan. Dat laatste is nooit leeg. Na het doorvoeren hoort er een nieuwe meting op de site zelf bij. Wat er gebeurt bij aanwijzen, invullen en versturen vergelijkt loep niet. Hoe goed meting en oordeel werken staat in [validatie/herstelproef](../validatie/herstelproef/README.md).
+
+Een proef kan nooit een onderzoek worden: elk commando dat naar een oordeel, een rapport of een zegel leidt, weigert de mappen. Het voorstel is om te delen, de metingen ernaast niet: die horen bij het onderzoek.
+
+Niet zo uit te proberen: een document, een video of ondertitels, wat de server zelf doet, tekst in een andere codering dan UTF-8, een bestand met een `integrity`-controle, een adres waar de browser via een doorverwijzing komt, en een site achter een inlog die niet op een lokaal adres staat.
+
+### Oplossingen voor een heel onderzoek
+
+`loep dev repairs --run <run> --out <map>` doet hetzelfde voor alle gebreken van een afgerond onderzoek, en schrijft één `overzicht.md` voor de beheerder of de leverancier. Het onderzoek zelf blijft zoals het is: geen oordeel en geen rapport verandert erdoor. De stappen:
+
+1. **Nagaan.** Een agent kijkt per gebrek op de pagina, zonder wijziging, of het er is. Wat hij niet terugziet, krijgt geen oplossing en staat apart in het overzicht. Zo wordt een onterechte bevinding geen voorstel.
+2. **Oplossen.** Een andere agent krijgt de bevestigde gebreken en de tekst die de site stuurde, en schrijft per oorzaak één wijziging. Bevindingen die het onderzoek al als één gebrek telt, blijven bij elkaar; twee gebreken met dezelfde oorzaak voegt deze agent samen. loep weigert een wijziging waarvan de tekst niet past op wat de site stuurde.
+3. **Toetsen.** Elke oplossing is een eigen proef, zoals bij `dev try`, op minstens één pagina van elk van haar gebreken, op elke pagina die ze bij adres noemt, en samen op drie als er zoveel zijn. De metingen zonder wijziging doet loep één keer ervoor en één keer erna, voor alle proeven van een ronde samen.
+4. **Nog één poging.** Was een oplossing niet goed, dan schrijft een agent een tweede, met wat er mis was erbij. Een derde komt er niet: wie doorgaat tot een agent tevreden is, heeft niets getoetst. Dezelfde wijziging nog eens indienen kan ook niet.
+5. **Samen.** Alle goede oplossingen gaan in één wijziging, die loep op de hele steekproef meet. Zo komt ook schade boven op een pagina waar een oplossing niet apart is gemeten. Per oplossing kijkt weer een agent of het gebrek ook dan weg is. Een oplossing die dezelfde tekst raakt als een andere doet niet mee, en het overzicht zegt dat. In een script geldt dat al als twee oplossingen op dezelfde plek iets toevoegen: apart werken ze dan, maar samen kunnen ze elkaar breken. Oplossingen die elkaar op afstand breken, haalt loep er niet uit; daarvoor is de agent aan het eind.
+
+Is een oplossing voor meer gebreken, dan kijkt en antwoordt de agent voor elk gebrek apart, op een pagina waar dat gebrek staat. Het slechtste antwoord telt.
+
+Goed is een oplossing als de agent `opgelost` zegt en de meting `geen schade gezien` of `iets verdwenen`. In dat laatste geval vraagt het overzicht aan een mens of het weg mag.
+
+Zonder agent drukt elke stap de opdrachten af. Geef ze elk aan een eigen agent en draai daarna hetzelfde commando: het gaat verder waar het was. Bij de laatste stap is de beoordelaar minder blind dan bij een losse oplossing, want de versie met alle wijzigingen verschilt op veel plekken van de andere.
+
+Geeft een agent helemaal geen antwoord, bijvoorbeeld omdat het model weigert, dan probeert loep het nog één keer. Daarna stopt het commando, zonder voor die taak iets vast te leggen. Hetzelfde commando gaat daarna verder.
+
+Een gebrek in een document, een ondertiteling of een nieuw bestand valt buiten wat zo uit te proberen is. Het staat in het overzicht met wat er wel moet gebeuren.
+
 ## Wat dit voor de verklaring betekent
 
 De verklaring noemt het onderzoek "automatisch onderzoek" en "in eigen beheer". DigiToegankelijk schrijft dat meer dan tachtig procent van de eisen door een mens gecontroleerd moet zijn en dat je met alleen een automatische testtool niet aan de wet voldoet. Die tekst is geschreven met regel-engines in gedachten. Of een onderzoek zoals dit eronder valt, heeft de toezichthouder niet bevestigd. Reken erop dat het register bij status A of B "onderbouwing ontoereikend" kan tonen zolang dat zo is.
