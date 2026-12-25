@@ -15,10 +15,11 @@ import { elementContrast, type ContrastMeasurement } from "../instruments/contra
 import { focusIndicatorOf } from "../instruments/focus.ts";
 import { distinctByColour, type Side, type Vision, type VisionRatios } from "../instruments/distinct.ts";
 import { colourModeView, type Fate } from "../instruments/forced.ts";
+import { startAtTop } from "../instruments/focusstart.ts";
 import { tabWalk, withoutSmoothScrolling } from "../instruments/keyboard.ts";
 import { agreementLine, measuredBy, TOOLBOX_VERSION } from "../instruments/methods.ts";
 import { visualOrder } from "../instruments/order.ts";
-import { overflowAtSize, textSpacing, textUnderFixedLayers, underFixedLineNl, type TextUnderFixedLayers } from "../instruments/overflow.ts";
+import { overflowAtSize, overlapFound, overlappingText, overlappingTextNl, overlappingWithoutSpacing, textSpacing, textUnderFixedLayers, underFixedLineNl, type OverlappingText, type TextUnderFixedLayers } from "../instruments/overflow.ts";
 import { RAISED_FONT_PX, textScaling, textSizes, zoomOnly, type TextGrowth } from "../instruments/textsize.ts";
 import { clearsWhenScrolledNl, targetSize } from "../instruments/target.ts";
 import { timeLimits } from "../instruments/timelimits.ts";
@@ -29,11 +30,12 @@ import { OriginBlocked } from "./blockade.ts";
 import { paste, press } from "./inputs.ts";
 import type { Images } from "./observations.ts";
 import { media } from "./media-command.ts";
-import { actWith, axWith, contrastWith, focusWith, lang, layoutWith, motion, name, ocrCommand, rules, source, targetWith, taborderWith, type Services } from "./opinions.ts";
+import { actWith, axWith, contrastWith, focusWith, holdLive, lang, layoutWith, motion, name, ocrCommand, restoreLive, rules, source, targetWith, taborderWith, type Services } from "./opinions.ts";
 import { fittingTestValue, kindHintNl, readConstraints } from "../lib/fitting-value.ts";
 import { KEY_PATTERN, TEST_VALUES, testValuesForRun } from "./safety.ts";
 import { speakActs, speakWith } from "./speak.ts";
 import { changeState, enter, find as findOnPage, followWindow, handleForRef, homeOf, locate, pageFacts, remember, resolveRef, sayFrame, settleAfter, syncRefs, tgs, type Env, type Surface, type TargetInfo } from "./surface.ts";
+import { isAriaRole } from "../lib/aria-roles.ts";
 import { isNotMeasured, measuredOr, orNotMeasured } from "../lib/not-measured.ts";
 
 export type Options = Record<string, string | boolean>;
@@ -216,10 +218,18 @@ const click: Handler = async (context) => {
  */
 const scrollingAtOnce = (surface: Surface, press: () => Promise<void>): Promise<void> => withoutSmoothScrolling(surface.top.page, () => (surface.page === surface.top.page ? press() : withoutSmoothScrolling(surface.page, press)));
 
+/** Press Tab. When a measurement moved the place where Tab starts and that was the top of the document, it starts there again. */
+async function pressTab(surface: Surface, name: string): Promise<void> {
+  const page = surface.top.page;
+  const started = (await tgs<boolean>(surface.top, "takeLostStart")) ? await startAtTop(page) : null;
+  await surface.page.keyboard.press(name);
+  await started?.();
+}
+
 const key: Handler = async (context, args) => {
   const name = args[0] ?? "";
   if (!KEY_PATTERN.test(name)) throw new UsageError(`toets "${name}" is niet toegestaan; wel: Enter, Space, Escape, Tab, pijltoetsen (ArrowDown), Home, End, PageUp, PageDown, Backspace, Delete, F1-F12, een letter, cijfer of leesteken, met Shift+ Control+ Alt+ Meta+ ervoor`);
-  return act(context, SETTLE_MS, () => scrollingAtOnce(context.surface, () => context.surface.page.keyboard.press(name)));
+  return act(context, SETTLE_MS, () => scrollingAtOnce(context.surface, () => (/^(?:Shift\+)?Tab$/.test(name) ? pressTab(context.surface, name) : context.surface.page.keyboard.press(name))));
 };
 
 const MAX_TABS = 50;
@@ -230,7 +240,7 @@ const tab: Handler = async (context, args, options) => {
   const stops: Record<string, unknown>[] = [];
   const walk = async (): Promise<void> => {
     for (let index = 0; index < count; index++) {
-      await surface.page.keyboard.press(options.shift ? "Shift+Tab" : "Tab");
+      await pressTab(surface, options.shift ? "Shift+Tab" : "Tab");
       const facts = await pageFacts(surface);
       if (!facts?.focus) {
         stops.push({ ref: null, outside: true });
@@ -291,7 +301,11 @@ const select: Handler = async (context, args) => {
   const listed = options.map((option, at) => `#${at + 1} ${option.label}`).slice(0, 20).join(", ");
   if (index < 0 || index >= options.length) throw new UsageError(`geen optie "${wanted}"; de opties zijn: ${listed}`);
   if (options[index]!.disabled) throw new UsageError(`optie "${options[index]!.label}" is uitgeschakeld`);
-  const acted = await act(context, SETTLE_MS, () => handle.selectOption({ index }, { timeout: ACTION_TIMEOUT_MS }).then(() => undefined).catch((error: Error) => Promise.reject(actionError("kiezen", error))));
+  const acted = await act(context, SETTLE_MS, async () => {
+    // A user who chooses has the list focused, by mouse and by keyboard. Without this what the page does on
+    // focus does not happen, and the next Tab starts somewhere else.
+    await handle.focus().then(() => handle.selectOption({ index }, { timeout: ACTION_TIMEOUT_MS })).catch((error: Error) => Promise.reject(actionError("kiezen", error)));
+  });
   return { result: { ...acted.result, chosen: options[index]!.label, index: index + 1, options: options.map((option) => option.label) }, print: { chosen: options[index]!.label, ...acted.print } };
 };
 
@@ -317,7 +331,10 @@ const upload: Handler = async (context) => {
     throw new UsageError(`dit is geen bestandsveld maar een <${target.tag}>${target.role ? ` met rol ${target.role}` : ""}: upload verwacht een <input type="file"> of een <label> ervan; zoek het veld met find 'css:input[type=file]'`);
   }
   if (await input.evaluate((element) => element.disabled)) throw new UsageError("het bestandsveld is uitgeschakeld");
-  const acted = await act(context, SETTLE_MS, () => input.setInputFiles(TEST_FILE, { timeout: ACTION_TIMEOUT_MS }).catch((error: Error) => Promise.reject(actionError("een bestand kiezen", error))));
+  const acted = await act(context, SETTLE_MS, async () => {
+    // The file dialog opens from the field and gives focus back to it. A field that is not displayed takes none.
+    await input.focus().then(() => input.setInputFiles(TEST_FILE, { timeout: ACTION_TIMEOUT_MS })).catch((error: Error) => Promise.reject(actionError("een bestand kiezen", error)));
+  });
   const reading = input
     .evaluate((element) => ({
       files: [...(element.files ?? [])].map((file) => file.name),
@@ -766,9 +783,11 @@ const find: Handler = async (context, args, options) => {
   const found = await findOnPage(context.surface, prefixed ? prefixed[1]! : "text", prefixed ? prefixed[2]!.trim() : query, numberOption(options, "max", 20, 60)).catch((error: Error) => {
     throw new UsageError(prefixed?.[1] === "css" ? `ongeldige selector: ${error.message.split("\n")[0]}` : error.message.split("\n")[0]);
   });
+  // Nothing found for a role that does not exist reads as "there is none of these on the page".
+  const unknownRole = prefixed?.[1] === "role" && found.total === 0 && !isAriaRole(prefixed[2]!) ? prefixed[2]!.trim() : null;
   return {
     result: found,
-    print: { total: found.total, ...(found.hidden > 0 ? { hidden: found.hidden } : {}), found: found.items.map((item) => `${brief(item)}${item.visible ? "" : " [verborgen]"}${inFrame(item)}`), ...(found.total > found.items.length ? { more: `${found.total - found.items.length} niet getoond (--max)` } : {}), ...(found.notSearched ? { notSearched: found.notSearched } : {}) },
+    print: { total: found.total, ...(found.hidden > 0 ? { hidden: found.hidden } : {}), found: found.items.map((item) => `${brief(item)}${item.visible ? "" : " [verborgen]"}${inFrame(item)}`), ...(found.total > found.items.length ? { more: `${found.total - found.items.length} niet getoond (--max)` } : {}), ...(found.notSearched ? { notSearched: found.notSearched } : {}), ...(unknownRole !== null ? { note: `"${unknownRole}" is geen rol uit ARIA: dat er niets is gevonden, zegt alleen dat geen element die rol in de code heeft` } : {}) },
   };
 };
 
@@ -859,19 +878,34 @@ const target: Handler = async (context) => {
 const MAX_LISTED = 5;
 const where = (element: { tag: string; text: string }): string => `${element.tag}: ${element.text.slice(0, 40)}`;
 
+/** What an answer says about text over text: how many places and the first few. Nothing found is said too, so that it is not taken for "not measured". */
+function overlapPrint(now: OverlappingText, before: OverlappingText | null, beforeNl: string): Record<string, unknown> {
+  const lines = overlappingTextNl(now, before, beforeNl);
+  const missed = now.notExamined + now.textNodesNotExamined;
+  return {
+    overlapping: lines.length + now.notNamed,
+    ...(lines.length > 0 ? { firstOverlapping: lines.slice(0, MAX_LISTED) } : {}),
+    ...(missed > 0 ? { overlapNotMeasured: `op ${missed} plekken is niet gekeken of tekst over elkaar ligt: de pagina heeft er te veel` } : {}),
+  };
+}
+
 async function overflow(context: Context, viewport: { width: number; height: number }, note: string, alsoAtSize?: () => Promise<void>): Promise<Outcome> {
   const { surface, images } = context;
   const path = images.image();
   let underFixedLayers: TextUnderFixedLayers | null = null;
+  let overlapping: OverlappingText | null = null;
   // Text under something fixed or sticky is followed through the scroll positions at this size, after the picture.
   const measured = await overflowAtSize(surface.page, viewport, path, async () => {
     await alsoAtSize?.();
     underFixedLayers = await textUnderFixedLayers(surface.page);
+    overlapping = await overlappingText(surface.page);
   });
+  // Only when there is something to compare: looking scrolls the page, and a menu can close on that. The size measured comes first for the same reason.
+  const overlappingBefore = overlapFound(overlapping!) ? await overlappingText(surface.page) : null;
   const report = measured.report as { horizontalScroll: boolean; scrollsToNothing?: true; pastEdge?: { tag: string; text: string }[]; scrollWidth: number; viewportWidth: number; offenders: { tag: string; text: string; right: number; overflowContainer: { tag: string; overflowX: string } | null }[]; clipped: { tag: string; text: string }[] };
   const under = (underFixedLayers as TextUnderFixedLayers | null)?.lines ?? [];
   return {
-    result: { note, viewport, ...measured.report, visibleControls: measured.visibleControls, clickables: measured.clickables, ...(underFixedLayers ? { underFixedLayers } : {}) },
+    result: { note, viewport, ...measured.report, visibleControls: measured.visibleControls, clickables: measured.clickables, ...(underFixedLayers ? { underFixedLayers } : {}), overlappingText: overlapping, overlappingTextBefore: overlappingBefore },
     print: {
       viewport: `${viewport.width}x${viewport.height}`,
       horizontalScroll: report.horizontalScroll,
@@ -883,6 +917,7 @@ async function overflow(context: Context, viewport: { width: number; height: num
       clipped: report.clipped.length,
       ...(report.clipped.length > 0 ? { firstClipped: report.clipped.slice(0, MAX_LISTED).map(where) } : {}),
       ...(under.length > 0 ? { underFixed: [...under.filter((line) => line.outcome !== "readable"), ...under.filter((line) => line.outcome === "readable")].slice(0, MAX_LISTED).map(underFixedLineNl) } : {}),
+      ...overlapPrint(overlapping!, overlappingBefore, "in het gewone venster"),
       image: images.relative(path),
     },
   };
@@ -945,17 +980,23 @@ const zoom: Handler = async (context) => {
 const spacing: Handler = async (context, _args, options) => {
   const { surface, images } = context;
   const path = images.image();
-  const measured = await textSpacing(surface.page, path, options.keep !== true);
+  let overlapping: OverlappingText | null = null;
+  let overlappingBefore: OverlappingText | null = null;
+  const measured = await textSpacing(surface.page, path, options.keep !== true, async () => {
+    overlapping = await overlappingText(surface.page);
+    if (overlapFound(overlapping)) overlappingBefore = await overlappingWithoutSpacing(surface.page);
+  });
   const clipped = measured.newlyClipped as unknown as { tag: string; text: string; textCut?: { lost: boolean; linesCut: number; linesHidden: number; pixels: number } }[];
   // Whether letters fall away, or only padding or line height runs past the edge.
   const cutNl = (cut: (typeof clipped)[number]["textCut"]): string => (!cut ? "" : cut.lost ? ` (tekst verdwijnt: ${cut.linesCut} regel(s) tot ${cut.pixels}px buiten beeld, ${cut.linesHidden} helemaal)` : " (geen tekst buiten beeld, alleen ruimte rond de tekst)");
   return {
-    result: measured,
+    result: { ...measured, overlappingText: overlapping, overlappingTextBefore: overlappingBefore },
     print: {
       newlyClipped: clipped.length,
       ...(clipped.length > 0 ? { textLost: clipped.filter((element) => element.textCut?.lost).length, first: clipped.slice(0, MAX_LISTED).map((element) => `${where(element)}${cutNl(element.textCut)}`) } : {}),
       textWithoutSpacing: measured.textWithoutSpacingCount,
       horizontalScrollAfter: measured.horizontalScrollAfter,
+      ...overlapPrint(overlapping!, overlappingBefore, "zonder de ruimere afstand"),
       ...(options.keep === true ? { kept: "de ruimere tekstafstand blijft aan tot de volgende open" } : {}),
       image: images.relative(path),
     },
@@ -975,7 +1016,8 @@ const forced: Handler = async (context, _args, options) => {
   const only = context.target?.path ?? null;
   const image = images.image();
   const focusImage = only ? images.image("-focus") : null;
-  const measured = await colourModeView(surface.page, mode, { only, maxFocus: only ? 1 : numberOption(options, "max", MODE_FOCUS, MAX_MODE_FOCUS), image, ...(focusImage ? { focusImage } : {}) });
+  const held = await holdLive(surface);
+  const measured = await colourModeView(surface.page, mode, { only, maxFocus: only ? 1 : numberOption(options, "max", MODE_FOCUS, MAX_MODE_FOCUS), image, ...(focusImage ? { focusImage } : {}) }).finally(() => (held ? restoreLive(surface, held) : undefined));
   if (!measured.applied) throw new Error("de browser nam de stand niet aan: de pagina zag geen geforceerde kleuren of wens om meer contrast");
   const name = (item: { tag: string; text?: string; inControl?: string | null }): string => `${item.tag}: ${(item.text ?? item.inControl ?? "").slice(0, 40)}`;
   const count = (fates: Fate[], fate: Fate): number => fates.filter((entry) => entry === fate).length;

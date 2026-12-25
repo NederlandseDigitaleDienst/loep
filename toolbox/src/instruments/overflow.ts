@@ -99,6 +99,64 @@ export function underFixedLineNl(line: UnderFixedLine): string {
   return `${over} Op geen van de ${line.placesTried} scrollposities waarop de hele regel in beeld staat, is de regel vrij.`;
 }
 
+/** An element as `overlappingText` names it. */
+export interface TextPlace {
+  tag: string;
+  text: string;
+  path: string[];
+}
+
+/** What `overlappingText` of the in-page library measured at one size. */
+export interface OverlappingText {
+  /** Two texts painted in the same place, with the pixels they share across and down. */
+  over: { first: TextPlace; second: TextPlace; across: number; down: number }[];
+  /** Text that runs out of its own box by `sticksOut` pixels and lies there under something else. */
+  behind: (TextPlace & { by: TextPlace; sticksOut: number })[];
+  /** Found past the limit, and places past the limit that were not looked at. */
+  notNamed: number;
+  notExamined: number;
+  textNodesNotExamined: number;
+}
+
+/**
+ * Text over text, and text that runs under its neighbour. The page is scrolled and put back: call this
+ * only where the answer is read (`loep reflow`, `loep zoom`, `loep spacing`). The sweep does not measure it.
+ */
+export function overlappingText(page: Page): Promise<OverlappingText> {
+  return call<OverlappingText>(page, "overlappingText");
+}
+
+export const overlapFound = (measured: OverlappingText): boolean => measured.over.length + measured.behind.length > 0;
+
+/** The same without the wider spacing that is in force now, which comes back afterwards. */
+export async function overlappingWithoutSpacing(page: Page): Promise<OverlappingText> {
+  await call(page, "removeTextSpacing");
+  await waitForStableLayout(page);
+  try {
+    return await overlappingText(page);
+  } finally {
+    await call(page, "applyTextSpacing");
+    await waitForStableLayout(page);
+  }
+}
+
+const said = (place: TextPlace): string => `${place.tag} "${place.text.slice(0, 40).trimEnd()}"`;
+const placeKey = (place: TextPlace): string => place.path.join(" >>> ");
+
+/**
+ * In plain sentences what lies over each other, with what was there `before` marked: at the window the
+ * agent had, or without the wider spacing. What is there as well is not caused by the measurement.
+ * `before` is null when it was not measured, because there is nothing to compare.
+ */
+export function overlappingTextNl(now: OverlappingText, before: OverlappingText | null, beforeNl: string): string[] {
+  const known = new Set([...(before?.over ?? []).map((pair) => `${placeKey(pair.first)}|${placeKey(pair.second)}`), ...(before?.behind ?? []).map((line) => placeKey(line))]);
+  const also = (key: string): string => (known.has(key) ? ` (${beforeNl} ook)` : "");
+  return [
+    ...now.over.map((pair) => `${said(pair.first)} en ${said(pair.second)} staan over elkaar, ${pair.across} bij ${pair.down} pixels${also(`${placeKey(pair.first)}|${placeKey(pair.second)}`)}`),
+    ...now.behind.map((line) => `${said(line)} loopt ${line.sticksOut} pixels uit zijn vak en ligt daar onder ${said(line.by)}${also(placeKey(line))}`),
+  ];
+}
+
 export interface OverflowResult {
   report: Record<string, unknown>;
   visibleControls: string[];
@@ -179,10 +237,12 @@ export interface TextSpacingResult {
 /**
  * Text spacing: measure clipping before and after forcing the WCAG values. The page keeps the
  * wider spacing unless `restore` is set, so by default it is meant for a page that is then thrown away.
+ * `withSpacing` measures more while the spacing is in force.
  */
-export async function textSpacing(page: Page, screenshotPath: string, restore = false): Promise<TextSpacingResult> {
+export async function textSpacing(page: Page, screenshotPath: string, restore = false, withSpacing?: () => Promise<void>): Promise<TextSpacingResult> {
   const before = await call<{ clipped: { path: string[] }[] }>(page, "overflowReport");
   const result = await spacingEffect(page, before.clipped, screenshotPath);
+  await withSpacing?.();
   if (restore) {
     await call(page, "removeTextSpacing");
     await waitForStableLayout(page);

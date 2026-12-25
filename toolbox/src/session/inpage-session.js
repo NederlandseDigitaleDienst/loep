@@ -13,12 +13,19 @@
   const HEADING = "h1,h2,h3,h4,h5,h6,[role=heading]";
   const OPERABLE = 'a[href],button,input,select,textarea,summary,[contenteditable=""],[contenteditable=true],[role=button],[role=link],[role=checkbox],[role=radio],[role=switch],[role=tab],[role=menuitem],[role=combobox],[role=textbox],[role=slider]';
   const MEDIA = "img,svg,[role=img],canvas,video,audio,iframe,object,embed";
+  /** Roles that HTML gives an element whatever stands around it (HTML-AAM). What depends on more is in `implicitRole`. */
   const IMPLICIT_ROLE = {
-    a: "link", button: "button", h1: "heading", h2: "heading", h3: "heading", h4: "heading", h5: "heading", h6: "heading", img: "img", nav: "navigation", main: "main",
-    header: "banner", footer: "contentinfo", aside: "complementary", form: "form", table: "table", ul: "list", ol: "list", li: "listitem", dialog: "dialog", select: "combobox",
-    textarea: "textbox", summary: "button", iframe: "iframe", search: "search", section: "region", article: "article", option: "option", progress: "progressbar", output: "status",
+    a: "link", area: "link", button: "button", h1: "heading", h2: "heading", h3: "heading", h4: "heading", h5: "heading", h6: "heading", nav: "navigation", main: "main",
+    aside: "complementary", form: "form", table: "table", caption: "caption", thead: "rowgroup", tbody: "rowgroup", tfoot: "rowgroup", tr: "row", ul: "list", ol: "list", menu: "list", li: "listitem",
+    dt: "term", dfn: "term", dd: "definition", dialog: "dialog", textarea: "textbox", summary: "button", iframe: "iframe", search: "search", article: "article", option: "option", optgroup: "group",
+    datalist: "listbox", fieldset: "group", details: "group", address: "group", hgroup: "group", progress: "progressbar", meter: "meter", output: "status", hr: "separator", figure: "figure", math: "math",
+    p: "paragraph", blockquote: "blockquote", code: "code", em: "emphasis", strong: "strong", del: "deletion", s: "deletion", ins: "insertion", sub: "subscript", sup: "superscript", time: "time", mark: "mark",
   };
   const INPUT_ROLE = { checkbox: "checkbox", radio: "radio", range: "slider", button: "button", submit: "button", reset: "button", image: "button", search: "searchbox", number: "spinbutton" };
+  const LISTED_INPUTS = new Set(["text", "search", "email", "tel", "url"]);
+  /** Two names of one role. */
+  const SAME_ROLE = { image: "img", none: "presentation", directory: "list" };
+  const SECTIONING = "article,aside,main,nav,section,[role=article],[role=complementary],[role=main],[role=navigation],[role=region]";
 
   function composedParent(element) {
     if (element.assignedSlot) return element.assignedSlot;
@@ -105,12 +112,47 @@
     return true;
   }
 
+  /** The nearest ancestor that matches, also outside the shadow root an element stands in. */
+  function around(element, selector) {
+    for (let current = composedParent(element); current; current = composedParent(current)) if (current.matches(selector)) return current;
+    return null;
+  }
+
+  /** A header cell heads a column or a row: its `scope` says so, and without one its place in the table (the algorithm of HTML). */
+  function headerRole(cell) {
+    const scope = (cell.getAttribute("scope") ?? "").toLowerCase();
+    if (scope === "row" || scope === "rowgroup") return "rowheader";
+    if (scope === "col" || scope === "colgroup") return "columnheader";
+    const row = cell.parentElement;
+    if (row?.localName !== "tr" || row.parentElement?.localName === "thead") return "columnheader";
+    // A row with data in it is headed by its header cells; a row of only header cells heads the columns.
+    return [...row.children].some((other) => other.localName === "td") ? "rowheader" : "columnheader";
+  }
+
+  /** The role an element has without a `role` attribute; null when it has none. */
+  function implicitRole(element) {
+    const tag = element.localName;
+    const named = () => ["aria-label", "aria-labelledby", "title"].some((name) => (element.getAttribute(name) ?? "").trim() !== "");
+    if (tag === "input") return element.hasAttribute("list") && LISTED_INPUTS.has(element.type) ? "combobox" : (INPUT_ROLE[element.type] ?? "textbox");
+    if ((tag === "a" || tag === "area") && !element.hasAttribute("href")) return null;
+    if (tag === "select") return element.multiple || element.size > 1 ? "listbox" : "combobox";
+    if (tag === "img") return element.getAttribute("alt") === "" && !named() ? "presentation" : "img";
+    if (tag === "header" || tag === "footer") return around(element, SECTIONING) ? null : tag === "header" ? "banner" : "contentinfo";
+    if (tag === "section") return named() ? "region" : null;
+    if (tag === "td" || tag === "th") {
+      const table = around(element, "table,[role]");
+      // Cells of a table that is there for the layout only are no cells to assistive technology.
+      if (table?.localName === "table" && ["none", "presentation"].includes(explicitRoles(table)[0])) return null;
+      if (tag === "th") return headerRole(element);
+      return ["grid", "treegrid"].includes(explicitRoles(around(element, "table") ?? element)[0]) ? "gridcell" : "cell";
+    }
+    return IMPLICIT_ROLE[tag] ?? null;
+  }
+
+  const explicitRoles = (element) => (element.getAttribute("role") ?? "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+
   function role(element) {
-    const explicit = element.getAttribute("role");
-    if (explicit) return explicit;
-    if (element.localName === "input") return INPUT_ROLE[element.type] ?? "textbox";
-    if (element.localName === "a" && !element.hasAttribute("href")) return null;
-    return IMPLICIT_ROLE[element.localName] ?? null;
+    return element.getAttribute("role") || implicitRole(element);
   }
 
   function viewportBox(element) {
@@ -335,16 +377,78 @@
     };
   }
 
+  /**
+   * Where the Tab key goes on from: the last element that got focus or was pressed. It outlasts a blur, and no
+   * browser tells it. A measurement that gives every control focus moves it, and the next Tab then starts at
+   * the end of the page: `holdStart` before such a measurement, `restoreStart` after it.
+   */
+  let start = null;
+  let heldStart = null;
+  /** The start was the top of the document and a measurement moved it. The next Tab puts it back (`takeLostStart`): a page with a positive tabindex can only be started from the top at that moment. */
+  let lostStart = false;
+  const startsAt = (event) => {
+    start = event.composedPath()[0] ?? null;
+    lostStart = false;
+  };
+  // Not with `window.addEventListener`: the sweep counts that as a listener of the page, and a press on `mousedown` is evidence for 2.5.2.
+  for (const type of ["focusin", "mousedown"]) loep().listenUncounted(type, startsAt);
+
+  function holdStart() {
+    // Lost to an earlier measurement and not put back yet: it still is the top.
+    heldStart = lostStart ? null : start;
+  }
+
+  /** Call this when focus itself is back where it was. */
+  function restoreStart() {
+    const focus = loep().deepActiveElement();
+    if (start === heldStart || (focus && focus !== document.body && focus !== document.documentElement)) return;
+    const target = heldStart;
+    if (!target?.isConnected || target === document.body || target === document.documentElement) {
+      start = null;
+      lostStart = true;
+      return;
+    }
+    target.focus({ preventScroll: true });
+    if (loep().deepActiveElement() !== target) {
+      // Pressed, but not something that takes focus, such as a paragraph.
+      const before = target.getAttribute("tabindex");
+      target.setAttribute("tabindex", "-1");
+      target.focus({ preventScroll: true });
+      if (before === null) target.removeAttribute("tabindex");
+      else target.setAttribute("tabindex", before);
+    }
+    target.blur();
+  }
+
+  /** Whether the next Tab has to start at the top of the document; asked right before that key. */
+  function takeLostStart() {
+    const lost = lostStart;
+    lostStart = false;
+    return lost;
+  }
+
   const matchers = {
-    role: (wanted) => (element) => role(element) === wanted,
-    tag: (wanted) => (element) => element.localName === wanted,
+    // Any of the roles in the attribute counts, also one that does not exist: that is what an agent may be looking for.
+    role: (wanted) => {
+      const one = (name) => SAME_ROLE[name] ?? name;
+      const sought = one(wanted.toLowerCase());
+      return (element) => {
+        const explicit = explicitRoles(element);
+        return explicit.length > 0 ? explicit.some((name) => one(name) === sought) : one(implicitRole(element)) === sought;
+      };
+    },
+    tag: (wanted) => (element) => element.localName.toLowerCase() === wanted.toLowerCase(),
     css: (selector) => (element) => element.matches(selector),
     text: (wanted) => {
-      const needle = wanted.toLowerCase();
-      const textOf = (element) => (element.textContent ?? "").replace(/\s+/g, " ").toLowerCase();
+      // A soft hyphen or a zero-width space is not to be seen, so nobody who reads the page types it.
+      const plain = (words) => words.replace(/[\u00ad\u200b-\u200d\u2060\ufeff]/g, "").replace(/\s+/g, " ").toLowerCase();
+      const needle = plain(wanted);
+      const textOf = (element) => plain(element.textContent ?? "");
       // The innermost elements that hold the text: not every ancestor up to body.
       return (element) => {
-        const label = ["aria-label", "alt", "title", "placeholder"].map((name) => element.getAttribute(name) ?? "").join(" ").toLowerCase();
+        // The words on <input type=submit> are its value, those of an option or a group of options its label.
+        const shown = element.localName === "input" && ["submit", "button", "reset"].includes(element.type) ? element.value : ["option", "optgroup"].includes(element.localName) ? (element.getAttribute("label") ?? "") : "";
+        const label = plain([...["aria-label", "alt", "title", "placeholder"].map((name) => element.getAttribute(name) ?? ""), shown].join(" "));
         if (label.includes(needle)) return true;
         if (!textOf(element).includes(needle)) return false;
         return ![...element.children].some((child) => textOf(child).includes(needle));
@@ -409,6 +513,6 @@
     return { length: outer.length, html: outer.slice(0, max), truncated: outer.length > max, shadowRoot: shadow ? shadow.slice(0, max) : null };
   }
 
-  const api = { sync, get, rebind, info, refFor, refForPath, refsForPaths, locatorsFor, resolveStep, toRegistry, identity, outline, pageState, changeState, find, style, html, role, coveredBy, within, composedParent, frameHop, frames, focused };
+  const api = { sync, get, rebind, info, refFor, refForPath, refsForPaths, locatorsFor, resolveStep, toRegistry, identity, outline, pageState, changeState, find, style, html, role, coveredBy, within, composedParent, frameHop, frames, focused, holdStart, restoreStart, takeLostStart };
   window.__loeps = { ...api, numbered };
 })();
