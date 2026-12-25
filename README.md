@@ -175,6 +175,7 @@ Wie aan de toolbox werkt: `just check` controleert de types en of een mislukte m
 - Het kan niet controleren welk taalmodel draaide. Elke agent geeft bij de start van zijn sessie zelf zijn model op; het rapport toont dat per rol, naast wat de uitvoerder opgaf.
 - Het vult het register niet in, en zet een rapport alleen online als iemand erom vraagt (`audit publish --toon`, als preview tenzij `--live` is gegeven).
 - Of het register van toegankelijkheidsverklaringen een onderzoek met loep aanvaardt als onderbouwing van status A of B, is niet bevestigd: BZK en Logius is dat nog niet gevraagd. Een verklaring met status A of B op een loep-rapport publiceer je op eigen risico, en `statement` zegt dat er dan bij.
+- Het maakt persoonsgegevens niet onherkenbaar. Wat op de pagina's staat, ook namen en foto's, gaat naar de aanbieder van het taalmodel en blijft in de map van het onderzoek tot iemand die weggooit. Welke gegevens dat zijn en wat de AVG en de AI-verordening vragen, staat in [docs/verantwoording.md](docs/verantwoording.md), een concept dat nog door een FG en een jurist moet worden getoetst.
 
 De volledige lijst van beperkingen, en wat alleen door tests is gedekt, staat in [docs/methode.md](docs/methode.md).
 
