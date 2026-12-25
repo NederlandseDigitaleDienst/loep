@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { after, before, test } from "node:test";
+import { INPAGE_PATH, launchBrowser } from "../src/browser/session.ts";
+import { browserListeners } from "../src/instruments/keys.ts";
 import { autocompleteLineNl, fittingAutocomplete, type AutocompleteField } from "../src/lib/autocomplete.ts";
 import { Daemon, type Response } from "../src/session/daemon.ts";
+import { installReplay } from "../src/session/recipe.ts";
 import { startServer, type FixtureServer } from "./fixtures/session-site/server.ts";
 import { tempDir } from "./temp-dir.ts";
 
@@ -106,6 +109,22 @@ test("a measurement leaves the start of the Tab key where it was", async () => {
   await loep("focus", ["css:#mail"]);
   await loep("rules");
   assert.equal(await afterTab(), "tel");
+});
+
+test("what loep listens for to know where Tab starts is not counted as a listener of the page", async () => {
+  const browser = await launchBrowser();
+  try {
+    const context = await browser.newContext();
+    await context.addInitScript({ path: INPAGE_PATH });
+    await installReplay(context);
+    const page = await context.newPage();
+    await page.goto(`${site.origin}/tool-gaps.html`);
+    const counts = await browserListeners(page);
+    assert.equal(counts.mousedown, undefined);
+    assert.equal(counts.focusin, undefined);
+  } finally {
+    await browser.close();
+  }
 });
 
 test("a measurement on a page with a positive tabindex leaves the first Tab at that element", async () => {

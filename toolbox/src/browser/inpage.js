@@ -5037,6 +5037,8 @@
     },
     interactiveWithin: (ref) => composedWithin(registered(ref), INTERACTIVE).map(describe),
     freezeListeners,
+    /** Listen on the window without being counted among the listeners of the page: for what loep itself has to hear. */
+    listenUncounted: (type, listener) => addEventListener.call(window, type, listener, { capture: true, passive: true }),
     listenerCounts: () => JSON.parse(JSON.stringify(listeners)),
     // What the document registered itself: the counts as they were frozen, or as they are when nothing froze them.
     ownListeners: () => JSON.parse(JSON.stringify(frozenListeners ?? listeners)),

@@ -390,7 +390,8 @@
     start = event.composedPath()[0] ?? null;
     lostStart = false;
   };
-  for (const type of ["focusin", "mousedown"]) window.addEventListener(type, startsAt, { capture: true, passive: true });
+  // Not with `window.addEventListener`: the sweep counts that as a listener of the page, and a press on `mousedown` is evidence for 2.5.2.
+  for (const type of ["focusin", "mousedown"]) loep().listenUncounted(type, startsAt);
 
   function holdStart() {
     // Lost to an earlier measurement and not put back yet: it still is the top.
