@@ -112,7 +112,7 @@ export async function hashRun(runDir: string, sealed: Record<string, string> = {
     if (name === DAEMON_POINTER && !(name in sealed)) continue;
     if (!(name in sealed) && (await isOsMetadata(name, path))) osMetadata.push(name);
     else if (outsideSeal(name)) outside.push(name);
-    else files[name] = sha256(await readFile(path));
+    else files[name] = await sha256File(path);
   }
   return { files, outside, osMetadata };
 }
