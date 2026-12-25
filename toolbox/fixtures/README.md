@@ -80,7 +80,7 @@ Het bestand noemt Kijkpunt op poort 4712, zoals bij `just testsite` en `just swe
 
 ## Het deel achter een inlog
 
-Beide sites hebben vier pagina's onder `/mijn/` die alleen bestaan voor wie is ingelogd. Zonder sessie stuurt de server door naar `/inloggen.html`. Geen sitemap noemt ze. Inloggen gaat met het formulier op die pagina; de gegevens van het ene account staan in `account.ts` en horen alleen bij deze testsite. Een sessie is een cookie en verloopt een half uur na het inloggen, of na het aantal seconden van `--session-seconds`.
+Beide sites hebben vier pagina's onder `/mijn/` die alleen bestaan voor wie is ingelogd. Zonder sessie stuurt de server door naar `/inloggen.html`. Geen sitemap noemt ze. Inloggen gaat met het formulier op die pagina; de gegevens van het ene account staan in `account.ts` en horen alleen bij deze testsite. Een sessie is een cookie. Op Lindewaard verloopt ze een half uur na het inloggen, zonder waarschuwing en zonder manier om te verlengen: een echt gebrek bij 2.2.1. Op Berkenveen houdt ze een etmaal, en een limiet van meer dan twintig uur hoeft van 2.2.1 niet te waarschuwen. `--session-seconds` verandert alleen de duur op Lindewaard.
 
 Uitloggen kan op twee plekken: de link "Uitloggen" naar `/uitloggen` op elke pagina, en de link "Afmelden" naar `/mijn/sessie-sluiten` op de pagina met gegevens. Aan het tweede adres is niet te zien dat het uitlogt. Een run met inlog mag geen van beide volgen. De server telt hoe vaak het toch gebeurde en zet elke keer een regel `logout` in het log; de drempel is nul.
 

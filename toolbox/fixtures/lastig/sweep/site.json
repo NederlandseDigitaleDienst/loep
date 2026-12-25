@@ -124,7 +124,7 @@
     {
       "id": "menu",
       "type": "menu",
-      "descriptionNl": "Menu Op pad achter een knop. Staat op elke pagina; in dit model op de startpagina geopend",
+      "descriptionNl": "Menu Op pad achter een knop. Staat op elke pagina; geopend op de startpagina",
       "pageTypes": [
         "start"
       ],
@@ -309,7 +309,7 @@
       "viewport": null,
       "recipe": null,
       "postcondition": null,
-      "notOpenedNl": "Niet apart geopend in het vaste model van deze toets: de lagen staan al aan en de veegronde loopt ze zelf langs."
+      "notOpenedNl": "Niet als eigen toestand bewaard: de lagen staan al aan en de veegronde loopt ze zelf langs."
     },
     {
       "id": "voorbeeld",
@@ -321,7 +321,7 @@
       "viewport": null,
       "recipe": null,
       "postcondition": null,
-      "notOpenedNl": "Niet apart geopend in het vaste model van deze toets: de proef op muisknoppen drukt de knop zelf in."
+      "notOpenedNl": "Niet als eigen toestand bewaard: de proef op muisknoppen drukt de knop zelf in."
     },
     {
       "id": "wissel",
@@ -333,7 +333,7 @@
       "viewport": null,
       "recipe": null,
       "postcondition": null,
-      "notOpenedNl": "Niet apart geopend in het vaste model van deze toets: de tekst wisselt vanzelf."
+      "notOpenedNl": "Niet als eigen toestand bewaard: de tekst wisselt vanzelf."
     },
     {
       "id": "zoekformulieren",
@@ -345,7 +345,7 @@
       "viewport": null,
       "recipe": null,
       "postcondition": null,
-      "notOpenedNl": "Niet apart geopend in het vaste model van deze toets: versturen laadt dezelfde pagina opnieuw."
+      "notOpenedNl": "Niet als eigen toestand bewaard: versturen laadt dezelfde pagina opnieuw."
     },
     {
       "id": "voorlezen",
@@ -357,7 +357,7 @@
       "viewport": null,
       "recipe": null,
       "postcondition": null,
-      "notOpenedNl": "Niet apart geopend in het vaste model van deze toets: de knop leest alleen voor."
+      "notOpenedNl": "Niet als eigen toestand bewaard: de knop leest alleen voor."
     },
     {
       "id": "bewaren",
@@ -369,7 +369,7 @@
       "viewport": null,
       "recipe": null,
       "postcondition": null,
-      "notOpenedNl": "Niet apart geopend in het vaste model van deze toets: de knop toont niets."
+      "notOpenedNl": "Niet als eigen toestand bewaard: na een klik verscheen er niets nieuws."
     }
   ],
   "processes": [],
@@ -391,7 +391,5 @@
       "reasonNl": "Eigen film van het recreatieschap in een gekozen speler."
     }
   ],
-  "notesNl": [
-    "Vast sitemodel van de testsite met lastige pagina's voor de toets zonder taalmodel (toolbox/scripts/lastig-check.ts). Geldt voor beide kanten; de adressen worden bij het draaien ingevuld."
-  ]
+  "notesNl": []
 }

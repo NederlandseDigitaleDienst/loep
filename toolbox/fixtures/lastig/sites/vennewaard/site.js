@@ -26,6 +26,10 @@
   on(menu && menu.parentNode, 'keydown', function (event) {
     if (event.key === 'Escape' && !menu.hidden) { showMenu(false); menuButton.focus(); }
   });
+  // Whoever goes on with Tab leaves the menu behind; open it would lie over the links after it.
+  on(menu && menu.parentNode, 'focusout', function (event) {
+    if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) showMenu(false);
+  });
 
   // Highlights that change by themselves, with a button to hold them.
   var highlight = one('#wissel');
@@ -58,6 +62,10 @@
   on(haze, 'click', function () { showPanel(false); });
   on(one('#filter-sluiten'), 'click', function () { showPanel(false); panelButton.focus(); });
   on(panel, 'keydown', function (event) { if (event.key === 'Escape') { showPanel(false); panelButton.focus(); } });
+  // Whoever walks on past the panel leaves no dark layer over the page behind.
+  on(panel, 'focusout', function (event) {
+    if (event.relatedTarget && event.relatedTarget !== panelButton && !panel.contains(event.relatedTarget)) showPanel(false);
+  });
   all('#filterpaneel input').forEach(function (box) {
     box.addEventListener('change', function () {
       var chosen = all('#filterpaneel input:checked').map(function (input) { return input.value; });
@@ -146,7 +154,11 @@
     var checkMail = function () { return message(mail, /^\S+@\S+\.\S+$/.test(mail.value) ? '' : 'Vul een e-mailadres in, zoals naam@voorbeeld.nl.'); };
     var checkName = function () { return message(name, name.value.trim() ? '' : 'Vul uw naam in.'); };
     mail.addEventListener('blur', checkMail);
-    one('#voorbeeld').addEventListener('click', function () { one('#voorbeeldtekst').hidden = !one('#voorbeeldtekst').hidden; });
+    one('#voorbeeld').addEventListener('click', function (event) {
+      var example = one('#voorbeeldtekst');
+      example.hidden = !example.hidden;
+      event.currentTarget.setAttribute('aria-expanded', String(!example.hidden));
+    });
     form.addEventListener('submit', function (event) {
       event.preventDefault();
       var left = [[name, checkName()], [mail, checkMail()]].filter(function (pair) { return pair[1]; });

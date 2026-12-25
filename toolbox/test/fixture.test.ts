@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { extname, join, relative } from "node:path";
-import { after, before, describe, test } from "node:test";
+import { after, before, describe, mock, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { chromium, type Browser } from "playwright";
 import { ACCOUNT, SESSION_COOKIE } from "../fixtures/account.ts";
@@ -316,7 +316,7 @@ describe("fixture server", () => {
   });
 
   test("the part behind the login is there only with a session, which a link ends and time ends", async () => {
-    const own = await startFixture({ ports: { defect: 0, clean: 0, thirdParty: 0 }, logFile: join(tempDir("fixture-"), "server.log"), sessionSeconds: 1 });
+    const own = await startFixture({ ports: { defect: 0, clean: 0, thirdParty: 0 }, logFile: join(tempDir("fixture-"), "server.log"), sessionSeconds: { clean: 1 } });
     try {
       const origin = own.origins.clean;
       const logIn = async (password: string): Promise<Response> => fetch(`${origin}/inloggen`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ gebruikersnaam: ACCOUNT.username, wachtwoord: password }).toString() });
@@ -359,6 +359,25 @@ describe("fixture server", () => {
       own.expireSessions();
       assert.equal((await get("/mijn/", forced)).status, 302);
     } finally {
+      await own.close();
+    }
+  });
+
+  test("a session on Berkenveen outlasts the twenty hours of 2.2.1, and on Lindewaard it runs out after half an hour", async () => {
+    const own = await startFixture({ ports: { defect: 0, clean: 0, thirdParty: 0 }, logFile: join(tempDir("fixture-"), "server.log") });
+    const start = Date.now();
+    try {
+      const logIn = async (origin: string): Promise<string> => (await fetch(`${origin}/inloggen`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ gebruikersnaam: ACCOUNT.username, wachtwoord: ACCOUNT.password }).toString() })).headers.get("set-cookie")!.split(";")[0]!;
+      const status = async (origin: string, cookie: string): Promise<number> => (await fetch(`${origin}/mijn/`, { redirect: "manual", headers: { cookie } })).status;
+      const [clean, defect] = [await logIn(own.origins.clean), await logIn(own.origins.defect)];
+      mock.timers.enable({ apis: ["Date"], now: start + 29 * 60_000 });
+      assert.deepEqual([await status(own.origins.clean, clean), await status(own.origins.defect, defect)], [200, 200]);
+      mock.timers.setTime(start + 31 * 60_000);
+      assert.deepEqual([await status(own.origins.clean, clean), await status(own.origins.defect, defect)], [200, 302]);
+      mock.timers.setTime(start + 21 * 3600_000);
+      assert.equal(await status(own.origins.clean, clean), 200);
+    } finally {
+      mock.timers.reset();
       await own.close();
     }
   });

@@ -260,6 +260,20 @@
     return loep().cutOffAt(element, rect.x + rect.width / 2, rect.y + rect.height / 2);
   }
 
+  /** Whether a visitor can scroll the window to a box in the coordinates of the document: scripts can also move what `overflow: hidden` holds still. */
+  function canScrollTo(box) {
+    const root = document.documentElement;
+    const holds = (axis) => {
+      const own = getComputedStyle(root)[`overflow${axis}`];
+      // The body speaks for the window as long as the root says nothing.
+      const value = own === "visible" && document.body ? getComputedStyle(document.body)[`overflow${axis}`] : own;
+      return value === "hidden" || value === "clip";
+    };
+    const right = holds("X") ? innerWidth : Math.max(innerWidth, root.scrollWidth);
+    const bottom = holds("Y") ? innerHeight : Math.max(innerHeight, root.scrollHeight);
+    return box.x + box.width > 0 && box.y + box.height > 0 && box.x < right && box.y < bottom;
+  }
+
   /**
    * What an agent can point at: controls, clickable elements that are not a control, headings,
    * images, frames, dialogs and tables, in document order. Limited to the window unless `full`,
@@ -294,6 +308,7 @@
 
     const items = [];
     let outside = 0;
+    let outOfReach = 0;
     let behindDialog = 0;
     for (const element of library.deepElements(document.body)) {
       const kind = kinds.get(element);
@@ -306,6 +321,7 @@
       const shown = { x: described.box.x - window.scrollX, y: described.box.y - window.scrollY, width: described.box.width, height: described.box.height };
       if (!options.full && !inViewport(shown)) {
         outside++;
+        if (!canScrollTo(described.box)) outOfReach++;
         continue;
       }
       const cover = coveredBy(element);
@@ -325,6 +341,7 @@
         value: element.matches("input:not([type=password]),textarea,select") && element.value ? String(element.value).slice(0, 40) : undefined,
         coveredBy: cover ? `${cover.localName}${cover.id ? `#${cover.id}` : ""}` : undefined,
         outOfBox: outOfBox(element) ?? undefined,
+        fixedFrame: kind === "frame" && /^(no|off|noscroll)$/i.test(element.getAttribute("scrolling") ?? "") ? true : undefined,
         inset: kind === "frame" ? ["Left", "Top"].map((side) => (parseFloat(getComputedStyle(element)[`border${side}Width`]) || 0) + (parseFloat(getComputedStyle(element)[`padding${side}`]) || 0)) : undefined,
         scale: kind === "frame" ? [element.offsetWidth > 0 ? element.getBoundingClientRect().width / element.offsetWidth : 1, element.offsetHeight > 0 ? element.getBoundingClientRect().height / element.offsetHeight : 1] : undefined,
       });
@@ -334,6 +351,7 @@
       items: items.slice(0, options.max),
       notShown: Math.max(0, items.length - options.max),
       outsideWindow: outside,
+      outOfReach,
       behindDialog,
       modal: modal ? refFor(modal) : null,
       focus: focused && focused !== document.body && focused !== document.documentElement ? refFor(focused) : null,

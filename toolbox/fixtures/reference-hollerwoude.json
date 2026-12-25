@@ -429,7 +429,7 @@
       "id": "2.5.8-stappen",
       "criterion": "2.5.8",
       "page": "/veelgesteld.html",
-      "descriptionNl": "Drie links van 16 bij 16 pixels staan los naast elkaar, met 2 pixels ertussen.",
+      "descriptionNl": "Twee links van 16 bij 16 pixels staan los naast elkaar, met 2 pixels ertussen, en een andere weg naar die berichten staat er op de pagina niet.",
       "where": ".stap a",
       "state": "Direct na het laden.",
       "medium": "web"
