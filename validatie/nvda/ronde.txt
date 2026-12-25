@@ -1,1 +1,2 @@
 1: eerste keer, om te zien of NVDA op de machine van GitHub start en voorleest.
+2: vier gevallen hersteld die door de aansturing niets zeiden, en de uitkomst ook in het logboek.

@@ -192,6 +192,8 @@ async function open(reader: Reader, page: Page, origins: Origins, site: Site, pa
   const address = addressOf(origins, site, path);
   const from = reader.events.length;
   await page.goto(address);
+  // Whoever comes for the first time hears what comes by itself; a dialog that takes the focus is then no document to wait for.
+  if (firstVisit) return from;
   let tries = 0;
   await until(`${path} in NVDA`, 25, async () => {
     const state = await reader.state();
