@@ -157,7 +157,7 @@ test("a criterion the budget for sending held back gets a finishing round while 
 
 test("the code that calls the toolbox itself carries the layer, like the task files do", () => {
   // The descriptions were the visible half. The backlog, the workflow of a run and the recipes write their own command lines, and those went stale unseen.
-  const callers = ["skills/nldd-a11y-audit/onderzoek.workflow.js", ...readdirSync(join(ROOT, "toolbox/src/harness")).filter((file) => file.endsWith(".ts")).map((file) => `toolbox/src/harness/${file}`), "justfile"];
+  const callers = ["toolbox/src/harness/onderzoek.workflow.js", ...readdirSync(join(ROOT, "toolbox/src/harness")).filter((file) => file.endsWith(".ts")).map((file) => `toolbox/src/harness/${file}`), "justfile"];
   for (const file of callers) assert.deepEqual(unlayeredCalls(read(file)), [], file);
 });
 
@@ -326,11 +326,11 @@ test("the architecture names every directory of the code and every step of the c
   assert.match(row("Beoordelaar"), budget(BUDGETS.judge.commands, BUDGETS.judge.minutes));
   const verify = BUDGETS.verify;
   assert.match(row("Verifieerder"), new RegExp(`\\b${verify.base} commando's, plus ${verify.perFinding} per bevinding, ${verify.perDismissedCandidate} per weggezette kandidaat en ${verify.afterPass} als.*\\b${verify.minutes} minuten`));
-  // The finishing round: the budget of a judge times one factor, named the same in the architecture, the method and the skill.
+  // The finishing round: the budget of a judge times one factor, named the same in the architecture, the method and the procedure of the regie.
   assert.match(row("Afmaakagent"), budget(BUDGETS.finish.commands, BUDGETS.finish.minutes));
   const factor = String(FINISH_FACTOR).replace(".", ",");
   assert.ok(row("Afmaakagent").includes(`maal ${factor}`), `docs/architectuur.md: de afmaakagent krijgt het budget van een beoordelaar maal ${factor}`);
-  for (const file of ["docs/methode.md", "skills/nldd-a11y-audit/SKILL.md"]) assert.ok(read(file).includes(`${BUDGETS.finish.commands} commando's en ${BUDGETS.finish.minutes} minuten`), `${file} noemt het budget van de afmaakronde niet zoals de code het geeft`);
+  for (const file of ["docs/methode.md", "templates/regie.md"]) assert.ok(read(file).includes(`${BUDGETS.finish.commands} commando's en ${BUDGETS.finish.minutes} minuten`), `${file} noemt het budget van de afmaakronde niet zoals de code het geeft`);
   assert.ok(read("docs/methode.md").includes(`maal ${factor}`), `docs/methode.md noemt de factor ${factor} van de afmaakronde niet`);
   // The fixed budget is the floor of a computed one: the ceilings and the numbers of the formula are those of the code.
   for (const [role, heading] of [["walk", "Rondgang"], ["judge", "Beoordelaar"], ["verify", "Verifieerder"], ["finish", "Afmaakagent"]] as const) {
@@ -340,13 +340,13 @@ test("the architecture names every directory of the code and every step of the c
   const method = read("docs/methode.md");
   assert.ok(method.includes(`${WALK_STATES.perState} commando's voor elke toestand boven de vier`) && WALK_STATES.included === 4);
   assert.ok(method.includes(`gedeeld door ${REFERENCE_SITE_SIZE}`));
-  assert.deepEqual([EXTENSION.share, EXTENSION.max, EXTENSION.warnAt], [0.5, 2, 0.8], "de methode, de sjablonen en de skill zeggen: de helft erbij, hooguit twee keer, vanaf 80 procent");
+  assert.deepEqual([EXTENSION.share, EXTENSION.max, EXTENSION.warnAt], [0.5, 2, 0.8], "de methode en de sjablonen zeggen: de helft erbij, hooguit twee keer, vanaf 80 procent");
   // The judges that were at their limit in every measured run, as the method names them.
   const always = Object.entries(MEASURED_USE).filter(([, use]) => use.judge[0] === use.judge[1]).map(([id]) => id);
   assert.ok(method.includes(`bij ${always.slice(0, -1).join(", ")} en ${always.at(-1)}.`), `docs/methode.md noemt niet deze criteria als altijd tegen de grens: ${always.join(", ")}`);
   assert.equal(SHEETS_PER_TASK, 8, "docs/architectuur.md zegt: hooguit acht bladen per opdracht");
   assert.equal(MAX_RETURNS_TO_EXPLORER, 2, "docs/architectuur.md zegt: dat mag twee keer");
-  assert.equal(MAX_RESWEEPS, 2, "docs/methode.md, docs/architectuur.md en de skill zeggen: na de verkenning hooguit twee keer opnieuw vegen");
+  assert.equal(MAX_RESWEEPS, 2, "docs/methode.md, docs/architectuur.md en templates/regie.md zeggen: na de verkenning hooguit twee keer opnieuw vegen");
   // The method names the session from which a stalled one counts: the code may not move it without the text (#751, review).
   const ordinal = ["eerste", "tweede", "derde", "vierde", "vijfde"][FREE_STALLED_SESSIONS] ?? String(FREE_STALLED_SESSIONS + 1);
   assert.ok(method.includes(`vanaf de ${ordinal} zo'n sessie als poging`), `docs/methode.md zegt niet dat vanaf de ${ordinal} zo'n sessie als poging telt, terwijl FREE_STALLED_SESSIONS ${FREE_STALLED_SESSIONS} is`);
@@ -359,16 +359,28 @@ test("the list of look and measure commands in procedures/README.md is the list 
   assert.deepEqual([...named].sort(), [...LOOK_COMMANDS, ...MEASURE_COMMANDS].sort());
 });
 
-test("the workflow starts no more agents at a time than the session process has room for, and the skill gives the same numbers", () => {
+test("the workflow starts no more agents at a time than the session process has room for, and the procedure of the regie gives the same numbers", () => {
   // Every agent holds a session; one place is the session of whoever leads the audit and keeps the process up.
   const max = DEFAULT_DAEMON_LIMITS.maxSessions;
-  const workflow = read("skills/nldd-a11y-audit/onderzoek.workflow.js");
+  const workflow = read("toolbox/src/harness/onderzoek.workflow.js");
   const atOnce = /^const AT_ONCE = atOnce \|\| (\d+)$/m.exec(workflow);
   assert.ok(atOnce, "onderzoek.workflow.js: de standaard van atOnce staat niet meer op de regel waar deze test hem leest");
   assert.equal(Number(atOnce[1]), max - 1, `de werkstroom start standaard ${atOnce[1]} agents tegelijk, het sessieproces laat standaard ${max} sessies toe: dat moet het maximum min één zijn`);
+  const procedure = read("templates/regie.md");
+  assert.ok(procedure.includes(`session start --run RUN --session regie --max-sessions ${max}`), `templates/regie.md start het sessieproces niet met --max-sessions ${max}`);
+  assert.ok(procedure.includes(`dus ${max - 1} bij \`--max-sessions ${max}\``), `templates/regie.md geeft de golven niet ${max - 1} agents bij --max-sessions ${max}`);
+});
+
+test("the skill of an audit runs loep and leads nothing itself: the steps stand in the procedure of the regie alone", () => {
   const skill = read("skills/nldd-a11y-audit/SKILL.md");
-  assert.ok(skill.includes(`session start --run RUN --session regie --max-sessions ${max}`), `de skill start het sessieproces niet met --max-sessions ${max}`);
-  assert.ok(skill.includes(`dus ${max - 1} bij \`--max-sessions ${max}\``), `de skill geeft de golven niet ${max - 1} agents bij --max-sessions ${max}`);
+  const steps = ["sample", "explore", "check-site", "sweep", "collect", "contrast", "states", "documents", "gate", "tasks", "pending", "waves", "skip", "unskip", "evaluate", "weigh", "summarize", "seal"];
+  for (const step of steps) assert.ok(!skill.includes(`LOEP audit ${step}`), `de skill draait zelf \`LOEP audit ${step}\`; dat doet de regie van \`loep run\``);
+  assert.doesNotMatch(skill, /LOEP session/);
+  for (const verb of ["add", "run", "status", "watch", "resume"]) assert.ok(skill.includes(`LOEP ${verb}`), `de skill noemt \`LOEP ${verb}\` niet`);
+  const procedure = read("templates/regie.md");
+  for (const step of ["sample", "explore", "sweep", "gate", "tasks", "pending", "waves", "evaluate", "weigh", "seal"]) assert.ok(procedure.includes(`LOEP audit ${step}`), `templates/regie.md noemt \`LOEP audit ${step}\` niet`);
+  // The regie would start a second audit with these.
+  assert.doesNotMatch(procedure, /LOEP (run|add|resume)\b/);
 });
 
 type WorkflowPhase = (typeof PHASES)[number];
@@ -438,7 +450,7 @@ interface WorkflowResult {
  */
 async function runWorkflow(atOnce: number | undefined, states: WorkflowState[], seconds: (task: string) => number = () => 0.002, models?: unknown, extra: { toolbox?: FakeToolbox; standError?: string; loginAnswer?: string; trouble?: (what: string, call: number) => "throw" | "null" | "site" | "refused" | "login" | "fine" | "blind" | "noplace" | undefined; seen?: (key: string) => boolean | Partial<WorkflowState> } = {}) {
   const AsyncFunction = Object.getPrototypeOf(async () => undefined).constructor as new (...names: string[]) => (...values: unknown[]) => Promise<WorkflowResult>;
-  const script = new AsyncFunction("args", "agent", "parallel", "log", read("skills/nldd-a11y-audit/onderzoek.workflow.js").replace(/^export const meta/m, "const meta"));
+  const script = new AsyncFunction("args", "agent", "parallel", "log", read("toolbox/src/harness/onderzoek.workflow.js").replace(/^export const meta/m, "const meta"));
   const toolbox = extra.toolbox ?? { attempts: {}, skips: [] };
   const events: { task: string; what: "start" | "end" }[] = [];
   const stands: string[] = [];
@@ -539,7 +551,7 @@ test("the workflow keeps atOnce agents running: a new one starts as soon as one 
 });
 
 test("the workflow derives the path of every task file as the toolbox writes it", () => {
-  const workflow = read("skills/nldd-a11y-audit/onderzoek.workflow.js");
+  const workflow = read("toolbox/src/harness/onderzoek.workflow.js");
   for (const phase of PHASES) {
     const line = new RegExp(`^  ${phase}: \\{ title: '[^']+', task: \\(id\\) => \`\\$\\{run\\}/([^\`]+)\``, "m").exec(workflow);
     assert.ok(line, `de werkstroom leidt het pad van de fase ${phase} niet af op de regel waar deze test het leest`);
@@ -565,7 +577,7 @@ test("the workflow runs the finishing round as a fourth phase, and goes straight
   assert.deepEqual(without.result.history.map((entry) => entry.phase), ["verifiers", "done"]);
   assert.equal(without.events.filter((event) => event.task.endsWith("/afmaak.md")).length, 0);
   // Every phase the toolbox can name is one the workflow knows.
-  const workflow = read("skills/nldd-a11y-audit/onderzoek.workflow.js");
+  const workflow = read("toolbox/src/harness/onderzoek.workflow.js");
   for (const phase of PHASES) assert.match(workflow, new RegExp(`^  ${phase}: \\{ title: `, "m"), `de werkstroom kent de fase ${phase} niet`);
 });
 
@@ -718,12 +730,12 @@ test("an outage of the site pauses the workflow like one of the model: no agent 
   assert.deepEqual(fine.toolbox.attempts, { "walks:zoek": 1, "walks:start": 1 });
   assert.ok(!fine.logs.some((line) => line.startsWith("agent gestopt door een storing van de site")));
   // The answer in any dress still pauses, and so does the message of loep that starts with it.
-  const workflow = read("skills/nldd-a11y-audit/onderzoek.workflow.js");
+  const workflow = read("toolbox/src/harness/onderzoek.workflow.js");
   const siteDown = new RegExp(/^const SITE_DOWN = \/(.+)\/i$/m.exec(workflow)![1]!, "i");
   for (const answer of ["storing van de site", "Storing van de site.", ' "storing van de site"\n', "**Storing van de site**", said]) assert.ok(siteDown.test(answer), `${JSON.stringify(answer)} telt als storing`);
   for (const report of ["Er was geen storing van de site.", "Geen storing van de site, oordeel opgeschreven.", "Storing van de site was er niet; de controle is geslaagd."]) assert.ok(!siteDown.test(report), `${JSON.stringify(report)} telt niet als storing`);
   // The agent is told when to stop, and what to answer.
-  assert.match(read("skills/nldd-a11y-audit/onderzoek.workflow.js"), /stop je sessie en antwoord alleen met: storing van de site\./);
+  assert.match(read("toolbox/src/harness/onderzoek.workflow.js"), /stop je sessie en antwoord alleen met: storing van de site\./);
 
   // Started again once the site answers: what got "niet bereikbaar" before gets a new finishing round, once per start.
   const back = await runWorkflow(2, [{ phase: "done", again: ["2.4.3", "3.3.1"] }, { phase: "finishers", finishers: ["2.4.3", "3.3.1"] }, { phase: "done", again: ["2.4.3"] }]);
@@ -840,7 +852,7 @@ test("a site that refuses the run pauses the workflow as well: no agent starts w
   assert.equal(finished.result.paused, refused.result.paused);
   assert.equal(finished.result.last, "geweigerd");
   // The workflow counts only the words `pending` itself uses: a test holds the two together.
-  const workflow = read("skills/nldd-a11y-audit/onderzoek.workflow.js");
+  const workflow = read("toolbox/src/harness/onderzoek.workflow.js");
   assert.match(read("toolbox/src/session/blockade.ts"), /return `de site weigert deze run: \$\{/);
   const siteRefused = new RegExp(/^const SITE_REFUSED = \/(.+)\/i$/m.exec(workflow)![1]!, "i");
   for (const answer of ["de site weigert deze run", "De site weigert deze run.", ' "de site weigert deze run"\n', "**De site weigert deze run**", said]) assert.ok(siteRefused.test(answer), `${JSON.stringify(answer)} telt als weigering`);
@@ -910,7 +922,7 @@ test("a login that ran out pauses the workflow: no agent starts, an agent that s
   assert.ok(unseen.logs.includes("agent 1.1.1 meldde een verlopen inlogsessie die loep niet zag; dat telt als een poging zonder geldig resultaat"));
   for (const id of judges) assert.equal(unseen.started(taskOf("judges", id)), 1, `${id} gets its agent`);
 
-  const workflow = read("skills/nldd-a11y-audit/onderzoek.workflow.js");
+  const workflow = read("toolbox/src/harness/onderzoek.workflow.js");
   assert.match(workflow, /log niet zelf in, schrijf geen oordeel en geen open punt, stop je sessie en antwoord alleen met: de inlogsessie is verlopen\./);
   // The words agents used in a real run, where the prompt did not name the answer yet.
   const words = new RegExp(/^const LOGIN_EXPIRED = \/(.+)\/i$/m.exec(workflow)![1]!, "i");
@@ -1103,7 +1115,7 @@ test("no fixed text and no task calls a reader, visitor, user or owner hij, hem 
 test("an agent that could not see the images pauses the workflow: no next agent starts on the same model (#800)", async () => {
   const said = 'een agent kon de afbeeldingen niet zien: beoordeling 1.4.1 ("geen beeld"). Zet een model in dat afbeeldingen ziet, verwijder dat antwoord (RUN/verdicts/1.4.1/oordeel.json) en start de werkstroom opnieuw';
   // The workflow counts only the words `pending` itself uses: a test holds the two together.
-  const fromPending = new RegExp(/^  imagesNotSeen: \/(.+)\/i,$/m.exec(read("skills/nldd-a11y-audit/onderzoek.workflow.js"))![1]!, "i");
+  const fromPending = new RegExp(/^  imagesNotSeen: \/(.+)\/i,$/m.exec(read("toolbox/src/harness/onderzoek.workflow.js"))![1]!, "i");
   assert.ok(fromPending.test(`${IMAGES_NOT_SEEN_PREFIX_NL}beoordeling 1.4.1`));
   assert.ok(said.startsWith(IMAGES_NOT_SEEN_PREFIX_NL));
   const paused = await runWorkflow(3, [{ phase: "judges", judges: ["1.4.1", "1.4.3"], imagesNotSeen: said }, { phase: "done" }]);
@@ -1125,5 +1137,5 @@ test("an agent that could not see the images pauses the workflow: no next agent 
   // Both came back and are passed to tasks --attempted; the toolbox leaves out the one whose answer says it could not see.
   assert.match(halfway.stands[1]!, /audit tasks --run RUN --attempted judges:1\.1\.0,judges:1\.1\.1/);
   // The agent is told what to answer.
-  assert.match(read("skills/nldd-a11y-audit/onderzoek.workflow.js"), /antwoord alleen met: kan geen afbeeldingen zien\./);
+  assert.match(read("toolbox/src/harness/onderzoek.workflow.js"), /antwoord alleen met: kan geen afbeeldingen zien\./);
 });

@@ -304,7 +304,7 @@ test("OpenCode zelf ziet in een run alleen de configuratie van loep (#802)", { s
     assert.equal(config["model"], undefined);
     const skills = debug("skill");
     assert.equal(skills.includes("eigen-skill"), false, "een skill van de gebruiker hoort niet in een run");
-    assert.equal(skills.includes("nldd-a11y-audit"), true, "de skill van loep wel");
+    assert.equal(skills.includes("nldd-a11y-audit"), false, "een skill van loep ook niet: die start een onderzoek");
     assert.equal(existsSync(join(at.userXdg, "opencode", "opencode.json")), false, "loep schrijft niets in de configuratie van de gebruiker");
     // OpenCode keeps its data in the folder of loep, and finds the login of the person through the link.
     const paths = debug("paths");

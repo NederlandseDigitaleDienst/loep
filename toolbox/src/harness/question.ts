@@ -109,10 +109,10 @@ function originOf(value: string, bare: boolean): string | null {
   return parsed(value) ?? (bare && /^[^\s/:@]+\.[^\s/:@.]{2,}\.?(:\d+)?(\/.*)?$/u.test(value.trim()) ? parsed(`https://${value.trim()}`) : null);
 }
 
-/** The origins that belong to the run: the site, the origins the backlog adds, the login page and the mailbox. */
-function runOrigins(site: Pick<Site, "url" | "alsoOrigins" | "login" | "mailbox">): Set<string> {
+/** The origins that belong to the run: the site, the origins the backlog adds, also those it may send to, the login page and the mailbox. */
+function runOrigins(site: Pick<Site, "url" | "alsoOrigins" | "login" | "mailbox" | "sending">): Set<string> {
   const known = new Set<string>();
-  for (const value of [site.url, ...site.alsoOrigins, site.login?.page ?? "", site.mailbox ?? ""]) {
+  for (const value of [site.url, ...site.alsoOrigins, ...site.sending.to, site.login?.page ?? "", site.mailbox ?? ""]) {
     const origin = originOf(value, true);
     if (origin !== null) known.add(origin);
   }

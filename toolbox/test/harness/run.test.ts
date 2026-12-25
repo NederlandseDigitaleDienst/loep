@@ -25,8 +25,9 @@ const site = (overrides: Partial<Site> = {}): Site => ({
   name: "Voorbeeld",
   organisation: "Ministerie van Voorbeeld",
   purpose: "verbeteren",
-  sending: { allow: false, max: null },
+  sending: { allow: false, max: null, to: [] },
   alsoOrigins: [],
+  excludePaths: [], urls: null, chosen: null, maxPages: null, previous: null,
   neverOpen: [],
   login: null,
   atOnce: 3,
@@ -100,8 +101,11 @@ echo '{"type":"result","result":"klaar"}'`);
   const dir = join(home, ".loep", "voorbeeld.nl");
   assert.equal((readFileSync(join(dir, "config.txt"), "utf8")).trim(), join(home, ".loep", "claude-home"));
   const args = readFileSync(join(dir, "args.txt"), "utf8");
-  assert.match(args, /--plugin-dir/);
-  assert.match(args, /Workflow,Task/);
+  // De opdracht staat met de procedure in de systeemopdracht, en niet in het gesprek: dat wordt samengevat.
+  const brief = /--append-system-prompt-file (\S+)/.exec(args)?.[1] ?? "";
+  assert.equal(brief, join(dir, "opdracht.md"));
+  assert.match(readFileSync(brief, "utf8"), /# Procedure[\s\S]*# Je opdracht[\s\S]*https:\/\/www\.voorbeeld\.nl/);
+  assert.doesNotMatch(args, /voorbeeld\.nl\/ /);
   assert.match(args, /--add-dir/);
   assert.equal(readState(join(home, ".loep", "state.json")).sites["voorbeeld.nl"]?.phase, "vraagt");
 });
@@ -158,11 +162,10 @@ test("een run met een zegel is klaar", () => {
 
 test("een regie die haar beurt teruggeeft met een half af onderzoek wordt door loep verder gestuurd", async () => {
   // Precies wat er in de praktijk gebeurde: de regie meldt dat de verkenner bezig is en stopt.
-  const home = fakeHome(`alles="$@"
-run=""
+  const home = fakeHome(`run=""
 while [ $# -gt 0 ]; do case "$1" in --add-dir) run="$2"; shift ;; esac; shift; done
 n=0; [ -f beurten ] && n=$(cat beurten); n=$((n + 1)); echo $n > beurten
-echo "$alles" > "args-$n.txt"
+cp opdracht.md "opdracht-$n.md"
 if [ "$n" = "1" ]; then ${WORK}; fi
 if [ "$n" = "2" ]; then ${SEAL}; fi
 echo '{"type":"result","result":"klaar"}'`);
@@ -171,7 +174,7 @@ echo '{"type":"result","result":"klaar"}'`);
   assert.equal(state.continues, 0, "een afgemaakte run telt geen beurten meer");
   const dir = join(home, ".loep", "voorbeeld.nl");
   assert.equal(readFileSync(join(dir, "beurten"), "utf8").trim(), "2");
-  const tweede = readFileSync(join(dir, "args-2.txt"), "utf8");
+  const tweede = readFileSync(join(dir, "opdracht-2.md"), "utf8");
   assert.match(tweede, /De vorige beurt stopte zonder een vraag/);
   assert.match(tweede, /pending --run .* --brief/);
   assert.match(readFileSync(join(dir, "loep.log"), "utf8"), /beurt 1 van 20/);
@@ -371,9 +374,9 @@ echo '{"type":"result","result":"niets"}'`);
   writeFileSync(path, JSON.stringify(state));
   const again = await runSite({ site: site() });
   assert.equal(again.run, first.run);
-  const args = readFileSync(join(home, ".loep", "voorbeeld.nl", "args.txt"), "utf8");
-  assert.match(args, /Deze run loopt al/);
-  assert.match(args, /pending --run .* --brief/);
+  const brief = readFileSync(join(home, ".loep", "voorbeeld.nl", "opdracht.md"), "utf8");
+  assert.match(brief, /Deze run loopt al/);
+  assert.match(brief, /pending --run .* --brief/);
 });
 
 test("de pid van de regie staat in de state zolang die loopt", async () => {
@@ -744,7 +747,7 @@ echo '{"type":"result","result":"klaar"}'`);
   // Een stap van een mens komt bij de regie, en daarna pas is de aantekening weg. Ook zonder resume.
   for (const options of [{}, { byPerson: true, resumeNl: (now: { humanNl: string | null }) => now.humanNl ?? "niets" }]) {
     await runSite({ site: site(), ...options, probe: during(() => updateSite(path, "voorbeeld.nl", { humanNl: "De mens tekende net." })) });
-    assert.match(readFileSync(join(home, ".loep", "voorbeeld.nl", "args.txt"), "utf8"), /De mens tekende net\./);
+    assert.match(readFileSync(join(home, ".loep", "voorbeeld.nl", "opdracht.md"), "utf8"), /De mens tekende net\./);
     assert.equal(readState(path).sites["voorbeeld.nl"]?.humanNl, null);
   }
   // Een run die intussen weg is krijgt geen lege map onder zijn oude naam.
@@ -846,7 +849,7 @@ test("wat een mens zei blijft bewaard tot een regie er klaar mee is (#787)", asy
   const home = fakeHome(`echo "$@" > args.txt
 echo '{"type":"result","result":"klaar"}'`);
   const path = join(home, ".loep", "state.json");
-  const args = (): string => readFileSync(join(home, ".loep", "voorbeeld.nl", "args.txt"), "utf8");
+  const brief = (): string => readFileSync(join(home, ".loep", "voorbeeld.nl", "opdracht.md"), "utf8");
   const first = await runSite({ site: site() });
   await runSite({ site: site(), byPerson: true, resumeNl: "De mens tekende." });
   assert.equal(readState(path).sites["voorbeeld.nl"]?.toldNl, null);
@@ -856,7 +859,7 @@ echo '{"type":"result","result":"klaar"}'`);
   updateSite(path, "voorbeeld.nl", { phase: "loopt", pid: 999_999, toldNl: "De mens nam een besluit." });
   rmSync(join(home, ".loep", "voorbeeld.nl", "args.txt"));
   await runSite({ site: site() });
-  assert.match(args(), /De mens nam een besluit\./);
+  assert.match(brief(), /De mens nam een besluit\./);
   // Zonder zo'n stap is dezelfde run gewoon klaar, en start er niets.
   updateSite(path, "voorbeeld.nl", { phase: "loopt", pid: 999_999 });
   rmSync(join(home, ".loep", "voorbeeld.nl", "args.txt"));

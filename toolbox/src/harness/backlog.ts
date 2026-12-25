@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { isAbsolute, join, resolve } from "node:path";
 import { parse, stringify } from "yaml";
 import { writeAtomic } from "./atomic.ts";
 import { choiceProblemNl, toChoice, type Choice, type RawChoice } from "./backend.ts";
@@ -27,6 +28,8 @@ export const PURPOSES_NL: Record<Purpose, string> = {
 export interface Sending {
   allow: boolean;
   max: number | null;
+  /** The origins that may get messages, when that is not just the site itself: a chat, or an API of its own. Empty: the site. */
+  to: string[];
 }
 
 /** The login of a test account: a person logs in, so the file needs the page and the role, never a password. */
@@ -47,6 +50,16 @@ export interface Site {
   sending: Sending;
   /** Origins that belong to the site: a subdomain, the documentation, the portal of the vendor. */
   alsoOrigins: string[];
+  /** Parts of the site that stay out of the audit, as paths; a `*` stands for one part of a path. */
+  excludePaths: string[];
+  /** A file with one address per line: the pages the sample is drawn from, instead of what loep finds. */
+  urls: string | null;
+  /** A file with the pages that have to be in the sample. */
+  chosen: string | null;
+  /** How many pages the inventory visits at most, or null for what loep does by itself. */
+  maxPages: number | null;
+  /** The `evaluation.json` of an earlier audit of this site: a finding in the same place keeps its number. */
+  previous: string | null;
   /** Hosts no agent may open, for example a set that is held back for a final test. */
   neverOpen: string[];
   /** Where the test account logs in and in which role; the password never comes near this file. */
@@ -93,6 +106,21 @@ export function slugProblemNl(slug: string): string | null {
   return null;
 }
 
+const isOrigin = (value: string): boolean => URL.canParse(value) && /^https?:$/.test(new URL(value).protocol);
+
+/**
+ * The files a site names, as the person wrote them. A path in the backlog is absolute: the regie works in a
+ * folder of loep, and a relative one would mean another place there than where the person typed it.
+ */
+export function filesProblemNl(site: Pick<Site, "urls" | "chosen" | "previous">): string | null {
+  for (const [key, path] of [["urls", site.urls], ["chosen", site.chosen], ["previous", site.previous]] as const) {
+    if (path === null) continue;
+    if (!isAbsolute(path)) return `${key} is "${path}"; zet daar het volledige pad neer`;
+    if (!existsSync(path) || !statSync(path).isFile()) return `${key}: het bestand ${path} is er niet`;
+  }
+  return null;
+}
+
 const parseUrl = (url: string): URL => {
   let parsed: URL;
   try {
@@ -133,6 +161,13 @@ function toSite(raw: unknown, index: number, problems: Problem[]): Site {
   for (const origin of words(entry["also-origins"])) {
     if (!/^https?:\/\//i.test(origin)) problems.push({ where, textNl: `also-origins: "${origin}" begint niet met http of https` });
   }
+  const sendingTo = words(sending["to"]);
+  for (const origin of sendingTo) {
+    if (!isOrigin(origin)) problems.push({ where, textNl: `sending.to: "${origin}" is geen adres met http of https` });
+  }
+  const rawPages = entry["max-pages"];
+  const maxPages = rawPages === undefined || rawPages === null ? null : Number(rawPages);
+  if (maxPages !== null && (!Number.isInteger(maxPages) || maxPages < 1)) problems.push({ where, textNl: `max-pages is "${String(rawPages)}"; dat moet een heel getal van 1 of meer zijn` });
   for (const host of words(entry["never-open"])) {
     if (host.includes("/")) problems.push({ where, textNl: `never-open: "${host}" is een adres; zet er de host neer, zonder pad` });
   }
@@ -159,8 +194,13 @@ function toSite(raw: unknown, index: number, problems: Problem[]): Site {
     organisation,
     purpose,
     choice,
-    sending: { allow: sending["allow"] === true, max: max !== null && Number.isInteger(max) && max >= 0 ? max : null },
+    sending: { allow: sending["allow"] === true, max: max !== null && Number.isInteger(max) && max >= 0 ? max : null, to: sendingTo.filter(isOrigin) },
     alsoOrigins: words(entry["also-origins"]),
+    excludePaths: words(entry["exclude-paths"]),
+    urls: text(entry["urls"]) || null,
+    chosen: text(entry["chosen"]) || null,
+    maxPages: maxPages !== null && Number.isInteger(maxPages) && maxPages >= 1 ? maxPages : null,
+    previous: text(entry["previous"]) || null,
     neverOpen: words(entry["never-open"]),
     login,
     atOnce: Number.isInteger(atOnce) && atOnce >= 1 ? atOnce : 2,
@@ -216,6 +256,12 @@ export interface AddInput {
   choice: RawChoice;
   sending?: Sending | undefined;
   alsoOrigins?: string[] | undefined;
+  excludePaths?: string[] | undefined;
+  urls?: string | undefined;
+  chosen?: string | undefined;
+  maxPages?: number | undefined;
+  /** The `evaluation.json` of an earlier audit, or the folder of that run. */
+  previous?: string | undefined;
   neverOpen?: string[] | undefined;
   login?: Login | null | undefined;
   atOnce?: number | undefined;
@@ -248,6 +294,15 @@ export function addSite(path: string, input: AddInput): Site {
   if (choiceProblem !== null) throw new Error(choiceProblem);
   const max = input.sending?.max ?? null;
   if (max !== null && (!Number.isInteger(max) || max < 0)) throw new Error(`--max-sends moet een heel getal van 0 of meer zijn`);
+  for (const origin of input.sending?.to ?? []) if (!isOrigin(origin)) throw new Error(`--sending-to: "${origin}" is geen adres met http of https`);
+  if (input.sending !== undefined && input.sending.to.length > 0 && !input.sending.allow) throw new Error("--sending-to hoort bij --allow-sending: zonder toestemming verstuurt de run niets");
+  const maxPages = input.maxPages ?? null;
+  if (maxPages !== null && (!Number.isInteger(maxPages) || maxPages < 1)) throw new Error("--max-pages moet een heel getal van 1 of meer zijn");
+  const file = (path: string | undefined): string | null => (path === undefined ? null : resolve(path));
+  const earlier = file(input.previous);
+  const files = { urls: file(input.urls), chosen: file(input.chosen), previous: earlier !== null && existsSync(earlier) && statSync(earlier).isDirectory() ? join(earlier, "evaluation.json") : earlier };
+  const fileProblem = filesProblemNl(files);
+  if (fileProblem !== null) throw new Error(fileProblem);
   const atOnce = input.atOnce ?? 2;
   if (!Number.isInteger(atOnce) || atOnce < 1) throw new Error(`--at-once moet een heel getal van 1 of meer zijn`);
   const delay = input.navigationDelay ?? null;
@@ -260,8 +315,11 @@ export function addSite(path: string, input: AddInput): Site {
     organisation: input.organisation?.trim() ?? "",
     purpose: purpose as Purpose,
     choice: input.choice,
-    sending: { allow: input.sending?.allow === true, max },
+    sending: { allow: input.sending?.allow === true, max, to: input.sending?.to ?? [] },
     alsoOrigins: input.alsoOrigins ?? [],
+    excludePaths: input.excludePaths ?? [],
+    ...files,
+    maxPages,
     neverOpen: input.neverOpen ?? [],
     login: input.login ?? null,
     atOnce,
@@ -285,8 +343,13 @@ function toFileShape(site: Site): Record<string, unknown> {
     organisation: site.organisation,
     purpose: site.purpose,
     ...choiceKeys(site.choice),
-    sending: { allow: site.sending.allow, max: site.sending.max },
+    sending: { allow: site.sending.allow, max: site.sending.max, to: site.sending.to },
     "also-origins": site.alsoOrigins,
+    "exclude-paths": site.excludePaths,
+    urls: site.urls,
+    chosen: site.chosen,
+    "max-pages": site.maxPages,
+    previous: site.previous,
     "never-open": site.neverOpen,
     login: site.login,
     "at-once": site.atOnce,

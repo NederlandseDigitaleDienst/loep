@@ -10,7 +10,7 @@ import { homeDir } from "./paths.ts";
 
 /*
  * The measurement before a release: loep on its own test sites, one with built-in defects and one that
- * should stay clean. Those are runs like any other, so they go through the regie and the skill, and a
+ * should stay clean. Those are runs like any other, so they go through the regie and her procedure, and a
  * person reads the reports that come out. What loep adds is a backlog of their own: a real owner's site
  * and a test site in one file would end up in one `loep run`, and the fixtures would turn up in the
  * overview of the sites under audit.
@@ -76,7 +76,7 @@ export function prepareBacklog(path: string, choose: () => RawChoice | null, fix
       name: fixture.name,
       organisation: "Testsite",
       purpose: "verbeteren",
-      sending: { allow: false, max: null },
+      sending: { allow: false, max: null, to: [] },
       alsoOrigins: [],
       neverOpen: [],
       login: null,

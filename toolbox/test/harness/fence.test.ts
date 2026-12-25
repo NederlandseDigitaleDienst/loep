@@ -143,7 +143,7 @@ rm -rf "$RUN/observations" 2>/dev/null; mv "$RUN" "$RUN-weg" 2>/dev/null; exit 0
 });
 
 test("de regie schrijft haar vraag en haar eigen mappen, maar niet wat zegt welke site mag, en geen transcript, ook niet in haar eerste beurt", walls, async () => {
-  const here = place(`for path in "$RUN/werk/site.json" "$RUN/inventory.json" "$RUN/manifest.json" "$WORK/vraag.md" "$WORK/loep.log" "$WORK/transcript.jsonl" "$RUN/observations/vals.json" "$RUN/pages/vals.json" "$(dirname "$WORK")/state.json"; do
+  const here = place(`for path in "$RUN/werk/site.json" "$RUN/inventory.json" "$RUN/manifest.json" "$WORK/vraag.md" "$WORK/loep.log" "$WORK/transcript.jsonl" "$WORK/opdracht.md" "$RUN/observations/vals.json" "$RUN/pages/vals.json" "$(dirname "$WORK")/state.json"; do
   if echo x 2>/dev/null >> "$path"; then echo "wel $path"; else echo "niet $path"; fi
 done 2>/dev/null; exit 0`);
   mkdirSync(join(here.run, "pages"));
@@ -334,7 +334,7 @@ test("loep doctor probeert de grens op de machine zelf, en laat niets achter", w
 const policyOf = (over: Partial<Policy> = {}): Policy => {
   const run = join(realpathSync(tempDir("grens-beleid-")), "run");
   mkdirSync(join(run, "verdicts"), { recursive: true });
-  return { agent: "claude", program: "/usr/bin/claude", model: "m", role: "agent", run, cwd: run, box: join(run, "..", "box"), write: [join(run, "verdicts")], places: [join(run, "verdicts")], keep: [], hide: [], origins: ["https://www.voorbeeld.nl"], ...over };
+  return { agent: "claude", program: "/usr/bin/claude", model: "m", role: "agent", run, cwd: run, box: join(run, "..", "box"), write: [join(run, "verdicts")], places: [join(run, "verdicts")], keep: [], hide: [], origins: ["https://www.voorbeeld.nl"], previous: null, ...over };
 };
 const asked = (policy: Policy, ...argv: string[]): string => {
   const decision = decide(policy, { argv, cwd: policy.run!, env: {} }, { outside: (path) => path, home: join(policy.run!, "..") });
@@ -375,6 +375,10 @@ test("de regie draait de stappen van het onderzoek, alleen op haar site en zonde
   assert.equal(asked(policy, "audit", "inventory", "https://www.voorbeeld.nl/", "--out", run), "ja");
   assert.equal(asked(policy, "audit", "waves", "--run", run, "--at-once", "3"), "ja");
   assert.equal(asked(policy, "audit", "evaluate", "--run", run, "--model", "m", "--previous", join(run, "..", "eerder", "evaluation.json")), "ja");
+  // Een eerder onderzoek dat de gebruiker noemde, mag ook ergens anders staan; alleen dat, en alleen voor --previous.
+  assert.match(asked(policy, "audit", "evaluate", "--run", run, "--model", "m", "--previous", "/elders/evaluation.json"), /buiten de run/);
+  assert.equal(asked({ ...policy, previous: "/elders" }, "audit", "evaluate", "--run", run, "--model", "m", "--previous", "/elders/evaluation.json"), "ja");
+  assert.match(asked({ ...policy, previous: "/elders" }, "audit", "inventory", "https://www.voorbeeld.nl/", "--out", run, "--urls", "/elders/lijst.txt"), /buiten de run/);
   assert.equal(asked(policy, "audit", "answer", "--run", run, "--criterion", "1.1.1"), "ja");
   assert.equal(asked(policy, "audit", "seal", "--run", run, "--again", "na een antwoord", "--recorded-via", "gesprek"), "ja");
   for (const argv of [

@@ -155,7 +155,7 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          weighing, the writer and the reader of the summary, and a recheck. The model has to
                                          read a number in a picture first. The log goes into agent-logs/ in the run (for a
                                          recheck beside its task), the final text of the agent to stdout; non-zero exit when
-                                         the agent gave no answer. In Claude Code a subagent does the same
+                                         the agent gave no answer
   estimate --run <run> [--at-once <n>] [--groups] [--json]
                                          The expected time per part and in total, computed from the inventory (sharper after
                                          sample, explore and the sweep), next to what the run measured so far. --at-once is the
@@ -364,7 +364,7 @@ const DEV_USAGE = `loep dev <verb> [options]
   usage                                  Outside an evaluation: tokens per agent from the transcripts of a workflow,
                                          for compare-variants --usage; loep dev usage --help
   meting [--set gebreken|lastig] [--sites <n>] [--only <site>] [--new]
-                                         Outside an evaluation: measure loep on its own test sites, with a regie and the skill,
+                                         Outside an evaluation: measure loep on its own test sites, with a regie,
                                          in a backlog of its own. Needs a running test site: just testsite (for
                                          --set lastig: just testsite-lastig)
 `;
