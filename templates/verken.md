@@ -76,6 +76,8 @@ Doe de stappen in deze volgorde.
 
 **Stap 1. Wat ligt er over de pagina?** Open de startpagina en kijk (`look`, en open de afbeelding). Ligt er iets over de pagina of houdt iets de pagina tegen (cookiemelding, venster bij binnenkomst, nieuwsbrief), dan is dat een blokkade. Sluit haar met zo min mogelijk stappen en bewaar direct: `state save blocker-<id>`. Kijk daarna opnieuw of de pagina vrij is. Controleer op één andere pagina of de blokkade daar ook wegblijft: `open <adres> --state blocker-<id>`.
 
+Een melding kan ook pas komen nadat de bezoeker iets doet. Druk daarom op een verse startpagina één keer op Tab, wacht een paar seconden (`wait --seconds 3`) en kijk opnieuw; doe hetzelfde met een klik op een plek waar verder niets gebeurt. Komt er dan iets over de pagina, dan is dat ook een blokkade. Neem haar op vanaf een verse `open`: eerst de stap die haar oproept, dan de stappen die haar sluiten, en zet in `triggerSteps` hoeveel stappen aan het begin van het recept haar oproepen. Kies daarvoor een stap die op elke pagina kan en niets anders verandert, het liefst `key Tab`.
+
 **Stap 2. Per paginatype, breed scherm.** Open de representatieve pagina (`open <adres> --state blocker-<id>`, of zonder `--state` als er geen blokkade is). Bekijk de hele pagina (`look --full`). Zoek onderdelen die pas iets laten zien na een handeling:
 
 - hoofdmenu met een uitklappend submenu (klikken of aanwijzen);
@@ -165,6 +167,7 @@ Meldt ze problemen, herstel ze en controleer opnieuw; laat de sessie daarbij ope
 
 - `id`: kleine letters, cijfers en streepjes; elk id komt één keer voor.
 - `kind` van een blokkade: `cookie-banner`, `modal`, `overlay` of `other`.
+- `triggerSteps` van een blokkade: alleen als ze pas na een handeling komt (stap 1); staat ze er al op een verse pagina, laat het veld dan weg. Het aantal stappen aan het begin van het recept dat haar oproept, bijvoorbeeld `"triggerSteps": 1` voor een recept met `key Tab` en daarna een klik op de sluitknop. De controle doet die stappen op een verse pagina, wacht tot de melding er is en sluit haar dan met de rest van het recept.
 - `type` van een onderdeel: `menu`, `submenu`, `dialog`, `accordion`, `tabs`, `carousel`, `form`, `player`, `search`, `chat`, `tooltip` of `other`.
 - `viewport`: `null` als het onderdeel op elke breedte bestaat; anders `maxWidth`, `minWidth` of beide, in pixels. Het recept is bewaard op een breedte die daarbij past.
 - `address` van een venster: het adres zonder alles vanaf het vraagteken, zoals in `frames` van het contextbestand.

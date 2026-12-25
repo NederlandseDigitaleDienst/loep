@@ -20,7 +20,7 @@ import { SEARCH_HELD_BACK_NL } from "../lib/reads.ts";
 import { loadSiteModel, STEP_NOT_FOUND_NL, type Postcondition, type SiteModel } from "../lib/sitemodel.ts";
 import { Images, ObservationLog, observationId, readObservation, type Locators, type Observation, type StartState, type StateRecord, type Step, type TargetRecord } from "./observations.ts";
 import { ObservationSigner } from "./provenance.ts";
-import { holds, POSTCONDITION_WAIT_MS } from "./recipe.ts";
+import { blockerParts, callUpBlocker, holds, POSTCONDITION_WAIT_MS } from "./recipe.ts";
 import { toolsOutcome, waitOutcome, type Services } from "./opinions.ts";
 import { SecondBrowsers } from "./second.ts";
 import { Blockade, refusalNl } from "./blockade.ts";
@@ -740,9 +740,8 @@ export class Daemon {
     const model = await this.checkedModel();
     const blockers = model && options["with-blockers"] !== true ? model.blockers : [];
     const asked = args[0] ? await this.resolveUrl(args[0]) : null;
-    const ownSteps = (steps: Step[]): Step[] => steps.slice(0, steps.findIndex((step) => step.command === "goto") === -1 ? steps.length : steps.findIndex((step) => step.command === "goto"));
     const blockerRecipes = new Map<string, Step[]>();
-    for (const blocker of model?.blockers ?? []) blockerRecipes.set(blocker.id, ownSteps((await this.loadRecipe(blocker.recipe)).steps));
+    for (const blocker of model?.blockers ?? []) blockerRecipes.set(blocker.id, blockerParts((await this.loadRecipe(blocker.recipe)).steps).closing);
     const entry = recipe && model ? ([...model.blockers.map((item) => ({ recipe: item.recipe, postcondition: item.postcondition as Postcondition | null, part: "blocker" })), ...model.components.map((item) => ({ recipe: item.recipe, postcondition: item.postcondition, part: "component" })), ...model.processes.map((item) => ({ recipe: item.recipe, postcondition: item.postcondition as Postcondition | null, part: "process" }))].find((item) => item.recipe === recipe.name) ?? null) : null;
     const isBlocker = entry?.part === "blocker";
     const sameStep = (first: Step, second: Step): boolean => first.command === second.command && canonicalJson(first.args) === canonicalJson(second.args) && canonicalJson(first.target) === canonicalJson(second.target);
@@ -784,11 +783,21 @@ export class Daemon {
       const failed = await runSteps(this.env, surface, steps, new Images(scratch, "step"), matches);
       if (failed) throw new Error(`${what} is niet te bereiken: stap ${failed.index + 1} (${failed.command}) ${failed.reason}`);
     };
+    /**
+     * A notice that waits for the first click or key would come over the page during the work: it is called up here, as its
+     * recipe does. False when it needs no call, or did not come: a page where the step has nothing to act on, or a choice the site remembers.
+     */
+    const callUp = async (blocker: SiteModel["blockers"][number]): Promise<boolean> => {
+      if (blocker.triggerSteps === undefined) return false;
+      const missing = await callUpBlocker(this.env, surface, blockerParts(blockerRecipes.get(blocker.id)!, blocker.triggerSteps).trigger, blocker.postcondition);
+      if (missing !== null) matches.push(`de melding "${blocker.id}" kwam hier niet op: ${missing}`);
+      return missing === null;
+    };
     /** Close what the model says covers the page, where it is there. */
     const closeBlockers = async (): Promise<void> => {
       for (const blocker of blockers) {
-        if ((await holds(surface.page, blocker.postcondition)).holds) continue;
-        const failed = await runSteps(this.env, surface, blockerRecipes.get(blocker.id)!, new Images(scratch, "step"), matches);
+        if ((await holds(surface.page, blocker.postcondition)).holds && !(await callUp(blocker))) continue;
+        const failed = await runSteps(this.env, surface, blockerParts(blockerRecipes.get(blocker.id)!, blocker.triggerSteps).closing, new Images(scratch, "step"), matches);
         const gone = failed ? false : (await holds(surface.page, blocker.postcondition, POSTCONDITION_WAIT_MS)).holds;
         (gone ? closed : notClosed).push(blocker.id);
       }
@@ -796,7 +805,10 @@ export class Daemon {
     let reproduced: boolean | null = null;
     let detail: string | null = null;
     try {
-      if (!recipe) await closeBlockers();
+      if (!recipe && options["with-blockers"] === true) {
+        // Everything that covers the page stays, and what only comes after a first step is called up: that is the state to look at.
+        for (const blocker of model?.blockers ?? []) if ((await holds(surface.page, blocker.postcondition)).holds) await callUp(blocker);
+      } else if (!recipe) await closeBlockers();
       else if (transplant) {
         await closeBlockers();
         await run(recipe.steps.slice(prefix), `toestand "${recipe.name}" (vastgelegd op ${recipe.start!.url}) op deze pagina`).catch((error: Error) => {

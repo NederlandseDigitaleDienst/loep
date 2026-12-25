@@ -5,6 +5,7 @@
 test/activate-text.test.ts
 test/atonce-sweep.test.ts
 test/blockade.test.ts
+test/blocker-after-click.test.ts
 test/blocker-steps.test.ts
 test/boundary-loop.test.ts
 test/budget.test.ts
@@ -39,6 +40,7 @@ test/harness/fence-hostile.test.ts
 test/harness/started.test.ts
 test/hard-pages.test.ts
 test/hover-pointer.test.ts
+test/inventory-no-answer.test.ts
 test/inventory-resume.test.ts
 test/inventory.test.ts
 test/listen-sweep.test.ts
@@ -56,6 +58,7 @@ test/no-false-failures.test.ts
 test/operables.test.ts
 test/opinions.test.ts
 test/outside-reads.test.ts
+test/page-gone.test.ts
 test/page-language.test.ts
 test/page-not-loaded.test.ts
 test/page-replaces-helpers.test.ts

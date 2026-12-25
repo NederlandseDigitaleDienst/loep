@@ -136,10 +136,52 @@ test("de vraag van een vorige stop wordt bewaard, niet overschreven", async () =
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "vraag.md"), "# Vraag\n\neerder\n");
   await runSite({ site: site() });
-  const kept = readdirSync(dir).filter((name) => name.startsWith("vraag-") && name.endsWith(".md"));
+  // In a folder of its own: next to the work of the regie the dated name reads as an example to follow.
+  const kept = readdirSync(join(dir, "vragen"));
   assert.equal(kept.length, 1);
-  assert.match(readFileSync(join(dir, kept[0]!), "utf8"), /eerder/);
-  assert.equal(existsSync(join(dir, "vraag.md")), false);
+  assert.match(readFileSync(join(dir, "vragen", kept[0]!), "utf8"), /eerder/);
+  assert.deepEqual(readdirSync(dir).filter((name) => name.startsWith("vraag")), []);
+});
+
+test("een vraag onder een naam met een datum bereikt de gebruiker ook", async () => {
+  // Seen when the login of a run expired: the regie wrote its question twice, under the kind of name loep gave answered ones.
+  const home = fakeHome(`printf 'Log opnieuw in, eerste versie.\n' > vraag-2026-12-25T14-02-55.md
+touch -d '2 minutes ago' vraag-2026-12-25T14-02-55.md 2>/dev/null || touch -t 202001010000 vraag-2026-12-25T14-02-55.md
+printf '# Vraag\n\nLog opnieuw in.\n\n\\140\\140\\140\nnode /x/cli.ts login --run /r\n\\140\\140\\140\n' > vraag-2026-12-25T14-03-18.md
+echo '{"type":"result","result":"klaar"}'`);
+  const state = await runSite({ site: site() });
+  assert.equal(state.phase, "vraagt");
+  assert.deepEqual(state.question, { textNl: "Log opnieuw in.", command: "node /x/cli.ts login --run /r" });
+  const dir = join(home, ".loep", "voorbeeld.nl");
+  assert.match(readFileSync(join(dir, "vraag.md"), "utf8"), /Log opnieuw in\.\n/, "waar loep en de documentatie naar verwijzen");
+  assert.match(readFileSync(join(dir, "loep.log"), "utf8"), /vraag-2026-12-25T14-03-18\.md/);
+});
+
+test("een beantwoorde vraag uit een eerdere versie van loep telt niet als een nieuwe", async () => {
+  const home = fakeHome("echo '{\"type\":\"result\",\"result\":\"niets\"}'");
+  const dir = join(home, ".loep", "voorbeeld.nl");
+  mkdirSync(dir, { recursive: true });
+  const old = "vraag-2026-12-24T09-00-00-000Z.md";
+  writeFileSync(join(dir, old), "Al beantwoord?");
+  assert.notEqual((await runSite({ site: site() })).phase, "vraagt");
+  assert.equal(readFileSync(join(dir, "vragen", old), "utf8"), "Al beantwoord?");
+});
+
+test("na een loep die werd gestopt telt alleen een gedateerde vraag van de laatste regie", async () => {
+  const home = fakeHome("echo '{\"type\":\"result\",\"result\":\"niets\"}'");
+  const dir = join(home, ".loep", "voorbeeld.nl");
+  const statePath = join(home, ".loep", "state.json");
+  await runSite({ site: site() });
+  const killed = (): unknown => updateSite(statePath, "voorbeeld.nl", { phase: "loopt", pid: 999_999, regieSince: new Date(Date.now() - 60_000).toISOString() });
+  const path = join(dir, "vraag-2026-12-25T14-03-18.md");
+  writeFileSync(path, "Al beantwoord?");
+  utimesSync(path, new Date(), new Date(Date.now() - 3_600_000));
+  killed();
+  assert.notEqual((await runSite({ site: site() })).phase, "vraagt");
+  writeFileSync(path, "Nog niet getoond?");
+  killed();
+  const state = await runSite({ site: site() });
+  assert.equal(state.question?.textNl, "Nog niet getoond?");
 });
 
 test("een run met een zegel is klaar", () => {

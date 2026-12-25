@@ -22,7 +22,7 @@ import { cliCall } from "../lib/commands.ts";
 import { LOOK_COMMANDS } from "../lib/verdict.ts";
 import { readAllObservations, readObservation } from "../session/observations.ts";
 import { endOf, isLasting, readBlockades, refusalNl, refusedRunNl, siteOutages, sitePauseNl } from "../session/blockade.ts";
-import { HELD_BEFORE_NL, holds, loadRecipes, MAX_RECIPE_STEPS, replayEnv, replayFromClean, replaySteps } from "../session/recipe.ts";
+import { blockerParts, HELD_BEFORE_NL, holds, loadRecipes, MAX_RECIPE_STEPS, replayEnv, replayFromClean, replaySteps } from "../session/recipe.ts";
 import { effectRefusalNl, type Effect } from "../session/effect.ts";
 import { openSurface, type Env } from "../session/surface.ts";
 import { pageLooksOperable, pageOperables } from "../instruments/operables.ts";
@@ -342,9 +342,7 @@ export async function countOperables(env: Env, model: SiteModel, recipes: Record
         const { surface } = await openSurface(env, { url: type.representative, ...WIDE, scheme: "light" });
         for (const blocker of model.blockers) {
           if ((await holds(surface.page, blocker.postcondition)).holds) continue;
-          const steps = recipes[blocker.recipe]!.steps;
-          const leaves = steps.findIndex((step) => step.command === "goto");
-          await replaySteps(env, surface, leaves === -1 ? steps : steps.slice(0, leaves), blocker.postcondition);
+          await replaySteps(env, surface, blockerParts(recipes[blocker.recipe]!.steps, blocker.triggerSteps).closing, blocker.postcondition);
         }
         // What only reads comes first: the focus probe of the counts below can leave something open that a focus handler showed.
         const looksOperable = await pageLooksOperable(surface.page);
@@ -603,8 +601,8 @@ async function checkSiteRecorded(runDir: string, options: { navigationDelayMs?: 
 
   if (problems.length === 0) {
     const model = (await readSiteModel(runDir)) as SiteModel;
-    const entries: { kind: SiteCheck["replays"][number]["kind"]; id: string; recipe: string; postcondition: Postcondition; sendsTo?: string | undefined }[] = [
-      ...model.blockers.map((entry) => ({ kind: "blocker" as const, id: entry.id, recipe: entry.recipe, postcondition: entry.postcondition })),
+    const entries: { kind: SiteCheck["replays"][number]["kind"]; id: string; recipe: string; postcondition: Postcondition; sendsTo?: string | undefined; triggerSteps?: number | undefined }[] = [
+      ...model.blockers.map((entry) => ({ kind: "blocker" as const, id: entry.id, recipe: entry.recipe, postcondition: entry.postcondition, triggerSteps: entry.triggerSteps })),
       ...model.components.filter((entry) => entry.recipe !== null).map((entry) => ({ kind: "component" as const, id: entry.id, recipe: entry.recipe!, postcondition: entry.postcondition!, sendsTo: entry.sendsTo })),
       ...model.processes.map((entry) => ({ kind: "process" as const, id: entry.id, recipe: entry.recipe, postcondition: entry.postcondition, sendsTo: entry.sendsTo })),
     ];
@@ -633,7 +631,7 @@ async function checkSiteRecorded(runDir: string, options: { navigationDelayMs?: 
             seen.push(addresses);
             // A component that sends nothing runs its steps even when its postcondition holds before them: what they change is a second problem to tell in the same round.
             const played = await tryPages(PAGE_LIMITS_MS.state, async () => {
-              const replay = await replayFromClean(env, recipe, entry.postcondition, {}, entry.sendsTo ? watchAddresses(addresses) : undefined, undefined, { stepsWhenHeld: entry.kind === "component" && !entry.sendsTo });
+              const replay = await replayFromClean(env, recipe, entry.postcondition, {}, entry.sendsTo ? watchAddresses(addresses) : undefined, undefined, { stepsWhenHeld: entry.kind === "component" && !entry.sendsTo, triggerSteps: entry.triggerSteps });
               // A part may connect a moment after the last step.
               if (entry.sendsTo) await replay.surface?.page.waitForTimeout(500).catch(() => undefined);
               return replay;
@@ -655,6 +653,7 @@ async function checkSiteRecorded(runDir: string, options: { navigationDelayMs?: 
               if (also) reasonNl = `${reasonNl}. Ook met een andere postconditie keurt de controle dit recept af: ${also}`;
             }
             else if (reasonNl === null && entry.kind === "component" && round === 0) hintsNl.push(`component "${entry.id}" (recept ${entry.recipe}): niet vastgelegd wat het recept veranderde, want ${replay.effectUnknownNl ?? "de pagina antwoordde niet"}. Of het recept eindigt in wat het onderdeel toont, is daarom niet gecontroleerd.`);
+            if (reasonNl?.startsWith(HELD_BEFORE_NL) && entry.kind === "blocker") reasonNl = `${reasonNl}. Komt de melding pas nadat de bezoeker iets deed, zoals een eerste klik of toets, zeg dan in triggerSteps met hoeveel stappen het recept haar oproept`;
             if (reasonNl !== null) break;
           }
           if (entry.sendsTo && reasonNl === null) {

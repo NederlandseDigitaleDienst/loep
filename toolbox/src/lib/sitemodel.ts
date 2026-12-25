@@ -57,6 +57,11 @@ export interface Blocker {
   descriptionNl: string;
   /** Name of the saved state that dismisses it: only the steps needed for that, from a clean page. */
   recipe: string;
+  /**
+   * For a notice that only comes up once the visitor did something, such as a first click or key: how many steps at the
+   * start of the recipe call it up. The steps after those close it. Absent when it is there on a fresh page.
+   */
+  triggerSteps?: number;
   postcondition: Postcondition;
 }
 
@@ -622,7 +627,11 @@ export function validateSiteModel(value: unknown, context: ModelContext): string
     checkId(blocker.id, where);
     if (!BLOCKER_KINDS.includes(blocker.kind as never)) problems.push(`${where}: kind moet een van ${BLOCKER_KINDS.join(", ")} zijn`);
     if (!isText(blocker.descriptionNl)) problems.push(`${where}: descriptionNl ontbreekt`);
-    checkRecipe(blocker.recipe, where);
+    const recipe = checkRecipe(blocker.recipe, where);
+    if (blocker.triggerSteps !== undefined) {
+      if (!Number.isInteger(blocker.triggerSteps) || (blocker.triggerSteps as number) < 1) problems.push(`${where}: triggerSteps is het aantal stappen aan het begin van het recept dat de melding oproept, een geheel getal vanaf 1; staat de melding er al op een verse pagina, laat het veld dan weg`);
+      else if (recipe && recipe.steps > 0 && (blocker.triggerSteps as number) >= recipe.steps) problems.push(`${where}: triggerSteps is ${blocker.triggerSteps} en het recept heeft ${recipe.steps} ${recipe.steps === 1 ? "stap" : "stappen"}; na het oproepen blijft er dan geen stap over om de melding te sluiten`);
+    }
     checkPostcondition(blocker.postcondition, where, problems);
   }
 
@@ -985,6 +994,21 @@ export interface SiteCheck {
 }
 
 /**
+ * Why nobody may go by the site model as it is now, in Dutch, or null when check-site passed it and it has not changed
+ * since. Null too when the run has no model. `adviceNl` names the run directory, so it is for the terminal and not for the evidence.
+ */
+export async function siteModelRefusal(runDir: string): Promise<{ whyNl: string; adviceNl: string } | null> {
+  const path = join(runDir, SITE_MODEL_FILE);
+  if (!existsSync(path)) return null;
+  const checkPath = join(runDir, SITE_CHECK_FILE);
+  if (!existsSync(checkPath)) return { whyNl: `${SITE_MODEL_FILE} is niet gecontroleerd`, adviceNl: `draai eerst: check-site --run ${runDir}` };
+  const check = await readJson<SiteCheck>(checkPath);
+  if (check.siteSha256 !== (await sha256File(path))) return { whyNl: `${SITE_MODEL_FILE} is gewijzigd na de laatste controle`, adviceNl: `draai opnieuw: check-site --run ${runDir}` };
+  if (!check.ok) return { whyNl: `${SITE_MODEL_FILE} is afgekeurd door check-site (${check.problems.length} ${check.problems.length === 1 ? "probleem" : "problemen"})`, adviceNl: "herstel het model eerst" };
+  return null;
+}
+
+/**
  * The site model of a run, for the sweep. Null when the run has none: then the sweep does
  * what it always did. A model that is there but was not checked, or changed since, is
  * refused: the sweep must not act on recipes nobody replayed.
@@ -992,11 +1016,8 @@ export interface SiteCheck {
 export async function loadSiteModel(runDir: string): Promise<SiteModel | null> {
   const path = join(runDir, SITE_MODEL_FILE);
   if (!existsSync(path)) return null;
-  const checkPath = join(runDir, SITE_CHECK_FILE);
-  if (!existsSync(checkPath)) throw new Error(`${SITE_MODEL_FILE} is niet gecontroleerd; draai eerst: check-site --run ${runDir}`);
-  const check = await readJson<SiteCheck>(checkPath);
-  if (check.siteSha256 !== (await sha256File(path))) throw new Error(`${SITE_MODEL_FILE} is gewijzigd na de laatste controle; draai opnieuw: check-site --run ${runDir}`);
-  if (!check.ok) throw new Error(`${SITE_MODEL_FILE} is afgekeurd door check-site (${check.problems.length} problemen); herstel het model eerst`);
+  const refusal = await siteModelRefusal(runDir);
+  if (refusal) throw new Error(`${refusal.whyNl}; ${refusal.adviceNl}`);
   return asRead(runDir, await readJson<SiteModel>(path));
 }
 

@@ -670,7 +670,7 @@ async function main(): Promise<void> {
       if (permission) setRunWrites(writeAccess(values.out, permission, "inventory"));
       // What this command was given decides whether a session may be used: the manifest only holds it afterwards.
       setRunLogin(values.out, { writes: permission });
-      const { formPagesNl, inventory, pageLimitNl, passwordPagesNl, readsOutsideRunNl, refusedPagesNl } = await import("./commands/inventory.ts");
+      const { formPagesNl, inventory, pageLimitNl, passwordPagesNl, readsOutsideRunNl, refusedPagesNl, unansweredPagesNl } = await import("./commands/inventory.ts");
       const { excludedPathsOfRun, originsNl, originsOfRun, siteOrigins } = await import("./lib/origins.ts");
       // Checked before the browser starts: a mistyped origin should not cost a whole inventory.
       const origins = originsOfRun(target, values["also-origin"]);
@@ -696,6 +696,9 @@ async function main(): Promise<void> {
       // inventory.json is already written, so the refusals can be read there; no mailbox and no agent follow.
       const refused = refusedPagesNl(result);
       if (refused) throw new Error(refused);
+      // Neither do they when pages are missing: a second call asks for those and goes on from here.
+      const missing = unansweredPagesNl(result);
+      if (missing) throw new Error(missing);
       if (mailbox) {
         const { startMailbox } = await import("./commands/mail.ts");
         await startMailbox(values.out, mailbox.server, mailAddress!, mailbox.mark, permission!);

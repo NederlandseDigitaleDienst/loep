@@ -204,6 +204,9 @@ export function openedBetweenWidths(run: RunData, component: Pick<Component, "id
   return (named.length > 0 ? named : found).map(({ regionNamed: _regionNamed, ...entry }) => entry);
 }
 
+/** The check that the site model is the one check-site passed. The model cannot accept a gap of it: that would be the model approving itself. */
+const SITE_MODEL_CHECKED = "site-model-checked";
+
 /** The fixed checks. Pure: the same run data always gives the same gaps. */
 export function gateChecks(run: RunData): { checks: Check[]; gaps: Gap[]; warnings: Gap[]; limitations: Gap[] } {
   const checks: Check[] = [];
@@ -217,10 +220,17 @@ export function gateChecks(run: RunData): { checks: Check[]; gaps: Gap[]; warnin
     checks.push({ name, ok: found.length === 0, noteNl: found.length === 0 ? okNote : `${found.length} ${found.length === 1 ? "gat" : "gaten"}` });
   };
 
+  // 0. The model itself. The sweep refuses one that check-site rejected or did not see as it is now, so the measurements are of an
+  // earlier model, and every check below that reads the model goes by something nobody replayed.
+  if (model) add(SITE_MODEL_CHECKED, run.siteModelRefusal ? [{ check: SITE_MODEL_CHECKED, page: null, url: null, state: "default", missingNl: `Het sitemodel geldt niet: ${run.siteModelRefusal}. De metingen horen bij een eerdere versie van het model. Herstel het tot check-site slaagt en draai daarna de veegronde opnieuw.`, fixedBy: "explorer" }] : [], "check-site keurde het sitemodel goed zoals het er nu ligt");
+
   // 1. Pages that did not load: what was recorded for them is an error page.
   const probes = notFoundProbes(run.inventory);
   const notFound = (page: PageData): boolean => probes.includes(page.item.url) || /404/.test(page.item.reason);
-  const loadFailed = run.pages.filter((page) => !notFound(page) && (page.item.status === null || page.item.status >= 400));
+  // What the page answered when it was measured says what was recorded; an older run only knows what the inventory got.
+  const statusOf = (page: PageData): number | null => page.facts.status ?? page.item.status;
+  const isError = (status: number | null): boolean => status === null || status >= 400;
+  const loadFailed = run.pages.filter((page) => !notFound(page) && isError(statusOf(page)));
   // An embedded window that the model names as a component nobody can operate (no recipe, with the reason) does not load for
   // the tools either: that is the same limitation as frame-not-operated below, not a gap the explorer can close.
   const unoperable = (page: PageData): Component | null => {
@@ -235,7 +245,7 @@ export function gateChecks(run: RunData): { checks: Check[]; gaps: Gap[]; warnin
   };
   const failed = loadFailed.filter((page) => !unoperable(page));
   for (const page of loadFailed.filter((entry) => unoperable(entry))) {
-    limitations.push({ check: "frame-not-loaded", ...on(page), state: "default", missingNl: `Dit ingesloten venster gaf bij het laden ${page.item.status === null ? "geen antwoord" : `status ${page.item.status}`}. Het sitemodel noemt het als onderdeel "${unoperable(page)!.id}" dat niet te bedienen is; wat in het venster staat, is niet gemeten.`, measured: { status: page.item.status } });
+    limitations.push({ check: "frame-not-loaded", ...on(page), state: "default", missingNl: `Dit ingesloten venster gaf bij het laden ${statusOf(page) === null ? "geen antwoord" : `status ${statusOf(page)}`}. Het sitemodel noemt het als onderdeel "${unoperable(page)!.id}" dat niet te bedienen is; wat in het venster staat, is niet gemeten.`, measured: { status: statusOf(page) } });
   }
   // Neither of these can be closed by a new sweep or by the explorer: they are said in the report as what was not measured.
   for (const entry of run.collectFailed ?? []) {
@@ -246,10 +256,23 @@ export function gateChecks(run: RunData): { checks: Check[]; gaps: Gap[]; warnin
   for (const entry of run.inventory.skipped.filter((skipped) => skipped.reason.startsWith("failed to load") && !startedDownload(skipped.reason))) {
     limitations.push({ check: "page-not-loaded", page: null, url: entry.url, state: "default", missingNl: `Deze pagina laadde niet tijdens de inventaris en is niet onderzocht (${entry.reason}).` });
   }
+  // A page that loaded during the inventory and not any more: it can be away for a moment, so a new sweep looks first. After that
+  // it is a limitation, unless most of the sample is gone: then there is nothing to judge.
+  const wentAway = failed.filter((page) => !isError(page.item.status));
+  const mostGone = wentAway.length * 2 > run.pages.length;
   add(
     "pages-loaded",
     [
-      ...failed.map((page) => ({ check: "pages-loaded", ...on(page), state: "default", missingNl: `De pagina gaf bij het laden ${page.item.status === null ? "geen antwoord" : `status ${page.item.status}`}. Wat is vastgelegd, is een foutpagina.`, measured: { status: page.item.status } })),
+      ...failed.filter((page) => !wentAway.includes(page)).map((page) => ({ check: "pages-loaded", ...on(page), state: "default", missingNl: `De pagina gaf bij het laden ${statusOf(page) === null ? "geen antwoord" : `status ${statusOf(page)}`}. Wat is vastgelegd, is een foutpagina.`, measured: { status: statusOf(page) } })),
+      ...wentAway.map((page) => ({
+        check: "pages-loaded",
+        ...on(page),
+        state: "default",
+        missingNl: `De pagina gaf bij het meten status ${statusOf(page)}, terwijl ze tijdens de inventaris nog laadde (status ${page.item.status}). Wat is vastgelegd, is een foutpagina.`,
+        measured: { status: statusOf(page), inventoryStatus: page.item.status },
+        fixedBy: "sweep" as const,
+        ...(mostGone ? {} : { limitationNl: `De pagina laadde tijdens de inventaris nog (status ${page.item.status}), maar gaf bij het meten steeds status ${statusOf(page)}. Wat is vastgelegd, is een foutpagina; de pagina zelf is niet onderzocht. Een oordeel over deze pagina zegt niets over de pagina die er stond.` }),
+      })),
       ...sweepRun.pagesLoaded,
     ],
     `${run.pages.length} pagina's geladen`,
@@ -1356,7 +1379,7 @@ export async function gate(runDir: string, outDir: string = runDir): Promise<Gat
   const remarks = (answers?.sheets ?? []).flatMap((entry) => (typeof entry.remarkNl === "string" && entry.remarkNl.trim() ? [{ pageType: entry.pageType, remarkNl: entry.remarkNl.trim() }] : []));
 
   // A gap the explorer confirmed as a property of the site does not hold the run back.
-  const acceptedBy = (gap: Gap) => acceptedGapFor(run.siteModel, { check: gap.check, page: gap.url, component: gap.component, state: gap.state, kind: gap.measured?.kind });
+  const acceptedBy = (gap: Gap) => gap.check === SITE_MODEL_CHECKED ? undefined : acceptedGapFor(run.siteModel, { check: gap.check, page: gap.url, component: gap.component, state: gap.state, kind: gap.measured?.kind });
   const manifestPath = join(runDir, "manifest.json");
   const routed = route(fixed.gaps, reviewed.gaps, answers !== null, existsSync(manifestPath) ? (await readJson<Manifest>(manifestPath)).steps : [], (gap) => acceptedBy(gap) !== undefined, startedAt, siteOutages(runDir));
   const accepted = routed.all.filter((gap) => acceptedBy(gap)).map((gap) => ({ ...gap, reasonNl: acceptedBy(gap)!.reasonNl, observation: acceptedBy(gap)!.observation, decidedBy: acceptedBy(gap)!.decidedBy }));
