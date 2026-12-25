@@ -279,6 +279,7 @@ describe("fixture server", () => {
   test("no heading of the twin is cut off or moves the page sideways at 320 pixels", async (context) => {
     if (!browser) return context.skip("no browser available");
     const page = await browser.newPage({ viewport: { width: 320, height: 640 } });
+    await page.route("**/vragenlijst/bezoek", (route) => route.abort());
     const past: string[] = [];
     for (const entry of PAGES.filter((one) => !one.path.startsWith("/mijn/"))) {
       await page.goto(`${fixture.origins.clean}${entry.path}`);
