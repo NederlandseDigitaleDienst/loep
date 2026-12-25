@@ -254,6 +254,8 @@ Een agent starten betekent steeds: een aparte agent die alleen dit krijgt: "Lees
 
    `LOEP audit decide --run RUN` toont de gebreken, de zwaarste eerst, met bij elk of er al een besluit is. `LOEP audit decide --run RUN --defect <id>` toont één gebrek met de voorstellen uit het rapport. Die twee mag je zelf draaien.
 
+   Vraagt het team om een werklijst, geef dan `LOEP audit export --run RUN --format csv|issues --out <bestand of map>`. Daarop staat alleen wat nog te herstellen of na te gaan is; wat al besloten of nagemeten is, valt eraf. Geef ook door wat het commando noemt als niet op de lijst. Het maakt geen issues aan.
+
    Vraag eerst één keer de naam en de functie van wie besluit, en zeg vooraf waar ze terechtkomen: de naam staat alleen in `RUN/besluiten/<gebrek>.json`; het rapport en de verklaring noemen alleen de functie; de map `besluiten/` valt niet onder het zegel, en wie de map van de run deelt of publiceert, deelt ook de naam.
 
    Neem daarna de gebreken door, de zwaarste eerst en één tegelijk. Zeg bij elk gebrek eerst kort wat het is, wie het merkt, waar het staat en wat het rapport voorstelt. Stel dan vragen, met keuzes waar dat kan:

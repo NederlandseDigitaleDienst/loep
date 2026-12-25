@@ -253,9 +253,12 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          while it is not signed. The names in the run stay as they are. --name says the site
                                          instead of the host of its url
   export --run <run> --format csv|issues [--out <file or dir>]
-                                         The work list as CSV (one row per defect, with its criteria), or as one Markdown block
-                                         per defect with a title and a body for an issue tracker. Without --out to standard
-                                         output; with issues --out is a directory with a file per defect. Creates no issues
+                                         The work list: the defects to repair, heaviest first, and then what somebody has to
+                                         check, with how. As CSV (one row per line), or as one Markdown block per line with a
+                                         title and a body for an issue tracker. On a signed run a defect that was measured
+                                         again as gone, or that will not be repaired, is left out, and stderr says so. Without
+                                         --out to standard output; with issues --out is a directory with a file per line.
+                                         Creates no issues
   sign --run <run> --name <who> --role <function> --organisation <name> [--checked <text>]
                                          Record that a named person stands for the evaluation. Only at an interactive terminal:
                                          the signer types the first 8 characters of the seal. An agent never signs
@@ -1288,11 +1291,13 @@ async function main(): Promise<void> {
       const { exportWorkList } = await import("./commands/export.ts");
       const result = await exportWorkList({ run: values.run, format: values.format, out: values.out });
       if (result.text !== null) process.stdout.write(result.text);
-      else if (result.format === "csv") process.stdout.write(`${result.lines} regels van de werklijst in ${result.written[0]}\n`);
+      else if (result.format === "csv") process.stdout.write(`werklijst in ${result.written[0]}: ${result.repairs} te herstellen, ${result.checks} na te gaan\n`);
       else {
-        process.stdout.write(`${result.lines} issues klaar in ${values.out}, een bestand per gebrek; de eerste regel is de titel. Er is niets aangemaakt.\n`);
+        process.stdout.write(`${result.repairs + result.checks} issues klaar in ${values.out}, ${result.repairs} te herstellen en ${result.checks} na te gaan; de eerste regel van elk bestand is de titel. Er is niets aangemaakt.\n`);
         process.stdout.write(`Aanmaken, na het lezen: for f in ${values.out}/*.md; do gh issue create --title "$(head -n 1 "$f" | sed 's/^# //')" --body "$(tail -n +3 "$f")"; done\n`);
       }
+      // Next to the list and not in it: the CSV on standard output stays a CSV.
+      for (const line of result.leftOutNl) process.stderr.write(`niet op de werklijst: ${line}\n`);
       return;
     }
     case "sign": {
