@@ -514,6 +514,11 @@ interface OutlineItem {
   scale?: [number, number];
   address?: string;
   unread?: boolean;
+  /** For a frame element: how many parts of its document stand outside what its own window shows, and how many of those a visitor cannot scroll to. `--full` shows neither. */
+  outsideFrame?: number;
+  outOfReach?: number;
+  /** The frame does not let a visitor scroll in it (`scrolling="no"`). */
+  fixedFrame?: boolean;
   reg?: number;
   kind: string;
   tag: string;
@@ -536,6 +541,8 @@ interface Outline {
   items: OutlineItem[];
   notShown: number;
   outsideWindow: number;
+  /** Of those outside the window: how many stand where a visitor cannot scroll to. */
+  outOfReach: number;
   behindDialog: number;
   modal: number | null;
   focus: number | null;
@@ -554,6 +561,9 @@ function outlineLine(item: OutlineItem): string {
   if (item.frame !== undefined) notes.push(`in venster ${item.frame}`);
   if (item.address) notes.push(`venster van ${item.address.slice(0, 60)}`);
   if (item.unread) notes.push("inhoud van het venster niet te lezen");
+  const reachable = (item.outsideFrame ?? 0) - (item.outOfReach ?? 0);
+  if (reachable > 0) notes.push(`nog ${reachable} buiten beeld in dit venster, te bereiken door erin te scrollen: zoek met find, dan scroll <ref>`);
+  if (item.outOfReach) notes.push(`${item.outOfReach} buiten beeld in dit venster waar een bezoeker niet heen kan scrollen`);
   const label = name ? name.slice(0, 60) : item.text ? `(geen naam; tekst: ${item.text.slice(0, 40)})` : "(geen naam)";
   return `${item.ref} ${role}${item.kind === "heading" && item.level ? item.level : ""}: ${label}${notes.length > 0 ? ` [${notes.join(", ")}]` : ""}`;
 }
@@ -595,7 +605,11 @@ async function outlineOf(surface: Surface, options: { full: boolean; max: number
     const nested = await outlineOf(inner, { ...options, full: false });
     for (const child of nested.items) items.push({ ...child, frame: child.frame ?? item.ref, box: { x: item.box.x + (left + child.box.x) * across, y: item.box.y + (top + child.box.y) * down, width: child.box.width * across, height: child.box.height * down } });
     outline.notShown += nested.notShown;
-    outline.outsideWindow += nested.outsideWindow;
+    if (nested.outsideWindow > 0) {
+      item.outsideFrame = nested.outsideWindow;
+      item.outOfReach = item.fixedFrame ? nested.outsideWindow : nested.outOfReach;
+    }
+    delete item.fixedFrame;
     outline.behindDialog += nested.behindDialog;
   }
   return { ...outline, items };
