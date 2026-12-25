@@ -102,10 +102,11 @@ test-shard i n:
 test-quick:
     cd {{toolbox}} && node --test $(node scripts/test-shard.ts --light)
 
-# Controleer de types, en dat een mislukte meting geen lege uitkomst wordt (toolbox/scripts/empty-catch.ts)
+# Controleer de types, dat een mislukte meting geen lege uitkomst wordt (toolbox/scripts/empty-catch.ts), en dat elke pagina via de laag opent (toolbox/scripts/page-layer.ts)
 check:
     cd {{toolbox}} && npx tsc --noEmit
     cd {{toolbox}} && node scripts/empty-catch.ts
+    cd {{toolbox}} && node scripts/page-layer.ts
 
 # Controleer de procedurecatalogus
 procedures:

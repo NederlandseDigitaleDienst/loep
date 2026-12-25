@@ -6,8 +6,8 @@ import type { Frame, Page } from "playwright";
  * what was written is known because the page said so when it asked.
  */
 export interface ClipboardWrite {
-  /** How the page wrote: the two methods of `navigator.clipboard`, the old copy command, or a copy event without one. */
-  kind: "writeText" | "write" | "execCommand" | "copy-event";
+  /** How the page wrote: the two methods of `navigator.clipboard`, the old copy command, or a copy event without one. `unread`: the record of a frame did not answer after the action. */
+  kind: "writeText" | "write" | "execCommand" | "copy-event" | "unread";
   /** The first 500 characters of the text; null when the page wrote something that is not text. */
   text: string | null;
   /** The length of the whole text. */
@@ -21,12 +21,12 @@ export interface ClipboardWrite {
 }
 
 type Library = { __loep?: { clipboardWrites?: () => ClipboardWrite[] } };
-const read = (frame: Frame): Promise<ClipboardWrite[]> => frame.evaluate(() => (window as unknown as Library).__loep?.clipboardWrites?.() ?? []).catch(() => []);
+const read = (frame: Frame): Promise<ClipboardWrite[] | null> => frame.evaluate(() => (window as unknown as Library).__loep?.clipboardWrites?.() ?? []).catch(() => null); // empty: clipboardSince says that the record was not read
 
 /** Where the record of every frame stands now, to tell afterwards what an action added. */
 export async function clipboardMark(page: Page): Promise<Map<Frame, number>> {
   const mark = new Map<Frame, number>();
-  for (const frame of page.frames()) mark.set(frame, (await read(frame)).length);
+  for (const frame of page.frames()) mark.set(frame, (await read(frame))?.length ?? 0);
   return mark;
 }
 
@@ -35,6 +35,10 @@ export async function clipboardSince(page: Page, mark: Map<Frame, number>): Prom
   const writes: ClipboardWrite[] = [];
   for (const frame of page.frames()) {
     const all = await read(frame);
+    if (all === null) {
+      if (!frame.isDetached()) writes.push({ kind: "unread", text: null, length: null, ok: null, error: null });
+      continue;
+    }
     const before = mark.get(frame) ?? 0;
     // A shorter record is the record of a new document in the same frame: all of it is new.
     writes.push(...(all.length >= before ? all.slice(before) : all));
@@ -49,6 +53,7 @@ const SHOWN = 60;
 
 /** One write as a session prints it. */
 export function clipboardLine(write: ClipboardWrite): string {
+  if (write.kind === "unread") return "niet te lezen wat de pagina naar het klembord schreef";
   if (refusedByBrowser(write)) return `geweigerd door de browser (${write.error})`;
   if (write.ok === false) return `mislukt (${write.error ?? "onbekende fout"})`;
   const how = write.kind === "copy-event" ? " (kopieergebeurtenis, of de browser het aannam is niet te zien)" : write.kind === "execCommand" ? " (met het oude kopieercommando)" : "";

@@ -12,6 +12,7 @@ import { gzipSync } from "node:zlib";
 import { generateCACertificate } from "mockttp";
 import * as playwright from "playwright";
 import type { Browser, BrowserContext, Page, Request } from "playwright";
+import { PAGE_LIMITS_MS } from "../src/browser/open.ts";
 import { loadPage, newContext } from "../src/browser/session.ts";
 import * as shielded from "../src/browser/boundary.ts";
 import { absorbAll, cleanupLinesNl, mailCleanup, mailWait, startMailbox } from "../src/commands/mail.ts";
@@ -496,6 +497,16 @@ test("7: a link that works once is no proof that the registration is gone", asyn
   });
   assert.equal(cleanup.sites[0]!.outcome, "not shown", cleanup.sites[0]!.noteNl);
   assert.match(cleanup.sites[0]!.noteNl, /twee keer hetzelfde/);
+  rmSync(run, { recursive: true, force: true });
+});
+
+test("7: a page of the site that keeps the browser busy ends the clean-up there with the reason, instead of keeping it waiting (#179)", async (t) => {
+  const limit = PAGE_LIMITS_MS.cleanup;
+  PAGE_LIMITS_MS.cleanup = 5_000;
+  t.after(() => void (PAGE_LIMITS_MS.cleanup = limit));
+  const { cleanup, run } = await cleaned((_url, _method, send) => send(200, `${BUTTON(SPELLED)}<script>addEventListener("load", () => setTimeout(() => { for (;;) {} }, 0));</script>`));
+  assert.equal(cleanup.sites[0]!.outcome, "failed", cleanup.sites[0]!.noteNl);
+  assert.match(cleanup.sites[0]!.noteNl, /^het opruimen op de site brak af: geen antwoord binnen 5 seconden/);
   rmSync(run, { recursive: true, force: true });
 });
 

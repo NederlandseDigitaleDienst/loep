@@ -3158,7 +3158,7 @@ function sessionWatchFound(run: RunData): Record<string, unknown> {
   const final = watch !== null && (watch.status === "expired" || watch.status === "stopped");
   return {
     ...watchNl(watch),
-    ...(final ? { checks: watch.checks.length, longestQuietAliveMinutes: watch.longestQuietAliveMinutes, expired: watch.expired, warning: watch.warning, screenshotBeforeExpiry: watch.beforeExpiry } : {}),
+    ...(final ? { checks: watch.checks.length, longestQuietAliveMinutes: watch.longestQuietAliveMinutes, expired: watch.expired, warning: watch.warning, ...(watch.looksFailed ? { looksFailed: watch.looksFailed } : {}), screenshotBeforeExpiry: watch.beforeExpiry } : {}),
     ...(watch?.mainSessionExpiredAt ? { mainSessionExpiredAt: watch.mainSessionExpiredAt, mainSessionNl: "Ook de sessie van de meting zelf verliep tijdens de proef: een stap die toen mislukte, mislukte daardoor." } : {}),
   };
 }

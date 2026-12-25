@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Browser, BrowserContext, ElementHandle, Frame, Page, Response } from "playwright";
 import { frameAsPage, frameRecord } from "../browser/frame.ts";
-import { INPAGE_PATH, loadPage, newContext, PAUSE_IN_PAGE_SECONDS, settlePage, type LoadResult } from "../browser/session.ts";
+import { openSessionContext } from "../browser/open.ts";
+import { INPAGE_PATH, loadPage, PAUSE_IN_PAGE_SECONDS, settlePage, type LoadResult } from "../browser/session.ts";
 import { isNotMeasured, orNotMeasured } from "../lib/not-measured.ts";
 import { LoginExpired, loginExpiredMessageNl, loginForRun, LOGOUT_REFUSED_NL, logsOut } from "../lib/login.ts";
 import { loginHolds } from "./probe.ts";
@@ -157,7 +158,7 @@ export async function openSurface(env: Env, start: StartState, onContext?: (cont
   const reads = env.reads ?? approvedReads(env.runDir);
   // The instruments in this process read the same rules: a search that went through is no submission that was held back.
   setRunReads(reads);
-  const context = await newContext(env.browser, { viewport: { width: start.width, height: start.height }, colorScheme: start.scheme, reads, runDir: env.runDir });
+  const context = await openSessionContext(env.browser, { viewport: { width: start.width, height: start.height }, colorScheme: start.scheme, reads, runDir: env.runDir });
   onContext?.(context);
   let sentAway = (): boolean => false;
   try {
