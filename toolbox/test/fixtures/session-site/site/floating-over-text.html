@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<title>Zwevende onderdelen over tekst</title>
+<style>
+  body { margin: 0; font: 16px/1.5 sans-serif; color: #1b1f1c; background: #ffffff; }
+  p { margin: 0; width: 200px; }
+  #under, #under-through, #pale { position: absolute; left: 20px; }
+  #under { top: 300px; }
+  #under-through { top: 340px; }
+  #pale { top: 380px; color: #b0b0b0; }
+  #under-field { position: absolute; left: 20px; top: 420px; width: 200px; height: 40px; box-sizing: border-box; border: 2px solid #1b1f1c; background: #ffffff; }
+  #beside { position: absolute; left: 20px; top: 560px; }
+  #chat { position: fixed; left: 10px; top: 290px; width: 220px; height: 34px; padding: 0; border: 0; background: #2d4a3a; color: #2d4a3a; z-index: 5; }
+  #chat::after { content: "Stel uw vraag"; position: absolute; left: 60px; top: 5px; color: #1b1f1c; }
+  #see-through { position: fixed; left: 10px; top: 335px; width: 220px; height: 34px; background: #2d4a3a; pointer-events: none; z-index: 5; }
+  #see-through::after { content: "Nieuw"; position: absolute; left: 60px; top: 5px; color: #1b1f1c; }
+  #over-pale { position: fixed; left: 10px; top: 376px; width: 60px; height: 100px; background: #1b1f1c; z-index: 5; }
+  #backdrop { position: fixed; left: 300px; top: 0; width: 300px; height: 300px; background: #2d4a3a; z-index: -1; }
+  #on-backdrop { position: absolute; left: 320px; top: 40px; }
+  #bar { position: sticky; top: 0; left: 0; width: 240px; padding: 8px; background: #2d4a3a; }
+  #filler { height: 2000px; }
+</style>
+</head>
+<body>
+<div id="bar"><p id="on-bar">Donkere tekst op een vaste balk</p></div>
+<p id="under">Gewone tekst onder de chatknop</p>
+<p id="under-through">Tekst onder een doorklikbaar vlak</p>
+<p id="pale">Bleke tekst deels onder een vlak</p>
+<input id="under-field" aria-label="Veld deels onder een vlak">
+<p id="beside">Tekst met niets erover</p>
+<p id="on-backdrop">Tekst op een vaste achtergrond</p>
+<div id="backdrop"></div>
+<button id="chat" aria-label="Chat"></button>
+<div id="see-through"></div>
+<div id="over-pale"></div>
+<div id="filler"></div>
+</body>
+</html>

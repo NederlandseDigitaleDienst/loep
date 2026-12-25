@@ -4547,6 +4547,87 @@
     return runs;
   }
 
+  /** Everything painted at a point of the window, from the top down, also inside shadow trees. */
+  function stackAt(x, y, root = document) {
+    return root.elementsFromPoint(x, y).filter((element) => element.getRootNode() === root).flatMap((element) => (element.shadowRoot ? [...stackAt(x, y, element.shadowRoot), element] : [element]));
+  }
+
+  /** The widest box around an element that keeps its place in the window (`pinnedBox`) and does not hold `other`. */
+  function layerWithout(element, other) {
+    let layer = null;
+    for (let box = pinnedBox(element); box && box !== other && !isComposedAncestor(box, other); box = pinnedBox(composedParent(box))) layer = box;
+    return layer;
+  }
+
+  /** Points across a line of text or a control where `hideFloatingOver` looks what lies over it. */
+  const OVER_COLUMNS = 9;
+  const OVER_ROWS = 3;
+  let floatingStyles = [];
+
+  /**
+   * Hides what floats over the given items (`position: fixed` or `sticky`: a chat button, a bar), so that a
+   * picture shows them as they are once the user scrolls them free. What lies behind an item is its background
+   * and what holds it is where it stands: both stay. `covered` holds the items whose layers are hidden now.
+   * An item that needs a layer hidden in which another one stands is in `later`, for a next picture.
+   * `showFloating` puts everything back.
+   */
+  function hideFloatingOver(items) {
+    const remember = (element, properties) => {
+      if (!floatingStyles.some((entry) => entry.element === element)) floatingStyles.push({ element, style: element.getAttribute("style") });
+      for (const [name, value] of Object.entries(properties)) element.style.setProperty(name, value, "important");
+    };
+    const pinned = [...deepElements(document.body)].filter((element) => isVisible(element) && pinnedBox(element) !== null);
+    const boxes = pinned.map((element) => element.getBoundingClientRect());
+    const candidates = items.flatMap((item, index) => {
+      const box = { left: item.box.x - window.scrollX, top: item.box.y - window.scrollY, width: item.box.width, height: item.box.height };
+      const near = boxes.some((rect) => rect.left < box.left + box.width && rect.right > box.left && rect.top < box.top + box.height && rect.bottom > box.top);
+      const element = near ? resolve(item.path) : null;
+      return element ? [{ index, element, box }] : [];
+    });
+    if (candidates.length === 0) return { covered: [], later: [] };
+    // What lets the pointer through is painted too, but does not show in the stack at a point.
+    for (const element of new Set([...pinned, ...candidates.map((candidate) => candidate.element)])) if (getComputedStyle(element).pointerEvents === "none") remember(element, { "pointer-events": "auto" });
+    const over = candidates.map(({ index, element, box }) => {
+      const layers = new Set();
+      for (let column = 0; column < OVER_COLUMNS; column++) {
+        for (let row = 0; row < OVER_ROWS; row++) {
+          const stack = stackAt(box.left + (box.width * (column + 0.5)) / OVER_COLUMNS, box.top + (box.height * (row + 0.5)) / OVER_ROWS);
+          for (const above of stack.slice(0, Math.max(0, stack.indexOf(element)))) {
+            const layer = layerWithout(above, element);
+            if (layer) layers.add(layer);
+          }
+        }
+      }
+      return { index, element, layers: [...layers] };
+    });
+    showFloating();
+    const hidden = new Set();
+    const kept = [];
+    const covered = [];
+    const later = [];
+    for (const { index, element, layers } of over) {
+      if (layers.length === 0) continue;
+      if (layers.some((layer) => kept.some((other) => isComposedAncestor(layer, other))) || [...hidden].some((layer) => layer === element || isComposedAncestor(layer, element))) later.push(index);
+      else {
+        for (const layer of layers) hidden.add(layer);
+        kept.push(element);
+        covered.push(index);
+      }
+    }
+    for (const layer of hidden) remember(layer, { opacity: "0", transition: "none" });
+    return { covered, later };
+  }
+
+  /** Puts back what `hideFloatingOver` changed. */
+  function showFloating() {
+    for (const { element, style } of floatingStyles) {
+      // Chromium writes the attribute lazily: unread, it comes back as an empty one after it is removed.
+      if (style === null && element.getAttribute("style") !== null) element.removeAttribute("style");
+      else if (style !== null) element.setAttribute("style", style);
+    }
+    floatingStyles = [];
+  }
+
   /** Text inside the element that has focus now: for content that only shows on focus, such as a skip link. */
   function focusedTextRuns() {
     const active = deepActiveElement();
@@ -4825,6 +4906,8 @@
     frameSources,
     graphicBoxes,
     textRuns,
+    hideFloatingOver,
+    showFloating,
     resolve,
     visibleDialogs,
     textChunks,
