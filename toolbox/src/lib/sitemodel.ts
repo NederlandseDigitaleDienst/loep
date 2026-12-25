@@ -985,6 +985,21 @@ export interface SiteCheck {
 }
 
 /**
+ * Why nobody may go by the site model as it is now, in Dutch, or null when check-site passed it and it has not changed
+ * since. Null too when the run has no model. `adviceNl` names the run directory, so it is for the terminal and not for the evidence.
+ */
+export async function siteModelRefusal(runDir: string): Promise<{ whyNl: string; adviceNl: string } | null> {
+  const path = join(runDir, SITE_MODEL_FILE);
+  if (!existsSync(path)) return null;
+  const checkPath = join(runDir, SITE_CHECK_FILE);
+  if (!existsSync(checkPath)) return { whyNl: `${SITE_MODEL_FILE} is niet gecontroleerd`, adviceNl: `draai eerst: check-site --run ${runDir}` };
+  const check = await readJson<SiteCheck>(checkPath);
+  if (check.siteSha256 !== (await sha256File(path))) return { whyNl: `${SITE_MODEL_FILE} is gewijzigd na de laatste controle`, adviceNl: `draai opnieuw: check-site --run ${runDir}` };
+  if (!check.ok) return { whyNl: `${SITE_MODEL_FILE} is afgekeurd door check-site (${check.problems.length} ${check.problems.length === 1 ? "probleem" : "problemen"})`, adviceNl: "herstel het model eerst" };
+  return null;
+}
+
+/**
  * The site model of a run, for the sweep. Null when the run has none: then the sweep does
  * what it always did. A model that is there but was not checked, or changed since, is
  * refused: the sweep must not act on recipes nobody replayed.
@@ -992,11 +1007,8 @@ export interface SiteCheck {
 export async function loadSiteModel(runDir: string): Promise<SiteModel | null> {
   const path = join(runDir, SITE_MODEL_FILE);
   if (!existsSync(path)) return null;
-  const checkPath = join(runDir, SITE_CHECK_FILE);
-  if (!existsSync(checkPath)) throw new Error(`${SITE_MODEL_FILE} is niet gecontroleerd; draai eerst: check-site --run ${runDir}`);
-  const check = await readJson<SiteCheck>(checkPath);
-  if (check.siteSha256 !== (await sha256File(path))) throw new Error(`${SITE_MODEL_FILE} is gewijzigd na de laatste controle; draai opnieuw: check-site --run ${runDir}`);
-  if (!check.ok) throw new Error(`${SITE_MODEL_FILE} is afgekeurd door check-site (${check.problems.length} problemen); herstel het model eerst`);
+  const refusal = await siteModelRefusal(runDir);
+  if (refusal) throw new Error(`${refusal.whyNl}; ${refusal.adviceNl}`);
   return asRead(runDir, await readJson<SiteModel>(path));
 }
 
