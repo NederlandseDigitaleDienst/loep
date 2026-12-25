@@ -35,6 +35,9 @@ export interface JudgeAnswer {
 
 export type JudgedOutcome = "opgelost" | "niet opgelost" | "opgelost, met nieuwe schade" | "gebrek niet teruggezien" | "kan niet bepalen";
 
+/** How the line ends that says how many edits an agent did not come across. */
+export const NOT_OPENED_NL = "aanpassingen; de agent opende geen pagina die ze gebruikt.";
+
 export interface Judgement {
   outcome: JudgedOutcome;
   /** Which version had the change. */

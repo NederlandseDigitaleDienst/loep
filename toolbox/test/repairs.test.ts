@@ -87,9 +87,13 @@ test("the same edits from two agents are one repair, and a repair that no longer
   // On /a the second finds nothing any more, though its pattern still meets /b.
   assert.deepEqual(together([repair("vast", ["G-1", "G-2"], ["/a", "<button>", "<button id=a>"]), repair("patroon", ["G-3"], ["/*", "<button>", "<button id=b>"])], texts).leftOut.map((entry) => entry.naam), ["patroon"]);
   // Both additions to a script can be made, and yet the second reads the variable of the first before it has a value.
-  const script = new Map([[`${SITE}/site.js`, "one();\nshow(item);\nlast();"]]);
+  const script = new Map([[`${SITE}/site.js`, "one();\nshow(item);\nrest();\nlast();"]]);
   const added = (naam: string, id: string, find: string, more: string): Repair => repair(naam, [id], ["/site.js", find, `${find}\n${more}`]);
   const clash = together([added("naast", "G-1", "show(item);", "var names = {};"), added("in", "G-2", "show(item);\n", "names.x;"), added("los", "G-3", "last();", "more();")], script);
+  const leftOver = (url: string, sent: string, ...finds: [string, string]): number => together(finds.map((find, nr) => added(`a${nr}`, `G-${nr}`, find, "x")).map((entry, nr) => ({ ...entry, edits: entry.edits.map((edit) => ({ ...edit, url: `${SITE}${url}`, replace: `${edit.find}${nr}` })) })), new Map([[`${SITE}/site.js?v=1`, sent]])).leftOut.length;
+  const page = "<p>show(item); last();</p><script>show(item); last();</script>";
+  // By a pattern, side by side, and in a script of a page; in the text of a page the two do not meet.
+  assert.deepEqual([leftOver("/site.js*", "one();show(item);last();", "show(item)", "(item);"), leftOver("/*", "show(item);last();", "show(item);", "last();"), leftOver("/*", page, "<script>show(item);", "last();</script>"), leftOver("/*", page, "<p>show(item);", " last();</p>")], [1, 1, 0, 0]);
   assert.deepEqual([clash.names.length, clash.leftOut.length, clash.names.includes("los")], [2, 1, true]);
   // An edit two repairs share is made once.
   assert.equal(together([repair("a", ["G-1"], ["/a", "een", "1"], ["/b", "twee", "2"]), repair("b", ["G-2"], ["/a", "een", "1"])], texts).change.edits.length, 2);
@@ -130,14 +134,14 @@ test("the overview counts every defect once and calls nothing solved that was no
   assert.match(text, /\*\*G-3\*\* Gebrek G-3\. 2 pogingen\. Nieuw in de meting: \/a: contrast/);
   assert.match(text, /\*\*G-7\*\*.*Geen agent gaf er een geldig oordeel over/);
   assert.match(text, /de losse metingen niet[^\n]*\n\n- pas samen \(\/b\)\n\n/);
-  assert.match(text, /samen met de andere volgens de agent niet meer\.[^\n]*:\n\n- Oplossing 1: niet opgelost/);
+  assert.match(text, /Samen met de andere zag de agent nieuwe schade[^\n]*:\n\n- Oplossing 1: niet opgelost/);
   assert.match(text, /Mag dit weg\? een plaatje/);
   assert.equal(text.match(/^### /gm)!.length, 1);
 });
 
 test("the overview tells once what differs with more repairs, and what only the measurement of all of them saw", () => {
   const same = [{ where: "/a", textNl: "het menu verandert" }];
-  const tried = (naam: string, id: string): TriedRepair => ({ repair: repair(naam, [id], ["/a", "een", naam]), lastFor: [id], urls: [`${SITE}/a`], comparison: compared("geen schade gezien", { changed: same }), judgement: judged("opgelost"), inAll: { ...judged("opgelost"), uncheckedNl: ["de agent opende geen pagina"] } });
+  const tried = (naam: string, id: string): TriedRepair => ({ repair: repair(naam, [id], ["/a", "een", naam]), lastFor: [id], urls: [`${SITE}/a`], comparison: compared("geen schade gezien", { changed: same }), judgement: judged("opgelost"), inAll: { ...judged("opgelost"), uncheckedNl: ["Of het geluid speelt.", "3 van de 5 aanpassingen; de agent opende geen pagina die ze gebruikt."] } });
   const text = overviewMarkdown({
     site: { name: "Voorbeeld", baseUrl: SITE }, evaluatedAt: "2026-12-25", cases: [caseOn("G-1", "/a"), caseOn("G-2", "/a")], confirmations: [], tried: [tried("een", "G-1"), tried("twee", "G-2")], attempts: new Map(), none: [],
     all: { comparison: compared("geen schade gezien", { changed: [...same, { where: "/c", textNl: "een andere kop" }, { where: "/d", textNl: "een andere kop" }] }), names: ["een", "twee"], leftOut: [], pages: 3 },
@@ -147,6 +151,7 @@ test("the overview tells once what differs with more repairs, and what only the 
   // What an agent could not see in the version with everything is mostly about the other repairs, so it is said once.
   assert.equal(text.match(/Niet elke wijziging is zo in de gezamenlijke versie bekeken/g)!.length, 1);
   assert.doesNotMatch(text, /de agent opende geen pagina/);
+  assert.equal(text.match(/Met alle oplossingen samen kon de agent niet nagaan: Of het geluid speelt\.\n/g)!.length, 2);
 });
 
 test("a second repair for a part of the defects of the first counts each defect once, with why the rest has none", () => {

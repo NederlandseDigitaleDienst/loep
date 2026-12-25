@@ -13,7 +13,7 @@ import type { Choice } from "../harness/backend.ts";
 import { toolboxCli } from "../harness/paths.ts";
 import { acquireLock, releaseLock } from "../harness/state.ts";
 import { readJson, writeJson } from "../lib/canonical.ts";
-import { answerProblems, barePage, judgementOf, judgeTask, VERSIONS, type JudgeAnswer, type Judgement, type Made, type TrialDefect, type Version } from "../lib/judgement.ts";
+import { answerProblems, barePage, judgementOf, judgeTask, NOT_OPENED_NL, VERSIONS, type JudgeAnswer, type Judgement, type Made, type TrialDefect, type Version } from "../lib/judgement.ts";
 import { CHANGE_FILE, CHANGE_LOG, editsSeen, NO_CHANGE, parseChange, type Change } from "../lib/change.ts";
 import type { TrialComparison } from "../lib/trial.ts";
 import { answerOf, askAgent, closeDesk, isAnswered, isBusy, keepDesk, leaveDesk, NoAnswer, openDesk, removeDesk, takeDesk, TASK_FILE, type AskOptions, type Desk } from "./desk.ts";
@@ -77,7 +77,7 @@ export async function readJudgement(prepared: PreparedJudge, by: Judgement["by"]
   const seen = editsSeen(changedDir, parseChange(readFileSync(join(changedDir, CHANGE_FILE), "utf8"), CHANGE_FILE));
   if (seen.missed > 0 || seen.made === 0) throw new Error("de wijziging paste niet meer op wat de site stuurt toen de agent keek, dus het oordeel gaat er niet over");
   const judgement = judgementOf(answer, prepared.changed, by, prepared.defects);
-  if (seen.notAsked > 0) judgement.uncheckedNl.push(`${seen.notAsked} van de ${seen.made + seen.notAsked} aanpassingen; de agent opende geen pagina die ze gebruikt.`);
+  if (seen.notAsked > 0) judgement.uncheckedNl.push(`${seen.notAsked} van de ${seen.made + seen.notAsked} ${NOT_OPENED_NL}`);
   return judgement;
 }
 

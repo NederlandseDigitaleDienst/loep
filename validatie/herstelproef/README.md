@@ -1,6 +1,6 @@
 # Hoe goed loep een oplossing van een schijnoplossing onderscheidt
 
-Soort: meting, gedaan op 24 december 2026 op de testsite Lindewaard. Herhaal haar als `src/lib/trial.ts` of de opdracht in `src/lib/judgement.ts` verandert.
+Soort: meting, gedaan op 24 en 25 december 2026 op de testsite Lindewaard. Herhaal haar als `src/lib/trial.ts` of de opdracht in `src/lib/judgement.ts` verandert.
 
 Twee vragen. Laat de vergelijking van `dev try` een goede oplossing door en valt een schijnoplossing op? En ziet een agent die de gewijzigde pagina gebruikt wat de vergelijking mist?
 
@@ -71,7 +71,7 @@ Bij deze proef hoort een voorbehoud:
 
 ## Een heel onderzoek
 
-Gedaan op 25 december 2026 met `loep dev repairs`, op het onderzoek van Lindewaard met loep 0.48.0: 103 bevindingen, samengevoegd tot 75 gebreken op 25 pagina's.
+Gedaan op 25 december 2026 met `loep dev repairs`, op het onderzoek van Lindewaard met loep 0.47.1 op commit d3706436, de stand die 0.48.0 werd: 103 bevindingen, samengevoegd tot 75 gebreken op 25 pagina's.
 
 | Stap | Uitkomst |
 |---|---|
@@ -98,7 +98,7 @@ De meting vond onderweg ook fouten in loep zelf. Een oplossing voor alle nieuwsp
 
 ### Samen ging er iets mis dat apart niet te zien was
 
-Alle 13 oplossingen die samen niet goed bleven, hebben dezelfde oorzaak. Twee oplossingen voor de Afvalwijzer zetten in hetzelfde stuk script een variabele met dezelfde naam. Apart werken ze allebei, samen gaf het zoekveld altijd "Zoeken lukt nu niet". Zeven van de elf beoordelaars zagen dat, in 13 van de 57 vergelijkingen. De meting meldde op dat onderdeel alleen dat er tekst en afbeeldingen weg waren, zonder te weten dat het een fout was.
+Alle 13 oplossingen die samen niet goed bleven, hebben dezelfde oorzaak. Twee oplossingen voor de Afvalwijzer zetten in hetzelfde stuk script een variabele met dezelfde naam. Apart werken ze allebei, samen gaf het zoekveld altijd "Zoeken lukt nu niet". Zeven van de elf beoordelaars zagen dat, in 13 van de 57 vergelijkingen. De meting meldde op dat onderdeel dat er tekst en afbeeldingen weg waren, en noemde het geen nieuw gebrek.
 
 Nagelopen in de browser met de zoekterm "batterij":
 
@@ -122,6 +122,6 @@ loep laat nu een van twee oplossingen weg die op dezelfde plek in een script iet
 ## Wat dit niet zegt
 
 - De regels van de vergelijking zijn op deze zelfde site bijgesteld. Op een andere site kan het slechter uitvallen, en er is geen echte site gemeten.
-- Het zijn 13 gebreken, elk één keer beoordeeld. Schrijvers en beoordelaars draaiden op hetzelfde model en kunnen dezelfde blinde vlek hebben.
+- In de eerste proef zijn het 13 gebreken, elk één keer beoordeeld. Schrijvers en beoordelaars draaiden op hetzelfde model en kunnen dezelfde blinde vlek hebben.
 - Geen mens met een beperking en geen echte schermlezer heeft een oplossing geprobeerd. Wat een formulier verstuurt, is niet nagekeken, want loep houdt dat tegen.
 - De testsite heeft kleine, afgebakende gebreken. Of een agent ook een oplossing vindt in een groot en verkleind script, is niet geprobeerd.

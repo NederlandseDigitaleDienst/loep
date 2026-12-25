@@ -75,7 +75,7 @@ export function parseChange(text: string, from: string): Change {
 }
 
 const withoutHash = (url: string): string => url.split("#")[0]!;
-const covers = (edit: Edit, url: string): boolean => (edit.url.endsWith("*") ? withoutHash(url).startsWith(edit.url.slice(0, -1)) : withoutHash(url) === withoutHash(edit.url));
+export const covers = (edit: Edit, url: string): boolean => (edit.url.endsWith("*") ? withoutHash(url).startsWith(edit.url.slice(0, -1)) : withoutHash(url) === withoutHash(edit.url));
 
 /** Whether an edit is meant for the answer from this address. */
 export const changeCovers = (change: Change, url: string): boolean => change.edits.some((edit) => covers(edit, url));
