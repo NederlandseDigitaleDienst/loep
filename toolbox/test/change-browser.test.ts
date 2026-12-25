@@ -24,6 +24,8 @@ before(async () => {
     if (request.url === "/weg.html") return void response.writeHead(404, { "content-type": "text/html; charset=utf-8" }).end("<h2>Niet gevonden</h2>");
     if (request.url === "/kader.html") return void response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(`<h2>Kader</h2><iframe src="http://localhost:${(other.address() as AddressInfo).port}/"></iframe>`);
     if (request.url === "/app.js") return void response.writeHead(200, { "content-type": "text/javascript", "content-encoding": "gzip" }).end(gzipSync('document.querySelector("button").dataset.label = document.querySelector("button").textContent;'));
+    if (request.url === "/werk.html") return void response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end('<p></p><script>new Worker("/werk.js").onmessage = (event) => { document.querySelector("p").textContent = event.data; };</script>');
+    if (request.url === "/werk.js") return void response.writeHead(200, { "content-type": "text/javascript" }).end('postMessage("oud");');
     if (request.url === "/latin.html") return void response.writeHead(200, { "content-type": "text/html; charset=iso-8859-1" }).end(Buffer.from("<p>caf\xe9 x</p>", "latin1"));
     response.writeHead(200, { "content-type": "text/html; charset=utf-8", etag: '"1"' }).end('<!doctype html><title>Één</title><button></button><script src="/app.js"></script>');
   });
@@ -80,6 +82,13 @@ test("a page in another encoding is left as it is, and the edit counts as not ma
   const { runDir, page } = await open(tried, "/latin.html");
   assert.equal(await page.locator("p").textContent(), "café x");
   assert.equal(editsNotMade(runDir, tried).length, 1);
+});
+
+test("the script of a worker gets the change too", async () => {
+  const tried = change({ url: `${origin}/werk.js`, find: '"oud"', replace: '"nieuw"' });
+  const { runDir, page } = await open(tried, "/werk.html");
+  await page.getByText("nieuw").waitFor({ timeout: 10_000 });
+  assert.deepEqual(editsNotMade(runDir, tried), []);
 });
 
 test("a change is made in an error page too, with the status it had", async () => {

@@ -66,6 +66,7 @@
   "test/reads.test.ts": 10,
   "test/recheck.test.ts": 6,
   "test/release.test.ts": 1,
+  "test/repairs.test.ts": 150,
   "test/render.test.ts": 232,
   "test/retry-alone.test.ts": 50,
   "test/seal.test.ts": 50,
