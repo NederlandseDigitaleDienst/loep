@@ -1,0 +1,80 @@
+# Een proef, geen controle: NVDA leest op een Windows-machine de eigen testsite voor. Zie
+# validatie/nvda/README.md. De proef draait alleen op zijn eigen branch, en alleen als daar het
+# bestand validatie/nvda/ronde.txt verandert: zo kost een gewone push niets. Geen schema, geen
+# geheimen, en alleen leesrecht. Op main draait hij nooit.
+name: Proef met NVDA
+
+on:
+  push:
+    branches: [claude/project-thread-7uo6jy]
+    paths: [validatie/nvda/ronde.txt]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nvda-proef
+  cancel-in-progress: false
+
+jobs:
+  # Two machines with two rounds each: how alike rounds are on one machine and between machines.
+  voorlezen:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [1, 2]
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      NVDA_VERSION: 2026.3.3
+      NVDA_SHA256: 30825468ff67afa161c7be0ba28560faa5a93a16a99f7e374a0f966612aeeb8e
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: toolbox/package-lock.json
+      - name: Pakketten, zonder browsers
+        working-directory: toolbox
+        run: npm ci
+      - name: NVDA ophalen, controleren en uitpakken
+        run: |
+          $installer = "$env:RUNNER_TEMP\nvda.exe"
+          Invoke-WebRequest "https://github.com/nvaccess/nvda/releases/download/release-$env:NVDA_VERSION/nvda_$env:NVDA_VERSION.exe" -OutFile $installer
+          if ((Get-FileHash $installer -Algorithm SHA256).Hash -ne $env:NVDA_SHA256) { throw "NVDA heeft een andere hash dan verwacht" }
+          $signature = Get-AuthenticodeSignature $installer
+          Write-Host "Ondertekend door: $($signature.SignerCertificate.Subject) ($($signature.Status))"
+          if ($signature.Status -ne "Valid") { throw "de handtekening van NVDA klopt niet" }
+          $portable = "$env:RUNNER_TEMP\nvda"
+          $process = Start-Process $installer -ArgumentList "--create-portable-silent", "--portable-path", $portable, "--minimal" -PassThru
+          if (-not $process.WaitForExit(180000)) { $process.Kill(); throw "uitpakken duurde langer dan drie minuten" }
+          if (-not (Test-Path "$portable\nvda.exe")) { throw "geen NVDA in $portable, afsluitcode $($process.ExitCode)" }
+      - name: Voorlezen
+        working-directory: toolbox
+        run: node scripts/nvda-read.ts --out ..\nvda-uit --nvda "$env:RUNNER_TEMP\nvda" --rounds 2
+      - name: Het scherm, als het misging
+        if: failure()
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $area = [System.Windows.Forms.SystemInformation]::VirtualScreen
+          $image = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+          [System.Drawing.Graphics]::FromImage($image).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+          New-Item -ItemType Directory -Force nvda-uit | Out-Null
+          $image.Save("$PWD\nvda-uit\scherm.png")
+      - name: De nagebootste schermlezer en de boom, in dezelfde Chrome
+        if: always()
+        working-directory: toolbox
+        run: node scripts/nvda-read.ts --out ..\nvda-uit --references
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: nvda-${{ matrix.machine }}
+          path: nvda-uit
+          retention-days: 14
