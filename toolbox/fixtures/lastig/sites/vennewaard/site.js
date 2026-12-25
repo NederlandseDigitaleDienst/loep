@@ -62,6 +62,10 @@
   on(haze, 'click', function () { showPanel(false); });
   on(one('#filter-sluiten'), 'click', function () { showPanel(false); panelButton.focus(); });
   on(panel, 'keydown', function (event) { if (event.key === 'Escape') { showPanel(false); panelButton.focus(); } });
+  // Whoever walks on past the panel leaves no dark layer over the page behind.
+  on(panel, 'focusout', function (event) {
+    if (event.relatedTarget && event.relatedTarget !== panelButton && !panel.contains(event.relatedTarget)) showPanel(false);
+  });
   all('#filterpaneel input').forEach(function (box) {
     box.addEventListener('change', function () {
       var chosen = all('#filterpaneel input:checked').map(function (input) { return input.value; });

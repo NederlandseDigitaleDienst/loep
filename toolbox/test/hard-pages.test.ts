@@ -319,6 +319,10 @@ describe("elk geval in een gewone browser", { concurrency: 4 }, () => {
     await menu.locator("#menu a").last().focus();
     await menu.keyboard.press("Tab");
     assert.equal(await menu.locator("#menu").isVisible(), false, "het menu bedekt de volgende link niet (2.4.11)");
+    await menu.locator("#filterknop").click();
+    await menu.locator("#filter-sluiten").focus();
+    await menu.keyboard.press("Tab");
+    assert.equal(await menu.locator("#waas").isVisible(), false, "wie uit het paneel verder loopt, komt niet onder het donkere vlak (2.4.3)");
     await menu.close();
 
     const low = await open("clean", "/veelgesteld.html");
@@ -328,6 +332,19 @@ describe("elk geval in een gewone browser", { concurrency: 4 }, () => {
     const last = low.locator("#menu a").last();
     await last.scrollIntoViewIfNeeded();
     assert.ok((await last.evaluate((link) => link.getBoundingClientRect().bottom - innerHeight)) <= 0, "de laatste link van het menu is te bereiken in een laag venster (1.4.10)");
+    const ring = await low.evaluate(async () => {
+      const outside: string[] = [];
+      const box = document.querySelector("#menu")!.getBoundingClientRect();
+      for (const link of document.querySelectorAll<HTMLElement>("#menu a")) {
+        link.focus({ focusVisible: true } as FocusOptions);
+        const style = getComputedStyle(link);
+        const reach = parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth);
+        const rect = link.getBoundingClientRect();
+        if (rect.top - reach < box.top - 0.5 || rect.bottom + reach > box.bottom + 0.5) outside.push(link.textContent!);
+      }
+      return outside;
+    });
+    assert.deepEqual(ring, [], "de focusrand valt binnen het menu dat scrolt (2.4.7)");
     await low.close();
 
     const term = await open("clean", "/openingstijden.html");
