@@ -606,7 +606,7 @@ Een wijziging is een bestand met per bewerking een adres, de tekst die er nu sta
 
 Het bestand bij `--finding` zegt wat er mis is, waar, en wie er last van heeft. Schrijf er niet in hoe het op te lossen is: een agent die later oordeelt krijgt die tekst te lezen.
 
-loep past het antwoord van de server aan voordat de browser het krijgt. De scripts en de vormgeving van de site werken dus op de gewijzigde pagina. De site krijgt geen andere verzoeken dan bij een gewone meting, in het tempo van het onderzoek. loep meet de pagina's drie keer: zonder de wijziging, met de wijziging, en nog eens zonder. Wat tussen de twee metingen zonder wijziging al verschilt, zoals een blok dat vanzelf van bericht wisselt, telt niet mee. Elke meting bestaat uit de stappen `collect` en `contrast`; de eerste twee ook uit `states`. Reken op een minuut of tien voor een pagina. Er zijn vijf uitkomsten:
+loep past het antwoord van de server aan voordat de browser het krijgt. De scripts en de vormgeving van de site werken dus op de gewijzigde pagina. De site krijgt geen andere verzoeken dan bij een gewone meting, in het tempo van het onderzoek. loep meet de pagina's drie keer: zonder de wijziging, met de wijziging, en nog eens zonder. Wat tussen de twee metingen zonder wijziging al verschilt, zoals een blok dat vanzelf van bericht wisselt, telt niet mee. Elke meting bestaat uit de stappen `collect` en `contrast`. Reken op een paar minuten per pagina. Er zijn vijf uitkomsten:
 
 - **niet toegepast**: de tekst stond er niet, of meer dan één keer, of het adres is niet opgevraagd;
 - **niet gemeten**: een pagina, een regelset of een meting gaf geen uitkomst, of een stylesheet of script kwam niet binnen;
@@ -635,13 +635,29 @@ Die agent krijgt de bevinding en twee versies van de pagina's, een met en een zo
 
 Met `--agent` en `--model`, of bij een onderzoek van het harnas met de agent daarvan, start loep zelf een nieuwe agent. Anders drukt loep af waar de opdracht staat. Geef die aan een agent die de oplossing niet schreef, zonder er iets bij te zeggen, en draai daarna `loep dev try --judge <map>`. Een proef krijgt één oordeel. Een antwoord dat niet klopt, bijvoorbeeld zonder waarneming op de pagina, mag opnieuw, en het voorstel noemt die eerdere poging.
 
-De versies staan tijdens het oordelen in een map buiten de proef. Dat houdt het antwoord uit de buurt van de agent, maar sluit het niet af: wie in de bestanden zoekt, vindt welke versie de wijziging heeft. De opdracht verbiedt dat. VoiceOver werkt in een proef niet, omdat die de pagina zelf ophaalt.
+De versies staan tijdens het oordelen in een map buiten de proef. Een agent die loep zelf start, zit achter [de grens](harnas.md#de-grens-om-een-agent): hij kan de proef, het onderzoek en de bestanden die zeggen welke versie de wijziging heeft niet lezen. Voor een agent die iemand anders start staat dat alleen in de opdracht, en dwingt niets het af. VoiceOver werkt in een proef niet, omdat die de pagina zelf ophaalt.
 
-Het voorstel houdt drie dingen uit elkaar: wat loep heeft gemeten, wat een agent heeft beoordeeld, en wat een mens nog moet nagaan. Dat laatste is nooit leeg. Na het doorvoeren hoort er een nieuwe meting op de site zelf bij. Wat er gebeurt bij aanwijzen, invullen en versturen legt de stap `states` wel vast, maar vergelijkt loep niet. Hoe goed meting en oordeel werken staat in [validatie/herstelproef](../validatie/herstelproef/README.md).
+Het voorstel houdt drie dingen uit elkaar: wat loep heeft gemeten, wat een agent heeft beoordeeld, en wat een mens nog moet nagaan. Dat laatste is nooit leeg. Na het doorvoeren hoort er een nieuwe meting op de site zelf bij. Wat er gebeurt bij aanwijzen, invullen en versturen vergelijkt loep niet. Hoe goed meting en oordeel werken staat in [validatie/herstelproef](../validatie/herstelproef/README.md).
 
 Een proef kan nooit een onderzoek worden: elk commando dat naar een oordeel, een rapport of een zegel leidt, weigert de mappen. Het voorstel is om te delen, de metingen ernaast niet: die horen bij het onderzoek.
 
 Niet zo uit te proberen: een document, een video of ondertitels, wat de server zelf doet, tekst in een andere codering dan UTF-8, een bestand met een `integrity`-controle, een adres waar de browser via een doorverwijzing komt, en een site achter een inlog die niet op een lokaal adres staat.
+
+### Oplossingen voor een heel onderzoek
+
+`loep dev repairs --run <run> --out <map>` doet hetzelfde voor alle gebreken van een afgerond onderzoek, en schrijft één `overzicht.md` voor de beheerder of de leverancier. Het onderzoek zelf blijft zoals het is: geen oordeel en geen rapport verandert erdoor. De stappen:
+
+1. **Nagaan.** Een agent kijkt per gebrek op de pagina, zonder wijziging, of het er is. Wat hij niet terugziet, krijgt geen oplossing en staat apart in het overzicht. Zo wordt een onterechte bevinding geen voorstel.
+2. **Oplossen.** Een andere agent krijgt de bevestigde gebreken en de tekst die de site stuurde, en schrijft per oorzaak één wijziging. Bevindingen die het onderzoek al als één gebrek telt, blijven bij elkaar; twee gebreken met dezelfde oorzaak voegt deze agent samen. loep weigert een wijziging waarvan de tekst niet past op wat de site stuurde.
+3. **Toetsen.** Elke oplossing is een eigen proef, zoals bij `dev try`, op hooguit drie pagina's van haar gebreken en op elke pagina die ze bij adres noemt. De metingen zonder wijziging zijn voor alle proeven dezelfde twee: een ervoor en een erna, van de hele steekproef.
+4. **Nog één poging.** Was een oplossing niet goed, dan schrijft een agent een tweede, met wat er mis was erbij. Een derde komt er niet: wie doorgaat tot een agent tevreden is, heeft niets getoetst.
+5. **Samen.** Alle goede oplossingen gaan in één wijziging, die loep op de hele steekproef meet. Per oplossing kijkt weer een agent of het gebrek ook dan weg is. Een oplossing die dezelfde tekst raakt als een andere doet niet mee, en het overzicht zegt dat.
+
+Goed is een oplossing als de agent `opgelost` zegt en de meting `geen schade gezien` of `iets verdwenen`. In dat laatste geval vraagt het overzicht aan een mens of het weg mag.
+
+Zonder agent drukt elke stap de opdrachten af. Geef ze elk aan een eigen agent en draai daarna hetzelfde commando: het gaat verder waar het was. Bij de laatste stap is de beoordelaar minder blind dan bij een losse oplossing, want de versie met alle wijzigingen verschilt op veel plekken van de andere.
+
+Een gebrek in een document, een ondertiteling of een nieuw bestand valt buiten wat zo uit te proberen is. Het staat in het overzicht met wat er wel moet gebeuren.
 
 ## Wat dit voor de verklaring betekent
 
