@@ -166,6 +166,27 @@ test("find, ax, style, html and crop describe one element", async () => {
   observation(crop.id);
 });
 
+test("crop --at draws a piece of an element enlarged, and refuses a piece that is not on it", async () => {
+  await loep("open", ["/opinions.html"]);
+  const chart = await ref("css:#chart");
+  const whole = PNG.sync.read(readFileSync(join(run, (await loep("crop", [chart], { margin: "0" })).image as string)));
+  const piece = await loep("crop", [chart], { at: "10,10,20,20" });
+  const enlarged = PNG.sync.read(readFileSync(join(run, piece.image as string)));
+  assert.deepEqual([enlarged.width, enlarged.height, piece.times], [160, 160, 8]);
+  const colour = (picture: PNG, x: number, y: number): number[] => [...picture.data.subarray((y * picture.width + x) * 4, (y * picture.width + x) * 4 + 3)];
+  const at = colour(whole, 20, 20);
+  assert.ok(colour(enlarged, 80, 80).every((value, channel) => Math.abs(value - at[channel]!) <= 3), "the middle of the piece is that place in the element");
+  const result = observation(piece.id).result as { at: unknown; inImage?: unknown };
+  assert.deepEqual(result.at, { x: 10, y: 10, width: 20, height: 20 });
+  assert.equal(result.inImage, undefined, "a report does not cut its picture from an enlarged piece");
+  // The part of an element that lies outside the window is brought into it.
+  const body = await ref("css:main");
+  const box = (observation((await loep("crop", [body])).id).result as { box: { width: number; height: number } }).box;
+  const low = await loep("crop", [body], { at: `0,${Math.floor(box.height) - 100},200,100` });
+  assert.deepEqual(low.size, "1000x500");
+  assert.match(JSON.stringify((await raw("crop", [chart], { at: "190,30,20,20" })).print), /valt buiten het element/);
+});
+
 test("find reaches html and head when a tag or a selector asks for them, and html reads what it found (#535)", async () => {
   await loep("open", ["/"]);
   assert.equal((await loep("find", ["tag:html"])).total, 1);

@@ -599,7 +599,7 @@ function pictureLine(imageFile: ImageFile): string {
 }
 
 /** `--at x,y,width,height`: a box in the picture of an element, in CSS pixels from its top left corner. */
-function pointedBox(value: string | boolean | undefined, element: { width: number; height: number }): { x: number; y: number; width: number; height: number } {
+export function pointedBox(value: string | boolean | undefined, element: { width: number; height: number }): { x: number; y: number; width: number; height: number } {
   const parts = typeof value === "string" ? value.split(/[,x ]+/).filter((part) => part !== "").map(Number) : [];
   if (parts.length !== 4 || parts.some((part) => !Number.isFinite(part) || part < 0)) throw new UsageError("--at verwacht x,y,breedte,hoogte: een kader in het beeld van het element, in pixels vanaf de linkerbovenhoek, zoals crop <ref> --margin 0 het toont");
   const [x, y, width, height] = parts as [number, number, number, number];
