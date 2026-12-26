@@ -102,6 +102,24 @@ export function buttonCandidates(run: RunData): SweepCandidate[] {
   return [...byPlace.values()].map(({ triggers, where, ...candidate }) => ({ ...candidate, where: `${where}, na de knop ${triggers.map((name) => `"${name}"`).join(" of ")}` }));
 }
 
+/**
+ * Candidates for 4.1.2 from the buttons the sweep pressed: a button that showed something, hid it and showed it again,
+ * while it reported no other state. The row stands in the dossier among everything else, and a judge read past it.
+ * One candidate per button: the same trigger on the same place of two pages is one.
+ */
+export function silentExpanderCandidates(run: RunData): SweepCandidate[] {
+  const byTrigger = new Map<string, SweepCandidate & { places: string[] }>();
+  for (const dialog of run.states?.dialogs ?? []) {
+    if (dialog.kind !== "uitklapper" || dialog.stateChanged !== false || dialog.requestBlocked || measuredOr(dialog.appeared, null)?.closesAgain !== true) continue;
+    const key = `${dialog.triggerWhere}|${dialog.trigger}`;
+    const known = byTrigger.get(key);
+    const place = `${dialog.page}: ${dialog.triggerWhere}`;
+    if (known) known.places.push(place);
+    else byTrigger.set(key, { criterion: "4.1.2", page: dialog.page, where: `de knop "${dialog.trigger}" (${dialog.triggerWhere})`, places: [place], evidence: dialog.screenshot ? [dialog.screenshot] : [], noteNl: "De knop toont en verbergt iets, en meldt daarbij geen andere toestand. Ga na of hij een andere toestand meldt (loep ax).", support: "gemeten" });
+  }
+  return [...byTrigger.values()].map(({ places, ...candidate }) => ({ ...candidate, ...(places.length > 1 ? { places } : {}) }));
+}
+
 /** A ratio as the report writes it: a decimal comma. */
 const ratioNl = (ratio: number): string => String(ratio).replace(".", ",");
 
@@ -383,9 +401,10 @@ const SOURCES: [prefix: string, find: (run: RunData) => SweepCandidate[]][] = [
   ["S-V", orderCandidates],
   ["S-H", helpCandidates],
   ["S-A", hoverCandidates],
+  ["S-T", silentExpanderCandidates],
 ];
 
-/** Every candidate that code found in the sweep, numbered per source: `S-K01`, `S-M01`, `S-C01`, `S-G01`, `S-V01`, `S-H01`, `S-A01` and on. */
+/** Every candidate that code found in the sweep, numbered per source: `S-K01`, `S-M01`, `S-C01`, `S-G01`, `S-V01`, `S-H01`, `S-A01`, `S-T01` and on. */
 export function sweepCandidates(run: RunData): Candidate[] {
   return SOURCES.flatMap(([prefix, find]) => find(run).map((candidate, index) => ({ id: `${prefix}${String(index + 1).padStart(2, "0")}`, ...candidate })));
 }

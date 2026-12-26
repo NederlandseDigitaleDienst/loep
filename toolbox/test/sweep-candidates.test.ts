@@ -271,3 +271,19 @@ test("1.3.1: a group the accessibility tree did not give reaches the judge as un
   assert.equal(candidate?.support, "afgeleid");
   assert.deepEqual(sweepCandidates(radioRun([radios(SUBJECTS, [legendGroup("Waar gaat uw bericht over?")])], { "component-dialoog": unknown })), [], "the page behind an open dialog");
 });
+
+test("4.1.2: a button that shows and hides something without another state is one candidate, wherever it stands", () => {
+  const silent = (trigger: string, extra: Partial<DialogState> = {}, closesAgain: boolean | null = true): DialogState => {
+    const made = dialog(trigger, "uitklapper", [text("Het voorbeeld van de brief.", "#uitleg > p", { region: "main" })], { stateChanged: false, ...extra } as Partial<DialogState>);
+    return { ...made, appeared: { ...(made.appeared as object), closesAgain } } as unknown as DialogState;
+  };
+  const found = (dialogs: DialogState[]) => sweepCandidates(runWith(dialogs)).filter((candidate) => candidate.criterion === "4.1.2");
+  const [first, ...rest] = found([silent("Voorbeeld"), silent("Voorbeeld", { page: "P02" })]);
+  assert.equal(rest.length, 0);
+  assert.equal(first!.id, "S-T01");
+  assert.equal(first!.support, "gemeten");
+  assert.equal(first!.where, 'de knop "Voorbeeld" (button.Voorbeeld)');
+  assert.deepEqual(first!.places, ["P01: button.Voorbeeld", "P02: button.Voorbeeld"]);
+  // It reports its state, it does not hide what it showed, or it opened a dialog: nothing for this measurement.
+  assert.deepEqual(found([silent("Meldt", { stateChanged: true } as Partial<DialogState>), silent("Blijft open", {}, false), silent("Niet gemeten", {}, null), silent("Venster", { kind: "dialoog" } as Partial<DialogState>)]), []);
+});
