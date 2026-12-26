@@ -1970,7 +1970,7 @@ export function validateCandidates(input: unknown, context: CandidateContext): s
  * a rule changes, so a refusal can say that the verdict was accepted under an earlier one. `evaluate` applies
  * the rules again whatever the stamp says, so a version that was not raised lets nothing through.
  */
-export const VERDICT_RULES_VERSION = 4;
+export const VERDICT_RULES_VERSION = 5;
 
 /** Every observation id a verdict leans on, sorted: what a stamp binds the verdict to. */
 export function citedObservations(verdict: Verdict, observations: { has(ref: string): boolean }): string[] {
@@ -2025,4 +2025,39 @@ export function frameFocusProblems(verdict: Verdict, legend: Record<string, unkn
     });
     return shown ? [] : [`findings[${position}]: a single key that reacts in an embedded window (a page with "embedded" in the legend) is a shortcut under 2.1.4 only when it also works with the focus on an element of the page outside the window; focus on another button in the same window is focus in the component. Cite a "key" observation made on the page that embeds the window, whose focus is not in the window (no "[in venster: ...]"), and that shows the reaction (N6), or drop the finding`];
   });
+}
+
+/**
+ * A finding on what stands on a page only because a request failed in this run is about the investigation, not
+ * about the site. The sweep loaded the page twice to establish which texts those are (`partsNotLoaded` in the
+ * legend), and the dossier says not to fail anything on them. On the test site a judge and a verifier kept to
+ * that and the finishing round did not, so the check asks it, at every criterion.
+ *
+ * A location counts as such a place when it quotes such a text, or when every element its page was measured at
+ * for the finding is the element of such a text or stands inside it.
+ */
+export function notLoadedProblems(verdict: Verdict, legend: Record<string, unknown>, records: ReadonlyMap<string, PlacedRecordLike>): string[] {
+  const plain = (text: unknown): string => (typeof text === "string" ? text.replace(/\s+/g, " ").trim().toLowerCase() : "");
+  const rowsOf = (label: unknown): { reasonNl: string; texts: { text: string; where: string }[] }[] =>
+    (typeof label === "string" ? (legend[label] as { partsNotLoaded?: { rows?: { reasonNl: string; texts: { text: string; where: string }[] }[] } } | undefined)?.partsNotLoaded?.rows : undefined) ?? [];
+  return verdict.findings.flatMap((finding, position) =>
+    (finding.locations ?? []).flatMap((location) => {
+      const rows = rowsOf(location?.page);
+      if (rows.length === 0) return [];
+      const quoted = plain(location.text);
+      const paths = finding.evidence.flatMap((ref) => {
+        const record = records.get(ref);
+        const path = (record?.target as { path?: unknown } | null | undefined)?.path;
+        return Array.isArray(path) && path.length > 0 && pagesOfObservation(record, legend).includes(location.page) ? [path.join(" >>> ")] : [];
+      });
+      const row = rows.find(({ texts }) => {
+        // A text of a few characters, such as "[?]", is in many others: that one has to be the whole quotation.
+        if (texts.some(({ text }) => quoted !== "" && (quoted === plain(text) || (plain(text).length >= 12 && quoted.includes(plain(text)))))) return true;
+        return paths.length > 0 && paths.every((path) => texts.some(({ where }) => path === where || path.startsWith(`${where} > `)));
+      });
+      return row
+        ? [`findings[${position}]: this place on ${location.page} shows a part of another party that did not load in this run, and what stands there is there only because of that: ${row.reasonNl} (partsNotLoaded in the legend). A visitor for whom the request works does not see it, so it is no finding at any criterion. Drop it. When the outcome depends on what the part shows once it loads, that is a point "proef werkte niet:" in missingNl`]
+        : [];
+    }),
+  );
 }

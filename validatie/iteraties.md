@@ -479,3 +479,19 @@ Commit `9248eb4a`: 92 van de 95 gebreken gevonden (was 91) en geen van de 106 be
 
 - **1.2.3 keurde de samenvatting van de raadsvergadering goed**, omdat de speler eronder een andere opname toont die dezelfde agenda en uitslag noemt. Beoordelaar en verifieerder deden dat allebei. Bij 1.2.5 zagen beide agents dat het een andere video is, en daar is het gebrek gemeld. De procedure van 1.2.3 zei niet wat een tweede versie is; nu wel.
 - **3.3.4 bleef twee keer open, en dat blijft zo.** De agents zagen dat de aanvraag en het intrekken geen stap om te bevestigen tonen. Loep hield het verzoek tegen, dus niemand weet wat de server antwoordt. Veel sites tonen juist daar een overzicht of een vraag om te bevestigen. Afkeuren zonder dat antwoord zou zulke sites onterecht raken. In een run die mag versturen, vond loep deze gebreken eerder wel. De derde reden om open te blijven, een andere rol achter de inlog, is met versie 11 weg.
+
+## Derde meting, Vennewaard, 26 december 2026
+
+Commit `9248eb4a`: 5 bevindingen (was 8), en geen daarvan is een echt gebrek.
+
+| Bevinding | Vergelijkers | Wat ermee is gedaan |
+|---|---|---|
+| 1.1.1 donkere laag | onterecht | was na deze commit al hersteld: een vlak zonder beeld is geen afbeelding |
+| 1.4.5 bord in een tekening | oneens | was al hersteld: tekst op een voorwerp in het tafereel telt niet |
+| 2.4.5 overzichtspagina | oneens | was al hersteld: een sitemap heeft zelf aan één link op elke pagina genoeg |
+| 2.4.4 link `[?]` in het voorleesblok | onterecht | nieuw: `audit check-verdict` weigert een bevinding op tekst die er alleen staat omdat een onderdeel in de run niet laadde, bij elk criterium |
+| 2.4.6 menuknop "Op pad" | discutabel | de regel vroeg alleen het doel van een knop; het criterium vraagt het onderwerp of het doel. De procedure zegt dat nu. De knop op de testsite heette al "Menu" |
+
+- **De link `[?]` ging mis in de afmaakronde.** Beoordelaar en verifieerder lieten het punt open, zoals het dossier vraagt. De afmaker mat de link en keurde haar af. Met de oordelen van deze meting weigert de controle alleen die ene bevinding. Aan de procedure van 2.4.4 is niets veranderd, want dat criterium is apart gehouden.
+- **2.1.1 en 4.1.2 bleven open** door hetzelfde voorleesblok. Dat klopt: loep hield het verzoek tegen en zag het onderdeel dus niet.
+- De nieuwe regels zijn niet met agents gemeten.
