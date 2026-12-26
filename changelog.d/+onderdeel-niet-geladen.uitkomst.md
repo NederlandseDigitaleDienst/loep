@@ -1,1 +1,0 @@
-Een foutmelding van een onderdeel van een andere partij, zoals een voorleesfunctie, telt niet meer als inhoud van de site als ze er alleen staat omdat loep een verzoek tegenhield of de verbinding wegviel. Het dossier en de beperkingen noemen het onderdeel dan als niet geladen. Een fout die elke bezoeker ziet, blijft een bevinding. (#973)
