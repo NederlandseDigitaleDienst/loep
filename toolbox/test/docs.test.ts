@@ -1051,6 +1051,12 @@ test("procedure 3.3.4 leaves a held-back request open only after the decision ru
   assert.match(step, /Pas eerst de beslisregels toe; keurt geen daarvan af, dan blijft het een open punt `versturen niet toegestaan:`/);
 });
 
+test("procedure 1.2.3 does not take another video for a second version of this one", () => {
+  const text = read("procedures/1.2.3.md");
+  assert.match(text.split("\n").find((line) => line.startsWith("- R1."))!, /geen tweede versie van deze video met audiodescriptie \(een andere video telt niet/);
+  assert.match(text, /Een andere video is geen tweede versie, ook niet als die op dezelfde pagina staat/);
+});
+
 test("procedure 3.3.4 stays open for a login only when the run did not log in", () => {
   const rule = (id: string): string => read("procedures/3.3.4.md").split("\n").find((line) => line.startsWith(`- ${id}.`))!;
   assert.match(rule("R4"), /geen inlog gevonden of de run is ingelogd/);

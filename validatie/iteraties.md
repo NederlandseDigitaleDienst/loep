@@ -472,3 +472,10 @@ Alle 56 criteria op Berkenveen met commit `9248eb4a`: 2 criteria afgekeurd (was 
 - **Waarom niet altijd open bij onenigheid.** Dan gaat elke vergissing van één agent naar een mens. Met een derde lezing telt de meerderheid, en alleen bij twijfel van de derde blijft het criterium open. Het risico is een gemist gebrek: ziet de verifieerder terecht een fout in een beeld en de derde niet, dan vervalt die, en eerder bleef die staan.
 - **3.3.4 ging van voldoet naar open**, omdat de site een inlog heeft en alleen het account van een aanvrager is bekeken. De procedure ging ervan uit dat loep nooit inlogt. Is de run ingelogd, dan is een andere rol nu een beperking die het rapport noemt, en geen open punt. De opdracht zegt dat bij elk criterium van zo'n run.
 - **4.1.3 heeft een open punt erbij**: of een echte schermlezer het welkomstbericht van de chat voorleest. Dat klopt zolang VoiceOver niet meedraait, en het criterium stond al open omdat de run niet mocht versturen. Er is niets veranderd.
+
+## Derde meting, Lindewaard, 26 december 2026
+
+Commit `9248eb4a`: 92 van de 95 gebreken gevonden (was 91) en geen van de 106 bevindingen onterecht.
+
+- **1.2.3 keurde de samenvatting van de raadsvergadering goed**, omdat de speler eronder een andere opname toont die dezelfde agenda en uitslag noemt. Beoordelaar en verifieerder deden dat allebei. Bij 1.2.5 zagen beide agents dat het een andere video is, en daar is het gebrek gemeld. De procedure van 1.2.3 zei niet wat een tweede versie is; nu wel.
+- **3.3.4 bleef twee keer open, en dat blijft zo.** De agents zagen dat de aanvraag en het intrekken geen stap om te bevestigen tonen. Loep hield het verzoek tegen, dus niemand weet wat de server antwoordt. Veel sites tonen juist daar een overzicht of een vraag om te bevestigen. Afkeuren zonder dat antwoord zou zulke sites onterecht raken. In een run die mag versturen, vond loep deze gebreken eerder wel. De derde reden om open te blijven, een andere rol achter de inlog, is met versie 11 weg.
