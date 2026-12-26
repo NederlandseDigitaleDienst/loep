@@ -311,6 +311,22 @@ describe("elk geval in een gewone browser", { concurrency: 4 }, () => {
     });
   }
 
+  // Two rows of the key were no defect once: the focus went to a footer that came right after the notice, and a larger link with the same target stood on the page.
+  test("de melding en de kleine links op Hollerwoude zijn echt een gebrek", async () => {
+    const start = await open("defect", "/");
+    await start.locator("#melding button").focus();
+    await start.keyboard.press("Enter");
+    const skipped = await start.evaluate(() => [...document.querySelectorAll("a[href], button")].filter((element) => element.checkVisibility() && document.querySelector("#melding")!.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING && document.activeElement!.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_PRECEDING).length);
+    assert.ok(skipped > 5, `de focus slaat ${skipped} onderdelen over (2.4.3)`);
+    await start.close();
+
+    const questions = await open("defect", "/veelgesteld.html");
+    const small = await questions.locator(".stap a").evaluateAll((links) => links.map((link) => ({ name: link.getAttribute("aria-label") ?? "", others: [...document.querySelectorAll<HTMLAnchorElement>("a[href]")].filter((other) => other !== link && other.href === (link as HTMLAnchorElement).href).length })));
+    assert.deepEqual(small.map(({ others }) => others), [0, 0], "geen andere weg naar hetzelfde doel op de pagina (2.5.8)");
+    assert.ok(small.every(({ name }) => /^\d, \w+/.test(name)), "de naam zegt waar de link heen gaat, dus dit is geen gebrek onder 2.4.4");
+    await questions.close();
+  });
+
   // What blind agents found on Vennewaard and was right: the site has to be good outside its cases too, or a right finding counts as unfounded.
   test("de goede site heeft geen gebrek buiten de gevallen om", async () => {
     const menu = await open("clean", "/routes.html");

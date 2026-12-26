@@ -453,3 +453,12 @@ Alle 56 criteria op Vennewaard met commit `cad3a99e`, met twee blinde vergelijke
 - **Drie criteria zagen hetzelfde gebrek en geen ervan keurde het af.** Met het hoofdmenu of het filter open liggen er Tab-stops onder het menu of de donkere laag. 2.4.11 gaf dat aan 2.4.3, dat gaf het aan 2.4.7, en dat gaf het weer aan 2.4.11, op elf pagina's. Wie iets krijgt van een ander criterium, beslist het nu zelf, of haalt de zin uit de procedure aan die het ergens anders plaatst. Gaat het toch rond, dan blijft het laagste criterium open met een punt voor een mens. Met de oordelen van deze meting geeft dat bij 2.4.3 één punt met de elf pagina's.
 - **De voorbeeldknop (4.1.2) stond wel in het dossier, maar in geen enkel oordeel.** Zo'n knop die iets toont en verbergt zonder dat te melden, is nu een kandidaat waarover de beoordelaar moet beslissen.
 - **Over de donkere laag spraken 1.1.1 en 4.1.2 elkaar tegen.** Allebei zien ze een laag zonder beeld nu niet als fout zolang een knop met een naam hetzelfde doet; 4.1.2 beoordeelt of die knop er is.
+
+## Hollerwoude volledig gemeten, 26 december 2026
+
+Alle 56 criteria op Hollerwoude met commit `cad3a99e`: 43 van de 46 gebreken gevonden, 1 half, 2 gemist, en geen van de 53 bevindingen onterecht.
+
+- **De sleutel had twee rijen die geen gebrek waren**, 2.4.3-melding en 2.5.8-stappen. Dat bleek al bij de meting met agents van 25 december. De site is toen aangepast, zodat het nu wel gebreken zijn, en een test bewaakt dat. Deze meting draaide nog op de oude site. Zonder die twee rijen is het 41 van de 44, en omdat loep ze allebei meldde, zijn dan 2 van de 53 bevindingen onterecht.
+- **1.4.13 half**: dat Escape de toelichting niet sluit, stond er niet bij. Sindsdien is elke eis van 1.4.13 een eigen kandidaat.
+- **Gemist: de ontwerptekening (1.1.1) en het filterpaneel (2.4.3).** Bij beide stond het bewijs in het dossier. Geen latere wijziging gaat over deze twee. 2.4.3 is apart gehouden, dus de procedure blijft zoals ze is.
+- De twee kleine links met alleen een cijfer hebben nu een naam die zegt waar ze heen gaan. Ze horen bij 2.5.8 en gaven ook een discutabele bevinding bij 2.4.4.
