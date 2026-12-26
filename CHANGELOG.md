@@ -6,6 +6,35 @@ Wat er per versie van loep is veranderd. De versie staat op het voorblad en onde
 
 <!-- towncrier: een nieuwe versie komt hieronder -->
 
+## 0.49.0 (2026-12-26)
+
+### Wat een uitkomst kan veranderen
+
+- Een oordeel telt alleen nog als het de regels van deze versie haalt en rust op waarnemingen die het sessieproces van loep zelf schreef. `evaluate`, `pending` en `tasks` passen de regels van `check-verdict` opnieuw toe in plaats van op het stempel te vertrouwen. Een run van voor deze versie blijft bruikbaar; het rapport zegt wat er niet is na te gaan. ([#178](https://github.com/NederlandseDigitaleDienst/loep/issues/178))
+- 2.1.4 schrijft een blok dat vanzelf doorschuift, of een melding die na een tijd verschijnt, niet meer toe aan de toets die op dat moment werd ingedrukt. Een reactie telt pas als ze bij herhaling terugkomt; wat niet terugkwam staat apart in het dossier. Een sneltoets die pas na een halve seconde iets toont, staat nu bij zijn eigen toets.
+- Bij 2.4.1 staat ook van de skiplinks na de eerste waar ze naar wijzen.
+- Een foutmelding van een onderdeel van een andere partij, zoals een voorleesfunctie, telt niet meer als inhoud van de site als ze er alleen staat omdat loep een verzoek tegenhield of de verbinding wegviel. Het dossier en de beperkingen noemen het onderdeel dan als niet geladen. Een fout die elke bezoeker ziet, blijft een bevinding. (#973)
+- Een loop met Tab vanaf het begin van de pagina volgt nu ook een positieve tabindex, zoals een browser dat doet. Eerder leek zo'n element pas op zijn plek in de code aan de beurt te komen, of niet bereikt.
+- Een tabblad, menu-item of keuzerondje buiten de Tab-volgorde dat ook met de pijltjestoetsen niet te bereiken is, staat als kandidaat in het dossier van 2.1.1.
+- Een videospeler die zijn bestand pas laadt als je op de eigen knop drukt, gaat in de meting nu echt spelen. Eerder zette die knop de video juist stil, en dan ontbraken de ondertitels in het dossier van 1.2.2.
+- Elke pagina wordt ook met Shift+Tab van onder naar boven doorlopen. Een link die alleen op de weg terug onder een vaste kop schuift, staat nu in het dossier van 2.4.11.
+- Het dossier geeft bij een link in een geneste lijst de regel erboven (2.4.4), bij een link naar een afbeelding het bijschrift (1.1.1) en bij een tabel het aantal kolommen (1.3.1). Een los blok dat alleen met opmaak een tussenkop is, staat als kandidaat bij 1.3.1.
+- Het dossier van 2.4.3 zegt waar de focus staat nadat een melding is gesloten, en waar de volgende Tab terechtkomt.
+- Ook bij indrukken, plakken, audio en video, ingesloten vensters, geforceerde kleuren, voorleesmeldingen en taalherkenning staat er nu "niet gemeten" met de reden als het lezen van de pagina mislukte. Eerder stond er dan bijvoorbeeld "geen reactie", "speelt niet" of "de waarde komt niet aan", en dat las als een uitslag. Hetzelfde geldt voor `press`, `paste`, `type` en `upload` in een sessie. De volgende veegronde meet zo'n pagina opnieuw. (#180)
+- Ook in de browserlaag en de commando's zegt een mislukte lezing nu dat ze mislukte (vervolg op #180). Kon loep niet lezen wat een pagina naar het klembord schreef, dan staat dat er, en niet dat er niets kwam. Een sitemap die niet te lezen was, noemt de inventaris. Bij een verlopen sessie staat erbij hoe vaak het tabblad geen antwoord gaf, zodat "zonder waarschuwing" (2.2.1) alleen nog geldt als er steeds gekeken is.
+- Per toestand staat bij 4.1.3 welke zichtbare tekst bij het openen verscheen zonder dat een statusgebied die meldt.
+
+### Verder
+
+- Een agent die loep start, zit nu achter een grens van het besturingssysteem. Zijn netwerk gaat alleen naar de aanbieder van het model, en hij schrijft alleen in zijn eigen mappen van de run. Een commando van loep draait buiten de grens, als een agent het mag geven. Op Linux heb je daarvoor bubblewrap nodig (`just tools`). `loep doctor` probeert of de grens houdt. Zonder grens start er geen agent, tenzij je zelf `LOEP_AGENT_FENCE=off` zet. Op macOS is de grens alleen beproefd met OpenCode, op één Mac, en nog niet met Claude Code. ([#177](https://github.com/NederlandseDigitaleDienst/loep/issues/177))
+- Het sessieproces ondertekent elke waarneming, en `verify` meldt wat over de herkomst niet klopt of niet is na te gaan. Een sessie krijgt hooguit het budget uit haar opdracht, ook als de agent bij `session start` meer opgeeft. ([#178](https://github.com/NederlandseDigitaleDienst/loep/issues/178))
+- Elk commando opent een pagina op één manier, met één tabel van grenzen in tijd. Een pagina waarvan een script de browser bezig houdt, laat geen enkel commando meer wachten: ook niet het nakijken van de inlog, `check-site`, `check-login`, het opruimen van een aanmelding en de wacht op de sessie, die eerder konden blijven hangen. Het commando noemt de pagina met de reden en gaat door. `just check` weigert code die buiten die laag een pagina opent. ([#179](https://github.com/NederlandseDigitaleDienst/loep/issues/179))
+- Voor de vergelijking met onderzoeken van deskundigen ligt een protocol klaar als concept, met drempels voor 1.0.0 als voorstel. Een script maakt een formulier waarin een deskundige bevindingen beoordeelt zonder te weten van wie ze komen, en rekent daarna de kruistabel, het aandeel onterecht "voldoet", de precisie en de herhaalbaarheid uit, elk met een interval. Er is nog niet mee gemeten. Zie `validatie/deskundigen/`. ([#185](https://github.com/NederlandseDigitaleDienst/loep/issues/185))
+- `quick --from <onderzoek>` speelt de metingen uit een afgerond onderzoek opnieuw af in een pipeline, zonder taalmodel. Per meting is de uitkomst gelijk, anders of niet meer te meten; het onderzoek en zijn zegel blijven zoals ze zijn. Een hertoets met `audit recheck` houdt voortaan ook de wachttijd tussen twee pagina's aan die voor het onderzoek is afgesproken. ([#582](https://github.com/NederlandseDigitaleDienst/loep/issues/582))
+- Een startscript (`command`) moet de agent bij naam starten, zoals `exec opencode "$@"`. Met een volledig pad gaat het langs de grens, en dan start de run niet. Een provider van OpenCode zonder bekend adres heeft `options.baseURL` nodig. ([#779](https://github.com/NederlandseDigitaleDienst/loep/issues/779))
+- Bekend punt, nog niet hersteld: deze versie keurt op de testsite zonder gebreken meer onterecht af dan 0.48.0, 4 criteria tegen 1. Het gaat om 1.4.10, 2.4.1, 2.5.3 en 4.1.2. Kijk een bevinding op die criteria zelf na voordat je haar overneemt.
+- `loep dev meting --set lastig` meet hoeveel bevindingen onterecht zijn, op een nieuw paar testwebsites: op Vennewaard lijken 49 plekken fout en zijn ze goed, op Hollerwoude zijn 43 daarvan echt fout. De sleutel van Hollerwoude noemt er nog drie, twee bij 2.4.3 en een bij 2.5.8, die bij nader inzien geen gebrek zijn. Elke meting op een testwebsite noemt nu het aandeel bevindingen op een plek waar de sleutel geen gebrek heeft. `just lastig-check` zegt zonder taalmodel per geval of het dossier het feit bevat waarop goed en fout uit elkaar te houden zijn.
+
 ## 0.48.0 (2026-12-25)
 
 ### Wat een uitkomst kan veranderen

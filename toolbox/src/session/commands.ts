@@ -34,6 +34,7 @@ import { fittingTestValue, kindHintNl, readConstraints } from "../lib/fitting-va
 import { KEY_PATTERN, TEST_VALUES, testValuesForRun } from "./safety.ts";
 import { speakActs, speakWith } from "./speak.ts";
 import { changeState, enter, find as findOnPage, handleForRef, homeOf, locate, pageFacts, remember, resolveRef, sayFrame, settleAfter, syncRefs, tgs, type Env, type Surface, type TargetInfo } from "./surface.ts";
+import { isNotMeasured, measuredOr, orNotMeasured } from "../lib/not-measured.ts";
 
 export type Options = Record<string, string | boolean>;
 
@@ -124,6 +125,8 @@ export async function act(context: Context, pauseMs: number, action: () => Promi
     await settlePage(page);
   }
   const facts = await pageFacts(surface);
+  // What a frame shows is only compared when it was read both times: read once, its whole text looks new or gone.
+  const framesNotRead = [...new Set([...before.notRead, ...after.notRead])];
   const navigated = doc !== null && after.doc !== before.doc;
   const had = new Set(before.chunks);
   const has = new Set(after.chunks);
@@ -153,6 +156,7 @@ export async function act(context: Context, pauseMs: number, action: () => Promi
     ...(clipboard !== null ? { clipboard: clipboardWrites, clipboardNl: clipboard } : {}),
     ...(note ? { note } : {}),
     ...(fullscreen !== null ? { fullscreen } : {}),
+    ...(framesNotRead.length > 0 && !navigated ? { framesNotRead } : {}),
     focus: facts?.focus ? { ref: facts.focus.ref, tag: facts.focus.tag, role: facts.focus.role, text: facts.focus.text, path: facts.focus.path, ...(facts.focus.frame ? { frame: facts.focus.frame } : {}) } : null,
   };
   const print: Record<string, unknown> = {};
@@ -165,6 +169,7 @@ export async function act(context: Context, pauseMs: number, action: () => Promi
   if (clipboard !== null) print.clipboard = clipboard;
   if (note) print.note = note;
   if (fullscreen !== null) print.fullscreen = fullscreen;
+  if (framesNotRead.length > 0 && !navigated) print.notMeasured = `wat in een ingesloten venster veranderde, is niet gemeten: ${framesNotRead.join("; ").slice(0, 300)} was niet elke keer te lezen. Tekst die verscheen of verdween, kan daarvandaan komen`;
   if (Object.keys(print).length === 0) print.changed = false;
   // Whether focus sits in an embedded frame decides at 2.1.4 whether a key counts as a shortcut, so the line says it.
   if (result.focus) print.focus = `${brief(result.focus)}${inFrame(result.focus)}`;
@@ -245,18 +250,19 @@ const type: Handler = async (context, args) => {
   const constraints = await readConstraints(handle);
   const value = constraints ? fittingTestValue(kind, values, constraints) : values[kind]!;
   const acted = await act(context, SETTLE_MS, () => handle.fill(value, { timeout: ACTION_TIMEOUT_MS }).catch((error: Error) => Promise.reject(actionError("invullen", error))));
-  const field = await handle
+  const reading = handle
     .evaluate((element) => {
       const input = element as HTMLInputElement;
       const labelledBy = (input.getAttribute("aria-labelledby") ?? "").split(/\s+/).map((id) => (id ? document.getElementById(id)?.textContent ?? "" : ""));
       const labels = [...(input.labels ?? [])].map((label) => label.textContent ?? "");
       const words = [input.getAttribute("name"), input.id, input.getAttribute("aria-label"), input.getAttribute("placeholder"), ...labelledBy, ...labels].filter(Boolean).join(" ");
       return { value: input.value ?? null, ariaInvalid: input.getAttribute("aria-invalid"), nativeInvalid: typeof input.checkValidity === "function" ? !input.checkValidity() : false, validationMessage: input.validationMessage || null, identity: { type: typeof input.type === "string" ? input.type : input.isContentEditable ? "contenteditable" : null, role: input.getAttribute("role"), autocomplete: input.getAttribute("autocomplete"), words } };
-    })
-    .catch(() => null);
+    });
+  const read = await orNotMeasured("wat er na het invullen in het veld staat", reading);
+  const field = measuredOr(read, null);
   const hint = field ? kindHintNl(kind, field.identity) : null;
   const { identity: _identity, ...state } = field ?? { identity: null };
-  return { result: { ...acted.result, kind, entered: value, field: field ? state : null, ...(hint ? { hint } : {}) }, print: { entered: value.slice(0, 40), ...(field?.ariaInvalid === "true" || field?.nativeInvalid ? { invalid: field.validationMessage ?? "aria-invalid" } : {}), ...(hint ? { hint } : {}), ...acted.print } };
+  return { result: { ...acted.result, kind, entered: value, field: isNotMeasured(read) ? read : state, ...(hint ? { hint } : {}) }, print: { entered: value.slice(0, 40), ...(isNotMeasured(read) ? { notMeasured: read.reasonNl } : {}), ...(field?.ariaInvalid === "true" || field?.nativeInvalid ? { invalid: field.validationMessage ?? "aria-invalid" } : {}), ...(hint ? { hint } : {}), ...acted.print } };
 };
 
 /**
@@ -304,20 +310,22 @@ const upload: Handler = async (context) => {
   }
   if (await input.evaluate((element) => element.disabled)) throw new UsageError("het bestandsveld is uitgeschakeld");
   const acted = await act(context, SETTLE_MS, () => input.setInputFiles(TEST_FILE, { timeout: ACTION_TIMEOUT_MS }).catch((error: Error) => Promise.reject(actionError("een bestand kiezen", error))));
-  const state = await input
+  const reading = input
     .evaluate((element) => ({
       files: [...(element.files ?? [])].map((file) => file.name),
       accept: element.getAttribute("accept"),
       ariaInvalid: element.getAttribute("aria-invalid"),
       nativeInvalid: !element.checkValidity(),
       validationMessage: element.validationMessage || null,
-    }))
-    .catch(() => null);
+    }));
+  const read = await orNotMeasured("of het veld het bestand houdt", reading);
+  const state = measuredOr(read, null);
   const chosen = basename(TEST_FILE);
   return {
-    result: { ...acted.result, file: chosen, field: state },
+    result: { ...acted.result, file: chosen, field: read },
     print: {
       chosen,
+      ...(isNotMeasured(read) ? { notMeasured: read.reasonNl } : {}),
       ...(state && state.files.length === 0 ? { kept: "nee: het veld heeft het bestand niet gehouden" } : {}),
       ...(state?.accept ? { accept: state.accept } : {}),
       ...(state?.ariaInvalid === "true" || state?.nativeInvalid ? { invalid: state.validationMessage ?? "aria-invalid" } : {}),
@@ -578,7 +586,7 @@ async function outlineOf(surface: Surface, options: { full: boolean; max: number
     delete item.scale;
     items.push(item);
     if (item.kind !== "frame") continue;
-    const inner = await enter(surface, item.path).catch(() => null);
+    const inner = await enter(surface, item.path).catch(() => null); // empty: the row says `unread`
     if (!inner) {
       item.unread = true;
       continue;
@@ -977,7 +985,7 @@ const forced: Handler = async (context, _args, options) => {
       controls: measured.controls.length,
       boundary: { blijft: count(boundaries, "stays"), verdwijnt: count(boundaries, "disappears"), komtErbij: count(boundaries, "appears"), wasErNiet: count(boundaries, "absent"), nietGemeten: count(boundaries, "unknown") },
       ...(boundaryGone.length > 0 ? { boundaryDisappears: listed(boundaryGone) } : {}),
-      focus: { gemeten: focused.length, blijft: count(focused.map((control) => control.focus!.fate), "stays"), verdwijnt: focusGone.length, ...(measured.focusNotMeasured > 0 ? { nietGevraagd: measured.focusNotMeasured } : {}) },
+      focus: { gemeten: focused.length, blijft: count(focused.map((control) => control.focus!.fate), "stays"), verdwijnt: focusGone.length, ...(measured.focusNotMeasured > 0 ? { nietGevraagd: measured.focusNotMeasured } : {}), ...(measured.focusFailed ? { nietGemeten: listed(measured.focusFailed.map((entry) => entry.reasonNl)) } : {}) },
       ...(focusGone.length > 0 ? { focusDisappears: listed(focusGone) } : {}),
       drawings: measured.graphics.length,
       ...(drawingsGone.length > 0 ? { drawingsDisappear: listed(drawingsGone) } : {}),
@@ -1078,24 +1086,13 @@ const MAX_TAB_STOPS = 120;
 const tabwalk: Handler = async (context, _args, options) => {
   const { surface, images } = context;
   const dir = images.dir("focus");
-  if (!context.target) {
-    // Start at the top of the document. A browser continues from where focus last was, also after
-    // a blur, so focus is put on the body for a moment.
-    await surface.page.evaluate(() => {
-      const previous = document.body.getAttribute("tabindex");
-      document.body.setAttribute("tabindex", "-1");
-      document.body.focus({ preventScroll: true });
-      if (previous === null) document.body.removeAttribute("tabindex");
-      else document.body.setAttribute("tabindex", previous);
-    });
-  }
-  const walk = (await tabWalk(surface.page, { focusDir: dir.absolute, focusPath: dir.relative, maxStops: numberOption(options, "max", DEFAULT_TAB_STOPS, MAX_TAB_STOPS), ...(context.target ? { from: context.target.path } : {}) })) as {
+  const walk = (await tabWalk(surface.page, { focusDir: dir.absolute, focusPath: dir.relative, maxStops: numberOption(options, "max", DEFAULT_TAB_STOPS, MAX_TAB_STOPS), ...(context.target ? { from: context.target.path } : { fromTop: true }) })) as {
     outcome: string;
     stopCount: number;
     stops: { path: string[]; tag: string; text: string; inViewport: boolean; coveredBy: string[] | null; focusPixelShare: number | null; indicatorRatio: number | null; focusNotMeasured?: string }[];
   };
   const doc = await syncRefs(surface);
-  const refs = await tgs<(number | null)[]>(surface, "refsForPaths", walk.stops.map((stop) => stop.path)).catch(() => [] as (number | null)[]);
+  const refs = await tgs<(number | null)[]>(surface, "refsForPaths", walk.stops.map((stop) => stop.path)).catch(() => [] as (number | null)[]); // empty: a stop without a number is listed with "?"
   const stops = walk.stops.map((stop, index) => ({ ...stop, ref: refs[index] ?? null }));
   if (doc) remember(surface, doc, stops);
   const share = (stop: (typeof stops)[number]): string => (stop.focusPixelShare === null ? "niet gemeten" : `${Math.round(stop.focusPixelShare * 10000) / 10000}${stop.indicatorRatio !== null ? ` ${stop.indicatorRatio}:1` : ""}`);

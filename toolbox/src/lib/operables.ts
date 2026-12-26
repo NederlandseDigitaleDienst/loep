@@ -1,5 +1,6 @@
 import type { Step } from "../session/observations.ts";
 import { acceptedGapFor, MODEL_COVERS_CONTROLS, pageTypeOf, type Component, type SiteModel } from "./sitemodel.ts";
+import { type NotMeasured } from "./not-measured.ts";
 
 export { MODEL_COVERS_CONTROLS };
 
@@ -37,6 +38,8 @@ export interface OperableGroup {
   /** For an embedded window with controls of its own: its address without query, as `frames` of the site model has it, and how many controls it holds. */
   frame?: string;
   controls?: number;
+  /** For an embedded window that could not be read: why. Such a row counts nothing; `mergeWidths` leaves it out and `framesNotRead` gives it. */
+  notRead?: NotMeasured;
 }
 
 /** An element that looks operable but has no role and no Tab stop, as `looksOperable` of the in-page library finds it. */
@@ -61,8 +64,9 @@ export interface CountedPage {
 
 /** The groups of a page in the default window, with what only the narrow window adds. */
 export function mergeWidths(wide: OperableGroup[], narrow: OperableGroup[]): OperableGroup[] {
-  const merged = wide.map((group) => ({ ...group, members: [...group.members] }));
+  const merged = wide.filter((group) => !group.notRead).map((group) => ({ ...group, members: [...group.members] }));
   for (const group of narrow) {
+    if (group.notRead) continue;
     const known = merged.find((candidate) => candidate.key === group.key);
     if (!known) {
       merged.push({ ...group, onlyNarrow: true });
@@ -72,6 +76,9 @@ export function mergeWidths(wide: OperableGroup[], narrow: OperableGroup[]): Ope
   }
   return merged;
 }
+
+/** The embedded windows of a page in which nothing could be counted: nothing found there says nothing. */
+export const framesNotRead = (...groups: OperableGroup[][]): NotMeasured[] => groups.flat().flatMap((group) => (group.notRead ? [group.notRead] : []));
 
 /** An element a recipe of the model operates, and the page it was on at that step. */
 export interface Touch {

@@ -1,4 +1,5 @@
 import type { Page } from "playwright";
+import { startAtTop } from "../focusstart.ts";
 import type { MethodResult } from "../methods.ts";
 import { ensureHelpers, inCapsule, packageSource } from "./capsule.ts";
 import { idOf } from "./registry.ts";
@@ -50,6 +51,7 @@ async function insideFrame(page: Page, frameStop: TabStop): Promise<TabStop | nu
 export async function lightWalk(page: Page, options: { key: string; max: number; from?: string | undefined }): Promise<TabOrder> {
   await ensureHelpers(page);
   let startOn: TabStop | null = null;
+  let started: (() => Promise<void>) | null = null;
   if (options.from) {
     // The walk starts on the element itself: focus goes one stop back, so that the first press lands on it.
     const taken = await page.evaluate((where) => {
@@ -70,15 +72,7 @@ export async function lightWalk(page: Page, options: { key: string; max: number;
       }
     }
   } else {
-    // Start at the top of the document: a browser continues from where focus last was.
-    await page.evaluate(() => {
-      window.scrollTo(0, 0);
-      const previous = document.body.getAttribute("tabindex");
-      document.body.setAttribute("tabindex", "-1");
-      document.body.focus({ preventScroll: true });
-      if (previous === null) document.body.removeAttribute("tabindex");
-      else document.body.setAttribute("tabindex", previous);
-    });
+    started = await startAtTop(page);
   }
   const stops: TabStop[] = [];
   const seen = new Map<string, number>();
@@ -92,6 +86,8 @@ export async function lightWalk(page: Page, options: { key: string; max: number;
   }
   for (let index = stops.length; index < options.max; index++) {
     await page.keyboard.press(options.key);
+    await started?.();
+    started = null;
     let stop = await page.evaluate(() => (window as unknown as { __loepm: Helpers }).__loepm.focusedWhere());
     // Focus inside a frame of another origin cannot be read from the page itself; the frame is asked.
     if (stop && (stop.tag === "iframe" || stop.tag === "frame") && !stop.where.includes(" | ")) stop = (await insideFrame(page, stop)) ?? stop;

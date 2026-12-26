@@ -1,0 +1,3 @@
+#!/bin/sh
+# In front of the real opencode on the PATH of a start by loep: it starts that one behind the fence (../enter.ts).
+exec node "$(dirname "$0")/../enter.ts" opencode "$@"

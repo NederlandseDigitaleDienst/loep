@@ -75,10 +75,12 @@ function toFramePixels(shown: PNG, scale: { x: number; y: number }): Buffer {
  * the script context of the frame is looked up and every script is run in it.
  */
 async function frameSession(context: BrowserContext, page: Page, frame: Frame): Promise<CDPSession> {
+  // empty: a frame of the same process has no session of its own; the one around it is taken below
   const own = await context.newCDPSession(frame).catch(() => null);
   if (own) return own;
   let holder: Frame | null = frame.parentFrame();
   let session: CDPSession | null = null;
+  // empty: the frame around this one is tried next, and without any session this throws
   for (; holder && !session; holder = holder.parentFrame()) session = holder.parentFrame() ? await context.newCDPSession(holder).catch(() => null) : await context.newCDPSession(page);
   if (!session) throw new Error("het ingesloten venster is niet te bereiken");
   // Not Runtime.enable on this session: whoever asked for it detaches it, and then a later frame of another origin does not answer (#808).
@@ -273,9 +275,7 @@ export async function frameRecord(frame: Frame): Promise<FrameRecord> {
   } catch {
     // An address without an origin, such as about:srcdoc.
   }
-  const title = await frame
-    .frameElement()
-    .then((element) => element.evaluate((node) => (node as Element).getAttribute("title") ?? (node as Element).getAttribute("aria-label")))
-    .catch(() => null);
+  const element = await frame.frameElement();
+  const title = await element.evaluate((node) => (node as Element).getAttribute("title") ?? (node as Element).getAttribute("aria-label"));
   return { url, origin, title };
 }

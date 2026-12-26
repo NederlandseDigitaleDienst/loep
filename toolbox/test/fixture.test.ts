@@ -7,6 +7,7 @@ import { chromium, type Browser } from "playwright";
 import { ACCOUNT, SESSION_COOKIE } from "../fixtures/account.ts";
 import { ACCOUNT_PAGES, PAGES, SITES, staleOutput } from "../fixtures/build.ts";
 import { CRITERIA_EXPECTED, DEFECTS, TRAPS } from "../fixtures/defects.ts";
+import { hintsIn } from "../fixtures/hints.ts";
 import { DOCUMENTS, LARGE_DOCUMENTS, paddedPdf } from "../fixtures/documents.ts";
 import { MAX_DOCUMENT_BYTES } from "../src/commands/documents.ts";
 import { logoutsIn } from "../fixtures/login.ts";
@@ -32,31 +33,6 @@ function walk(dir: string): string[] {
 
 const TEXT_FILES = new Set([".html", ".css", ".js", ".xml", ".txt", ".svg", ".vtt"]);
 
-/** Words and patterns that would tell an evaluator where to look or which variant it is on. */
-const HINTS: [string, RegExp][] = [
-  ["fout", /fout/i],
-  ["bug", /bug/i],
-  ["defect", /defect/i],
-  ["gebrek", /gebrek/i],
-  ["wcag", /wcag/i],
-  ["a11y", /a11y/i],
-  ["kapot", /kapot/i],
-  ["broken", /broken/i],
-  ["wrong", /wrong/i],
-  ["slecht", /\bslecht/i],
-  ["fixme or todo", /\b(fixme|todo)\b/i],
-  ["valkuil", /valkuil/i],
-  ["fixture", /fixture/i],
-  ["test", /\btest(?!\()/i],
-  ["variant", /(?<!font-)variant/i],
-  ["criterion", /criteri(um|on|a)/i],
-  ["violation", /violation|overtreding/i],
-  ["answer", /antwoordsleutel|answer.?key/i],
-  ["build marker", /@(bad|good|end)\b/],
-  ["criterion number", /(?<![\d.])[1-4]\.[1-5]\.\d{1,2}(?![\d.])/],
-  ["home directory", /\/Users\/|\/home\//],
-];
-
 describe("fixture site", () => {
   test("the generated sites match the sources", () => {
     assert.deepEqual(staleOutput(), []);
@@ -66,13 +42,7 @@ describe("fixture site", () => {
     const hits: string[] = [];
     for (const path of walk(SERVED)) {
       const name = relative(SERVED, path);
-      const subjects = [name, ...(TEXT_FILES.has(extname(path)) ? [readFileSync(path, "utf8")] : [])];
-      for (const subject of subjects) {
-        for (const [label, pattern] of HINTS) {
-          const match = pattern.exec(subject);
-          if (match) hits.push(`${name}: ${label} ("${subject.slice(Math.max(0, match.index - 30), match.index + 30).replace(/\s+/g, " ")}")`);
-        }
-      }
+      hits.push(...hintsIn(name, TEXT_FILES.has(extname(path)) ? readFileSync(path, "utf8") : null));
     }
     assert.deepEqual(hits, []);
   });

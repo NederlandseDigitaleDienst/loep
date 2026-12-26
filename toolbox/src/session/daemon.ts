@@ -19,6 +19,7 @@ import { budgetOutPointNl, setSendDeadline, writeBudget, writeBudgets, writeBudg
 import { SEARCH_HELD_BACK_NL } from "../lib/reads.ts";
 import { loadSiteModel, STEP_NOT_FOUND_NL, type Postcondition, type SiteModel } from "../lib/sitemodel.ts";
 import { Images, ObservationLog, observationId, readObservation, type Locators, type Observation, type StartState, type StateRecord, type Step, type TargetRecord } from "./observations.ts";
+import { ObservationSigner } from "./provenance.ts";
 import { holds, POSTCONDITION_WAIT_MS } from "./recipe.ts";
 import { toolsOutcome, waitOutcome, type Services } from "./opinions.ts";
 import { SecondBrowsers } from "./second.ts";
@@ -29,9 +30,12 @@ import { documentOutcome } from "./document-command.ts";
 import { sheetOutcome } from "./sheet.ts";
 import { VOICEOVER_COMMAND_MS, voiceoverOutcome } from "./voiceover-command.ts";
 import { DEFAULT_DAEMON_LIMITS, DEFAULT_SESSION_LIMITS, Politeness, printedScope, type Blocked, type DaemonLimits, type Scope, type SessionLimits } from "./safety.ts";
+import { taskBudget } from "./task-budget.ts";
 import { find, homeOf, leftScope, openSurface, pageFacts, resolvePath, resolveRef, resolveStep, sayFrame, stateOf, syncRefs, tgs, toRecord, type Env, type Refused, type Surface, type TargetInfo } from "./surface.ts";
 import { runPace } from "../lib/pace.ts";
 import { openTimelineFrame } from "../lib/timeline.ts";
+import { compareChange, readChangeState, type ChangeState } from "../instruments/change.ts";
+import { isNotMeasured, orNotMeasured, type NotMeasured } from "../lib/not-measured.ts";
 
 /** The code a session measured with: evaluate names a session that ran on other code than the rest of the run. */
 const SESSION_TOOLBOX = (({ commit, dirty }) => ({ commit, dirty }))(toolchain(null).toolbox);
@@ -208,10 +212,14 @@ export class Daemon {
   /** WebKit and Firefox, started the first time a method asks for them. */
   private readonly second: SecondBrowsers;
   private toolsRecorded = false;
+  /** Signs what the sessions of this process write (#178). Made at the first start of a session, so a refused start leaves nothing in the run. */
+  private signer: ObservationSigner | null = null;
+  private readonly keysDir: string | null;
   lastCommandAt = Date.now();
 
-  private constructor(runDir: string, browser: Browser, scope: Scope, limits: DaemonLimits) {
+  private constructor(runDir: string, browser: Browser, scope: Scope, limits: DaemonLimits, keysDir: string | null) {
     this.runDir = runDir;
+    this.keysDir = keysDir;
     this.limits = limits;
     // The visit after a pause asks with the browser and the scope of the sessions, as an agent's next page would.
     const blockade = new Blockade(runDir, Date.now, undefined, undefined, { browser, scope });
@@ -226,8 +234,9 @@ export class Daemon {
     this.second = new SecondBrowsers(this.env, runSteps);
   }
 
-  static async create(runDir: string, scope: Scope, limits: Partial<DaemonLimits> = {}): Promise<Daemon> {
-    return new Daemon(runDir, await launchBrowser(), scope, { ...DEFAULT_DAEMON_LIMITS, ...runPace(runDir), ...limits });
+  /** `keysDir`: the folder outside the run where the key of this process is kept too; null keeps it only in the run. */
+  static async create(runDir: string, scope: Scope, limits: Partial<DaemonLimits> = {}, keysDir: string | null = null): Promise<Daemon> {
+    return new Daemon(runDir, await launchBrowser(), scope, { ...DEFAULT_DAEMON_LIMITS, ...runPace(runDir), ...limits }, keysDir);
   }
 
   get sessionCount(): number {
@@ -359,7 +368,7 @@ export class Daemon {
     return join(this.runDir, "observations", name, "session.json");
   }
 
-  private async start(name: string, limits: Partial<SessionLimits>, model: string | null = null, key?: string, owner: string | null = null): Promise<Response> {
+  private async start(name: string, named: Partial<SessionLimits>, model: string | null = null, key?: string, owner: string | null = null): Promise<Response> {
     // A session writes into the run: on a sealed run that breaks the seal. A recheck has a folder of its own outside the seal.
     refuseUnderSeal(this.sessionFilePath(name));
     // An agent that is gone cannot hand on its key: its session starts again, with what was used of its budget.
@@ -377,7 +386,8 @@ export class Daemon {
     }
     const released = this.sessions.size >= this.limits.maxSessions ? await this.releaseAbandoned() : [];
     if (this.sessions.size >= this.limits.maxSessions) throw new Error(tooManySessionsNl(this.placesNl(), this.limits.maxSessions));
-    const log = new ObservationLog(this.runDir, name);
+    this.signer ??= ObservationSigner.open(this.runDir, this.keysDir);
+    const log = new ObservationLog(this.runDir, name, this.signer);
     await log.init();
     // The budget belongs to the name of the session within the run, not to a process and not to one start:
     // whoever starts a session that existed before, after a stop or after the process went away, goes on with
@@ -385,6 +395,10 @@ export class Daemon {
     const filePath = this.sessionFilePath(name);
     const earlier = existsSync(filePath) ? await readJson<{ startedAt?: string; commands?: number; blocked?: number; outsideScopeLoaded?: Record<string, number>; limits?: Partial<SessionLimits>; models?: unknown; extensions?: unknown }>(filePath).catch(() => null) : null;
     const resumed = earlier && earlier.startedAt ? earlier : null;
+    // The task of the session says what it may use; whoever starts it can only name less (#178).
+    const task = taskBudget(this.runDir, name);
+    const limits: Partial<SessionLimits> = task ? { maxCommands: Math.min(named.maxCommands ?? task.maxCommands, task.maxCommands), maxMinutes: Math.min(named.maxMinutes ?? task.maxMinutes, task.maxMinutes) } : named;
+    const overTask = task !== null && ((named.maxCommands ?? 0) > task.maxCommands || (named.maxMinutes ?? 0) > task.maxMinutes);
     const asked = { ...DEFAULT_SESSION_LIMITS, ...limits };
     // What the session added itself stays: a later start names the budget of the task, and that is compared with what the session started with.
     const extensions = resumed && Array.isArray(resumed.extensions) ? (resumed.extensions as Extension[]) : [];
@@ -414,6 +428,7 @@ export class Daemon {
         model: models.length > 0 ? models.join(", ") : "niet opgegeven; geef het op met session start --model \"<naam en versie>\"",
         ...(resumed ? { note: `sessie bestond al: ${session.commands} van ${session.limits.maxCommands} gebruikt, ${Math.round(((Date.now() - session.startedAt) / 60_000) * 10) / 10} van ${session.limits.maxMinutes} minuten sinds de eerste start` } : {}),
         ...printedScope(this.env.scope.hosts),
+        ...(overTask ? { taskBudget: `de opdracht van deze sessie geeft ${task.maxCommands} commando's en ${task.maxMinutes} minuten; meer dan dat krijgt ze niet bij de start` } : {}),
         observations: `${log.relativeDir}/<nr>.json`,
         limits: { commandTimeoutSeconds: this.limits.commandTimeoutMs / 1000, navigationDelayMs: this.limits.navigationDelayMs, maxSessions: this.limits.maxSessions },
         ...(released.length > 0 ? { released: abandonedNl(released) } : {}),
@@ -933,6 +948,22 @@ export async function execute(context: Context, command: string, args: string[],
 export interface LastStepSpeech {
   /** Per document that was listened in; stays empty when the step replaced the page or is not an action on the page. */
   heard: Heard[];
+  /** Set when a document that was listened to did not say what was heard. */
+  notHeard?: NotMeasured;
+  /** Text that became visible outside every live region in that step, and where focus went. Absent when the step replaced the page. */
+  text?: { appeared: string[]; more: number; focus: string | null } | NotMeasured;
+}
+
+const MAX_TEXTS = 8;
+const CHANGE_NOT_READ = "wat er in de laatste stap op de pagina veranderde";
+
+/** What became visible since a reading and no live region says. Null when the document was replaced: then everything is new. */
+async function textOutsideRegions(page: Surface["page"], before: ChangeState): Promise<{ appeared: string[]; more: number; focus: string | null } | null> {
+  const after = await readChangeState(page);
+  const change = compareChange(before, after);
+  if (change.navigated) return null;
+  const outside = change.appeared.filter((text) => !after.live.some((said) => said.includes(text)));
+  return { appeared: outside.slice(0, MAX_TEXTS).map((text) => text.slice(0, 160)), more: Math.max(0, outside.length - MAX_TEXTS), focus: change.focus };
 }
 
 /** Execute recorded steps on a fresh page. Returns the first step that could not be done, or null. */
@@ -987,9 +1018,11 @@ export async function runSteps(env: Env, surface: Surface, steps: Step[], images
     }
     // The reader listens in the tab itself, and in the embedded frame the step acts in.
     const listening: Surface["page"][] = [];
+    let before: ChangeState | NotMeasured | null = null;
     if (speech && index === steps.length - 1 && step.command !== "goto") {
       const inner = info?.frame ? ((await homeOf(surface, info).catch(() => null))?.surface.page ?? null) : null;
       for (const page of [surface.top.page, ...(inner ? [inner] : [])]) if (await startListening(page).then(() => true, () => false)) listening.push(page);
+      before = await orNotMeasured(CHANGE_NOT_READ, readChangeState(surface.top.page));
     }
     // Worth saying only when the selector chain did not lead to the element by itself.
     if (info && info.matchedBy !== "selector") matches?.push(`stap ${index + 1} (${step.command}): gevonden via ${info.matchedBy === "role-and-name" ? "rol en naam" : info.matchedBy === "structure" ? "de plek in de code, zonder id" : "de selector, al is het element anders dan bij het opnemen"}`);
@@ -1012,7 +1045,12 @@ export async function runSteps(env: Env, surface: Surface, steps: Step[], images
     } finally {
       for (const page of listening) {
         const heard = await stopListening(page);
-        if (heard) speech!.heard.push(heard);
+        if (isNotMeasured(heard)) speech!.notHeard = heard;
+        else if (heard) speech!.heard.push(heard);
+      }
+      if (before) {
+        const text = isNotMeasured(before) ? before : await orNotMeasured(CHANGE_NOT_READ, textOutsideRegions(surface.top.page, before));
+        if (text) speech!.text = text;
       }
     }
   }

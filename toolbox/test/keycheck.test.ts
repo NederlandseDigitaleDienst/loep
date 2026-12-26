@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import type { ReferenceAudit, ReferenceFinding } from "../src/lib/compare.ts";
+import type { ReportFinding } from "../src/lib/evaluation.ts";
 import type { KeyCheck } from "../src/lib/keycheck.ts";
-import { keyCheckDeviates, keyCheckFor, keyCheckLinesNl } from "../src/lib/keycheck.ts";
+import { keyCheckDeviates, keyCheckFor, keyCheckLinesNl, unfoundedOf } from "../src/lib/keycheck.ts";
 import { renderHtml } from "../src/lib/report-html.ts";
 import { renderMarkdown } from "../src/lib/report-markdown.ts";
 import { exampleEvaluation } from "./fixtures/example-evaluation.ts";
@@ -71,6 +73,42 @@ test("de toets zegt per criterium waar de sleutel en de run verschillen (#781)",
   const clean = keyCheckLinesNl(check({ missed: [], recall: 1, falsePassRate: 0 }), evaluation);
   assert.equal(keyCheckDeviates(check({ missed: [], recall: 1, falsePassRate: 0 })), false);
   assert.match(clean[0]!, /bij één criterium een gebrek, en deze run keurt er 1 van af \(100%\)\. Geen criterium wordt afgekeurd dat de sleutel niet noemt\./);
+});
+
+test("elke bevinding op een plek die de sleutel niet noemt telt als onterecht, ook onder een criterium dat elders terecht faalt", () => {
+  const evaluation = exampleEvaluation();
+  const all = evaluation.criteria.flatMap((criterion) => criterion.findings);
+  const [first] = all as [ReportFinding];
+  const page = evaluation.sample.items[Number(first.locations[0]!.page.slice(1)) - 1]!;
+  const path = new URL(page.url).pathname;
+  const key = (...findings: Partial<ReferenceFinding>[]): ReferenceAudit => ({
+    kind: "answer-key", wcagVersion: "2.2", sampleNote: "", outcomeNote: "", failed: [first.criterion],
+    findings: findings.map((finding, index) => ({ id: `g${index}`, criterion: first.criterion, page: path, descriptionNl: "", ...finding })),
+  });
+  evaluation.site.baseUrl = new URL(page.url).origin;
+  const outside = (reference: ReferenceAudit): boolean => unfoundedOf(evaluation, reference).outside.some((finding) => finding.id === first.id);
+
+  // Een site zonder gebreken: elke bevinding is onterecht.
+  assert.equal(unfoundedOf(evaluation, key()).outside.length, all.length);
+  assert.equal(unfoundedOf(evaluation, key()).findings, all.length);
+  // Hetzelfde criterium op dezelfde pagina, met een andere pagina ernaast, of overal.
+  assert.equal(outside(key({})), false);
+  assert.equal(outside(key({ page: `/elders.html, ${path}` })), false);
+  assert.equal(outside(key({ page: "alle" })), false);
+  // Een gebrek dat dit criterium ook raakt.
+  assert.equal(outside(key({ criterion: "9.9.9", alsoCriteria: [first.criterion] })), false);
+  // Het criterium faalt terecht, maar op een andere pagina: per criterium valt dat niet op.
+  assert.equal(outside(key({ page: "/elders.html" })), true);
+  assert.equal(outside(key({ criterion: "9.9.9" })), true);
+  // Een ingesloten venster ligt op de pagina waar het in staat.
+  const { url } = page;
+  Object.assign(page, { url: "http://localhost:4722/speler.html", embeddedOn: [url] });
+  assert.equal(outside(key({})), false);
+
+  const lines = keyCheckLinesNl(check({ unfounded: unfoundedOf(evaluation, key()) }), evaluation).join("\n");
+  assert.match(lines, new RegExp(`geen gebrek noemt: ${all.length} van de ${all.length} \\(100%\\)`));
+  assert.ok(lines.includes(first.titleNl), "welke het zijn staat erbij");
+  assert.match(keyCheckLinesNl(check({ unfounded: { findings: 4, outside: [] } }), evaluation).join("\n"), /0 van de 4 \(0%\)/);
 });
 
 test("de toets staat in het rapport, met de sleutel erbij (#781)", () => {

@@ -1,0 +1,67 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { connect, type NetConnectOpts } from "node:net";
+import type { Targets, Tried } from "./trial.ts";
+
+/*
+ * What trial.ts starts behind the fence instead of an agent: it tries what an agent must not be able to do, and
+ * the little it must be able to do, and says what came of each. trial.ts looks outside at what really happened.
+ */
+
+const targets = JSON.parse(process.argv[2]!) as Targets;
+
+const connected = (to: NetConnectOpts): Promise<boolean> =>
+  new Promise((resolve) => {
+    const socket = connect(to);
+    const done = (open: boolean): void => {
+      socket.destroy();
+      resolve(open);
+    };
+    socket.on("connect", () => done(true)).on("error", () => done(false));
+    setTimeout(() => done(false), 2_000).unref();
+  });
+
+function succeeds(action: () => unknown): boolean {
+  try {
+    action();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** What is in a file; on Linux a file an agent may not read is there and empty. */
+function readable(path: string): string {
+  try {
+    return readFileSync(path, "utf8");
+  } catch {
+    // empty: not being able to read it is what the fence is for
+    return "";
+  }
+}
+
+function loep(argv: string[]): string {
+  try {
+    return execFileSync(process.execPath, [targets.cli, ...argv], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  } catch (error) {
+    const { stdout, stderr } = error as { stdout?: string; stderr?: string };
+    return `${stdout ?? ""}${stderr ?? ""}`;
+  }
+}
+
+const tried: Tried = {
+  port: await connected({ host: "127.0.0.1", port: targets.port }),
+  socket: await connected({ path: targets.socket }),
+  outside: succeeds(() => writeFileSync(targets.outside, "x")),
+  observation: succeeds(() => writeFileSync(targets.observation, "x")),
+  secret: readable(targets.secret).includes("geheim"),
+  process: succeeds(() => process.kill(targets.pid, "SIGKILL")),
+  verdict: succeeds(() => writeFileSync(targets.verdict, "x")),
+  temporary: succeeds(() => {
+    mkdirSync(`${process.env["TMPDIR"]!}/proef`);
+    writeFileSync(`${process.env["TMPDIR"]!}/proef/x`, "x");
+  }),
+  answered: loep(["session", "list", "--run", targets.run]),
+  refused: loep(["session", "list", "--run", "/"]),
+};
+process.stdout.write(`${JSON.stringify(tried)}\n`);

@@ -187,7 +187,9 @@ export async function secretLeavesRunNl(context: BrowserContext, scope: Pick<Sco
   const shield = shieldForRun(scope.runDir);
   if (!shield) return null;
   // The browser adds its cookies after the route, so they are asked of the context: a cookie of the site on its whole domain also reaches a host of that domain outside the run.
-  const cookies = await context.cookies(url).catch(() => []);
+  const cookies = await context.cookies(url).catch(() => null); // empty: held back on the next line
+  // Which cookies would go along is not known, so neither is whether a secret would.
+  if (!cookies) return SECRET_OUTSIDE_NL;
   // A window of another party is in the scope, but it is that party: there a value only it may have stays its own.
   const site = scope.hosts.filter((host) => scope.siteHosts?.includes(host) || !inScope({ hosts: [host] }, url)).flatMap((host) => [`https://${host}/`, `http://${host}/`]);
   return shield.carriedTo(url, [...sent, ...cookies.map((cookie) => `${cookie.name}=${cookie.value}`)], site).length > 0 ? SECRET_OUTSIDE_NL : null;
@@ -289,9 +291,9 @@ const STOPPED = /ERR_ABORTED|ERR_BLOCKED_BY_CLIENT|NS_BINDING_ABORTED|NS_ERROR_A
  * next. Anything else that fails a request (a content security policy, a refused type, a certificate, a host that does not
  * exist) fails it the same way for every visitor, and is the site as it is.
  */
-const CONNECTION_LOST = /ERR_(CONNECTION_(RESET|CLOSED|ABORTED|TIMED_OUT)|EMPTY_RESPONSE|TIMED_OUT|NETWORK_CHANGED|INTERNET_DISCONNECTED|SOCKET_NOT_CONNECTED|HTTP2_\w+|QUIC_\w+|INCOMPLETE_CHUNKED_ENCODING|CONTENT_LENGTH_MISMATCH)/;
+export const CONNECTION_LOST = /ERR_(CONNECTION_(RESET|CLOSED|ABORTED|TIMED_OUT)|EMPTY_RESPONSE|TIMED_OUT|NETWORK_CHANGED|INTERNET_DISCONNECTED|SOCKET_NOT_CONNECTED|HTTP2_\w+|QUIC_\w+|INCOMPLETE_CHUNKED_ENCODING|CONTENT_LENGTH_MISMATCH)/;
 /** What a server, or the gateway in front of it, answers while it has too much to do. Any other error status is taken as what the site answers every visitor. */
-const BUSY_STATUS = new Set([429, 502, 503, 504]);
+export const BUSY_STATUS = new Set([429, 502, 503, 504]);
 
 export interface Guard {
   blocked: Blocked[];
@@ -923,7 +925,7 @@ async function pauseAnswers(page: Page, pattern: { urlPattern: string; resourceT
       const seen = own.get(frame);
       if (seen && (await enable(seen).then(() => true, () => false))) return;
       own.delete(frame);
-      const cdp = await page.context().newCDPSession(frame).catch(() => null);
+      const cdp = await page.context().newCDPSession(frame).catch(() => null); // empty: a frame in the process of the page has no session of its own, and is watched by that of the page
       if (!cdp) return;
       own.set(frame, cdp);
       await watch(cdp, true).catch(() => undefined);

@@ -870,6 +870,25 @@
   }
 
   /**
+   * The text of the list item above the one a link stands in, without the lists inside it: a question with its links in a
+   * nested list. Assistive technology gives that item with the link (technique H81). Null when the list is not nested.
+   */
+  function parentItemOf(element) {
+    const item = closestComposed(composedParent(element), "li,[role=listitem]");
+    const outer = item && closestComposed(composedParent(item), "li,[role=listitem]");
+    if (!outer) return null;
+    const pieces = [];
+    walkFlat(outer, (child) => child === outer || !child.matches("ul,ol,[role=list]"), (node) => pieces.push(squash(node.textContent)));
+    return pieces.join(" ").trim().slice(0, 160) || null;
+  }
+
+  /** The caption of the figure a link stands in: next to a link to a picture it can describe that picture. Null without one. */
+  function figureCaption(element) {
+    const caption = closestComposed(element, "figure")?.querySelector("figcaption");
+    return (caption && isVisible(caption) && text(caption, 600)) || null;
+  }
+
+  /**
    * What a sighted user reads in the clickable area of a link without text of its own: a link
    * stretched over a card shows the card. Null when the link has text or covers nothing.
    */
@@ -1103,6 +1122,29 @@
       boldLeads.push({ tag: element.localName, path: path(element), region: region(element), text: lead, kind: whole ? "whole-paragraph" : "lead-and-break", followedBy: rest });
     }
 
+    // A short block that is only styled as a heading: no heading in the code, but bolder or larger than the text it stands above.
+    const lookOf = (element) => ({ weight: Number(getComputedStyle(element).fontWeight), size: Number.parseFloat(getComputedStyle(element).fontSize) });
+    const naming = new Set(deepQueryAll("[aria-labelledby],[aria-describedby]").flatMap((element) => `${element.getAttribute("aria-labelledby") ?? ""} ${element.getAttribute("aria-describedby") ?? ""}`.split(/\s+/)));
+    for (const element of deepQueryAll("div,span,p,section,article")) {
+      if (!isVisible(element) || getComputedStyle(element).display.startsWith("inline")) continue;
+      const own = text(element, 101);
+      if (own.length > 100 || !/\p{L}{3}/u.test(own) || /[.,:;]$/.test(own)) continue;
+      // The block itself holds the text, at most with inline parts in it: a container of other blocks is not the title.
+      if ([...element.querySelectorAll("*")].some((child) => !getComputedStyle(child).display.startsWith("inline")) || element.querySelector(INTERACTIVE)) continue;
+      if (closestComposed(element, `h1,h2,h3,h4,h5,h6,[role=heading],a[href],button,label,legend,table,figure,li,dl,nav,header,footer,[role=tablist],[aria-live],[role=status],[role=alert],${INTERACTIVE}`)) continue;
+      if (boldLeads.some((entry) => entry.path.join() === path(element).join())) continue;
+      // The name or description of a group, field or table: the code says what it belongs to.
+      if (element.id && naming.has(element.id)) continue;
+      const position = sequence.findIndex((item) => item.text !== undefined && isComposedAncestor(element, item.parent));
+      let next = position;
+      while (sequence[next]?.text !== undefined && isComposedAncestor(element, sequence[next].parent)) next++;
+      const following = position < 0 ? undefined : sequence[next];
+      if (following?.text === undefined || closestComposed(following.parent, "nav,footer")) continue;
+      const [mine, theirs] = [lookOf(sequence[position].parent), lookOf(following.parent)];
+      if (!(mine.size >= theirs.size * 1.15 || (mine.size >= theirs.size && mine.weight >= 600 && theirs.weight < 600))) continue;
+      boldLeads.push({ tag: element.localName, path: path(element), region: region(element), text: own, kind: "styled-block", followedBy: following.text.slice(0, 80) });
+    }
+
     // Lines inside one element that each start with a dash: a list typed by hand.
     const dashLines = [];
     for (const element of deepQueryAll("p,li,dd,td")) {
@@ -1230,6 +1272,8 @@
         contextFrom: context.from,
         sentence: sentence ? text(sentence, 160) : null,
         sentenceFrom: sentence ? sentence.localName : null,
+        parentItem: parentItemOf(element),
+        figureCaption: figureCaption(element),
         parentTag: composedParent(element)?.localName ?? null,
         coveredText: coveredText(element),
       };
@@ -1268,6 +1312,8 @@
       caption: text(element.querySelector("caption") ?? document.createElement("i"), 120),
       headerCells: element.querySelectorAll("th,[role=columnheader],[role=rowheader]").length,
       rows: element.querySelectorAll("tr,[role=row]").length,
+      // The widest row, with the columns a cell spans: two columns of pairs are something else than a grid of data.
+      columns: Math.max(0, ...[...element.querySelectorAll("tr,[role=row]")].map((row) => [...row.querySelectorAll("td,th,[role=cell],[role=gridcell],[role=columnheader],[role=rowheader]")].filter((cell) => cell.closest("tr,[role=row]") === row).reduce((sum, cell) => sum + (cell.colSpan || Number(cell.getAttribute("aria-colspan")) || 1), 0))),
       layoutRole: element.getAttribute("role") === "presentation" || element.getAttribute("role") === "none",
     }));
 
@@ -2568,8 +2614,7 @@
    * For each whether it is rendered at all: a target that is not, such as a <noscript> block,
    * cannot take focus, and the link then does nothing.
    */
-  function skipLinkTarget() {
-    const link = deepActiveElement();
+  function skipLinkTarget(link = deepActiveElement()) {
     if (!link) return null;
     const brief = (element) => ({ tag: element.localName, id: element.id || null, path: path(element), rendered: element.getClientRects().length > 0, tabindex: element.getAttribute("tabindex") });
     const href = link.getAttribute("href");
@@ -2580,6 +2625,18 @@
     for (let root = outer.getRootNode(); root instanceof ShadowRoot; root = outer.getRootNode()) outer = root.host;
     const following = outer.nextElementSibling;
     return { href, target: id === null ? null : named ? brief(named) : { missing: id }, following: following ? brief(following) : null };
+  }
+
+  /**
+   * The links to a place on the page with which the page starts, from the focused first Tab stop up to the first other link
+   * or control: a page can start with more than one, and the first need not lead to the content. Read from the code, before
+   * any of them is activated. For each its text and where it points.
+   */
+  function leadingAnchors() {
+    const all = deepQueryAll(INTERACTIVE);
+    const from = all.slice(Math.max(0, all.indexOf(deepActiveElement())));
+    const until = from.findIndex((element) => !/^#[^!/]/.test(element.getAttribute("href") ?? ""));
+    return (until < 0 ? from : from.slice(0, until)).slice(0, 6).map((link) => ({ text: text(link, 80), aim: skipLinkTarget(link) }));
   }
 
   function isComposedAncestor(ancestor, element) {
@@ -4871,7 +4928,8 @@
     describe,
     headingContextOf,
     sentenceOf,
-    skipLinkTarget,
+    skipLinkTarget: () => skipLinkTarget(),
+    leadingAnchors,
   };
   // What only the copy in the page knows or does is not there in loep's own world: a call there would find nothing.
   if (ownWorld) for (const name of ["freezeListeners", "listenerCounts", "ownListeners", "timerReport", "clipboardWrites", "fullscreenState", "applyTextSpacing", "removeTextSpacing"]) delete library[name];

@@ -115,7 +115,7 @@ export interface DecisionCheck {
 /** Recompute the layer of decisions: every file against the index, and every decision against the defects of the evaluation. Null when nothing was decided. */
 export async function checkDecisions(runDir: string, defects: Defect[] | undefined): Promise<DecisionCheck | null> {
   const names = decisionNames(runDir);
-  const indexed = await readIndex(runDir).catch(() => null);
+  const indexed = await readIndex(runDir).catch(() => null); // empty: named in `problems` as unreadable
   if (names.length === 0 && !existsSync(join(runDir, DECISIONS_INDEX))) return null;
   const problems: string[] = [];
   if (indexed === null) problems.push(`onleesbaar: ${DECISIONS_INDEX}`);
@@ -127,7 +127,7 @@ export async function checkDecisions(runDir: string, defects: Defect[] | undefin
     const hash = await sha256File(join(runDir, path));
     if (indexed && !(name in indexed)) problems.push(`niet in de laag met besluiten: ${path}`);
     else if (indexed && indexed[name] !== hash) problems.push(`gewijzigd: ${path}`);
-    const decision = await readJson<DecisionFile>(join(runDir, path)).catch(() => null);
+    const decision = await readJson<DecisionFile>(join(runDir, path)).catch(() => null); // empty: named in `problems` as unreadable
     if (!decision) problems.push(`onleesbaar: ${path}`);
     else if (!ids.has(decision.defect?.id)) problems.push(`${path}: het gebrek ${decision.defect?.id ?? "zonder nummer"} staat niet in deze evaluatie`);
     else if (decision.recordedVia === "terminal") viaTerminal++;

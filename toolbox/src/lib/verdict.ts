@@ -1835,6 +1835,14 @@ export function validateCandidates(input: unknown, context: CandidateContext): s
   return problems;
 }
 
+/**
+ * The version of the rules a verdict is held to: `validateJudgeVerdict`, `validateVerification` and
+ * `validateFinish`, and what `ruleProblems` adds to them. It stands in the stamp of a verdict. Raise it when
+ * a rule changes, so a refusal can say that the verdict was accepted under an earlier one. `evaluate` applies
+ * the rules again whatever the stamp says, so a version that was not raised lets nothing through.
+ */
+export const VERDICT_RULES_VERSION = 1;
+
 /** Every observation id a verdict leans on, sorted: what a stamp binds the verdict to. */
 export function citedObservations(verdict: Verdict, observations: { has(ref: string): boolean }): string[] {
   const refs = [

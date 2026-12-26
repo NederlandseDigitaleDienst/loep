@@ -9,6 +9,7 @@ import { checkSeal, seal } from "../src/commands/verify.ts";
 import { canonicalJson, sha256 } from "../src/lib/canonical.ts";
 import { writeManifest } from "../src/lib/manifest.ts";
 import { Images, ObservationLog } from "../src/session/observations.ts";
+import { ObservationSigner } from "../src/session/provenance.ts";
 import { exampleEvaluation } from "./fixtures/example-evaluation.ts";
 import { typesSeal } from "./fixtures/terminal.ts";
 import { tempDir } from "./temp-dir.ts";
@@ -51,11 +52,12 @@ test("a report made again after the seal leaves the seal whole, because the repo
 test("a writer that lands under the seal is refused in a sealed run", async () => {
   const dir = run();
   await writeManifest(dir, { command: "evaluate" });
+  const signer = ObservationSigner.open(dir, null);
   await seal(dir);
 
   // A step in the manifest, and a session that writes an observation or a picture, would change the evidence.
   await assert.rejects(writeManifest(dir, { command: "documents" }), /deze run is verzegeld, en manifest\.json valt onder het zegel/);
-  const log = new ObservationLog(dir, "regie-chat2");
+  const log = new ObservationLog(dir, "regie-chat2", signer);
   await assert.rejects(log.write({ nr: 1 } as never), /deze run is verzegeld, en observations\/regie-chat2\/0001\.json valt onder het zegel/);
   const images = new Images(dir, "observations/regie-chat2/0002");
   assert.throws(() => images.image(), /deze run is verzegeld/);

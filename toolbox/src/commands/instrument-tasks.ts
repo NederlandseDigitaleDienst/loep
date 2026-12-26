@@ -65,6 +65,7 @@ import {
   passedOnPointNl,
   SENDING_BUDGET_OUT,
   NOT_SENT,
+  VERDICT_RULES_VERSION,
 } from "../lib/verdict.ts";
 import { CRITERIA, criterionById } from "../lib/wcag.ts";
 import { agentLoginNl } from "../lib/login.ts";
@@ -77,6 +78,7 @@ import { refuseUnderSeal } from "../lib/seal.ts";
 import { siteHosts, siteLabel } from "../lib/origins.ts";
 import { sweepIncompleteNl } from "../lib/sweep-coverage.ts";
 import { stopSessions } from "../session/client.ts";
+import { ObservationOrigin, refusedObservationNl } from "../session/provenance.ts";
 
 /*
  * The flow of a run with a site model: an agent walks every page type and leaves candidates,
@@ -455,11 +457,12 @@ export async function loadInstrumentIndex(runDir: string): Promise<InstrumentInd
   return readJson<InstrumentIndex>(join(runDir, INDEX));
 }
 
-/** Every observation record of the run, and the hash of the file each came from. */
-export function loadObservations(runDir: string): { index: ObservationIndex; records: Map<string, ObservationRecordLike & { target?: { path: string[] } | null; page?: { url: string } | null; state: { id?: string; start: unknown; steps?: unknown[] } | null }>; sha: (id: string) => string | null } {
+/** Every observation record of the run that its session process wrote, the hash of the file each came from, and what is known of their origin (#178). */
+export function loadObservations(runDir: string): { origin: ObservationOrigin; index: ObservationIndex; records: Map<string, ObservationRecordLike & { target?: { path: string[] } | null; page?: { url: string } | null; state: { id?: string; start: unknown; steps?: unknown[] } | null }>; sha: (id: string) => string | null } {
   const root = join(runDir, "observations");
   const records = new Map<string, ObservationRecordLike & { target?: { path: string[] } | null; page?: { url: string } | null; state: { id?: string; start: unknown; steps?: unknown[] } | null }>();
   const hashes = new Map<string, string>();
+  const origin = new ObservationOrigin(runDir);
   for (const session of existsSync(root) ? readdirSync(root).sort() : []) {
     const dir = join(root, session);
     let files: string[];
@@ -470,12 +473,14 @@ export function loadObservations(runDir: string): { index: ObservationIndex; rec
     }
     for (const file of files.filter((name) => /^\d+\.json$/.test(name)).sort()) {
       const text = readFileSync(join(dir, file), "utf8");
+      const hash = sha256(text);
+      if (origin.check(session, file.slice(0, -5), hash).standing === "refused") continue;
       const record = JSON.parse(text) as ObservationRecordLike;
       records.set(record.id, record);
-      hashes.set(record.id, sha256(text));
+      hashes.set(record.id, hash);
     }
   }
-  return { index: indexObservations(records.values()), records, sha: (id) => hashes.get(id) ?? null };
+  return { origin, index: indexObservations(records.values()), records, sha: (id) => hashes.get(id) ?? null };
 }
 
 /** What the walk-through prompt reads of a saved recipe. */
@@ -587,16 +592,19 @@ interface VerdictStamp {
 
 const observationHashes = (ids: string[], sha: (id: string) => string | null): Record<string, string> => Object.fromEntries(ids.map((id) => [id, sha(id) ?? "missing"]));
 
-async function stampMatches(runDir: string, path: string, expected: object | null): Promise<boolean> {
-  if (expected === null || !existsSync(join(runDir, stampOf(path)))) return false;
-  const { stampedAt: _stampedAt, ...stamp } = await readJson<Record<string, unknown>>(join(runDir, stampOf(path)));
-  return canonicalJson(stamp) === canonicalJson(expected);
+/** The stamp next to a result when it says what is expected of it, or else null. The version of the rules in it is no part of that: the rules themselves are applied again. */
+async function matchingStamp(runDir: string, path: string, expected: object | null): Promise<{ rules?: unknown } | null> {
+  if (expected === null || !existsSync(join(runDir, stampOf(path)))) return null;
+  const { stampedAt: _stampedAt, rules, ...stamp } = await readJson<Record<string, unknown>>(join(runDir, stampOf(path)));
+  return canonicalJson(stamp) === canonicalJson(expected) ? { rules } : null;
 }
 
 async function walkStamp(runDir: string, walk: WalkTask, sha: (id: string) => string | null): Promise<WalkStamp | null> {
   if (!existsSync(join(runDir, walk.output))) return null;
   const list = await readJson<Partial<CandidateList>>(join(runDir, walk.output));
   const cited = [...(list.states ?? []).flatMap((state) => state.evidence ?? []), ...(list.candidates ?? []).flatMap((candidate) => candidate.evidence ?? [])];
+  // An observation that is not there, or that the session process did not write: `check-walk` never lets that through, so no stamp can stand for it.
+  if (cited.some((id) => sha(id) === null)) return null;
   return { promptSha256: await sha256File(join(runDir, walk.prompt)), outputSha256: await sha256File(join(runDir, walk.output)), observations: observationHashes([...new Set(cited)].sort(), sha) };
 }
 
@@ -633,16 +641,60 @@ async function baseHashes(runDir: string, task: InstrumentTask, observations: Re
 }
 
 export async function walkIsCurrent(runDir: string, walk: WalkTask, observations = loadObservations(runDir)): Promise<boolean> {
-  return stampMatches(runDir, walk.output, await walkStamp(runDir, walk, observations.sha));
+  return (await matchingStamp(runDir, walk.output, await walkStamp(runDir, walk, observations.sha))) !== null;
 }
 
-export async function instrumentVerdictIsCurrent(runDir: string, task: InstrumentTask, round: Round, observations = loadObservations(runDir)): Promise<boolean> {
+/**
+ * Whether a verdict counts, and why not.
+ * - `stamp`: it was never validated, or something it rests on changed since;
+ * - `origin`: it cites an observation that the session process did not write;
+ * - `rules`: the rules of now refuse it, whatever its stamp says (#178).
+ * `olderRulesNl`: it counts although the rules of now refuse it. Only for a verdict from before stamps named
+ * their rules, on observations nobody signed: a run of then stays readable, and `evaluate` says so.
+ */
+export type VerdictStanding = { counts: true; olderRulesNl?: string } | { counts: false; why: "stamp" | "origin" | "rules"; detailNl: string };
+
+/** What the rules said of a verdict, per set of observations: one command asks for the same verdict many times. */
+const rulesSaid = new WeakMap<ReturnType<typeof loadObservations>, Map<string, string[]>>();
+
+export async function verdictStanding(runDir: string, task: InstrumentTask, round: Round, observations = loadObservations(runDir)): Promise<VerdictStanding> {
   const part = partOf(task, round);
-  if (!part) return false;
-  if (!(await stampMatches(runDir, part.output, await verdictStamp(runDir, task, round, observations)))) return false;
+  const lapsed = { counts: false, why: "stamp", detailNl: "geen stempel dat bij deze opdracht en dit bewijs hoort" } as const;
+  if (!part || !existsSync(join(runDir, part.output))) return lapsed;
+  const forged = refusedCited(await readJson<Verdict>(join(runDir, part.output)).catch(() => null), observations); // empty: a half-written file is no verdict, and it has no stamp that matches
+  if (forged.length > 0) return { counts: false, why: "origin", detailNl: forged.join("; ") };
+  const expected = await verdictStamp(runDir, task, round, observations);
+  const stamp = await matchingStamp(runDir, part.output, expected);
+  if (stamp === null) return lapsed;
   // The stamp of a finishing verdict names the verdicts it built on, so it needs no judge of its own.
-  return round !== "final" || instrumentVerdictIsCurrent(runDir, task, "judge", observations);
+  if (round === "final") {
+    const judge = await verdictStanding(runDir, task, "judge", observations);
+    if (!judge.counts) return { ...judge, detailNl: `het oordeel van de beoordelaar telt niet: ${judge.detailNl}` };
+  }
+  const said = rulesSaid.get(observations) ?? new Map<string, string[]>();
+  rulesSaid.set(observations, said);
+  const key = canonicalJson(expected);
+  const problems = said.get(key) ?? (await ruleProblems(runDir, task, round, observations).catch((error: Error) => [error.message]));
+  said.set(key, problems);
+  // Every stamp of now names its rules. Without them it is from before, or written by hand: only a session from before gets the benefit of the doubt.
+  if (stamp.rules === undefined && !observations.origin.predates(part.session)) return { counts: false, why: "rules", detailNl: "het stempel noemt geen versie van de regels, en check-verdict zet die er altijd in" };
+  if (problems.length === 0) return { counts: true };
+  if (stamp.rules === undefined) return { counts: true, olderRulesNl: problems[0]! };
+  return { counts: false, why: "rules", detailNl: `aangenomen onder versie ${String(stamp.rules)} van de regels, geweigerd onder versie ${VERDICT_RULES_VERSION}: ${problems[0]}${problems.length > 1 ? ` (en nog ${problems.length - 1})` : ""}` };
 }
+
+/** The observations a verdict cites that do not count, each with the reason, as an agent is told. */
+function refusedCited(verdict: Verdict | null, observations: ReturnType<typeof loadObservations>): string[] {
+  const { refused } = observations.origin;
+  if (verdict === null || refused.size === 0) return [];
+  try {
+    return citedObservations(verdict, refused).map((id) => refusedObservationNl(id, refused.get(id)!));
+  } catch {
+    return []; // empty: a verdict without its form cites nothing, and the rules refuse it for that
+  }
+}
+
+export const instrumentVerdictIsCurrent = async (runDir: string, task: InstrumentTask, round: Round, observations = loadObservations(runDir)): Promise<boolean> => (await verdictStanding(runDir, task, round, observations)).counts;
 
 /** The verdict a criterion stands on before the finishing round: that of the verifier, or that of the judge when no verifier's came, or none. */
 export interface Standing {
@@ -1853,14 +1905,46 @@ export async function checkInstrumentVerdict(runDir: string, criterionId: string
   const part = partOf(task, round);
   if (!part) return [round === "finish" ? "this criterion has no task for the finishing round: it comes only for a criterion the evaluation itself left open, once every verifier is in (run tasks again)" : "the task for the verification is not written yet; run tasks again once every judge verdict is in"];
   const observations = loadObservations(runDir);
-  const dossierText = readFileSync(join(runDir, task.dossier), "utf8");
-  const dossier = JSON.parse(dossierText) as { evidence: Record<string, unknown>; legend: Record<string, unknown>; site?: { baseUrl?: string; origins?: string[] } };
   let verdict: Verdict;
   try {
     verdict = await readJson<Verdict>(join(runDir, part.output));
   } catch (error) {
     return [`cannot read ${part.output}: ${(error as Error).message}`];
   }
+  if (round === "final" && !(await instrumentVerdictIsCurrent(runDir, task, "judge", observations))) return ["the verdict of the judge must be validated, and unchanged since, before the verification"];
+  const receiving = round === "final" ? receivingCriteria(index, verdict) : new Map<string, string>();
+  const problems = [...refusedCited(verdict, observations), ...(await ruleProblems(runDir, task, round, observations, (criterion) => receiving.get(criterion) ?? null))];
+  // What depends on the moment, such as what is left of the budget for sending, is asked here only: later it says nothing about the verdict.
+  const permission = writesForRun(runDir);
+  // The budget of the origin the point names; a point that names none is held against the budget with the least left.
+  const budgetOf = (origins: string[]): WriteBudget | null => {
+    if (!permission) return null;
+    // A finisher is asked by its own session: the finishing round may use what was kept for criteria that sent nothing (#899).
+    const sender = round === "finish" ? part.session : criterionSender(task.criterion);
+    const budgets = origins.length > 0 ? [writeBudget(runDir, permission, Date.now(), sender, origins[0])] : writeBudgets(runDir, permission, Date.now(), sender);
+    return budgets.reduce((least, budget) => (budget.left < least.left ? budget : least));
+  };
+  problems.push(...notSentPointProblems(verdict.missingNl, permission, budgetOf));
+  // A run without an inventory has no scope to hold a point against.
+  const scope = await scopeForRun(runDir, {}).catch(() => null);
+  if (scope) problems.push(...outsideScopePointProblems(verdict.missingNl, (url) => inScope(scope, url), originsHeldBack(observations.records.values(), part.session), hostsLoaded(runDir), originsRefused(observations.records.values())));
+  if (problems.length === 0) await stampNow(runDir, part.output, { ...(await verdictStamp(runDir, task, round, observations))!, rules: VERDICT_RULES_VERSION });
+  return problems;
+}
+
+/**
+ * What the rules say against a verdict, from what does not change once it is given: the verdict, its dossier,
+ * its candidates, its procedure and the observations of the run. `check-verdict` asks it, and everything that
+ * takes a verdict over asks it again, so a stamp alone never carries one (#178). `cannotReceive` is only for
+ * `check-verdict`: which criteria a run has can change after the verdict.
+ */
+async function ruleProblems(runDir: string, task: InstrumentTask, round: Round, observations: ReturnType<typeof loadObservations>, cannotReceive?: (criterion: string) => string | null): Promise<string[]> {
+  const part = partOf(task, round)!;
+  const criterionId = task.criterion;
+  const dossierText = readFileSync(join(runDir, task.dossier), "utf8");
+  if (sha256(dossierText) !== task.dossierSha256) return [`${task.dossier} changed after tasks wrote it: run tasks again, which writes it anew`];
+  const dossier = JSON.parse(dossierText) as { evidence: Record<string, unknown>; legend: Record<string, unknown>; site?: { baseUrl?: string; origins?: string[] } };
+  const verdict = await readJson<Verdict>(join(runDir, part.output));
   // A verdict by an agent that could not see the screenshots does not count, a failure no more than a pass (#800).
   if (imagesNotSeen(verdict) !== null) return [IMAGES_NOT_SEEN_PROBLEM_NL];
   // Whose elements are someone else's is said at inventory; a run without it has no vendor to advise.
@@ -1896,34 +1980,18 @@ export async function checkInstrumentVerdict(runDir: string, criterionId: string
     if (verdict.outcome === "passed") problems.push(...unreadPartsProblems(dossier as unknown as Record<string, unknown>, dossierReads(readsOfSession(runDir, part.session), task.dossier, sha256(dossierText)), part.session));
   }
   else if (round === "finish") problems = validateFinish(verdict, { ...context, session: part.session, openPoints: task.finish!.points, exempt: exemptDocumentsOf(runDir) });
-  else if (!(await instrumentVerdictIsCurrent(runDir, task, "judge", observations))) problems = ["the verdict of the judge must be validated, and unchanged since, before the verification"];
   else {
-    const receiving = receivingCriteria(index, verdict);
     problems = validateVerification(verdict, {
       ...context,
       session: part.session,
       judge: await readJson<Verdict>(join(runDir, task.judge.output)),
       ...procedureOfTask(runDir, part.prompt),
-      cannotReceive: (criterion) => receiving.get(criterion) ?? null,
+      ...(cannotReceive ? { cannotReceive } : {}),
     });
   }
   problems.push(...budgetPointProblems(runDir, verdict, part.session));
   // Read only once the verdict has its form: it walks the findings and what they cite.
   if (problems.length === 0) problems.push(...frameFocusProblems(verdict, dossier.legend, observations.records));
-  const permission = writesForRun(runDir);
-  // The budget of the origin the point names; a point that names none is held against the budget with the least left.
-  const budgetOf = (origins: string[]): WriteBudget | null => {
-    if (!permission) return null;
-    // A finisher is asked by its own session: the finishing round may use what was kept for criteria that sent nothing (#899).
-    const sender = round === "finish" ? part.session : criterionSender(task.criterion);
-    const budgets = origins.length > 0 ? [writeBudget(runDir, permission, Date.now(), sender, origins[0])] : writeBudgets(runDir, permission, Date.now(), sender);
-    return budgets.reduce((least, budget) => (budget.left < least.left ? budget : least));
-  };
-  problems.push(...notSentPointProblems(verdict.missingNl, permission, budgetOf));
-  // A run without an inventory has no scope to hold a point against.
-  const scope = await scopeForRun(runDir, {}).catch(() => null);
-  if (scope) problems.push(...outsideScopePointProblems(verdict.missingNl, (url) => inScope(scope, url), originsHeldBack(observations.records.values(), part.session), hostsLoaded(runDir), originsRefused(observations.records.values())));
-  if (problems.length === 0) await stampNow(runDir, part.output, (await verdictStamp(runDir, task, round, observations))!);
   return problems;
 }
 

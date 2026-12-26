@@ -8,6 +8,7 @@ test/blockade.test.ts
 test/blocker-steps.test.ts
 test/boundary-loop.test.ts
 test/budget.test.ts
+test/busy-commands.test.ts
 test/busy-page.test.ts
 test/calibration.test.ts
 test/challenge.test.ts
@@ -23,8 +24,10 @@ test/coverage-sweep.test.ts
 test/cutout.test.ts
 test/dialog-engines.test.ts
 test/disruptions.test.ts
+test/dossier-facts.test.ts
 test/environment-reads.test.ts
 test/evaluate-finish.test.ts
+test/expert-form.test.ts
 test/failing-calls.test.ts
 test/fixed-layers.test.ts
 test/fixture-reads.test.ts
@@ -32,7 +35,9 @@ test/focus-elsewhere.test.ts
 test/forms-in-states.test.ts
 test/frames.test.ts
 test/gestures.test.ts
+test/harness/fence-hostile.test.ts
 test/harness/started.test.ts
+test/hard-pages.test.ts
 test/hover-pointer.test.ts
 test/inventory-resume.test.ts
 test/inventory.test.ts
@@ -54,10 +59,12 @@ test/outside-reads.test.ts
 test/page-language.test.ts
 test/page-not-loaded.test.ts
 test/page-replaces-helpers.test.ts
+test/part-not-loaded.test.ts
 test/paste.test.ts
 test/probe.test.ts
 test/probes.test.ts
 test/radio-groups.test.ts
+test/quick-from.test.ts
 test/quick-testsite.test.ts
 test/reads.test.ts
 test/recheck.test.ts

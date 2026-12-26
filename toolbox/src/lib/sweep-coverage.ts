@@ -61,8 +61,8 @@ const REASONS_NAMED = 4;
 /**
  * Every value that an instrument marked as not measured, as one gap per page and per state: a new sweep measures it again,
  * and what still fails after that is a limitation, so that nobody reads it as "nothing found" (#180). The marks stand in
- * what the interaction probe found, in the colours of links and buttons under the pointer and with focus, and in what a
- * state kept from sending its form; a measurement of a page that fails as a
+ * what the interaction probe found, in the colours of links and buttons under the pointer and with focus, in audio and
+ * video, in pasting, in the embedded windows that were counted, and in what a state said or kept from sending its form; a measurement of a page that fails as a
  * whole has no file or says `failedNl`, and is a gap of `coverage`.
  */
 function notMeasuredGaps(run: RunData): SweepCoverageGap[] {
@@ -80,7 +80,9 @@ function notMeasuredGaps(run: RunData): SweepCoverageGap[] {
     for (const row of rows as { page?: string; state?: string }[]) add(row.page ?? null, row.state, findNotMeasured(row, [part]));
   }
   for (const entry of run.contrast ?? []) add(run.pages.find((page) => page.item.slug === entry.slug)?.label ?? entry.slug, undefined, findNotMeasured(entry.hoverFocus, ["contrast", "hoverFocus"]));
-  for (const [id, evidence] of Object.entries(run.stateEvidence ?? {})) add(null, id, findNotMeasured(evidence?.timeLimitsAfterSubmit, ["timeLimitsAfterSubmit"]));
+  for (const page of run.pages) add(page.label, undefined, findNotMeasured({ media: page.media, mediaAtLoad: page.facts.media, paste: page.paste, operables: page.operablesNotRead }));
+  for (const [id, evidence] of Object.entries(run.stateEvidence ?? {})) add(null, id, findNotMeasured({ timeLimitsAfterSubmit: evidence?.timeLimitsAfterSubmit, media: evidence?.media, paste: evidence?.paste }));
+  for (const state of run.siteStates?.states ?? []) add(null, state.id, findNotMeasured(state.spokenByItself, ["spokenByItself"]));
   return [...places.values()].map(({ marks, ...place }) => {
     const reasons = [...new Set(marks.map((mark) => mark.reasonNl))];
     const named = `${reasons.slice(0, REASONS_NAMED).join("; ")}${reasons.length > REASONS_NAMED ? `; en ${reasons.length - REASONS_NAMED} andere redenen` : ""}`;

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { chromium, type Browser } from "playwright";
 import { INJECTED_FAULTS, methodById, packageVersion } from "../src/instruments/methods/registry.ts";
-import { readAloud, REVEALED_NOTE, SIMULATED_NOTE, speechDifferences, speechSource, startListening, stopListening } from "../src/instruments/methods/speech.ts";
+import { readAloud, REVEALED_NOTE, SIMULATED_NOTE, speechDifferences, speechSource, startListening, stopListening, type Heard } from "../src/instruments/methods/speech.ts";
 import { Daemon, type Response } from "../src/session/daemon.ts";
 import type { Observation } from "../src/session/observations.ts";
 import type { SpeakAnswer } from "../src/session/speak.ts";
@@ -224,7 +224,7 @@ test("the simulated reader leaves the page as it found it", async () => {
   await startListening(page);
   await page.click("#send-shown");
   await page.focus("#mail");
-  assert.deepEqual((await stopListening(page))?.spoken, ["polite: Bedankt voor uw bericht."]);
+  assert.deepEqual(((await stopListening(page)) as Heard).spoken, ["polite: Bedankt voor uw bericht."]);
   // The package would replace the clipboard and the focus function of the page; the toolbox takes that part out.
   const same = await page.evaluate((before) => {
     const card = document.querySelector("speech-card")!;
@@ -258,7 +258,7 @@ test("the simulated reader knows what the standard keeps from assistive technolo
     await startListening(page);
     await page.evaluate(change);
     await page.waitForTimeout(50);
-    return (await stopListening(page))!;
+    return (await stopListening(page)) as Heard;
   };
   const nothing = { spoken: [], revealed: [], suppressed: [], attributeChanges: 0 };
   assert.deepEqual(await after('<div id="s" role="alert"></div>', 'document.getElementById("s").innerHTML = "<p>Fout: vul uw naam in</p>"'), { ...nothing, spoken: ["assertive: Fout: vul uw naam in"] });

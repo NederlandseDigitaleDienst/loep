@@ -25,6 +25,7 @@ import { guardedDownload, scopeForRun, type Guard } from "../session/safety.ts";
 import type { SiteStates } from "./modelsweep.ts";
 import type { Sample } from "./sample.ts";
 import { StreamRecorder } from "./stream-recorder.ts";
+import { type NotMeasured } from "../lib/not-measured.ts";
 
 /** Raise when what a row holds or how it is measured changes: a row of another version is listened to again. */
 export const LISTEN_VERSION = 5;
@@ -81,7 +82,7 @@ export interface ListenedFile {
   picture?: boolean | null;
   soundTrack?: boolean | null;
   /** What whisper heard, in the language of the element or page as in `media --listen` (else in the one it chose). `detected` is the language it hears by itself; `languageDiffers` says when that is not the language of the element or page. */
-  speech?: { words: number; language: string; detected: string | null; start: string } | null;
+  speech?: { words: number; language: string; detected: string | null; detectedNotRead?: NotMeasured; start: string } | null;
   /** The language the page gives the element (two letters), or null. */
   elementLanguage?: string | null;
   languageDiffers?: boolean;
@@ -260,7 +261,7 @@ export function listenedRow(base: Pick<ListenedFile, "src" | "tag" | "seenOn" | 
     durationSeconds: round(known?.durationSeconds),
     picture: known ? known.video.length > 0 : null,
     soundTrack: known ? known.audio.length > 0 : null,
-    speech: heard ? { words: heard.words, language: heard.language, detected: heard.detected ?? null, start: short(heard.text, 160) } : null,
+    speech: heard ? { words: heard.words, language: heard.language, detected: heard.detected ?? null, ...(heard.detectedNotRead ? { detectedNotRead: heard.detectedNotRead } : {}), start: short(heard.text, 160) } : null,
     elementLanguage,
     languageDiffers,
     speechPresent: heard ? heard.words >= MIN_SPEECH_WORDS : known && known.audio.length === 0 ? false : null,
@@ -315,6 +316,7 @@ export async function listenToRunMedia(runDir: string, options: { fresh?: Fresh;
   const limits = { ...LISTEN_LIMITS, ...options.limits };
   const found = await mediaOfRun(runDir);
   const path = join(runDir, LISTENED_FILE);
+  // empty: what an earlier call heard and cannot be read is listened to again
   const before = standsUnder(path, options.fresh) && existsSync(path) ? await readJson<Listened>(path).catch(() => null) : null;
   // Only a row that was listened to in full is kept: a file that could not be fetched, a tool that gave no answer, or one that ran out of time is tried again.
   const kept = new Map((before?.version === LISTEN_VERSION ? before.files : []).filter((row) => row.status === "listened" && !row.noAnswer && !row.missedNl && !(row.cut ?? []).some((line) => TIME_CUT.test(line)) && !(row.tracks ?? []).some((track) => track.reason && track.reason !== NO_TRACK_FILE_NL && track.reason !== NO_CUES_NL)).map((row) => [row.key, row]));

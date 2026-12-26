@@ -126,6 +126,8 @@ test("2.2.1: in a run with a login the dossier says what the watch on the sessio
   const session = (watch: WatchState | null) => (timing(runOf([], { login, sessionWatch: watch }), "2.2.1") as { session: { status: string; conclusionNl: string } }).session;
   assert.equal(session(base).conclusionNl, "Binnen een stilte van 80 minuten is de sessie niet verlopen.");
   assert.match(session({ ...base, status: "expired", longestQuietAliveMinutes: 10, expired: { at: "x", quietMinutes: 20, minutesAfterLogin: 36, reasonNl: "de site leidde om naar de inlogpagina" } }).conclusionNl, /^De sessie verliep na een stilte van hooguit 20 minuten, 36 minuten na het inloggen, zonder dat er vooraf een waarschuwing/);
+  // A tab that did not answer when it was looked at says nothing about a warning (#180).
+  assert.match(session({ ...base, status: "expired", longestQuietAliveMinutes: 10, looksFailed: 3, expired: { at: "x", quietMinutes: 20, minutesAfterLogin: 36, reasonNl: "de site leidde om naar de inlogpagina" } }).conclusionNl, /na het inloggen\. Of er vooraf een waarschuwing verscheen, is niet steeds gemeten: het tabblad antwoordde 3 keer niet\.$/);
   assert.equal(session({ ...base, status: "running" }).status, "running");
   assert.match(session(null).conclusionNl, /niet gedraaid/);
   // The open point about the duration is closed by a watch that saw no expiry, and only by that.
