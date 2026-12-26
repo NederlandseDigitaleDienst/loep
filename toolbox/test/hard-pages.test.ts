@@ -311,14 +311,23 @@ describe("elk geval in een gewone browser", { concurrency: 4 }, () => {
     });
   }
 
-  // Two rows of the key were no defect once: the focus went to a footer that came right after the notice, and a larger link with the same target stood on the page.
-  test("de melding en de kleine links op Hollerwoude zijn echt een gebrek", async () => {
+  // Three rows of the key were no defect once: the focus went to a footer that came right after the notice, the panel opened below the two links the focus passed, and a larger link with the same target stood on the page.
+  test("de melding, het filterpaneel en de kleine links op Hollerwoude zijn echt een gebrek", async () => {
     const start = await open("defect", "/");
     await start.locator("#melding button").focus();
     await start.keyboard.press("Enter");
     const skipped = await start.evaluate(() => [...document.querySelectorAll("a[href], button")].filter((element) => element.checkVisibility() && document.querySelector("#melding")!.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING && document.activeElement!.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_PRECEDING).length);
     assert.ok(skipped > 5, `de focus slaat ${skipped} onderdelen over (2.4.3)`);
     await start.close();
+
+    // Below the links the panel would follow them on the screen too, and then a few stops in between are no defect.
+    const routes = await open("defect", "/routes.html");
+    await routes.locator("#filterknop").focus();
+    await routes.keyboard.press("Enter");
+    await routes.keyboard.press("Tab");
+    const jump = await routes.evaluate(() => ({ focus: document.activeElement!.getBoundingClientRect().top, panel: document.querySelector("#filterpaneel")!.getBoundingClientRect().top, inside: document.activeElement!.closest("#filterpaneel") !== null }));
+    assert.ok(!jump.inside && jump.panel < jump.focus, "de focus gaat naar een link onder het paneel, en pas daarna het paneel in (2.4.3)");
+    await routes.close();
 
     const questions = await open("defect", "/veelgesteld.html");
     const small = await questions.locator(".stap a").evaluateAll((links) => links.map((link) => ({ name: link.getAttribute("aria-label") ?? "", others: [...document.querySelectorAll<HTMLAnchorElement>("a[href]")].filter((other) => other !== link && other.href === (link as HTMLAnchorElement).href).length })));

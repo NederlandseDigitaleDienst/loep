@@ -60,7 +60,7 @@
       "id": "1.1.1-ontwerptekening",
       "criterion": "1.1.1",
       "page": "/bestanden/vlonder.png",
-      "descriptionNl": "Wat op de tekening staat, is nergens beschreven: het bijschrift noemt alleen de versie.",
+      "descriptionNl": "Waar de delen op de tekening liggen, en dat er een bank, een hek en een trap zijn, staat nergens beschreven: het bijschrift noemt alleen de versie en de tabel alleen maten.",
       "where": "#tekening",
       "state": "Direct na het laden.",
       "medium": "document"
@@ -311,7 +311,7 @@
       "id": "2.4.3-filterpaneel",
       "criterion": "2.4.3",
       "page": "/routes.html",
-      "descriptionNl": "Het paneel staat in de code helemaal onderaan de inhoud. Na het openen gaat de focus eerst langs alle routes.",
+      "descriptionNl": "Het paneel verschijnt op het scherm direct onder de knop en staat in de code helemaal onderaan de inhoud. Na het openen gaat de focus eerst langs de twee links onder de lijst.",
       "where": "#filterknop",
       "state": "Na Kies een soort route.",
       "medium": "web",

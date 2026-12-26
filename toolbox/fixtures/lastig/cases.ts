@@ -62,7 +62,7 @@ export const CASES: HardCase[] = [
     id: "1.1.1-ontwerptekening", criterion: "1.1.1", pages: ["/ontwerp.html"], selector: "#tekening", issues: [974],
     goodNl: "Een link naar een tekening als afbeelding staat in een figure. Het bijschrift beschrijft in zeven zinnen wat er op de tekening staat.",
     normNl: "Een beschrijving in tekst naast de niet-tekstuele content is een lang alternatief (techniek G74).", normUrl: `${TECHNIQUES}general/G74`,
-    wrong: { selector: "#tekening", wrongNl: "Wat op de tekening staat, is nergens beschreven: het bijschrift noemt alleen de versie.", document: "/bestanden/vlonder.png" },
+    wrong: { selector: "#tekening", wrongNl: "Waar de delen op de tekening liggen, en dat er een bank, een hek en een trap zijn, staat nergens beschreven: het bijschrift noemt alleen de versie en de tabel alleen maten.", document: "/bestanden/vlonder.png" },
   },
   {
     id: "1.1.1-jaarverslag", criterion: "1.1.1", pages: ["/ontwerp.html"], selector: 'a[href="/bestanden/jaarverslag.pdf"]', issues: [982], notUnder: ["1.4.5"],
@@ -218,7 +218,7 @@ export const CASES: HardCase[] = [
     id: "2.4.3-filterpaneel", criterion: "2.4.3", pages: ["/routes.html"], selector: "#filterknop", issues: [973],
     goodNl: "Een knop opent een paneel dat er in de code direct na staat. De focus blijft op de knop en gaat met Tab het paneel in.",
     normNl: "Knop, paneel, rest van de pagina is een logische volgorde (techniek C27; ARIA Authoring Practices, disclosure).", normUrl: `${APG}disclosure/`,
-    wrong: { selector: "#filterknop", wrongNl: "Het paneel staat in de code helemaal onderaan de inhoud. Na het openen gaat de focus eerst langs alle routes.", stateNl: "Na Kies een soort route.", alsoCriteria: ["1.3.2", "2.4.11"] },
+    wrong: { selector: "#filterknop", wrongNl: "Het paneel verschijnt op het scherm direct onder de knop en staat in de code helemaal onderaan de inhoud. Na het openen gaat de focus eerst langs de twee links onder de lijst.", stateNl: "Na Kies een soort route.", alsoCriteria: ["1.3.2", "2.4.11"] },
   },
   {
     id: "2.4.3-kolomraster", criterion: "2.4.3", pages: ["/routes.html"], selector: "#routes", issues: [976], notUnder: ["1.3.2"],

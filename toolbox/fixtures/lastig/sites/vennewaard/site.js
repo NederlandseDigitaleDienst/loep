@@ -55,6 +55,7 @@
   var haze = one('#waas');
   function showPanel(open) {
     panel.hidden = !open;
+    
     haze.hidden = !open;
     panelButton.setAttribute('aria-expanded', String(open));
   }
