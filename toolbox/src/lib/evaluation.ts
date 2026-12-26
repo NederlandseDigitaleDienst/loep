@@ -575,6 +575,8 @@ export function resolveCriterion(input: CriterionInput, sitePrefix: string): Cri
   const undone = !kept && unruled.length > 0 && (reached === "passed" || reached === "inapplicable");
   const outcome: CriterionOutcome = kept ? "failed" : undone ? "cantTell" : reached;
   const beforeFinish = verified ?? verdicts.a;
+  // The verifier had turned an approval around on another reading of one picture, and the finishing round was the third to look (`disputedPictures`).
+  const thirdReader = finish !== null && verified?.outcome === "failed" && carried.length === 0;
   const byWatch = byPerson && answered.counted.every((answer) => answer.instrument === true);
   const established: Established | null = !final
     ? null
@@ -608,8 +610,9 @@ export function resolveCriterion(input: CriterionInput, sitePrefix: string): Cri
         ? {
             by: "finishing",
             // A criterion that is still open after the finishing round was not established by it: the note says it stayed open.
-            noteNl:
-              finish.outcome === "cantTell"
+            noteNl: thirdReader
+              ? `${finish.outcome === "cantTell" ? "Niet vastgesteld" : "Vastgesteld in een aanvullende meting"}: de eerste beoordelaar en de controle zagen in hetzelfde beeld iets anders, en een derde beoordelaar heeft het vergroot bekeken${finish.outcome === "cantTell" ? ", maar kon het ook niet met zekerheid zien. Wat open bleef, staat bij het criterium" : ". Daarna is het oordeel niet nog eens gecontroleerd"}.`
+              : finish.outcome === "cantTell"
                 ? `Ook na een aanvullende meting niet vastgesteld: ${beforeFinish ? "het oordeel bleef eerst open door een beperking van het onderzoek, en een aparte beoordelaar heeft daarna gemeten wat ontbrak" : "de eerste beoordeling leverde geen geldig oordeel, en een aparte beoordelaar heeft daarna zelf gemeten"}, maar kon het criterium niet beoordelen. Wat open bleef, staat bij het criterium.`
                 : carried.length > 0
                   ? "Vastgesteld in een aanvullende meting: het eerdere oordeel rustte alleen op documenten onder de uitzondering voor oude kantoorbestanden, en een aparte beoordelaar heeft daarna de rest beoordeeld. Daarna is het oordeel niet nog eens gecontroleerd."

@@ -1,5 +1,6 @@
 import { asksForTheRest, onlyOnExempt, type ExemptDocuments } from "./exemption.ts";
 import { aboutPlace, observationContradictions, type Contradiction, type DossierContradiction } from "./contradictions.ts";
+import { DISPUTED_PICTURE } from "./picture-dispute.ts";
 import { emptyOutcome, walkCutShort, type EmptyOutcome } from "./empty-outcome.ts";
 import { budgetOutPointNl, writeOriginsNl, writeOriginsOf } from "./writes.ts";
 
@@ -563,6 +564,8 @@ export interface ObservationRef {
   differences: string[];
   /** Every method that answered marked its own answer as known-unreliable here. Information for whoever reads the index; a flag names one specific failure and does not disqualify the observation. */
   unreliable: boolean;
+  /** For a `crop`: it drew a piece of the element enlarged (`--at`). */
+  piece?: true;
   /** For a command that typed into a field: the value it entered. Absent for every other command, and when the field was emptied. */
   entered?: string;
   /** How many requests that could change something the guard held back while the command ran: a method other than GET and HEAD, or a message over a socket. Absent when none. */
@@ -641,6 +644,7 @@ export function indexObservations(records: Iterable<ObservationRecordLike>): Map
       differences: Array.isArray(result.differences) ? result.differences.filter((line): line is string => typeof line === "string") : [],
       unreliable: methods.length > 0 && methods.every((method) => typeof method?.knownUnreliable === "string"),
       ...(canonicalCommand(record.command) === "type" && record.error === null && typeof result.entered === "string" && result.entered !== "" ? { entered: result.entered } : {}),
+      ...(record.command === "crop" && record.error === null && (result as { at?: unknown }).at !== undefined ? { piece: true as const } : {}),
       ...(writesHeldBack > 0 ? { writesHeldBack } : {}),
       ...(contradicts.length > 0 ? { contradicts } : {}),
       ...(siteDidNotAnswer(record) ? { unanswered: true as const } : {}),
@@ -1739,7 +1743,7 @@ export function validateFinish(input: unknown, context: FinishContext): string[]
 
   // Every point that stood open is accounted for.
   const points = Array.isArray(finish.points) ? finish.points : [];
-  context.openPoints.forEach((_text, position) => {
+  context.openPoints.forEach((text, position) => {
     const at = `finish.points, point ${position + 1}`;
     const entries = points.filter((entry) => entry?.point === position + 1);
     if (entries.length !== 1) return void problems.push(`${at}: every point of the task needs exactly one entry`);
@@ -1747,6 +1751,8 @@ export function validateFinish(input: unknown, context: FinishContext): string[]
     if (!isText(entry.howNl, 20)) problems.push(`${at}: howNl says what was measured and where, or why the point stays open`);
     if (entry.settled === true) {
       if (!refs(entry.evidence).some(ownShowing)) problems.push(`${at}: a settled point needs at least one look or measure observation of session "${context.session}"`);
+      // Two agents read this picture at its own size and differed: a third look at that size settles nothing.
+      if (text.startsWith(DISPUTED_PICTURE) && !refs(entry.evidence).some((ref) => own(ref) && index.get(ref)!.piece)) problems.push(`${at}: two agents read this picture differently. Enlarge the piece it is about with "crop <ref> --at x,y,width,height" and cite that observation`);
     } else if (entry.settled === false) {
       // What turned out to lie outside the scope is not settled and holds nothing open. Which point that is, its entry says with the address: another point does not go along.
       const outside = missing.filter((point) => !holdsOpen(point)).flatMap(originsNamedIn);

@@ -202,7 +202,7 @@ test("evaluate on a run with a finishing round: its verdict is the outcome, what
   // Every criterion outside the four has no task and so no verdict.
   assert.equal(evaluation.criteria.filter((criterion) => criterion.outcome === "untested").length, evaluation.criteria.length - 4);
   assert.ok(evaluation.judgment.rounds.includes("afmaakronde voor wat het onderzoek zelf open liet"));
-  assert.match(evaluation.limitationsNl.join("\n"), /Bij 2 criteria \(1\.3\.4, 1\.4\.4\) is het oordeel vastgesteld in een aanvullende meting, nadat het eerst open bleef door een beperking van het onderzoek\./);
+  assert.match(evaluation.limitationsNl.join("\n"), /Bij 2 criteria \(1\.3\.4, 1\.4\.4\) is het oordeel vastgesteld in een aanvullende meting, nadat het eerst open bleef door een beperking van het onderzoek, of nadat twee beoordelaars in hetzelfde beeld iets anders zagen\./);
   assert.equal(evaluation.judgment.model, "voorbeeld-model-1");
   // What the operator names is no proof of what the verdicts were made with (#794).
   assert.equal(evaluation.judgedOn, null);

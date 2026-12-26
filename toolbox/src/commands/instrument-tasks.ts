@@ -71,6 +71,7 @@ import {
 } from "../lib/verdict.ts";
 import { CRITERIA, criterionById } from "../lib/wcag.ts";
 import { agentLoginNl } from "../lib/login.ts";
+import { disputedPictures } from "../lib/picture-dispute.ts";
 import { agentMailboxNl } from "../lib/mailbox.ts";
 import { readsAllowedNl } from "../lib/reads.ts";
 import { budgetEmptyNl, criterionSender, DEFAULT_WRITE_SPACING_SECONDS, grantMaxWrites, grantOriginsOf, SHARE_OUT, grantsOf, reservedNl, reservedWrites, spacingNl, WRITES_BLOCKED_NL, writeBudget, writeBudgets, writeBudgetsNl, writesAfterExtensions, writesAfterRaises, writesAllowedNl, writesForRun, writesLow, type WriteBudget, type WriteGrant, type WritePermission } from "../lib/writes.ts";
@@ -703,11 +704,17 @@ export const instrumentVerdictIsCurrent = async (runDir: string, task: Instrumen
 export interface Standing {
   round: "final" | "judge" | null;
   verdict: Verdict | null;
+  /** The pictures on which the verifier alone turned the approval of the judge around (`disputedPictures`), as points for a third reader. */
+  disputed?: string[];
 }
 
 export async function standingVerdict(runDir: string, task: InstrumentTask, observations = loadObservations(runDir)): Promise<Standing> {
   for (const round of ["final", "judge"] as const) {
-    if (await instrumentVerdictIsCurrent(runDir, task, round, observations)) return { round, verdict: await readJson<Verdict>(join(runDir, partOf(task, round)!.output)) };
+    if (!(await instrumentVerdictIsCurrent(runDir, task, round, observations))) continue;
+    const verdict = await readJson<Verdict>(join(runDir, partOf(task, round)!.output));
+    if (round === "judge" || verdict.outcome !== "failed" || !(await instrumentVerdictIsCurrent(runDir, task, "judge", observations))) return { round, verdict };
+    const disputed = disputedPictures(await readJson<Verdict>(join(runDir, task.judge.output)), verdict, observations.records);
+    return { round, verdict, ...(disputed.length > 0 ? { disputed } : {}) };
   }
   return { round: null, verdict: null };
 }
@@ -722,7 +729,10 @@ export const NO_VERDICT_OUTAGE_NL = "De beoordeling is door een storing van het 
 /**
  * Why a finishing round is there. After a pass it is there only because an agent of another criterion passed something on:
  * a round told that nobody had judged the criterion reads that remark as the defect, and not as a question (1.4.10 on the test site).
+ * On a disputed picture it is the third reader, and it is told to look before it reads.
  */
+export const DISPUTE_REASON_NL =
+  "is voor één website beoordeeld en gecontroleerd. Twee agents keken naar hetzelfde beeld en zagen iets anders, en de uitkomst hangt daarvan af. Jij bent de derde die kijkt. **Kijk eerst zelf en lees pas daarna wat zij schreven**, want wie dat eerst leest, ziet het makkelijk ook. Open de pagina, zoek het element op, vergroot wat ertoe doet met `crop <ref> --at x,y,breedte,hoogte` en schrijf voor jezelf op wat er staat. Lees dan hun oordelen en beslis. Zie jij het gebrek ook, dan is het een bevinding. Zie je het niet, dan vervalt de bevinding die erop rust, en geldt voor de rest wat er al is vastgesteld. Kun je het ook vergroot niet met zekerheid zien, dan blijft het punt open als `mens nodig:`.";
 export const finishReasonNl = (before: Outcome | undefined): string =>
   before === "passed" || before === "inapplicable"
     ? `is voor één website beoordeeld en gecontroleerd, met als uitkomst ${before === "passed" ? "\"voldoet\"" : "\"niet van toepassing\""}. Het ging alleen weer open omdat een agent van een ander criterium onderweg iets zag en het aan dit criterium doorgaf. Zo'n doorgegeven punt is een vraag, geen gebrek: die agent kende de procedure van dit criterium niet. Jij beantwoordt haar met je eigen meting. Houdt het punt geen stand, dan blijft de uitkomst wat ze was. Wil je haar omdraaien, lees dan eerst "Als je een goedkeuring omdraait".`
@@ -736,6 +746,7 @@ export const finishReasonNl = (before: Outcome | undefined): string =>
  * `budgetLeft`: the run may send and its budget is not used up. A point that the budget for sending
  * held back is then for this round too, which may use what was kept for criteria that sent nothing (#899).
  * `exempt`: a verdict that fails only on documents under the exemption for old office files leaves the rest unjudged (#964).
+ * A failure that rests only on another reading of a picture the judge had cleared is for this round too (`disputedPictures`).
  */
 export function pointsToFinish(standing: Standing, missedBy: SkipKind | null = null, budgetLeft = false, exempt?: ExemptDocuments): string[] | null {
   if (standing.round !== "final") {
@@ -745,6 +756,7 @@ export function pointsToFinish(standing: Standing, missedBy: SkipKind | null = n
   }
   const verdict = standing.verdict!;
   if (failsOnlyOnExempt(verdict, exempt)) return pointsWithoutExempt(verdict);
+  if (standing.disputed?.length) return standing.disputed;
   const points = verdict.missingNl ?? [];
   // A point without a kind is from before the kinds existed: nobody can say it is the owner's, so it is the evaluation's.
   // Only a point about the share of the criterion: one about a budget used up by everyone waits for a raise and `tasks --again` (#400).
@@ -1143,7 +1155,7 @@ export function unruledCrossPoints(verdicts: Map<string, PassingVerdicts>, crite
  * a failure it can only add to.
  */
 function passedOnPoints(passing: Map<string, PassingVerdicts>, criterion: string, standing: Standing, records: MeasuredRecords): string[] {
-  return standing.verdict?.outcome === "failed" ? [] : unruledCrossPoints(beforeOwnFinish(passing, criterion), criterion, [standing.round === "final" ? standing.verdict : null], records, ["a", "final"]);
+  return standing.verdict?.outcome === "failed" && !standing.disputed?.length ? [] : unruledCrossPoints(beforeOwnFinish(passing, criterion), criterion, [standing.round === "final" ? standing.verdict : null], records, ["a", "final"]);
 }
 
 /** The verdicts without the finishing round of this criterion: whether it gets that round, and what it is given, cannot follow from what that round wrote. */
@@ -1609,7 +1621,7 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
           maxMinutes: String(finish.maxMinutes),
           points: points.map((point, position) => `${position + 1}. ${point.replace(/\s+/g, " ").trim()}`).join("\n"),
           pointCount: String(points.length),
-          reason: finishReasonNl(standing.verdict?.outcome),
+          reason: !ranAgain && standing.disputed?.length ? DISPUTE_REASON_NL : finishReasonNl(standing.verdict?.outcome),
           earlier: earlierNl,
           candidates: join(absoluteRun, finish.candidates),
           notWalked: join(absoluteRun, NOT_WALKED),

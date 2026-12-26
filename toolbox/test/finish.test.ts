@@ -760,3 +760,71 @@ test("a criterion that failed only on an old document gets a finishing round for
   assert.deepEqual(await checkInstrumentVerdict(small.dir, id, "finish"), []);
   assert.equal((await instrumentPending(small.dir)).phase, "done");
 });
+
+test("a verifier that turns an approval around on another reading of the same picture brings a third reader, who enlarges it and decides", async () => {
+  const id = CRITERIA.passed;
+  const make = async () => {
+    const small = makeRun([id]);
+    await instrumentTasks(small.dir, small.options);
+    await skip(small.dir, { pageType: "start" }, "Voor deze test is geen rondgang nodig.");
+    await instrumentTasks(small.dir, small.options);
+    /** A picture of one element, as `crop` records it; with `at` a piece of it, enlarged. */
+    const crop = (session: string, path: string, at?: object): string => {
+      const ref = small.observe(session, "crop");
+      const file = join("observations", session, `${ref.slice(-4)}.json`);
+      const record = JSON.parse(readFileSync(join(small.dir, file), "utf8")) as Record<string, unknown>;
+      small.write(file, { ...record, target: { path: [path] }, page: { url: HOME, scheme: "light", viewport: { width: 1280 }, domSha256: "abc" }, result: at ? { at } : {} });
+      return ref;
+    };
+    small.write(join("verdicts", id, "oordeel.json"), { criterion: id, outcome: "passed", rule: "R6", summaryNl: "Het pictogram klopt.", observations: [small.seen([...(await small.passEvidence(id, "b-1411")), crop("b-1411", "#bord")])], findings: [] } satisfies Verdict);
+    assert.deepEqual(await checkInstrumentVerdict(small.dir, id, "judge"), []);
+    await instrumentTasks(small.dir, small.options);
+    const procedure = readFileSync(join(small.dir, (await small.task(id)).verify!.prompt), "utf8");
+    const quote = procedure.slice(procedure.indexOf("## Wat het criterium vraagt")).split("\n").find((line) => line.length > 80 && !line.startsWith("#"))!.slice(0, 60);
+    /** The verdict of the verifier: a finding on what it saw at `path`, first with `command`. */
+    const turnAround = async (path: string, measured = false): Promise<void> => {
+      const evidence = await small.passEvidence(id, "v-1411");
+      const first = measured ? evidence.at(-1)! : crop("v-1411", path);
+      small.observe("v-1411", "open");
+      const again = crop("v-1411", path, { x: 0, y: 0, width: 10, height: 10 });
+      small.write(join("verdicts", id, "final.json"), {
+        criterion: id, outcome: "failed", rule: "R1", summaryNl: "Het bord toont iets anders.", observations: [small.seen([first], "finding", "V1")],
+        findings: [{ ...finding([first, again]), key: "V1", locations: [{ page: "P1", where: "bord", wholePage: true }], pagesAffected: "gemeten op P1" }],
+        verification: { judgeOutcome: "passed", findings: [], attackNl: "De uitsnede van het bord opnieuw bekeken op de startpagina.", attackEvidence: [first], added: [{ key: "V1", first: [first], repeated: [again], ruleNl: `De procedure zegt "${quote}", en dat geldt hier.`, answersNl: "De beoordelaar zag op deze plek geen gebrek; mijn uitsnede laat het wel zien." }] },
+      } satisfies Verdict);
+      assert.deepEqual(await checkInstrumentVerdict(small.dir, id, "final"), []);
+    };
+    return { small, crop, turnAround };
+  };
+
+  // Another element, or a measurement: the verifier saw something the judge had not looked at, and its verdict stands.
+  for (const [path, measured] of [["#ander-bord", false], ["#bord", true]] as const) {
+    const { small, turnAround } = await make();
+    await turnAround(path, measured);
+    assert.equal((await instrumentTasks(small.dir, small.options)).finishers, 0, path);
+    assert.equal((await instrumentPending(small.dir)).phase, "done");
+  }
+
+  const { small, crop, turnAround } = await make();
+  await turnAround("#bord");
+  assert.equal((await instrumentPending(small.dir)).phase, "finishers");
+  assert.equal((await instrumentTasks(small.dir, small.options)).finishers, 1);
+  const finish = (await small.task(id)).finish!;
+  assert.deepEqual(finish.points, ["Twee agents zagen in hetzelfde beeld iets anders: het element `#bord` op P1. Wat toont dat beeld, en wat betekent dat voor dit criterium?"], "the place, and not what either of them saw");
+  const prompt = readFileSync(join(small.dir, finish.prompt), "utf8");
+  assert.match(prompt, /Kijk eerst zelf en lees pas daarna wat zij schreven/);
+  assert.doesNotMatch(prompt, /heeft toch geen oordeel/);
+
+  // The third reader has to enlarge the picture; then its verdict counts.
+  const evidence = await small.passEvidence(id, finish.session);
+  const passes = (look: string): Verdict => ({ criterion: id, outcome: "passed", rule: "R6", summaryNl: "Vergroot bekeken klopt het pictogram.", observations: [small.seen([...evidence, look])], findings: [], finish: { points: [{ point: 1, settled: true, howNl: "Het bord vergroot bekeken op de startpagina: het pictogram klopt.", evidence: [look] }], coverageNl: "Gemeten op 1 van de 1 paginatypen, met het bord vergroot.", findings: [] } });
+  small.write(finish.output, passes(crop(finish.session, "#bord")));
+  assert.match((await checkInstrumentVerdict(small.dir, id, "finish")).join("\n"), /two agents read this picture differently\. Enlarge the piece/);
+  small.write(finish.output, passes(crop(finish.session, "#bord", { x: 0, y: 0, width: 10, height: 10 })));
+  assert.deepEqual(await checkInstrumentVerdict(small.dir, id, "finish"), []);
+  assert.equal((await instrumentPending(small.dir)).phase, "done");
+  const gathered = await gatherVerdicts(small.dir, await small.task(id));
+  const result = resolveCriterion({ criterion: criterionById(id)!, verdicts: gathered.verdicts, answers: gathered.answers, procedure: null, provenance: { dossierSha256: null, verdictSha256: gathered.hashes } }, "SITE");
+  assert.deepEqual([result.outcome, result.findings.length, result.established?.by], ["passed", 0, "finishing"]);
+  assert.match(result.established!.noteNl, /zagen in hetzelfde beeld iets anders, en een derde beoordelaar heeft het vergroot bekeken/);
+});
