@@ -4,12 +4,14 @@ import { constants, cpSync, existsSync, mkdirSync, readdirSync, readFileSync } f
 import { platform } from "node:os";
 import { basename, join, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
+import { ADJUSTMENTS_DIR } from "../lib/adjustment.ts";
 import { readJson, writeFileAtomic, writeJson } from "../lib/canonical.ts";
 import type { CriterionOutcome, Evaluation } from "../lib/evaluation.ts";
 import { stepStart, toolchain, writeManifest, type Manifest } from "../lib/manifest.ts";
 import { SLOWED_FILE } from "../lib/pace.ts";
 import { costOf, PRICES, type Price, type Tokens } from "../lib/prices.ts";
 import { ROLE_NL, roleOfSession, type AgentRole } from "../lib/models.ts";
+import { random } from "../lib/random.ts";
 import { agentPhaseTimings, type AgentPhaseId } from "../lib/timing.ts";
 import { compareCriterionIds, criterionById } from "../lib/wcag.ts";
 import { findingsSummary, OWN_CLASSES, type FindingsSummary, type OwnClass, type OwnResult, type ReferenceClass } from "./compare-findings.ts";
@@ -32,7 +34,7 @@ export const VARIANT_FILE = "variant.json";
  * What the agent phases wrote, and what was made from their verdicts afterwards. A copy leaves these out, and
  * the 429 mark too: it names the moment and the pace of the run it was noted in, and a copy is a run of its own.
  */
-const AGENT_OUTPUTS = [AGENTS_LOG, "tasks", "rondgang", "verdicts", "evaluation.json", "report", "signed", "verklaring", "verklaring-invoer.json", "evidence-index.json", "antwoorden", "compare", VARIANT_FILE, SLOWED_FILE];
+const AGENT_OUTPUTS = [AGENTS_LOG, "tasks", "rondgang", "verdicts", "evaluation.json", "report", "signed", "verklaring", "verklaring-invoer.json", "evidence-index.json", "antwoorden", ADJUSTMENTS_DIR, "compare", VARIANT_FILE, SLOWED_FILE];
 /** Points at the session process of the run it was made in: a copy that kept it would send its commands to that run. */
 const DAEMON_POINTER = "session-daemon.json";
 const AGENT_ROLES: ReadonlySet<AgentRole> = new Set(["walk", "judge", "verifier", "finisher"]);
@@ -515,18 +517,6 @@ const tally = (classes: (ReferenceClass | "oneens" | null)[]): [number, number] 
 const sumPoints = (run: RunResult): number => Object.values(run.openPoints).reduce((sum, count) => sum + count, 0);
 const sum = (values: number[]): number => values.reduce((total, value) => total + value, 0);
 const mean = (values: number[]): number | null => (values.length === 0 ? null : sum(values) / values.length);
-
-/** mulberry32: a small generator with a seed, so the same runs give the same interval. */
-function random(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
-  };
-}
 
 /**
  * Paired percentile bootstrap. Each unit has a value for the baseline and one for the variant;

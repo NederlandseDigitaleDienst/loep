@@ -18,6 +18,12 @@ const USAGE = `loep <command> [options]
                                          summary.json of an earlier measurement and exits 1 when a page got worse or was
                                          not measured; 2 means the measurement itself failed. It judges nothing
                                          With --run <run> it measures a sample that is already there and needs no URL
+  quick [<url>] --from <run> --out <new run> [--only <criteria>] [--baseline <summary.json>] [--strict] [--at-once <n>]
+                                         The measurements a finished evaluation rests on, done again without a language
+                                         model: the same, different, or not measurable any more (quick/onderzoek.md).
+                                         With a URL it measures the same pages on that origin, such as a preview. Exits 1
+                                         when one came out worse, or a place under a passed criterion is gone. The
+                                         evaluation is only read: its seal and signature hold
   statement --run <run> [--concept]      The accessibility statement and the answer sheet for the register, from an
                                          investigation that was signed
   contribute --run <run> | --under <folder> [--out <dir>] [--json] [--key <file>] [--trial <name>]
@@ -83,7 +89,7 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          that arrives the same. --fresh measures everything again. --at-once measures n pages
                                          (contrast: passes, states: groups of probes) at the same time, never more than the
                                          session process of the run allows sessions, with the same time between navigations;
-                                         what is written is the same as with one at a time (default 1)
+                                         what is written is the same as with one at a time (default 3)
   contrast --run <run> [--fresh] [--at-once <n>]
                                          Measure text contrast on screenshots, in light and dark
   states --run <run> [--fresh] [--at-once <n>]
@@ -205,6 +211,17 @@ const AUDIT_USAGE = `loep audit <stap> [options]
   answer --run <run> --document <label> --did <text> --outcome needed|exempt --name <who> --role <function>
                                          For an office file from before 23 September 2018, which the law exempts: record that it
                                          is needed for a running process, so its findings count after all, or that it is not
+  adjust --run <run> [--criterion <id>]  Before signing: list the findings, of one criterion or all, with which were withdrawn
+  adjust --run <run> --finding <id> --reason <text> --did <text> --party owner|other --name <who> --role <function>
+                                         Withdraw a finding that a person found to be wrong, without a new round of agents. It is
+                                         kept, and the report says that it was withdrawn, why, what was checked, in what function
+                                         and whether that person belongs to the owner of the site. A criterion that loses its
+                                         last finding stays open until a person closes it with answer. --restore undoes it. The
+                                         name stays in bijstellingen/<criterion>.json of the run. Counts at the next evaluate
+  adjust --run <run> --criterion <id> --outcome passed|failed|inapplicable|cantTell --reason <text> --did <text>
+         --party owner|other --name <who> --role <function>
+                                         The same for the outcome of a criterion without findings; --restore puts back what the
+                                         agents gave. Confirmed at an interactive terminal, or --recorded-via gesprek (see below)
   render --run <run>                     Write the report (Markdown and PDF) from evaluation.json; after signing with the
                                          decisions about each defect
   render --run <run> --embedded         Write only the HTML report as a fragment to stdout, for a page of a site with its
@@ -236,9 +253,12 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          while it is not signed. The names in the run stay as they are. --name says the site
                                          instead of the host of its url
   export --run <run> --format csv|issues [--out <file or dir>]
-                                         The work list as CSV (one row per defect, with its criteria), or as one Markdown block
-                                         per defect with a title and a body for an issue tracker. Without --out to standard
-                                         output; with issues --out is a directory with a file per defect. Creates no issues
+                                         The work list: the defects to repair, heaviest first, and then what somebody has to
+                                         check, with how. As CSV (one row per line), or as one Markdown block per line with a
+                                         title and a body for an issue tracker. On a signed run a defect that was measured
+                                         again as gone, or that will not be repaired, is left out, and stderr says so. Without
+                                         --out to standard output; with issues --out is a directory with a file per line.
+                                         Creates no issues
   sign --run <run> --name <who> --role <function> --organisation <name> [--checked <text>]
                                          Record that a named person stands for the evaluation. Only at an interactive terminal:
                                          the signer types the first 8 characters of the seal. An agent never signs
@@ -275,6 +295,13 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          the raw observations go in an archive, the same bytes of two files stored once; the
                                          evaluation, the verdicts, the measurements and the report stay readable, with a
                                          summary beside them. verify names what the archive holds
+  pack --older|--all [--under <folder>] [--dry-run]
+                                         Pack every finished, sealed run, the smallest first: --older leaves the newest of each site. Without
+                                         --under: all runs of loep. Nothing is thrown away; --dry-run only says which runs
+  pack --compact [--under <folder>] [--dry-run] [--at-once <n>]
+                                         Make archives that exist smaller: screenshots in half the room, and what more runs hold
+                                         once on the disk. Every file still comes back byte for byte, so the seal holds. --dry-run
+                                         says what it would give. Takes hours for tens of gigabytes; it goes on where it stopped
   unpack --run <run>                     Put a packed run back, file for file, and remove the archive. Every step that
                                          reads the evidence unpacks a packed run by itself before it starts
   voiceover start|status|read|stop|setup Optional, outside an evaluation: a real screen reader (VoiceOver in a virtual Mac) as a
@@ -357,9 +384,10 @@ const DEV_USAGE = `loep dev <verb> [options]
                                          loep dev variant --help
   usage                                  Outside an evaluation: tokens per agent from the transcripts of a workflow,
                                          for compare-variants --usage; loep dev usage --help
-  meting [--sites <n>] [--only <site>] [--new]
+  meting [--set gebreken|lastig] [--sites <n>] [--only <site>] [--new]
                                          Outside an evaluation: measure loep on its own test sites, with a regie and the skill,
-                                         in a backlog of its own. Needs a running test site: just testsite
+                                         in a backlog of its own. Needs a running test site: just testsite (for
+                                         --set lastig: just testsite-lastig)
 `;
 
 /** The number after `--at-once`: a whole number of 1 or more, of what the command does at the same time. */
@@ -424,6 +452,12 @@ function shortFormInSession(argv: string[]): string[] {
 }
 
 async function main(): Promise<void> {
+  // An agent behind the fence: loep outside runs the command, when an agent may give it. Help reads nothing and needs nobody.
+  const fenceSocket = process.env["LOEP_FENCE_SOCKET"];
+  if (fenceSocket !== undefined && process.argv.length > 2 && !process.argv.includes("--help") && !process.argv.includes("-h")) {
+    process.exitCode = await (await import("./harness/fence/relay.ts")).relay(fenceSocket, process.argv.slice(2));
+    return;
+  }
   const argv = withNamespace(shortFormInSession(process.argv));
   const named = /^help:(audit|dev)$/.exec(argv[2] ?? "")?.[1];
   if (named === "audit") {
@@ -530,9 +564,9 @@ async function main(): Promise<void> {
   const recording = { recordedVia: values["recorded-via"], confirmation: values.confirmation, summary: values.summary };
   if (recordedVia === "gesprek" && (command === "sign" || command === "inventory")) throw new Error(`${command === "sign" ? "tekenen" : "de verklaring dat er verstuurd mag worden"} legt de assistent nooit vast, ook niet na een bevestiging in het gesprek. ${HUMAN_AT_TERMINAL_NL}`);
   // A re-seal records who approved the change, so `seal --again` may say how that approval came about.
-  // The confirmation and summary of a conversation belong to an answer and a decision alone.
-  const recordingAllowed = command === "answer" || command === "decide" || command === "writes" || (command === "seal" && values.confirmation === undefined && values.summary === undefined);
-  if ((recordedVia !== undefined || values.confirmation !== undefined || values.summary !== undefined) && !recordingAllowed) throw new Error("--recorded-via, --confirmation en --summary horen bij answer en decide");
+  // The confirmation and summary of a conversation belong to an answer, an adjustment and a decision alone.
+  const recordingAllowed = command === "answer" || command === "adjust" || command === "decide" || command === "writes" || (command === "seal" && values.confirmation === undefined && values.summary === undefined);
+  if ((recordedVia !== undefined || values.confirmation !== undefined || values.summary !== undefined) && !recordingAllowed) throw new Error("--recorded-via, --confirmation en --summary horen bij answer, adjust en decide");
   if (command !== "inventory" && values.mailbox !== undefined) throw new Error("--mailbox hoort bij inventory: daar wordt voor de hele run vastgelegd welke mailbox er is");
   if (values["mail-link-origin"] !== undefined && (command !== "inventory" || values.mailbox === undefined)) throw new Error("--mail-link-origin hoort bij inventory, samen met --mailbox: daar wordt voor de hele run vastgelegd via welke partij links mogen lopen");
   if (command !== "inventory" && values["navigation-delay"] !== undefined) throw new Error("--navigation-delay hoort bij inventory: daar wordt voor de hele run vastgelegd hoeveel tijd er tussen twee navigaties naar de site zit");
@@ -556,7 +590,7 @@ async function main(): Promise<void> {
   // also one that no longer matches: measuring again means opening the seal on purpose. What is
   // derived from the sealed evidence (render, statement, decide, sign, recheck) and what only
   // reads may go on. One list, so every step refuses the same way and a second regie cannot get
-  // past it. `answer` and `purpose` are not here: a person's answer, and the choice of purpose at
+  // past it. `answer`, `adjust` and `purpose` are not here: what a person answers or withdraws, and the choice of purpose at
   // the end of a run, arrive after the seal on purpose. They break it, and the seal that follows
   // says what changed (`seal --again`), so nothing is approved in silence.
   const writesRunEvidence = new Set(["watch-session", "login", "sample", "explore", "check-site", "gate", "sweep", "collect", "contrast", "states", "documents", "tasks", "skip", "unskip", "writes", "merge", "weigh", "waves", "check-gate", "check-merge", "check-walk", "check-verdict", "check-weigh"]);
@@ -567,7 +601,7 @@ async function main(): Promise<void> {
   // they would add evidence under it. The seal that follows those steps names what changed.
   const finishesChangedRun = new Set(["evaluate", "summarize", "check-summary"]);
   const mailWrites = command === "mail" && target !== "status" && target !== "links";
-  const quickTarget = command === "quick" ? (target !== undefined ? values.out : values.run) : undefined;
+  const quickTarget = command === "quick" ? (target !== undefined || values.from !== undefined ? values.out : values.run) : undefined;
   const runToGuard = command === "inventory" ? values.out : command === "quick" ? quickTarget : writesRunEvidence.has(command) || finishesChangedRun.has(command) || mailWrites ? values.run : undefined;
   if (runToGuard !== undefined) {
     const { sealedRunNl, underSeal } = await import("./lib/seal.ts");
@@ -752,6 +786,21 @@ async function main(): Promise<void> {
     }
     case "quick": {
       // A measurement of minutes without a language model, in a run of its own. With a URL it finds the pages itself; with --run it measures a sample that is there.
+      if (values.from !== undefined) {
+        // The observations of a finished evaluation once more. The exit codes are those of the measurement below: 1 is the site, 2 is the measurement itself.
+        if (!values.out || values.run || values.urls || values.dismiss) throw new Error("quick --from <onderzoek> needs --out <new folder> and takes no --run, --urls or --dismiss: the pages and what lies over them come from the evaluation");
+        const { gateFiles, quickFrom } = await import("./commands/quick-from.ts");
+        const { gateDoneNl } = await import("./lib/replay-gate.ts");
+        try {
+          const summary = await quickFrom({ from: values.from, run: values.out, url: target, only: values.only?.split(",").map((id) => id.trim()).filter(Boolean), baseline: values.baseline, strict: values.strict, ...(values["at-once"] !== undefined ? { atOnce: parseAtOnce(values["at-once"], "sessies") } : {}) });
+          process.stdout.write(gateDoneNl(summary, gateFiles(values.out)));
+          if (!summary.ok) process.exitCode = 1;
+        } catch (error) {
+          process.stderr.write(`loep: ${(error as Error).message}\n`);
+          process.exitCode = 2;
+        }
+        return;
+      }
       const quickRun = target ? values.out : values.run;
       if (!quickRun) throw new Error("quick needs a URL and --out <run>, or --run <run> with an inventory and a sample");
       const { quick, quickDoneNl } = await import("./commands/quick.ts");
@@ -1085,6 +1134,15 @@ async function main(): Promise<void> {
       else process.stdout.write(`antwoord vastgelegd in ${result.written}; nog ${result.left} open ${result.left === 1 ? "punt" : "punten"} bij dit criterium. Draai evaluate en render opnieuw, en daarna seal: was de run al verzegeld, dan met --again "<wat er is aangeraakt en waarom>", zodat het zegel zegt wat er na het eerste zegel bij kwam. Let op: ${ANSWER_PRIVACY_NL}.\n`);
       return;
     }
+    case "adjust": {
+      if (!values.run) throw new Error("adjust needs --run <run>");
+      const { adjust, ADJUST_PRIVACY_NL } = await import("./commands/adjust.ts");
+      const result = await adjust({ run: values.run, finding: values.finding, criterion: values.criterion, outcome: values.outcome, restore: values.restore, reason: values.reason, did: values.did, party: values.party, name: values.name, role: values.role, ...recording });
+      for (const finding of result.findings) process.stdout.write(`${finding.id} [${finding.criterion}, ${finding.severity}] ${finding.titleNl} (${finding.pages.join(", ")})${finding.withdrawn ? ": vervallen" : ""}\n`);
+      if (result.written === null) process.stdout.write(`${result.findings.filter((finding) => !finding.withdrawn).length} van de ${result.findings.length} bevindingen tellen mee. Een onterechte bevinding laten vervallen: --finding <nummer> --reason "<waarom ze niet klopt>" --did "<wat is nagegaan>" --party owner|other --name "<naam>" --role "<functie>". Let op: ${ADJUST_PRIVACY_NL}.\n`);
+      else process.stdout.write(`vastgelegd in ${result.written}. ${result.doneNl}. Draai evaluate en render opnieuw, en daarna seal: was de run al verzegeld, dan met --again "<wat er is aangeraakt en waarom>". Let op: ${ADJUST_PRIVACY_NL}.\n`);
+      return;
+    }
     case "merge": {
       if (!values.run) throw new Error("merge needs --run <run>");
       const { merge } = await import("./commands/merge.ts");
@@ -1240,11 +1298,13 @@ async function main(): Promise<void> {
       const { exportWorkList } = await import("./commands/export.ts");
       const result = await exportWorkList({ run: values.run, format: values.format, out: values.out });
       if (result.text !== null) process.stdout.write(result.text);
-      else if (result.format === "csv") process.stdout.write(`${result.lines} regels van de werklijst in ${result.written[0]}\n`);
+      else if (result.format === "csv") process.stdout.write(`werklijst in ${result.written[0]}: ${result.repairs} te herstellen, ${result.checks} na te gaan\n`);
       else {
-        process.stdout.write(`${result.lines} issues klaar in ${values.out}, een bestand per gebrek; de eerste regel is de titel. Er is niets aangemaakt.\n`);
+        process.stdout.write(`${result.repairs + result.checks} issues klaar in ${values.out}, ${result.repairs} te herstellen en ${result.checks} na te gaan; de eerste regel van elk bestand is de titel. Er is niets aangemaakt.\n`);
         process.stdout.write(`Aanmaken, na het lezen: for f in ${values.out}/*.md; do gh issue create --title "$(head -n 1 "$f" | sed 's/^# //')" --body "$(tail -n +3 "$f")"; done\n`);
       }
+      // Next to the list and not in it: the CSV on standard output stays a CSV.
+      for (const line of result.leftOutNl) process.stderr.write(`niet op de werklijst: ${line}\n`);
       return;
     }
     case "sign": {
@@ -1335,7 +1395,30 @@ async function main(): Promise<void> {
       return;
     }
     case "pack": {
-      if (!values.run) throw new Error("pack vraagt --run <run>, of een site: loep audit pack <site>");
+      if (values.compact) {
+        if (values.run || values.older || values.all) throw new Error("pack --compact maakt ingepakte onderzoeken onder een map kleiner en neemt geen --run, site, --older of --all; kies een map met --under <map>");
+        const { compactPacks, compactedNl } = await import("./commands/pack-compact.ts");
+        const { homeDir } = await import("./harness/paths.ts");
+        const root = resolve(values.under ?? homeDir());
+        const atOnce = values["at-once"] === undefined ? undefined : Number(values["at-once"]);
+        if (atOnce !== undefined && !(Number.isInteger(atOnce) && atOnce > 0)) throw new Error("--at-once vraagt een heel getal vanaf 1");
+        const compacted = await compactPacks(root, { dryRun: values["dry-run"], atOnce, say: (line) => process.stdout.write(`${line}\n`) });
+        process.stdout.write(compactedNl(compacted, root));
+        if (compacted.failed.length > 0) process.exitCode = 1;
+        return;
+      }
+      if (values.older || values.all) {
+        if (values.run) throw new Error("pack --older en pack --all kijken naar alle onderzoeken onder een map en nemen geen --run of site; kies een map met --under <map>");
+        const { packOlder, packedOlderNl } = await import("./commands/pack-older.ts");
+        const { homeDir } = await import("./harness/paths.ts");
+        const root = resolve(values.under ?? homeDir());
+        const older = await packOlder(root, { dryRun: values["dry-run"], all: values.all, say: (line) => process.stdout.write(`${line}\n`) });
+        process.stdout.write(packedOlderNl(older, root));
+        if (older.failed.length > 0) process.exitCode = 1;
+        return;
+      }
+      if (values["dry-run"]) throw new Error("--dry-run hoort bij pack --older, --all en --compact");
+      if (!values.run) throw new Error("pack vraagt --run <run>, of een site: loep audit pack <site>. Alle oudere onderzoeken: loep audit pack --older, en met het nieuwste van elke site erbij: --all");
       const { checkSeal } = await import("./commands/verify.ts");
       const { packRun, sizeNl, SUMMARY_FILE } = await import("./lib/pack.ts");
       const { readState, regieRuns, siteState } = await import("./harness/state.ts");

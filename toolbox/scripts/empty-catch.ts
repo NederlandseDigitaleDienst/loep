@@ -16,13 +16,12 @@
  * an action failed, `false` next to `.then(() => true)`, which says that it failed, and a `try` whose `catch` block returns something empty.
  */
 import { readFileSync, writeFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { API } from "typescript/unstable/sync";
 import { SyntaxKind, type Node, type SourceFile } from "typescript/unstable/ast";
 import { canonicalJson } from "../src/lib/canonical.ts";
+import { inSources, TOOLBOX } from "./source-files.ts";
 
-const TOOLBOX = join(fileURLToPath(new URL(".", import.meta.url)), "..");
 const COUNTS_FILE = join(TOOLBOX, "scripts", "empty-catch.json");
 const REASON = /(?:\/\/|\/\*)\s*empty: \S/;
 
@@ -119,21 +118,6 @@ export function emptyCatches(source: SourceFile, file: string): EmptyCatch[] {
   return found;
 }
 
-/** Every such place in the files of a project that stand below `dir`. */
-export function scan(dir: string, config = join(TOOLBOX, "tsconfig.json"), root = TOOLBOX): EmptyCatch[] {
-  const api = new API({ cwd: root });
-  try {
-    const program = api.updateSnapshot({ openProject: config }).getProjects()[0]!.program;
-    return program
-      .getSourceFileNames()
-      .filter((name) => name.startsWith(`${dir}/`))
-      .sort()
-      .flatMap((name) => emptyCatches(program.getSourceFile(name)!, relative(root, name)));
-  } finally {
-    api.close();
-  }
-}
-
 const perFile = (found: EmptyCatch[]): Map<string, EmptyCatch[]> => {
   const files = new Map<string, EmptyCatch[]>();
   for (const entry of found) files.set(entry.file, [...(files.get(entry.file) ?? []), entry]);
@@ -148,7 +132,7 @@ export function tooMany(found: EmptyCatch[], counts: Record<string, number>): st
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const found = scan(join(TOOLBOX, "src"));
+  const found = inSources(emptyCatches);
   const counts = JSON.parse(readFileSync(COUNTS_FILE, "utf8")) as Record<string, number>;
   const now = Object.fromEntries([...perFile(found)].map(([file, places]) => [file, places.length]));
   if (process.argv.includes("--write")) {

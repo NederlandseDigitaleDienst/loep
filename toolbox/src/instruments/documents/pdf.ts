@@ -1,20 +1,31 @@
-import { readFile, rm } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
-import type { DocumentFacts, DocumentHeading, DocumentImage, DocumentLink, DocumentTable, PdfFacts } from "../../lib/documents.ts";
-import { pdfinfoField as field, pdfUa, tool } from "../../lib/typst.ts";
+import { BeyondLimit, type DocumentFacts, type DocumentHeading, type DocumentImage, type DocumentLink, type DocumentTable, MissingProgram, type PdfFacts } from "../../lib/documents.ts";
+import { pdfinfoField as field, pdfUa } from "../../lib/typst.ts";
 import { notSpoken } from "../methods/listen.ts";
 import { ocr } from "../methods/ocr.ts";
+import { type BoundedResult, type Bounds, stoppedNl } from "./bounds.ts";
 import { readableTagCopy } from "./marked-content.ts";
+import { type Dict, isDict, type Json, type PdfObjects, QpdfJson } from "./qpdf-json.ts";
+import { isNotMeasured, measuredOr } from "../../lib/not-measured.ts";
 
 /**
  * What can be read from a PDF without opening it in a viewer. The structure comes from
  * qpdf (every object as JSON), the text of each tag from poppler (`pdfinfo -struct-text`),
  * the text of each page in the order of the content from `pdftotext -raw`, and PDF/UA-1
- * from veraPDF. A program that is missing leaves its part unmeasured, and says so.
+ * from veraPDF. A program that is missing leaves its part unmeasured, and says so. Every program
+ * runs within the bounds of `bounds.ts`: a part that is too large to read is left out, and said.
  */
 
-const TOOL_MS = 60_000;
+const TOOL_MS = 180_000;
 const VERAPDF_MS = 180_000;
+/** Poppler draws the page again for every tag on it: a budget of a thousand pages takes minutes. Never more than half of the time that is left, so that the text and the pictures of the pages come too. */
+const TAG_TEXT_MS = 600_000;
+/** Without a limit of its own Java takes a quarter of the memory of the machine, needed or not. */
+const VERAPDF_ENV = { JAVA_TOOL_OPTIONS: "-Xmx2g" };
+/** Tags that are taken into memory. A thousand pages with a table on each have about 300,000. */
+export const MAX_TAGS = 600_000;
 /** Pages without text that are rendered and given to text recognition. */
 /**
  * The first line of what a program printed, for a message that reaches the report. Such a line
@@ -35,10 +46,10 @@ const NO_TEXT_BELOW = 20;
 const SCAN_COVERS = 0.5;
 
 /** The share of the page that the pictures on it fill together, from `pdfimages -list`, which also sees a picture inside a form; 0 without pictures, null when it could not be read. */
-async function pictureShare(pdf: string, page: number): Promise<number | null> {
+async function pictureShare(pdf: string, page: number, bounds: Bounds): Promise<number | null> {
   const [listed, info] = await Promise.all([
-    tool("pdfimages", ["-list", "-f", String(page), "-l", String(page), pdf], TOOL_MS),
-    tool("pdfinfo", ["-f", String(page), "-l", String(page), pdf], TOOL_MS),
+    bounds.run("pdfimages", ["-list", "-f", String(page), "-l", String(page), pdf], TOOL_MS),
+    bounds.run("pdfinfo", ["-f", String(page), "-l", String(page), pdf], TOOL_MS),
   ]);
   const size = /size:\s+([\d.]+) x ([\d.]+) pts/.exec(info.output);
   if (!listed.ok || !size) return null;
@@ -78,10 +89,6 @@ export const PREVIEW_PAGES = 3;
 const PREVIEW_DPI = 80;
 const MAX_ITEMS = 400;
 
-type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
-type Dict = { [key: string]: Json };
-
-const isDict = (value: Json | undefined): value is Dict => typeof value === "object" && value !== null && !Array.isArray(value);
 const isRef = (value: Json | undefined): value is string => typeof value === "string" && /^\d+ \d+ R$/.test(value);
 /** A PDF string in qpdf's JSON: "u:" and text, or "b:" and bytes in hex. */
 const text = (value: Json | undefined): string | null => {
@@ -115,13 +122,13 @@ function* walk(node: TagNode): Generator<TagNode> {
   for (const child of node.children) if (typeof child !== "string") yield* walk(child);
 }
 
-/** The links of the tags. A Link without text of its own inside a Link with the same href is part of the outer link: it is counted in `nested` and not listed. */
-export function linksOf(roots: TagNode[]): { links: DocumentLink[]; nested: number } {
+/** The links of the tags. A Link without text of its own inside a Link with the same href is part of the outer link: it is counted in `nested` and not listed. `read` holds the tags whose text was read, when that is not all of them: a link outside it would seem to have no text. */
+export function linksOf(roots: TagNode[], read: ReadonlySet<TagNode> | null = null): { links: DocumentLink[]; nested: number } {
   const links: DocumentLink[] = [];
   let nested = 0;
   const visit = (node: TagNode, outer: Set<string>): void => {
     let inner = outer;
-    if (node.type === "Link") {
+    if (node.type === "Link" && (read === null || read.has(node))) {
       const linkText = clean(tagText(node)) || clean(node.alt ?? "");
       if (node.href !== null && outer.has(node.href) && !linkText) nested++;
       else links.push({ page: node.page, text: linkText, href: node.href });
@@ -169,17 +176,24 @@ interface Structure {
   roots: TagNode[];
   /** Whether the text of the tags could be laid next to the structure. */
   textRead: boolean;
+  /** The tags whose text was read whole, when the text or the tree was cut off; null when nothing was. */
+  read: ReadonlySet<TagNode> | null;
+  /** Whether there are more tags than were read. */
+  treeCut: boolean;
 }
 
-/** Build the tag tree from the objects of the file, and hang the text of poppler in it when both trees have the same shape. */
-export function buildStructure(objects: Dict, catalog: Dict, pageOf: Map<string, number>, structText: string | null): Structure {
+/**
+ * Build the tag tree from the objects of the file, and hang the text of poppler in it when both trees have the
+ * same shape. `structTextCut` says that poppler was stopped before the end: then the text up to there is used.
+ */
+export function buildStructure(objects: PdfObjects, catalog: Dict, pageOf: Map<string, number>, structText: string | null, structTextCut = false, maxTags = MAX_TAGS): Structure {
   const get = (value: Json | undefined): Json | undefined => {
     if (!isRef(value)) return value;
-    const entry = objects[`obj:${value}`];
-    return isDict(entry) ? ((entry.value as Json | undefined) ?? (isDict(entry.stream) ? entry.stream.dict : undefined)) : undefined;
+    const entry = objects.get(value);
+    return entry ? ((entry.value as Json | undefined) ?? (isDict(entry.stream) ? entry.stream.dict : undefined)) : undefined;
   };
   const root = get(catalog["/StructTreeRoot"]);
-  if (!isDict(root)) return { roots: [], textRead: false };
+  if (!isDict(root)) return { roots: [], textRead: false, read: null, treeCut: false };
   const roleMap = get(root["/RoleMap"]);
   const standard = (type: string): string => {
     let current = type;
@@ -195,17 +209,25 @@ export function buildStructure(objects: Dict, catalog: Dict, pageOf: Map<string,
     }
     return null;
   };
+  let count = 0;
+  let treeCut = false;
   const build = (reference: Json | undefined, inheritedPage: number | null, depth: number): TagNode | null => {
+    if (count >= maxTags) {
+      treeCut = true;
+      return null;
+    }
     if (isRef(reference)) {
       if (seen.has(reference)) return null;
       seen.add(reference);
     }
     const element = get(reference);
     if (!isDict(element) || !name(element["/S"]) || depth > 200) return null;
+    count++;
     const page = (isRef(element["/Pg"]) ? pageOf.get(element["/Pg"]) : undefined) ?? inheritedPage;
     const node: TagNode = { type: standard(name(element["/S"])!), page, alt: text(element["/Alt"]), actualText: text(element["/ActualText"]), lang: text(element["/Lang"]), scope: attribute(element, "/Scope"), href: null, children: [] };
     const kids = get(element["/K"]);
     for (const kid of Array.isArray(kids) ? kids : kids === undefined ? [] : [kids]) {
+      if (treeCut) break;
       const value = get(kid);
       if (!isDict(value)) continue;
       if (name(value["/Type"]) === "OBJR") {
@@ -242,11 +264,33 @@ export function buildStructure(objects: Dict, catalog: Dict, pageOf: Map<string,
     theirs.push(node);
     for (const child of node.children) if (typeof child !== "string") flatten(child);
   };
-  if (structText !== null) for (const node of parseStructText(structText) as Parsed[]) flatten(node);
-  if (ours.length === 0 || ours.length !== theirs.length || theirs.some((node, index) => node.type !== ours[index]!.type)) return { roots, textRead: false };
-  const byParsed = new Map<Parsed, TagNode>(theirs.map((node, index) => [node, ours[index]!]));
-  for (const [parsed, node] of byParsed) node.children = parsed.children.map((child) => (typeof child === "string" ? child : byParsed.get(child)!));
-  return { roots, textRead: true };
+  // A line that was cut off in the middle is no line.
+  if (structText !== null) for (const node of parseStructText(structTextCut ? structText.slice(0, structText.lastIndexOf("\n") + 1) : structText) as Parsed[]) flatten(node);
+  // Of a cut text the last tag may miss a part of its own: it does not count as read.
+  const both = Math.min(ours.length, structTextCut ? theirs.length - 1 : theirs.length);
+  const sameLength = ours.length === theirs.length;
+  if (both <= 0 || (!sameLength && !(structTextCut && theirs.length < ours.length) && !(treeCut && theirs.length > ours.length))) return { roots, textRead: false, read: null, treeCut };
+  for (let index = 0; index < both; index++) if (theirs[index]!.type !== ours[index]!.type) return { roots, textRead: false, read: null, treeCut };
+  const byParsed = new Map<Parsed, TagNode>();
+  for (let index = 0; index < both; index++) byParsed.set(theirs[index]!, ours[index]!);
+  for (const [parsed, node] of byParsed) {
+    const own = node.children;
+    const laid = parsed.children.map((child) => (typeof child === "string" ? child : byParsed.get(child))).filter((child) => child !== undefined);
+    const tags = laid.filter((child) => typeof child !== "string").length;
+    node.children = [...laid, ...own.slice(tags)];
+  }
+  if (!treeCut && both === ours.length) return { roots, textRead: true, read: null, treeCut };
+  // Read whole is a tag with everything under it before the cut. In a tree that was cut, the last branch may go on.
+  const read = new Set<TagNode>();
+  let at = 0;
+  const visit = (node: TagNode, last: boolean): void => {
+    at++;
+    const kids = node.children.filter((child): child is TagNode => typeof child !== "string");
+    kids.forEach((child, index) => visit(child, last && index === kids.length - 1));
+    if (at <= both && !(treeCut && last)) read.add(node);
+  };
+  roots.forEach((node, index) => visit(node, index === roots.length - 1));
+  return { roots, textRead: true, read, treeCut };
 }
 
 /** The tag tree as indented text, one line per tag, for an agent to read a part of. */
@@ -282,61 +326,89 @@ export function compareOrder(byTags: string, byContent: string): string | null {
 }
 
 export interface PdfMeasurement {
-  facts: Pick<DocumentFacts, "title" | "language" | "pages" | "headings" | "images" | "tables" | "links" | "fields" | "notMeasuredNl"> & { pdf: PdfFacts };
+  facts: Pick<DocumentFacts, "title" | "language" | "pages" | "headings" | "images" | "tables" | "links" | "fields" | "notMeasuredNl" | "partialNl"> & { pdf: PdfFacts };
   /** Text per page in the order of the content, then the text in the order of the tags. */
   text: string;
   tagTree: string | null;
 }
 
-/** Render one page of a PDF as a PNG; null when poppler is missing or the page does not render. */
-export async function renderPage(pdf: string, page: number, to: string, dpi = PREVIEW_DPI): Promise<string | null> {
+/** Render one page of a PDF as a PNG; null when poppler is missing, the page does not render or drawing it takes too much. */
+export async function renderPage(pdf: string, page: number, to: string, bounds: Bounds, dpi = PREVIEW_DPI): Promise<string | null> {
   const prefix = to.replace(/\.png$/, "");
-  const rendered = await tool("pdftoppm", ["-png", "-r", String(dpi), "-f", String(page), "-l", String(page), "-singlefile", pdf, prefix], TOOL_MS);
-  return rendered.ok ? `${prefix}.png` : null;
+  const rendered = await bounds.run("pdftoppm", ["-png", "-r", String(dpi), "-f", String(page), "-l", String(page), "-singlefile", pdf, prefix], TOOL_MS);
+  if (rendered.ok) return `${prefix}.png`;
+  await rm(`${prefix}.png`, { force: true });
+  return null;
 }
 
+const sentence = (text: string): string => `${text[0]!.toUpperCase()}${text.slice(1)}.`;
+
 /** Measure one PDF. Throws only when the file cannot be opened at all; the message is Dutch and goes into the facts. */
-export async function measurePdf(pdf: string, scratch: string): Promise<PdfMeasurement> {
-  const notMeasured: string[] = [];
-  const info = await tool("pdfinfo", [pdf], TOOL_MS);
+export async function measurePdf(pdf: string, bounds: Bounds): Promise<PdfMeasurement> {
+  const jsonPath = join(bounds.scratch, "objects.json");
+  const info = await bounds.run("pdfinfo", [pdf], TOOL_MS);
   if (info.found && !info.ok && /Incorrect password/i.test(info.output)) throw new Error("het bestand vraagt een wachtwoord om te openen");
-
-  const jsonPath = join(scratch, "objects.json");
-  const dumped = await tool("qpdf", ["--json", "--json-stream-data=none", pdf, jsonPath], TOOL_MS);
-  if (!dumped.found && !info.found) throw new Error("qpdf en pdfinfo (poppler) zijn niet geïnstalleerd: het bestand is niet ingelezen");
-  let parsed: Dict | null = null;
+  const dumped = await bounds.run("qpdf", ["--json", "--json-stream-data=none", pdf, jsonPath], TOOL_MS);
+  if (!dumped.found && !info.found) throw new MissingProgram("qpdf en poppler zijn niet geïnstalleerd");
   // qpdf exits with 3 on a warning and still writes its answer.
+  const objects = dumped.stopped === null && existsSync(jsonPath) ? await QpdfJson.open(jsonPath) : null;
   try {
-    parsed = JSON.parse(await readFile(jsonPath, "utf8")) as Dict;
-  } catch {
-    parsed = null;
+    return await measureObjects(pdf, bounds, info, dumped, objects);
+  } finally {
+    objects?.close();
+    await rm(jsonPath, { force: true });
   }
-  await rm(jsonPath, { force: true });
-  if (!dumped.found) notMeasured.push("qpdf is niet geïnstalleerd: tags, tekstalternatieven, formuliervelden, bladwijzers en versleuteling zijn niet gelezen.");
-  else if (!parsed) {
-    if (/password/i.test(dumped.output)) throw new Error("het bestand vraagt een wachtwoord om te openen");
-    if (!info.ok) throw new Error(`het bestand is niet als pdf te lezen: ${toolMessage(dumped.output)}`);
-    notMeasured.push(`qpdf kon het bestand niet lezen: ${toolMessage(dumped.output)}`);
-  }
-  if (!info.found) notMeasured.push("pdfinfo (poppler) is niet geïnstalleerd: de titel uit de metadata en de tekst per tag zijn niet gelezen.");
+}
 
-  const objects = (Array.isArray(parsed?.qpdf) && isDict(parsed.qpdf[1]) ? parsed.qpdf[1] : {}) as Dict;
-  const deref = (value: Json | undefined): Json | undefined => (isRef(value) ? ((objects[`obj:${value}`] as Dict | undefined)?.value as Json | undefined) : value);
-  const trailer = isDict(objects.trailer) ? (objects.trailer.value as Dict) : {};
+async function measureObjects(pdf: string, bounds: Bounds, info: BoundedResult, dumped: BoundedResult, objects: QpdfJson | null): Promise<PdfMeasurement> {
+  const notMeasured: string[] = [];
+  /** The parts of the document itself that were not read: said wherever the document counts as read. */
+  const partial: string[] = [];
+  const leftOut = (text: string): void => {
+    partial.push(text);
+    notMeasured.push(text);
+  };
+  const STRUCTURE_NL = "de taal, tags, koppen, tekstalternatieven, tabellen, links, formuliervelden, bladwijzers en versleuteling zijn niet gelezen";
+  if (!dumped.found) {
+    if (!info.ok) throw info.stopped ? new BeyondLimit(`pdfinfo is gestopt, omdat ${stoppedNl(info.stopped)}`) : new Error(`het bestand is niet als pdf te lezen: ${toolMessage(info.output)}`);
+    leftOut(sentence(`qpdf is niet geïnstalleerd: ${STRUCTURE_NL}`));
+  } else if (!objects) {
+    if (/password/i.test(dumped.output)) throw new Error("het bestand vraagt een wachtwoord om te openen");
+    if (!info.ok) {
+      const stopped = dumped.stopped ?? info.stopped;
+      throw stopped ? new BeyondLimit(`het inlezen is gestopt, omdat ${stoppedNl(stopped)}`) : new Error(`het bestand is niet als pdf te lezen: ${toolMessage(dumped.output)}`);
+    }
+    leftOut(sentence(dumped.stopped ? `qpdf is gestopt, omdat ${stoppedNl(dumped.stopped)}: ${STRUCTURE_NL}` : `qpdf kon het bestand niet lezen (${toolMessage(dumped.output)}): ${STRUCTURE_NL}`));
+  }
+
+  const lookup: PdfObjects = objects ?? { get: () => undefined };
+  const deref = (value: Json | undefined): Json | undefined => (isRef(value) ? (lookup.get(value)?.value as Json | undefined) : value);
+  const said = lookup.get("trailer")?.value;
+  const trailer = isDict(said) ? said : {};
   const catalog = (deref(trailer["/Root"]) as Dict | undefined) ?? {};
-  const pagesJson = Array.isArray(parsed?.pages) ? (parsed.pages as Dict[]) : [];
-  const pageOf = new Map<string, number>(pagesJson.map((page) => [String(page.object), Number(page.pageposfrom1)]));
-  const pageCount = pagesJson.length || Number(field(info.output, "Pages")) || null;
+  const pages = objects?.pages ?? [];
+  const pageOf = new Map<string, number>(pages.map((page) => [page.object, page.number]));
+  const pageCount = pages.length || Number(field(info.output, "Pages")) || null;
 
   // The text of the tags is read from a copy in which poppler does not lose it at nested marked content (#325).
-  const readable = info.found && catalog["/StructTreeRoot"] !== undefined ? await readableTagCopy(pdf, scratch, TOOL_MS) : null;
-  const structText = info.found ? await tool("pdfinfo", ["-struct-text", readable?.path ?? pdf], TOOL_MS) : null;
+  const hasTags = catalog["/StructTreeRoot"] !== undefined;
+  const copied = info.found && hasTags ? await readableTagCopy(pdf, pages, bounds, TOOL_MS) : null;
+  if (isNotMeasured(copied)) leftOut(sentence(copied.reasonNl));
+  const readable = measuredOr(copied, null);
+  const structText = info.found && hasTags ? await bounds.run("pdfinfo", ["-struct-text", readable?.path ?? pdf], Math.min(TAG_TEXT_MS, bounds.remainingMs() / 2)) : null;
   if (readable) await rm(readable.path, { force: true });
-  const structure = buildStructure(objects, catalog, pageOf, structText?.ok ? structText.stdout : null);
+  const structTextCut = structText !== null && (structText.stopped !== null || structText.cut);
+  const structure = buildStructure(lookup, catalog, pageOf, structText && (structText.ok || structTextCut) ? structText.stdout : null, structTextCut);
   const all = structure.roots.flatMap((node) => [...walk(node)]);
+  /** The tags whose text was read: all of them, or those before the cut. */
+  const read = structure.read ? all.filter((node) => structure.read!.has(node)) : all;
   const markInfo = deref(catalog["/MarkInfo"]);
-  const tagged = parsed ? isDict(markInfo) && markInfo["/Marked"] === true && all.length > 0 : field(info.output, "Tagged") === "yes";
-  if (tagged && !structure.textRead) notMeasured.push("De tekst per tag is niet gelezen: de tagboom van poppler en die van qpdf hebben een andere vorm. Koppen, links en tabellen staan er zonder hun tekst.");
+  const tagged = objects ? isDict(markInfo) && markInfo["/Marked"] === true && all.length > 0 : field(info.output, "Tagged") === "yes";
+  const lastRead = read.reduce<number>((last, node) => Math.max(last, node.page ?? 0), 0);
+  if (structure.treeCut) leftOut(`Het document heeft meer dan ${MAX_TAGS.toLocaleString("nl-NL")} tags. Gelezen zijn de eerste, tot in pagina ${lastRead || "onbekend"} van ${pageCount ?? "onbekend"}; de koppen, afbeeldingen, tabellen, links en lijsten daarna niet.`);
+  else if (structure.read) leftOut(`De tekst bij de tags is gelezen tot in pagina ${lastRead || "onbekend"} van ${pageCount ?? "onbekend"}, omdat ${structText?.stopped ? stoppedNl(structText.stopped) : "er meer tekst is dan loep inleest"}. Van de koppen en links daarna is alleen het aantal bekend, en van de tabellen niet de tekst.`);
+  if (!info.found) notMeasured.push(`pdfinfo (poppler) is niet geïnstalleerd: de titel uit de metadata${tagged ? " en de tekst per tag zijn" : " is"} niet gelezen.`);
+  else if (tagged && objects && !structure.textRead) notMeasured.push(structText && !structText.ok ? `De tekst per tag is niet gelezen: ${structText.stopped ? `pdfinfo is gestopt, omdat ${stoppedNl(structText.stopped)}` : `pdfinfo gaf een fout (${toolMessage(structText.output)})`}. Koppen, links en tabellen staan er zonder hun tekst.` : "De tekst per tag is niet gelezen: de tagboom van poppler en die van qpdf hebben een andere vorm. Koppen, links en tabellen staan er zonder hun tekst.");
 
   const tags: Record<string, number> = {};
   for (const node of all) tags[node.type] = (tags[node.type] ?? 0) + 1;
@@ -346,23 +418,24 @@ export async function measurePdf(pdf: string, scratch: string): Promise<PdfMeasu
   const language = text(catalog["/Lang"]);
   const viewer = deref(catalog["/ViewerPreferences"]);
 
-  const headings: DocumentHeading[] = all.filter((node) => /^H[1-6]?$/.test(node.type)).map((node) => ({ level: node.type === "H" ? 0 : Number(node.type[1]), text: clean(tagText(node)), page: node.page }));
+  const headings: DocumentHeading[] = read.filter((node) => /^H[1-6]?$/.test(node.type)).map((node) => ({ level: node.type === "H" ? 0 : Number(node.type[1]), text: clean(tagText(node)), page: node.page }));
   const images: DocumentImage[] = all.filter((node) => node.type === "Figure" || node.type === "Formula").map((node) => ({ page: node.page, alt: node.alt ?? node.actualText, context: `${node.type}${clean(tagText(node)) ? `: ${clean(tagText(node)).slice(0, 80)}` : ""}` }));
-  const imageObjects = pagesJson.reduce((sum, page) => sum + (Array.isArray(page.images) ? page.images.length : 0), 0);
-  if (!tagged) for (const page of pagesJson) for (const _image of Array.isArray(page.images) ? page.images : []) images.push({ page: Number(page.pageposfrom1), alt: null, context: "afbeelding in de inhoud; het bestand heeft geen tags" });
+  const imageObjects = pages.reduce((sum, page) => sum + page.images, 0);
+  if (!tagged) for (const page of pages) for (let image = 0; image < page.images; image++) images.push({ page: page.number, alt: null, context: "afbeelding in de inhoud; het bestand heeft geen tags" });
   const tables: DocumentTable[] = all.filter((node) => node.type === "Table").map((node) => {
     const inside = [...walk(node)];
     const rows = inside.filter((entry) => entry.type === "TR");
     const headers = inside.filter((entry) => entry.type === "TH");
     return { page: node.page, rows: rows.length, headerCells: headers.length, hasHeader: headers.length > 0, firstRow: (rows[0]?.children ?? []).filter((cell): cell is TagNode => typeof cell !== "string").map((cell) => clean(tagText(cell)).slice(0, 60)) };
   });
-  const { links, nested: nestedLinks } = linksOf(structure.roots);
+  const { links, nested: nestedLinks } = linksOf(structure.roots, structure.read);
   let linkAnnotations = 0;
-  for (const page of pagesJson) {
-    const annotations = deref((deref(String(page.object)) as Dict | undefined)?.["/Annots"]);
+  for (const page of pages) {
+    const annotations = deref((deref(page.object) as Dict | undefined)?.["/Annots"]);
     for (const annotation of Array.isArray(annotations) ? annotations : []) if (name((deref(annotation) as Dict | undefined)?.["/Subtype"]) === "Link") linkAnnotations++;
   }
-  const acroform = isDict(parsed?.acroform) && Array.isArray(parsed.acroform.fields) ? (parsed.acroform.fields as Dict[]) : [];
+  const form = objects?.whole.acroform;
+  const acroform = isDict(form) && Array.isArray(form.fields) ? (form.fields as Dict[]) : [];
   const fields = acroform
     .filter((entry) => name(entry.fieldtype) !== null && !Array.isArray(entry.kids))
     .map((entry) => ({ page: typeof entry.pageposfrom1 === "number" ? entry.pageposfrom1 : null, type: name(entry.fieldtype) ?? "?", name: text((deref(String(entry.object)) as Dict | undefined)?.["/TU"]) ?? text((deref(String(entry.parent)) as Dict | undefined)?.["/TU"]), id: String(entry.fullname ?? entry.partialname ?? "") }));
@@ -374,34 +447,46 @@ export async function measurePdf(pdf: string, scratch: string): Promise<PdfMeasu
       outline(item.kids);
     }
   };
-  outline(parsed?.outlines);
-  const encrypt = isDict(parsed?.encrypt) ? parsed.encrypt : null;
+  outline(objects?.whole.outlines);
+  const encrypt = isDict(objects?.whole.encrypt) ? objects.whole.encrypt : null;
   const capabilities = encrypt && isDict(encrypt.capabilities) ? encrypt.capabilities : null;
 
   // Text per page in the order of the content, and whether a page is only a picture of text.
-  const raw = await tool("pdftotext", ["-raw", pdf, "-"], TOOL_MS);
-  if (!raw.found) notMeasured.push("pdftotext (poppler) is niet geïnstalleerd: de tekst per pagina is niet gelezen, dus ook niet of een pagina alleen een scan is.");
-  const contentPages = raw.ok ? raw.stdout.split("\f").slice(0, pageCount ?? undefined) : [];
+  const raw = await bounds.run("pdftotext", ["-raw", pdf, "-"], TOOL_MS);
+  const rawCut = raw.stopped !== null || raw.cut;
+  const contentPages = raw.ok || rawCut ? raw.stdout.split("\f") : [];
+  // The last page of a cut text is not whole. Of a whole text the end of the last page is followed by nothing.
+  contentPages.splice(rawCut ? contentPages.length - 1 : (pageCount ?? contentPages.length));
+  const textMissing = !raw.found ? "pdftotext (poppler) is niet geïnstalleerd: de tekst per pagina is niet gelezen, dus ook niet of een pagina alleen een scan is" : rawCut ? `De tekst van de pagina's is ${contentPages.length === 0 ? "niet gelezen" : `gelezen tot en met pagina ${contentPages.length} van ${pageCount ?? "onbekend"}`}, omdat ${raw.stopped ? stoppedNl(raw.stopped) : "er meer tekst is dan loep inleest"}` : !raw.ok ? `De tekst per pagina is niet gelezen, dus ook niet of een pagina alleen een scan is: ${toolMessage(raw.output)}` : null;
+  if (textMissing) leftOut(`${textMissing}.`);
   const tagPages = new Map<number, string[]>();
+  /** Pages with a tag whose text was not read: the order of their tags cannot be compared. */
+  const halfRead = new Set<number>();
   const collect = (node: TagNode): void => {
+    if (structure.read && !structure.read.has(node) && node.page !== null && !node.children.some((child) => typeof child !== "string")) halfRead.add(node.page);
     for (const child of node.children) {
       if (typeof child !== "string") collect(child);
-      else if (node.page !== null) tagPages.set(node.page, [...(tagPages.get(node.page) ?? []), child]);
+      else if (node.page !== null) {
+        const texts = tagPages.get(node.page);
+        if (texts) texts.push(child);
+        else tagPages.set(node.page, [child]);
+      }
     }
   };
   if (structure.textRead) structure.roots.forEach(collect);
-  const pageText: PdfFacts["pageText"] = contentPages.map((content, index) => ({ page: index + 1, characters: content.replace(/\s+/g, "").length, recognisedWords: null, notInTextLayer: null, scanOnly: null, order: structure.textRead ? compareOrder((tagPages.get(index + 1) ?? []).join(" "), content) : null }));
+  const comparable = (page: number): boolean => structure.textRead && !halfRead.has(page) && !(structure.treeCut && page >= lastRead);
+  const pageText: PdfFacts["pageText"] = contentPages.map((content, index) => ({ page: index + 1, characters: content.replace(/\s+/g, "").length, recognisedWords: null, notInTextLayer: null, scanOnly: null, order: comparable(index + 1) ? compareOrder((tagPages.get(index + 1) ?? []).join(" "), content) : null }));
   let scanNotChecked: string | null = null;
   const empty = pageText.filter((page) => page.characters < NO_TEXT_BELOW);
   for (const page of empty.slice(0, MAX_SCAN_PAGES)) {
     if (scanNotChecked) break;
-    const picture = await renderPage(pdf, page.page, join(scratch, `scan-${page.page}.png`), 150);
+    const picture = await renderPage(pdf, page.page, join(bounds.scratch, `scan-${page.page}.png`), bounds, 150);
     if (!picture) {
       scanNotChecked = "pdftoppm (poppler) kon de pagina niet als beeld maken; of pagina's zonder tekst een scan zijn, is niet nagegaan";
       break;
     }
     try {
-      const [recognised, share] = await Promise.all([ocr(picture), pictureShare(pdf, page.page)]);
+      const [recognised, share] = await Promise.all([ocr(picture), pictureShare(pdf, page.page, bounds)]);
       const textLayer = contentPages[page.page - 1]!;
       page.recognisedWords = recognised.words;
       page.notInTextLayer = notSpoken(recognised.text, [{ from: 0, to: 0, text: textLayer }]).slice(0, MAX_WORDS_NAMED);
@@ -415,7 +500,10 @@ export async function measurePdf(pdf: string, scratch: string): Promise<PdfMeasu
   if (!scanNotChecked && empty.length > MAX_SCAN_PAGES) scanNotChecked = `${empty.length} pagina's hebben geen of bijna geen tekst; op de eerste ${MAX_SCAN_PAGES} is tekstherkenning gedaan, op de rest niet`;
   if (scanNotChecked) notMeasured.push(scanNotChecked);
 
-  const ua = await pdfUa(pdf, VERAPDF_MS);
+  const ua = await pdfUa(pdf, async (command, args) => {
+    const ran = await bounds.run(command, args, VERAPDF_MS, VERAPDF_ENV);
+    return ran.stopped ? { ...ran, stdout: "", output: `gestopt, omdat ${stoppedNl(ran.stopped)}` } : ran;
+  });
   if (!ua.available) notMeasured.push(ua.reasonNl!);
 
   const textParts = contentPages.map((content, index) => `=== pagina ${index + 1}, volgorde van de inhoud ===\n${content.trim()}\n`);
@@ -435,8 +523,10 @@ export async function measurePdf(pdf: string, scratch: string): Promise<PdfMeasu
       links: cap(links),
       fields: cap(fields),
       notMeasuredNl: notMeasured,
+      ...(partial.length > 0 ? { partialNl: partial } : {}),
       pdf: {
         tagged,
+        ...(objects ? {} : { structureRead: false as const }),
         displayDocTitle: isDict(viewer) && viewer["/DisplayDocTitle"] === true,
         pdfVersion: field(info.output, "PDF version") || null,
         producer: field(info.output, "Producer") || field(info.output, "Creator") || null,
@@ -448,12 +538,21 @@ export async function measurePdf(pdf: string, scratch: string): Promise<PdfMeasu
         pageText,
         scanPages: pageText.filter((page) => page.scanOnly === true).map((page) => page.page),
         scanNotCheckedNl: scanNotChecked,
-        languageParts: cap(all.filter((node) => node.lang && node.lang !== language).map((node) => ({ lang: node.lang!, text: clean(tagText(node)).slice(0, 160), page: node.page }))),
+        languageParts: cap(read.filter((node) => node.lang && node.lang !== language).map((node) => ({ lang: node.lang!, text: clean(tagText(node)).slice(0, 160), page: node.page }))),
         lists: tags.L ?? 0,
         imageObjects,
         linkAnnotations,
         nestedLinks,
-        counts: { headings: headings.length, images: images.length, tables: tables.length, links: links.length, fields: fields.length },
+        counts: {
+          headings: all.filter((node) => /^H[1-6]?$/.test(node.type)).length,
+          images: images.length,
+          tables: tables.length,
+          links: structure.read ? (tags.Link ?? 0) - nestedLinks : links.length,
+          fields: fields.length,
+          imagesWithoutAlternative: images.filter((image) => !image.alt).length,
+          tablesWithoutHeader: tables.filter((table) => !table.hasHeader).length,
+          fieldsWithoutName: fields.filter((entry) => !entry.name).length,
+        },
       },
     },
     text: textParts.join("\n"),

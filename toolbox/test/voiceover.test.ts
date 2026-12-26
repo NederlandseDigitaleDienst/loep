@@ -415,8 +415,8 @@ test("the steps of a state become steps the test page plays; a step it cannot pl
   assert.deepEqual(tabs.unplayable, []);
   assert.deepEqual(tabs.planned.map((entry) => [entry.how, entry.value, entry.times]), [["key", "Tab", 2], ["key", "Shift+Tab", 1], ["key", "Shift+Tab", undefined], ["key", "Tab", 50]]);
 
-  const refused = planSteps([step("click"), step("goto", ["https://example.test/b"], {}, null), step("press", [], { hold: true })]).unplayable;
-  assert.deepEqual(refused.map((entry) => [entry.step, entry.command]), [[2, "goto"], [3, "press"]]);
+  const refused = planSteps([step("click"), step("goto", ["https://example.test/b"], {}, null), step("press", [], { hold: true }), step("click", [], { follow: true })]).unplayable;
+  assert.deepEqual(refused.map((entry) => [entry.step, entry.command]), [[2, "goto"], [3, "press"], [4, "click"]]);
   assert.match(refused[0]!.reason, /naar een andere pagina/);
 });
 

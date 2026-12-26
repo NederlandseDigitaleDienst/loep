@@ -188,7 +188,13 @@ test("a person logs in, the session is kept where only its owner reads it, and i
 test("the text about the login in every task stays as it is: finished work is bound to the hash of its task file", () => {
   // A change here opens the walks and verdicts of every run behind a login again. Change it only when that is meant.
   const mark = { origin: "https://www.example.nl", loginUrl: "https://www.example.nl/inloggen", landingUrl: "https://www.example.nl/mijn/", role: "aanvrager", loggedInAt: "2026-01-01T00:00:00.000Z" };
-  assert.equal(sha256(agentLoginNl(mark)), "c6c4120588347429a602bf750822fe5887bbc81c40e8c4b4e6bdbd6011facc03");
+  assert.equal(sha256(agentLoginNl(mark)), "0b92537f859cae9dc4fbf6e1b3ddfdb5d51b27460a44dc65d980e88bb5831fde");
+});
+
+test("a task behind a login says that another role is a limitation and no open point", () => {
+  const text = agentLoginNl({ origin: "https://www.example.nl", loginUrl: "https://www.example.nl/inloggen", landingUrl: "https://www.example.nl/mijn/", role: "aanvrager", loggedInAt: "2026-01-01T00:00:00.000Z" });
+  assert.match(text, /Wat alleen een ander account of een andere rol ziet, valt buiten dit onderzoek/);
+  assert.match(text, /geen open punt en houdt een oordeel niet tegen/);
 });
 
 test("a new login without a role and an address keeps those of the one before it, so no verdict lapses for it", { timeout: 60_000 }, async () => {

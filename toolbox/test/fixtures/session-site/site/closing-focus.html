@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="nl">
+<head><meta charset="utf-8"><title>Melding die sluit - Testsite sessie</title><link rel="stylesheet" href="/site.css"></head>
+<body>
+<div id="melding"><p>Wij plaatsen alleen functionele cookies.</p><button type="button" id="sluit">Sluiten</button></div>
+<header><a href="#a">Start</a></header>
+<main><h1>Melding die sluit</h1><p><a href="#b">Een link in de tekst</a></p></main>
+<footer><a id="onder" href="#c">Overzicht onderaan</a> <a href="#d">Contact</a></footer>
+<script>
+// With ?onderaan focus goes to the foot of the page, elsewhere it is lost with the notice.
+document.getElementById("sluit").addEventListener("click", () => {
+  document.getElementById("melding").remove();
+  if (location.search === "?onderaan") document.getElementById("onder").focus();
+});
+</script>
+</body>
+</html>

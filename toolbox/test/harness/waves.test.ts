@@ -1,3 +1,4 @@
+import "./no-fence.ts";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -915,8 +916,9 @@ for (const [how, agent] of [
       // pas daarna hoort het proces van de golven het signaal.
       const script = Number(readFileSync(join(dir, "script"), "utf8"));
       const below = execFileSync("pgrep", ["-P", String(script)], { encoding: "utf8" }).trim();
-      for (const pid of below === "" ? [] : below.split("\n").map(Number)) if (pid !== tunnel) process.kill(pid, "SIGHUP");
+      // Het script eerst: is zijn sleep weg, dan loopt het zelf af, en dan is er soms geen proces meer voor het signaal.
       process.kill(script, "SIGHUP");
+      for (const pid of below === "" ? [] : below.split("\n").map(Number)) if (pid !== tunnel) process.kill(pid, "SIGHUP");
       await untilTrue("het script is weg", () => {
         try {
           process.kill(script, 0);

@@ -1,0 +1,26 @@
+<h1>Routes</h1>
+<h2>Alle routes</h2>
+<button type="button" id="filterknop" aria-expanded="false" aria-controls="filterpaneel">Kies een soort route</button>
+<!--@bad 2.4.3-filterpaneel--><!--@good-->{{filterpaneel}}<!--@end-->
+<div id="waas" class="waas" hidden></div>
+<!--@bad 4.1.3-filter--><p id="routes-aantal"></p><!--@good--><!--@end-->
+<ul class="kolomraster" id="routes">
+  <li data-soort="fiets"><a href="/routes.html#noordoever"<!--@bad 2.4.3-kolomraster--> tabindex="6"<!--@good--><!--@end-->>Noordoever, 12 km fietsen</a></li>
+  <li data-soort="fiets"><a href="/routes.html#ronde"<!--@bad 2.4.3-kolomraster--> tabindex="2"<!--@good--><!--@end-->>Grote ronde, 31 km fietsen</a></li>
+  <li data-soort="fiets"><a href="/routes.html#molen"<!--@bad 2.4.3-kolomraster--> tabindex="4"<!--@good--><!--@end-->>Molenroute, 18 km fietsen</a></li>
+  <li data-soort="wandel"><a href="/routes.html#bos"<!--@bad 2.4.3-kolomraster--> tabindex="1"<!--@good--><!--@end-->>Bospad, 4 km wandelen</a></li>
+  <li data-soort="wandel"><a href="/routes.html#oever"<!--@bad 2.4.3-kolomraster--> tabindex="5"<!--@good--><!--@end-->>Oeverpad, 7 km wandelen</a></li>
+  <li data-soort="wandel"><a href="/routes.html#heide"<!--@bad 2.4.3-kolomraster--> tabindex="3"<!--@good--><!--@end-->>Heidepad, 9 km wandelen</a></li>
+</ul>
+<h2>Onderweg</h2>
+<!--@bad 2.4.4-meer-informatie--><p>Lees over honden op het pad en over kamperen bij de boer.</p>
+<div><a class="meer" href="/openingstijden.html">Meer informatie</a></div>
+<div><a class="meer" href="/veelgesteld.html">Meer informatie</a></div><!--@good--><ul>
+  <li>Mag mijn hond mee op het pad?
+    <ul><li><a class="meer" href="/openingstijden.html">Meer informatie</a></li></ul>
+  </li>
+  <li>Kan ik kamperen bij de boer?
+    <ul><li><a class="meer" href="/veelgesteld.html">Meer informatie</a></li></ul>
+  </li>
+</ul><!--@end-->
+<!--@bad 2.4.3-filterpaneel-->{{filterpaneel}}<!--@good--><!--@end-->

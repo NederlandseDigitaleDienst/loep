@@ -1,0 +1,27 @@
+{
+  "name": "component-menu-smal",
+  "start": {
+    "url": "{origin}/",
+    "width": 320,
+    "height": 256,
+    "scheme": "light"
+  },
+  "steps": [
+    {
+      "command": "click",
+      "args": [],
+      "options": {},
+      "target": [
+        "#melding > button"
+      ]
+    },
+    {
+      "command": "click",
+      "args": [],
+      "options": {},
+      "target": [
+        "#menuknop"
+      ]
+    }
+  ]
+}

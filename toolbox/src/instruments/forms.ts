@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { Dialog, ElementHandle, Frame, Page, Request, Response } from "playwright";
 import { axInfo, call, handleFor } from "../browser/call.ts";
+import { pictureFile } from "../browser/screenshot.ts";
 import { loadPage } from "../browser/session.ts";
 import { bodyOf, wasRefused } from "../browser/session.ts";
 import { readDecision, runReads } from "../lib/reads.ts";
@@ -352,7 +353,7 @@ async function attemptSubmit(page: Page, input: Input, state: FormErrorState, re
     if (pending && navigations === 0) {
       // A server that never answers must not hold the probe: the wait is limited. A page with a navigation
       // still under way cannot be read, so that navigation is then called off.
-      const response = await Promise.race([pending.response().catch(() => null), new Promise<"late">((resolve) => setTimeout(() => resolve("late"), NAVIGATION_WAIT_MS))]);
+      const response = await Promise.race([pending.response().catch(() => null) /* empty: the request failed, so no page is on its way */, new Promise<"late">((resolve) => setTimeout(() => resolve("late"), NAVIGATION_WAIT_MS))]);
       if (response === "late") {
         unanswered = true;
         const cdp = await page.context().newCDPSession(page);
@@ -389,7 +390,7 @@ async function attemptSubmit(page: Page, input: Input, state: FormErrorState, re
   }
   const focus = await call<Described | null>(page, "focusState");
   const shot = join("states", `${slugForUrl(url)}-${formShotName(state)}-${SHOT_NAMES[input]}${openedVia ? `-${slugForUrl(`https://x/${openedVia}`)}` : ""}.png`);
-  await page.screenshot({ path: join(outDir, shot), animations: "disabled" });
+  await pictureFile(page, join(outDir, shot));
   const chunksAfter = await call<string[]>(page, "textChunks");
   const newVisibleMessages = chunksAfter.filter((chunk) => !chunksBefore.has(chunk)).slice(0, 20);
   const liveRegionMessages = (await call<string[]>(page, "liveRegionTexts")).filter((chunk) => !liveBefore.has(chunk)).slice(0, 20);
@@ -448,7 +449,7 @@ async function attemptSubmit(page: Page, input: Input, state: FormErrorState, re
     newVisibleMessages,
     liveRegionMessages,
     ...(confirmation ? { confirmation: { ...confirmation, control } } : {}),
-    ...(heard ? { spokenByItself: spokenByItself([heard]) } : {}),
+    ...(isNotMeasured(heard) ? { spokenByItself: heard } : heard ? { spokenByItself: spokenByItself([heard]) } : {}),
     focusAfterSubmit: focus ? `${focus.tag} "${focus.text.slice(0, 40)}" [${focus.region ?? "-"}]` : null,
     screenshot: shot,
     outcome: outcomeOf({

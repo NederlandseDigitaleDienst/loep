@@ -1,3 +1,4 @@
+import type { PartsNotLoaded } from "../instruments/notloaded.ts";
 import type { FrameListeners, FrameNotInspected } from "../instruments/facts.ts";
 import type { ScreenshotClip } from "../browser/screenshot.ts";
 import type { MediaReport } from "../instruments/media.ts";
@@ -24,7 +25,7 @@ import { writesForRun, writesSentForRun, type WritePermission } from "./writes.t
 import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { mergeWidths, type OperableGroup, type RecipeSteps } from "./operables.ts";
+import { framesNotRead, mergeWidths, type OperableGroup, type RecipeSteps } from "./operables.ts";
 import type { Inventory } from "../commands/inventory.ts";
 import type { Sample, SampleItem } from "../commands/sample.ts";
 import { pageLabels, readJson } from "./canonical.ts";
@@ -162,7 +163,7 @@ export interface StructureCandidates {
   beforeHeading: (HeadingRef & { before: string[]; block: string[] })[];
   headingsWithoutContent: (HeadingRef & { nextHeading: string | null; controlsAfter: string[]; before: string[] })[];
   cardTitlesAtSectionLevel: (HeadingRef & { sectionHeading: string; card: string[] })[];
-  boldLeads: { tag: string; path: string[]; region: string | null; text: string; kind: "lead-and-break" | "whole-paragraph"; followedBy: string }[];
+  boldLeads: { tag: string; path: string[]; region: string | null; text: string; kind: "lead-and-break" | "whole-paragraph" | "styled-block"; followedBy: string }[];
   dashLines: { tag: string; path: string[]; region: string | null; text: string; lines: string[]; lineCount: number }[];
 }
 
@@ -199,7 +200,7 @@ export interface Facts {
    * `sentence` is the text of the enclosing sentence-level element named in `sentenceFrom`, or null when there is none.
    * Runs from before that restriction have no `sentenceFrom`; their `sentence` is the text of the parent, whatever it is.
    */
-  links: (Element & { href: string | null; target: string | null; context: string; contextFrom?: "block" | "preceding" | null; sentence: string | null; sentenceFrom?: string | null; parentTag?: string | null; coveredText?: string | null })[];
+  links: (Element & { href: string | null; target: string | null; context: string; contextFrom?: "block" | "preceding" | null; sentence: string | null; sentenceFrom?: string | null; parentTag?: string | null; coveredText?: string | null; /** The text of the list item above the one the link stands in, and the caption of the figure around it. Null when there is none, absent in older runs. */ parentItem?: string | null; figureCaption?: string | null })[];
   controls: (Element & {
     type: string | null;
     autocomplete: string | null;
@@ -223,7 +224,7 @@ export interface Facts {
   structure?: StructureCandidates;
   langParts: (Element & { langValue: string })[];
   iframes: (Element & { title: string | null; src: string | null })[];
-  tables: (Element & { caption: string; headerCells: number; rows: number })[];
+  tables: (Element & { caption: string; headerCells: number; rows: number; /** The cells of the widest row. Absent in older runs. */ columns?: number })[];
   counts: Record<string, number | string[]>;
   listeners: Record<string, Record<string, number>>;
   /** The same count for every frame on the page, read on the spot. Absent in older runs. */
@@ -297,7 +298,7 @@ export interface PageData {
   /** Audio and video on the page, with the candidate controls tried on a page that was then thrown away. Absent in older runs. */
   media?: MediaReport;
   engines: Record<"light" | "dark", EngineRun>;
-  tabwalk: { outcome: string; stopCount: number; stops: TabStop[]; initialFocus?: TabStop | null; /** Elements that threw focus away when they got it; the walk went on behind them. */ focusThrownAwayBy?: { where: string; tag: string; text: string; afterStop: number }[]; /** With outcome "tab-loop": the key that gets focus out of the loop Tab stays in, and where it went (null: out of the document). */ wayOut?: { key: string; to: string | null }; arrowReach?: { from: string; key: string; reached: { tag: string; text: string; where: string; region: string | null }[] }[] };
+  tabwalk: { outcome: string; stopCount: number; stops: TabStop[]; initialFocus?: TabStop | null; /** Elements that threw focus away when they got it; the walk went on behind them. */ focusThrownAwayBy?: { where: string; tag: string; text: string; afterStop: number }[]; /** With outcome "tab-loop": the key that gets focus out of the loop Tab stays in, and where it went (null: out of the document). */ wayOut?: { key: string; to: string | null }; /** The walk back with Shift+Tab from the last stop. Absent in older runs, and after a walk that stopped halfway. */ back?: CoverWalk; arrowReach?: { from: string; key: string; reached: { tag: string; text: string; where: string; region: string | null }[] }[] };
   /** The same walk on the dark colour scheme, for the focus indicator; absent in older runs. */
   tabwalkDark: { outcome: string; stopCount: number; stops: TabStop[] } | null;
   /** The same walk in a window of 360 pixels wide; only in a run with a site model. */
@@ -312,7 +313,7 @@ export interface PageData {
   content?: ContentInventory;
   /** `pinned`, `inside` and `scroll` as in instruments/target.ts; absent in older runs. */
   targets: (Element & { width: number; height: number; inlineInText: boolean } & Pick<Target, "pinned" | "inside" | "scroll">)[];
-  skiplink: { isSkipLink: boolean; firstTabStop: TabStop | null; before?: { scrollY: number; hash: string }; after?: { scrollY: number; hash: string }; focusAfterActivation?: TabStop | null; nextTabStop?: TabStop | null; /** Absent in a run from before this was kept. */ aim?: SkipLinkAim | null };
+  skiplink: { isSkipLink: boolean; firstTabStop: TabStop | null; before?: { scrollY: number; hash: string }; after?: { scrollY: number; hash: string }; focusAfterActivation?: TabStop | null; nextTabStop?: TabStop | null; /** Absent in a run from before this was kept. */ aim?: SkipLinkAim | null; /** The links to a place on the page with which the page starts, the first Tab stop included, and where each points. Absent in older runs. */ leadingAnchors?: { text: string; aim: SkipLinkAim | null }[] };
   motion: { runningAnimations: number; longOrInfinite: { name: string; iterations: string; durationMs: number; target: Element | null }[]; gifImages: number; autoplayMedia: number; marqueeBlink: number; intervals: number[]; longTimeouts: number[] };
   scrollRegions: (Element & { selfFocusable: boolean; focusableInside: boolean; scrollsX: boolean; scrollsY: boolean })[];
   /** Only in a run with a site model: what stays in place while the page scrolls, and how much of the window it covers. */
@@ -325,6 +326,10 @@ export interface PageData {
   narrow?: { links: Facts["links"]; controls: Facts["controls"] };
   /** The forms and loose controls of the page, in the default window and what the narrow one adds. Absent in older runs. */
   operables?: OperableGroup[];
+  /** Text of another party that stands on the page only because a request of that party did not get through in this run. Absent when every request did, and in older runs. */
+  partsNotLoaded?: PartsNotLoaded | NotMeasured;
+  /** The embedded windows in which could not be counted what there is to operate, each with why. */
+  operablesNotRead?: NotMeasured[];
   /** Every host the page asked something of on a plain load in the default window, its own included. Absent in older runs. */
   requestedHosts?: string[];
   /** The order of the code against the order on screen, in the default window and at 320 pixels wide. Absent in older runs. */
@@ -642,7 +647,7 @@ export interface FormErrorState {
       boxChecked?: boolean;
     };
     /** What a simulated screen reader said by itself after the submission. Absent in older runs and when the submission replaced the page. */
-    spokenByItself?: SpokenByItself;
+    spokenByItself?: SpokenByItself | NotMeasured;
     focusAfterSubmit: string | null;
     screenshot: string | null;
     /**
@@ -672,8 +677,10 @@ export interface States {
     pagesExamined: number;
     keysPressed: string[];
     reactions: { page: string; key: string; change: string; details?: Change }[];
+    /** Changes that fell together with a key and did not come back when it was pressed again: no reaction to the key. Absent in older runs, where such a change can be among the reactions. */
+    unattributed?: { page: string; key: string; change: string; reasonNl: string }[];
     /** Only in a run with a site model: the same keys in each state of the model, opened by its recipe. Absent in older runs. */
-    states?: { state: string; examined: boolean; reasonNl: string | null; /** Where focus was after opening; in a text field it was taken out first. */ focusAfterOpening: string | null; focusTakenOutOfTextField: boolean; keysPressed: number; reactions: { key: string; change: string }[]; /** Keys left when the probe stopped after many reactions. */ keysNotPressed?: string[] }[];
+    states?: { state: string; examined: boolean; reasonNl: string | null; /** Where focus was after opening; in a text field it was taken out first. */ focusAfterOpening: string | null; focusTakenOutOfTextField: boolean; keysPressed: number; reactions: { key: string; change: string }[]; unattributed?: { key: string; change: string; reasonNl: string }[]; /** Keys left when the probe stopped after many reactions. */ keysNotPressed?: string[] }[];
   };
   /** `state` is set for what was found in a state of the site model, `viewport` for what was found in the narrow window. */
   hover: { page: string; control: string; newContent: string; trigger: "hover" | "focus"; dismissedByEscape: boolean | null; staysWhenPointerMovesOntoIt: boolean | null; staysUnknownNl?: string; screenshot: string | null; state?: string; viewport?: "smal" }[];
@@ -769,9 +776,9 @@ export interface States {
     effectOnDown?: string[];
     listenerOn: string;
     /** What the control did while the pointer was held down, before release. Null: nothing but its own look and focus. */
-    changeOnDown: string | null;
+    changeOnDown: string | null | NotMeasured;
     /** What happened after the pointer was moved away and released there. */
-    changeAfterReleaseElsewhere: string | null;
+    changeAfterReleaseElsewhere: string | null | NotMeasured;
     /** Only when the press did something: whether that was gone again after releasing elsewhere. False means the user cannot back out. Absent in older runs. */
     undoneByReleasingElsewhere?: boolean;
     /** Set for a press in a state of the site model, and for one in the narrow window. */
@@ -779,6 +786,12 @@ export interface States {
     viewport?: "smal";
     details?: { onDown: Change; afterRelease: Change | null };
   }[];
+}
+
+/** What there is to operate on a page at its two widths, apart from the embedded windows that could not be read. */
+function operablesOf(wide: OperableGroup[], narrow: OperableGroup[]): Pick<PageData, "operables" | "operablesNotRead"> {
+  const notRead = framesNotRead(wide, narrow);
+  return { operables: mergeWidths(wide, narrow), ...(notRead.length > 0 ? { operablesNotRead: notRead } : {}) };
 }
 
 export interface RunData {
@@ -868,7 +881,7 @@ export async function loadRun(dir: string): Promise<RunData> {
       },
       ...(probes as Pick<PageData, "tabwalk" | "tabwalkDark" | "reflow" | "zoom200" | "portrait" | "textspacing" | "targets" | "skiplink" | "motion" | "scrollRegions">),
       ...(has("hosts") ? { requestedHosts: (await probe<{ hosts: string[] }>("hosts")).hosts } : {}),
-      ...(has("operables") ? { operables: mergeWidths(await probe<OperableGroup[]>("operables"), has("operables-narrow") ? await probe<OperableGroup[]>("operables-narrow") : []) } : {}),
+      ...(has("operables") ? operablesOf(await probe<OperableGroup[]>("operables"), has("operables-narrow") ? await probe<OperableGroup[]>("operables-narrow") : []) : {}),
     });
   }
   const statesPath = join(dir, "states.json");
@@ -897,7 +910,7 @@ export async function loadRun(dir: string): Promise<RunData> {
   const recipes: Record<string, RecipeSteps> = {};
   if (existsSync(join(dir, "recipes"))) for (const file of (await readdir(join(dir, "recipes"))).filter((name) => name.endsWith(".json")).sort()) recipes[file.slice(0, -5)] = await readJson<RecipeSteps>(join(dir, "recipes", file));
   const watchPath = join(dir, "session-watch.json");
-  const sessionWatch = existsSync(watchPath) ? await readJson<WatchState>(watchPath).catch(() => null) : null;
+  const sessionWatch = existsSync(watchPath) ? await readJson<WatchState>(watchPath) : null;
   const writes = writesForRun(dir);
   const siteModel = await readSiteModel(dir);
   // Only a run that may send, with a model that names a blocked request, needs to know which of those
@@ -905,6 +918,6 @@ export async function loadRun(dir: string): Promise<RunData> {
   const namesBlocked = Array.isArray(siteModel?.components) && siteModel.components.some((component) => Array.isArray(component.blockedRequests) && component.blockedRequests.length > 0);
   const evidence = namesBlocked ? { sendRefusals: await sendRefusalsForRun(dir, writes), writesSent: writesSentForRun(dir) } : {};
   const listenedPath = evidencePath(dir, RUN_FILES, "mediaListened");
-  const listened = existsSync(listenedPath) ? await readJson<Listened>(listenedPath).catch(() => null) : null;
+  const listened = existsSync(listenedPath) ? await readJson<Listened>(listenedPath) : null;
   return { states, contrast, dir, inventory, sample, pages, sessionWatch, writes, ...evidence, reads: readsForRun(dir), login: loginForRun(dir), siteModel, siteStates, stateEvidence, documents: loadDocuments(dir, sample.documents), recipes, collectFailed, blockades: readBlockades(dir), listened };
 }

@@ -24,7 +24,7 @@ node toolbox/src/cli.ts setup
 
 `loep setup` in de rest van deze uitleg is hetzelfde commando. De korte naam `loep` krijg je met `npm link` in de map `toolbox/`. Zie [harnas.md](harnas.md#agent-en-model) voor alle mogelijkheden, ook voor Claude Code en VLAM.
 
-Reken op een middag. Voor een site elders met 30 pagina's en vier paginatypen, met drie agents tegelijk, komt de formule achter `estimate` op ruim vier uur, met een marge van ruim drie tot bijna zes uur. Blijven er na de verificatie criteria open, dan komt daar een afmaakronde bij, bij acht open criteria ongeveer een uur. Een onderzoek van ongeveer 30 pagina's met alle criteria kost in de orde van 150 tot 250 dollar aan prijzen van de API: in de nulmeting van 19 oktober 2026 gebruikten 134 agents ongeveer 526 miljoen tokens, waarvan 97 procent uit de cache, voor ongeveer 184 dollar ([validatie/verbruik/README.md](../validatie/verbruik/README.md)). Op een abonnement kan zo'n run een groot deel van de weeklimiet gebruiken; die limiet verschilt per abonnement. `estimate` noemt tokens en kosten voor jouw run. Hoe die getallen tot stand komen, staat in [methode.md](methode.md#hoe-lang-een-onderzoek-duurt). Houd de sessie van de assistent open en de machine wakker zolang het loopt.
+Reken op een middag. Voor een site elders met 30 pagina's en vier paginatypen, met drie agents tegelijk, komt de formule achter `estimate` op ruim drie en een half uur, met een marge van bijna drie tot ruim vijf uur. Blijven er na de verificatie criteria open, dan komt daar een afmaakronde bij, bij acht open criteria ongeveer een uur. Een onderzoek van ongeveer 30 pagina's met alle criteria kost in de orde van 150 tot 250 dollar aan prijzen van de API: in de nulmeting van 19 oktober 2026 gebruikten 134 agents ongeveer 526 miljoen tokens, waarvan 97 procent uit de cache, voor ongeveer 184 dollar ([validatie/verbruik/README.md](../validatie/verbruik/README.md)). Op een abonnement kan zo'n run een groot deel van de weeklimiet gebruiken; die limiet verschilt per abonnement. `estimate` noemt tokens en kosten voor jouw run. Hoe die getallen tot stand komen, staat in [methode.md](methode.md#hoe-lang-een-onderzoek-duurt). Houd de sessie van de assistent open en de machine wakker zolang het loopt.
 
 ## Vijf skills
 
@@ -91,6 +91,7 @@ Per criterium de uitkomst, met erbij of de verificatie, de afmaakronde of een pe
 ### Wat daarna van jou is
 
 - **Open punten beantwoorden.** Sommige punten kan geen instrument sluiten, zoals luisteren met een echte schermlezer of een besluit van de eigenaar. De assistent laat je de punten zien met hun nummer. Het antwoord is van jou: wat je deed, wat het betekent en in welke functie. Je legt het zelf vast met `answer` in een terminal, of je zegt het in het gesprek; dan vat de assistent samen wat hij vastlegt, en legt hij het pas vast na jouw uitdrukkelijke ja, met je antwoord letterlijk en de samenvatting erbij. Het rapport zegt bij elk antwoord hoe het is vastgelegd: "bevestigd in een terminal" of "vastgelegd in een gesprek". Sla je dit over, dan blijven die criteria open.
+- **Een onterechte bevinding laten vervallen.** Klopt een bevinding niet, zeg dat dan voor het tekenen. Je zegt waarom, wat je hebt nagegaan, in welke functie, en of je bij de eigenaar van de site hoort. Je legt het vast met `adjust`, in een terminal of in het gesprek, op dezelfde manier als een antwoord. De bevinding blijft in bijlage A staan als vervallen, met je reden. Was het de laatste bij een criterium, dan staat dat criterium open tot iemand de rest heeft bekeken.
 - **Lezen en tekenen.** Het rapport is een concept tot iemand het leest en tekent met `sign`. Dat doe je altijd zelf, in een terminal: de assistent geeft je het commando (in Claude Code kan het met `! <commando>`), dat toont het zegel, je naam en je functie, en je typt de eerste acht tekens van het zegel. Zonder terminal weigert het. Tekenen kan alleen bij een onderzoek met het doel verantwoorden, dat een verklaring onderbouwt; een onderzoek om te verbeteren, de standaard, wordt niet getekend. Het doel kies je aan het eind ([methode.md](methode.md#het-doel-van-het-onderzoek)).
 - **Wat nu?** Na het tekenen loopt de assistent met je de gebreken langs, één tegelijk en de zwaarste eerst. Bij elk vertelt hij kort wat het is, wie het merkt en wat het rapport voorstelt, en vraagt hij wat er gebeurt: is het al opgelost, wordt het hersteld en wanneer, ziet de organisatie het anders, of is herstel een onevenredige last? Hij vat samen wat hij hoorde en legt het vast met `decide` als je uitdrukkelijk zegt dat het klopt, met je bevestiging letterlijk en de samenvatting erbij; een datum of reden verzint hij niet. Het afgetekende rapport krijgt een hoofdstuk "Maatregelen en beslissingen", en de verklaring neemt de maatregelen daaruit over. Stoppen kan halverwege: de volgende keer gaat hij verder bij het eerste gebrek zonder besluit.
 - **Terugmelden aan loep.** Bleef een criterium open door een gebrek in loep, dan schrijft de assistent een tekst per issue, zonder adres of naam van de site. Je leest ze eerst; er gaat niets weg zonder jouw ja. Staat het issue al open, dan komt de tekst eronder als reactie; is het gesloten, dan komt er een nieuw issue dat het oude noemt.
@@ -137,6 +138,23 @@ Wat je ervan mag verwachten:
 - Op 12 sites met een volledig onderzoek wees deze soort meting ongeveer een kwart van de afgekeurde criteria aan. Een lege lijst zegt dus weinig over de site. Wat ze wel aanwijst, keurde het onderzoek in ruim acht van de tien gevallen ook af.
 - Een melding van één regelset houdt een release niet tegen, ook niet als ze nieuw is. Zulke meldingen kloppen vaak niet.
 - Er wordt niets verstuurd. Een klik met `--dismiss` die een verzoek zou versturen, wordt tegengehouden zoals elk ander.
+
+### Bewaken wat een onderzoek vaststelde
+
+Is er een afgerond onderzoek van de site, dan kan de pipeline ook daarop letten:
+
+```
+node toolbox/src/cli.ts quick https://preview.voorbeeld.nl --from runs/onderzoek --out runs/poort
+```
+
+Loep speelt de metingen onder de goedgekeurde en afgekeurde criteria opnieuw af, ook die na een klik of met een ingevuld veld. Laat het adres weg om op de site van het onderzoek zelf te meten. In `runs/poort/quick/onderzoek.md` staat per meting of ze gelijk is, anders, of niet meer te meten. Exitcode 1 betekent dat een meting slechter uitviel, of dat een plek waar een goedkeuring op rust weg is. Exitcode 2 betekent dat het meten mislukte.
+
+- Beperk de meting met `--only 2.4.7,4.1.2` tot de criteria die je wilt bewaken. Een heel onderzoek telt al gauw honderden metingen. Tussen twee pagina's wacht loep even lang als in het onderzoek, standaard een seconde, dus reken op ruim een minuut per vijftig metingen en op meer als er veel is veranderd.
+- Heb je een verschil bekeken en is het goed, geef dan de volgende keer `--baseline runs/poort/quick/summary.json` mee. Het houdt dan niets meer tegen.
+- Is een bevinding weg, dan zegt de poort niet dat ze is opgelost. Laat haar natoetsen: "Toets bevinding B-03 opnieuw."
+- De map van het onderzoek blijft zoals ze is, met zegel en handtekening. Ze moet wel uitgepakt klaarstaan op de machine van de pipeline. Er staan schermafbeeldingen in, en bij een site met inlog ook de sessie van wie inlogde. Zet haar dus niet in een openbare repository.
+
+De poort ziet niet wat er sinds het onderzoek bij kwam. Gebruik haar naast de gewone meting met een basislijn, niet in plaats daarvan.
 
 Een run van `quick` is geen begin van een onderzoek. De inventaris is klein gehouden, en `explore` weigert de map. Een onderzoek begint in een eigen map.
 

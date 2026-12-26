@@ -1,0 +1,1 @@
+De veegronde meet standaard drie pagina's tegelijk in plaats van één, evenveel als er standaard agents aan het werk zijn en met dezelfde seconde tussen twee navigaties. Ze is daardoor ongeveer twee keer zo snel klaar en meet hetzelfde. Met `--at-once 1` gaat ze pagina na pagina, voor een site die je wilt ontzien.

@@ -1,4 +1,5 @@
-import type { Page } from "playwright";
+import type { ElementHandle, Page } from "playwright";
+import { writeFileAtomic } from "../lib/canonical.ts";
 
 /**
  * The tallest picture of a whole page the sweep takes, in device pixels. Chromium paints a picture
@@ -21,20 +22,30 @@ interface Region {
   height: number;
 }
 
-/** The size of the whole page in CSS pixels, by the same measures Playwright takes, and the limit in CSS pixels. Null when the page does not answer. */
-async function measure(page: Page): Promise<{ width: number; height: number; limit: number } | null> {
-  const size = await page
-    .evaluate(() => {
-      const root = document.documentElement;
-      const body = document.body;
-      return {
-        width: Math.max(root.scrollWidth, root.offsetWidth, root.clientWidth, body?.scrollWidth ?? 0, body?.offsetWidth ?? 0),
-        height: Math.max(root.scrollHeight, root.offsetHeight, root.clientHeight, body?.scrollHeight ?? 0, body?.offsetHeight ?? 0),
-        ratio: window.devicePixelRatio || 1,
-      };
-    })
-    .catch(() => null);
-  return size ? { width: size.width, height: size.height, limit: Math.floor(MAX_SCREENSHOT_HEIGHT / size.ratio) } : null;
+type ScreenshotOptions = Omit<NonNullable<Parameters<Page["screenshot"]>[0]>, "path">;
+
+/**
+ * Take a picture and put it in this file, whole or not at all. `page.screenshot({ path })` writes over the file that is
+ * there; in a run two paths can be names of one file (`src/lib/evidence-room.ts`), and the other would change with it.
+ */
+export async function pictureFile(of: Page | ElementHandle, path: string, options: ScreenshotOptions = {}): Promise<Buffer> {
+  const image = await of.screenshot({ ...options, animations: "disabled" });
+  await writeFileAtomic(path, image);
+  return image;
+}
+
+/** The size of the whole page in CSS pixels, by the same measures Playwright takes, and the limit in CSS pixels. */
+async function measure(page: Page): Promise<{ width: number; height: number; limit: number }> {
+  const size = await page.evaluate(() => {
+    const root = document.documentElement;
+    const body = document.body;
+    return {
+      width: Math.max(root.scrollWidth, root.offsetWidth, root.clientWidth, body?.scrollWidth ?? 0, body?.offsetWidth ?? 0),
+      height: Math.max(root.scrollHeight, root.offsetHeight, root.clientHeight, body?.scrollHeight ?? 0, body?.offsetHeight ?? 0),
+      ratio: window.devicePixelRatio || 1,
+    };
+  });
+  return { width: size.width, height: size.height, limit: Math.floor(MAX_SCREENSHOT_HEIGHT / size.ratio) };
 }
 
 /**
@@ -44,7 +55,7 @@ async function measure(page: Page): Promise<{ width: number; height: number; lim
  * the region (never taller than the limit) and scrolled to it, and both are put back before the
  * picture is returned, so whatever is measured after it sees the page as it was.
  */
-async function regionInWindow(page: Page, viewport: { width: number; height: number }, region: Region, limit: number, options: { path?: string }): Promise<Buffer> {
+async function regionInWindow(page: Page, viewport: { width: number; height: number }, region: Region, limit: number): Promise<Buffer> {
   const height = Math.min(region.height, limit);
   const scrolled = await page.evaluate(() => [window.scrollX, window.scrollY] as [number, number]);
   const resize = height > viewport.height;
@@ -57,7 +68,7 @@ async function regionInWindow(page: Page, viewport: { width: number; height: num
       },
       [region.x, region.y],
     );
-    return await page.screenshot({ ...options, clip: { x: region.x - left, y: region.y - top, width: region.width, height }, animations: "disabled" });
+    return await page.screenshot({ clip: { x: region.x - left, y: region.y - top, width: region.width, height }, animations: "disabled" });
   } finally {
     if (resize) await page.setViewportSize(viewport).catch(() => undefined);
     await page.evaluate(([x, y]) => window.scrollTo({ left: x!, top: y!, behavior: "instant" }), scrolled).catch(() => undefined);
@@ -70,11 +81,15 @@ async function regionInWindow(page: Page, viewport: { width: number; height: num
  */
 export async function wholePageScreenshot(page: Page, options: { path?: string } = {}): Promise<{ image: Buffer; clippedAt: ScreenshotClip | null }> {
   const size = await measure(page);
-  if (!size || size.height <= size.limit) return { image: await page.screenshot({ ...options, fullPage: true, animations: "disabled" }), clippedAt: null };
+  const kept = async (image: Buffer): Promise<Buffer> => {
+    if (options.path) await writeFileAtomic(options.path, image);
+    return image;
+  };
+  if (size.height <= size.limit) return { image: await kept(await page.screenshot({ fullPage: true, animations: "disabled" })), clippedAt: null };
   const region = { x: 0, y: 0, width: size.width, height: size.limit };
   const viewport = page.viewportSize();
-  const image = viewport ? await regionInWindow(page, viewport, region, size.limit, options) : await page.screenshot({ ...options, fullPage: true, clip: region, animations: "disabled" });
-  return { image, clippedAt: { pageHeight: size.height, limit: size.limit } };
+  const image = viewport ? await regionInWindow(page, viewport, region, size.limit) : await page.screenshot({ fullPage: true, clip: region, animations: "disabled" });
+  return { image: await kept(image), clippedAt: { pageHeight: size.height, limit: size.limit } };
 }
 
 /**
@@ -85,6 +100,7 @@ export async function wholePageScreenshot(page: Page, options: { path?: string }
 export async function regionScreenshot(page: Page, region: Region, options: { path?: string } = {}): Promise<Buffer> {
   const size = await measure(page);
   const viewport = page.viewportSize();
-  if (!size || !viewport || size.height <= size.limit) return page.screenshot({ ...options, fullPage: true, clip: region, animations: "disabled" });
-  return regionInWindow(page, viewport, region, size.limit, options);
+  const image = !size || !viewport || size.height <= size.limit ? await page.screenshot({ fullPage: true, clip: region, animations: "disabled" }) : await regionInWindow(page, viewport, region, size.limit);
+  if (options.path) await writeFileAtomic(options.path, image);
+  return image;
 }

@@ -1,7 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
-import { chromium, type Page } from "playwright";
+import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
+import { PAGE_LIMITS_MS, withPages } from "../browser/open.ts";
 import { RENDERING } from "../browser/session.ts";
 import { IDLE_SESSION_FILE, LOGIN_SESSION_FILE, landingFellBack, loggedOutReasonNl, loginForRun, loginRefusalNl, samePage as samePageAs, settledUrl, loginSessionProblems, markOf, passwordFieldShows, readLoginFile, siteOriginOfRun, storeLoginSession, writeLoginFile, type LoginMark, type LoginSession } from "../lib/login.ts";
 import { isLocalHost, writesForRun, testEnvironmentsForRun } from "../lib/writes.ts";
@@ -96,40 +97,41 @@ async function loginScreen(page: Page, mark: LoginMark): Promise<boolean> {
   const here = new URL(page.url()).origin;
   const party = new URL(mark.loginUrl).origin;
   if (here !== mark.origin && here !== party) return false;
-  return page
-    .evaluate(
-      ({ words, party, own }) => {
-        const pattern = new RegExp(words, "i");
-        const seen = (element: Element): boolean => (element as HTMLElement).getClientRects().length > 0;
-        // A design system draws its button inside a shadow root: the link that logs in is only found there.
-        const controls: Element[] = [];
-        const collect = (root: Document | ShadowRoot): void => {
-          for (const element of root.querySelectorAll("*")) {
-            if (element.matches("a, button, [role=button], input[type=submit], form")) controls.push(element);
-            if (element.shadowRoot) collect(element.shadowRoot);
+  return page.evaluate(
+    ({ words, party, own }) => {
+      const pattern = new RegExp(words, "i");
+      const seen = (element: Element): boolean => (element as HTMLElement).getClientRects().length > 0;
+      // A design system draws its button inside a shadow root: the link that logs in is only found there.
+      const controls: Element[] = [];
+      const collect = (root: Document | ShadowRoot): void => {
+        for (const element of root.querySelectorAll("*")) {
+          if (element.matches("a, button, [role=button], input[type=submit], form")) controls.push(element);
+          if (element.shadowRoot) collect(element.shadowRoot);
+        }
+      };
+      collect(document);
+      return controls.filter(seen).some((element) => {
+        const target = element.getAttribute("href") ?? element.getAttribute("action");
+        if (target && party !== own) {
+          try {
+            if (new URL(target, location.href).origin === party) return true;
+          } catch {
+            /* no address */
           }
-        };
-        collect(document);
-        return controls.filter(seen).some((element) => {
-          const target = element.getAttribute("href") ?? element.getAttribute("action");
-          if (target && party !== own) {
-            try {
-              if (new URL(target, location.href).origin === party) return true;
-            } catch {
-              /* no address */
-            }
-          }
-          // A label passed in through a slot is text of the host, not of the control in its shadow root.
-          const root = element.getRootNode();
-          const host = root instanceof ShadowRoot ? ((root.host as HTMLElement).innerText ?? "") : "";
-          const text = `${(element as HTMLElement).innerText ?? ""} ${host} ${element.getAttribute("value") ?? ""} ${element.getAttribute("aria-label") ?? ""}`;
-          return pattern.test(text);
-        });
-      },
-      { words: LOGIN_WORDS.source, party, own: mark.origin },
-    )
-    .catch(() => false);
+        }
+        // A label passed in through a slot is text of the host, not of the control in its shadow root.
+        const root = element.getRootNode();
+        const host = root instanceof ShadowRoot ? ((root.host as HTMLElement).innerText ?? "") : "";
+        const text = `${(element as HTMLElement).innerText ?? ""} ${host} ${element.getAttribute("value") ?? ""} ${element.getAttribute("aria-label") ?? ""}`;
+        return pattern.test(text);
+      });
+    },
+    { words: LOGIN_WORDS.source, party, own: mark.origin },
+  );
 }
+
+/** The window of a person who logs in, with no limits of an evaluation: logging in sends a form. With a session, a window that starts with it. */
+const personWindow = (browser: Browser, storageState?: LoginSession["storageState"]): Promise<BrowserContext> => browser.newContext({ viewport: RENDERING.viewport, locale: RENDERING.locale, timezoneId: RENDERING.timezoneId, ...(storageState ? { storageState } : {}) });
 
 export async function login(options: LoginOptions): Promise<LoggedIn> {
   const say = options.say ?? ((line: string): void => void process.stderr.write(`${line}\n`));
@@ -170,8 +172,7 @@ export async function login(options: LoginOptions): Promise<LoggedIn> {
     );
   });
   try {
-    // No limits of an evaluation here: a person logs in, and that sends a form.
-    const context = await browser.newContext({ viewport: RENDERING.viewport, locale: RENDERING.locale, timezoneId: RENDERING.timezoneId });
+    const context = await personWindow(browser);
     const page = await context.newPage();
     // The login page is the last page that showed a password field, wherever the site sent the browser first.
     let loginUrl: string | null = null;
@@ -201,8 +202,9 @@ export async function login(options: LoginOptions): Promise<LoggedIn> {
     if (loggedOutReasonNl(mark, { asked: "about:blank", final: landingUrl, passwordField: false })) throw new Error(`de aangewezen pagina is de inlogpagina zelf (${landingUrl}). Er is niets bewaard. Log in en ga naar een pagina die alleen ingelogd te zien is`);
     const storageState = await context.storageState();
     // The same page without the session has to fall back: otherwise nobody can tell later that the session ran out.
-    const anonymous = await browser.newContext({ viewport: RENDERING.viewport, locale: RENDERING.locale, timezoneId: RENDERING.timezoneId });
-    try {
+    const anonymous = await personWindow(browser);
+    // Nobody sits in front of this window: a page that keeps it busy may not hold the command.
+    await withPages(PAGE_LIMITS_MS.login, async () => {
       const visitor = await anonymous.newPage();
       await visitor.goto(landingUrl, { waitUntil: "load" });
       const loaded = Date.now();
@@ -226,18 +228,12 @@ export async function login(options: LoginOptions): Promise<LoggedIn> {
         // A login form drawn in place has no navigation: then the whole wait is the time it took, an upper bound.
         mark = { ...mark, ...(ownScreen ? { loggedOutUrl: withoutQuery(final) } : {}), loggedOutAfterMs: movedAfterMs ?? Date.now() - loaded };
         // A session that such an app keeps where loep cannot take it along (in memory, or in sessionStorage) would run out at once.
-        const kept = await browser.newContext({ viewport: RENDERING.viewport, locale: RENDERING.locale, timezoneId: RENDERING.timezoneId, storageState });
-        try {
-          if (await landingFellBack(await kept.newPage(), mark)) {
-            throw new Error(`de sessie houdt niet in een nieuw browservenster: ${landingUrl} valt daar terug op het inlogscherm. De site bewaart de inlog waarschijnlijk alleen in het geheugen van het tabblad of in sessionStorage, en dat kan loep niet meenemen. Er is niets bewaard`);
-          }
-        } finally {
-          await kept.close().catch(() => undefined);
+        const kept = await personWindow(browser, storageState);
+        if (await landingFellBack(await kept.newPage(), mark)) {
+          throw new Error(`de sessie houdt niet in een nieuw browservenster: ${landingUrl} valt daar terug op het inlogscherm. De site bewaart de inlog waarschijnlijk alleen in het geheugen van het tabblad of in sessionStorage, en dat kan loep niet meenemen. Er is niets bewaard`);
         }
       }
-    } finally {
-      await anonymous.close().catch(() => undefined);
-    }
+    }, anonymous);
     const session: LoginSession = { schema: "loep/login-session/1", ...mark, storageState };
     const problems = loginSessionProblems(session);
     if (problems.length > 0) throw new Error(`er is geen bruikbare sessie: ${problems.join("; ")}`);

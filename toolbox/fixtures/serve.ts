@@ -12,7 +12,8 @@
  * before and after a run, or pass a fresh file.
  *
  * The two sites have a part behind a login (/mijn/). The account is in account.ts; a session
- * is a cookie that lasts --session-seconds from the moment of logging in. A login with the right
+ * is a cookie that lasts from the moment of logging in: a day on Berkenveen, and on Lindewaard half an
+ * hour or --session-seconds. A login with the right
  * password is logged as a "login" without its body, so the password never reaches the log, and
  * every visit that ends a session as a "logout": a run with a login has to leave zero of those.
  *
@@ -124,7 +125,7 @@ function readFrames(buffer: Buffer, onText: (text: string) => void, onClose: () 
   }
 }
 
-export async function startFixture(options: { ports?: Partial<Record<SiteKey, number>>; logFile?: string; sessionSeconds?: number; disruptions?: { armed: boolean }; alter?: (file: string, text: string) => string } = {}): Promise<FixtureServer> {
+export async function startFixture(options: { ports?: Partial<Record<SiteKey, number>>; logFile?: string; sessionSeconds?: { defect?: number; clean?: number }; disruptions?: { armed: boolean }; alter?: (file: string, text: string) => string } = {}): Promise<FixtureServer> {
   const logFile = options.logFile ?? join(ROOT, "..", "runs", "fixture-server.log");
   mkdirSync(dirname(logFile), { recursive: true });
   // Append only: a second server that fails to bind must not wipe the log of the one that is running.
@@ -171,7 +172,10 @@ export async function startFixture(options: { ports?: Partial<Record<SiteKey, nu
 
   /** Sessions of the part behind the login: per token the site it is for and the moment it ends. */
   const sessions = new Map<string, { site: SiteKey; until: number }>();
-  const sessionMs = (options.sessionSeconds ?? DEFAULT_SESSION_SECONDS) * 1000;
+  const sessionMs = (site: SiteKey): number => {
+    const key = site === "defect" ? "defect" : "clean";
+    return (options.sessionSeconds?.[key] ?? DEFAULT_SESSION_SECONDS[key]) * 1000;
+  };
   let logouts = 0;
   const tokenOf = (request: IncomingMessage): string | null => new RegExp(`(?:^|;\\s*)${SESSION_COOKIE}=([a-f0-9]+)`).exec(request.headers.cookie ?? "")?.[1] ?? null;
   const loggedIn = (site: SiteKey, request: IncomingMessage): boolean => {
@@ -213,7 +217,7 @@ export async function startFixture(options: { ports?: Partial<Record<SiteKey, nu
         log({ site, kind: rightLogin ? "login" : "request", method, path: url.pathname + url.search, ...(rightLogin ? {} : { body: body.slice(0, 2000) }) });
         if (rightLogin) {
           const token = randomBytes(16).toString("hex");
-          sessions.set(token, { site, until: Date.now() + sessionMs });
+          sessions.set(token, { site, until: Date.now() + sessionMs(site) });
           return redirect(response, 303, ACCOUNT_HOME, `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax`);
         }
         // A form is answered as most sites answer one: go and fetch the page that says it arrived (303 See Other), so that reloading it sends nothing again.
@@ -309,7 +313,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (port(values.defect) !== undefined) ports.defect = port(values.defect)!;
   if (port(values.clean) !== undefined) ports.clean = port(values.clean)!;
   if (port(values.third) !== undefined) ports.thirdParty = port(values.third)!;
-  const fixture = await startFixture({ ports, ...(values.log ? { logFile: values.log } : {}), ...(values["session-seconds"] ? { sessionSeconds: Number(values["session-seconds"]) } : {}), ...(values.disruptions ? { disruptions: { armed: false } } : {}) });
+  const fixture = await startFixture({ ports, ...(values.log ? { logFile: values.log } : {}), ...(values["session-seconds"] ? { sessionSeconds: { defect: Number(values["session-seconds"]) } } : {}), ...(values.disruptions ? { disruptions: { armed: false } } : {}) });
   process.stdout.write(`Lindewaard  ${fixture.origins.defect}\nBerkenveen  ${fixture.origins.clean}\nKijkpunt    ${fixture.origins.thirdParty}\nlog         ${fixture.logFile}\n${fixture.disruptions ? "storingen   aan, zie fixtures/disruptions.ts\n" : ""}`);
   process.on("SIGINT", () => void fixture.close().then(() => process.exit(0)));
 }

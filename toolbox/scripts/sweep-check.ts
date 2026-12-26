@@ -43,6 +43,7 @@ import { entriesIn, logInOn, typeAccountKeepNotice } from "../fixtures/login.ts"
 import { EVIDENCE, isAgentOnly, type Look, type ScriptEvidence } from "../fixtures/evidence.ts";
 import { DEFAULT_PORTS, defaultOrigin, type LogEntry, type SiteKey, startFixture } from "../fixtures/serve.ts";
 import { DISRUPTED_PAGES, DISRUPTIONS, GATE_CHECKS } from "../fixtures/disruptions.ts";
+import { DEFAULT_AT_ONCE } from "../src/lib/atonce.ts";
 import { readBlockades, setRunBlockade } from "../src/session/blockade.ts";
 import { setRunScope } from "../src/session/safety.ts";
 import { launchBrowser } from "../src/browser/session.ts";
@@ -118,12 +119,13 @@ export function sweepPlan(mode: SweepMode = "plain"): SweepPlan {
  * runs now. The two variants share the model; where they differ, an entry of the model names the
  * variants it holds for (`variants`), and a step names its element per variant (`target.defect`
  * and `target.clean`), because the clean twin is built differently around the same controls.
+ * scripts/lastig-check.ts has a model of its own, in `modelDir`.
  */
-export function installModel(run: string, variant: Variant, origins: { site: string; thirdParty: string }, disruptions = false, only?: string[]): void {
+export function installModel(run: string, variant: Variant, origins: { site: string; thirdParty: string }, disruptions = false, only?: string[], modelDir = MODEL_DIR): void {
   const fill = (text: string): string => text.replaceAll("{wsOrigin}", origins.site.replace(/^http/, "ws")).replaceAll("{origin}", origins.site).replaceAll("{thirdParty}", origins.thirdParty);
-  const model = JSON.parse(fill(readFileSync(join(MODEL_DIR, "site.json"), "utf8"))) as Record<string, unknown>;
+  const model = JSON.parse(fill(readFileSync(join(modelDir, "site.json"), "utf8"))) as Record<string, unknown>;
   // With disruptions the model has the page types of their pages as well.
-  if (disruptions) (model.pageTypes as unknown[]).push(...(JSON.parse(fill(readFileSync(join(MODEL_DIR, "disruptions.json"), "utf8"))) as { pageTypes: unknown[] }).pageTypes);
+  if (disruptions) (model.pageTypes as unknown[]).push(...(JSON.parse(fill(readFileSync(join(modelDir, "disruptions.json"), "utf8"))) as { pageTypes: unknown[] }).pageTypes);
   // With fewer pages the model keeps only those, and the parts on the page types that are left: check-site wants every page of the model in the inventory.
   if (only) {
     const keep = new Set(only.map((path) => `${origins.site}${path}`));
@@ -151,8 +153,8 @@ export function installModel(run: string, variant: Variant, origins: { site: str
   }
   mkdirSync(join(run, "recipes"), { recursive: true });
   writeFileSync(join(run, "site.json"), `${JSON.stringify(model, null, 2)}\n`);
-  for (const file of readdirSync(join(MODEL_DIR, "recipes")).filter((name) => name.endsWith(".json"))) {
-    const template = JSON.parse(fill(readFileSync(join(MODEL_DIR, "recipes", file), "utf8"))) as { name: string; start: unknown; steps: { target: string[] | Record<Variant, string[]> | null }[] };
+  for (const file of readdirSync(join(modelDir, "recipes")).filter((name) => name.endsWith(".json"))) {
+    const template = JSON.parse(fill(readFileSync(join(modelDir, "recipes", file), "utf8"))) as { name: string; start: unknown; steps: { target: string[] | Record<Variant, string[]> | null }[] };
     const { name, start } = template;
     const steps = template.steps.map((step) => ({ ...step, target: step.target === null || Array.isArray(step.target) ? step.target : step.target[variant] }));
     // The same id a session gives a saved state: a hash of where it starts and what it does.
@@ -544,7 +546,7 @@ export async function evaluate(runs: Partial<Record<Variant, string>>, measuredP
 }
 
 async function main(): Promise<void> {
-  const { values } = parseArgs({ options: { out: { type: "string" }, runs: { type: "string" }, variant: { type: "string" }, "from-report": { type: "string", multiple: true }, "evidence-report": { type: "string", multiple: true }, "at-once": { type: "string", default: "1" }, "fixed-ports": { type: "boolean", default: false }, "allow-writes": { type: "boolean", default: false }, "max-writes": { type: "string" }, disruptions: { type: "boolean", default: false }, "only-disruptions": { type: "boolean", default: false }, "update-baseline": { type: "boolean", default: false } } });
+  const { values } = parseArgs({ options: { out: { type: "string" }, runs: { type: "string" }, variant: { type: "string" }, "from-report": { type: "string", multiple: true }, "evidence-report": { type: "string", multiple: true }, "at-once": { type: "string", default: String(DEFAULT_AT_ONCE) }, "fixed-ports": { type: "boolean", default: false }, "allow-writes": { type: "boolean", default: false }, "max-writes": { type: "string" }, disruptions: { type: "boolean", default: false }, "only-disruptions": { type: "boolean", default: false }, "update-baseline": { type: "boolean", default: false } } });
   const out = resolve(values.out ?? join(tmpdir(), `loep-sweep-check-${process.pid}`));
   const atOnce = Number(values["at-once"]);
   if (!Number.isInteger(atOnce) || atOnce < 1) throw new Error("--at-once is een geheel aantal pagina's, 1 of meer");
@@ -565,7 +567,7 @@ async function main(): Promise<void> {
     rmSync(runsDir, { recursive: true, force: true });
     mkdirSync(runsDir, { recursive: true });
     if (plan.disruptions) setSlowAfter429MsForFixture(CHECK_SLOW_AFTER_429_MS);
-    const fixture = await startFixture({ ports: fixturePorts(values["fixed-ports"]), logFile: join(out, "fixture-server.log"), sessionSeconds: CHECK_SESSION_SECONDS, ...(plan.disruptions ? { disruptions: { armed: false } } : {}) }).catch((error: NodeJS.ErrnoException) => {
+    const fixture = await startFixture({ ports: fixturePorts(values["fixed-ports"]), logFile: join(out, "fixture-server.log"), sessionSeconds: { defect: CHECK_SESSION_SECONDS }, ...(plan.disruptions ? { disruptions: { armed: false } } : {}) }).catch((error: NodeJS.ErrnoException) => {
       if (error.code === "EADDRINUSE") throw new Error(`--fixed-ports: een van de poorten ${Object.values(DEFAULT_PORTS).join(", ")} is al in gebruik, bijvoorbeeld door just testsite; stop die eerst`);
       throw error;
     });

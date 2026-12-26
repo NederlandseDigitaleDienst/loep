@@ -201,7 +201,14 @@ async function place(page: Page, path: string[], points: [number, number][], mar
  * twice, once looking through such elements and once not; another node means one lies over it.
  */
 async function letThrough(cdp: CDPSession, x: number, y: number): Promise<string | null> {
-  const hit = async (ignorePointerEventsNone: boolean): Promise<number | null> => (await cdp.send("DOM.getNodeForLocation", { x: Math.round(x), y: Math.round(y), ignorePointerEventsNone }).catch(() => null))?.backendNodeId ?? null;
+  const hit = (ignorePointerEventsNone: boolean): Promise<number | null> =>
+    cdp.send("DOM.getNodeForLocation", { x: Math.round(x), y: Math.round(y), ignorePointerEventsNone }).then(
+      ({ backendNodeId }) => backendNodeId ?? null,
+      (error: Error) => {
+        if (!/No node found/i.test(error.message)) throw error;
+        return null; // empty: the browser answered that nothing is there
+      },
+    );
   const [seen, drawn] = [await hit(false), await hit(true)];
   if (seen === null || drawn === null || seen === drawn) return null;
   // What is drawn there: the element that lets the pointer through.
@@ -358,7 +365,7 @@ export async function pointsContrast(tab: Page, page: Page, path: string[], give
   }
   // Neither session turns Runtime on: closing one that did leaves a later frame without an answer (#808).
   const cdp = await tab.context().newCDPSession(tab);
-  const own = frame.parentFrame() ? await tab.context().newCDPSession(frame).catch(() => null) : null;
+  const own = frame.parentFrame() ? await tab.context().newCDPSession(frame).catch(() => null) : null; // empty: a frame in the process of the page has no session of its own, and is asked through the tab
   try {
     for (const [index, point] of placed.entries()) {
       // In the tab at its point, and in a frame with a process of its own also at the point in the frame.

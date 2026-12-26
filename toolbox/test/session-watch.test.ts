@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { existsSync, rmSync, statSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { startFixture, type FixtureServer } from "../fixtures/serve.ts";
 import { login } from "../src/commands/login.ts";
-import { readSessionWatch, SESSION_WATCH_STOP, startSessionWatch, stopSessionWatch, watchSession } from "../src/commands/watch-session.ts";
+import { readSessionWatch, SESSION_WATCH_STOP, startSessionWatch, stopSessionWatch, warningOf, watchSession } from "../src/commands/watch-session.ts";
 import { IDLE_SESSION_FILE, LOGIN_SESSION_FILE, setRunLogin } from "../src/lib/login.ts";
 import { readBlockades } from "../src/session/blockade.ts";
 import { logInOn, ROLE, typeAccount } from "./fixtures/account-login.ts";
@@ -22,7 +22,7 @@ const SESSION_SECONDS = 8;
 
 before(async () => {
   scratch = tempDir("loep-watch-");
-  fixture = await startFixture({ ports: { defect: 0, clean: 0, thirdParty: 0 }, logFile: join(scratch, "server.log"), sessionSeconds: SESSION_SECONDS });
+  fixture = await startFixture({ ports: { defect: 0, clean: 0, thirdParty: 0 }, logFile: join(scratch, "server.log"), sessionSeconds: { clean: SESSION_SECONDS } });
   origin = fixture.origins.clean;
 });
 
@@ -85,4 +85,48 @@ test("a watch that is stopped before the session runs out says how long it was l
   assert.equal(stopSessionWatch(run)?.status, "stopped");
   assert.ok(existsSync(join(run, SESSION_WATCH_STOP)));
   setRunLogin(null);
+});
+
+/** The second login as a visitor who has not answered the cookie notice, so that it stands over the page that is left alone. */
+function forgetCookieChoice(run: string): void {
+  const path = join(run, IDLE_SESSION_FILE);
+  const session = JSON.parse(readFileSync(path, "utf8")) as { storageState: { cookies: { name: string }[]; origins: unknown[] } };
+  session.storageState.cookies = session.storageState.cookies.filter((cookie) => cookie.name !== "cookiekeuze");
+  session.storageState.origins = [];
+  writeFileSync(path, JSON.stringify(session));
+}
+
+test("a cookie notice is no warning that the session runs out, whether it stands there at the start or shows later", { timeout: 120_000 }, async () => {
+  const run = await runWithTwoLogins("cookies");
+  forgetCookieChoice(run);
+  setRunLogin(run);
+  const watch = await watchSession(run, { gapsMinutes: [2], maxHours: 3 / 60, minuteMs: 1000, lookSeconds: 30 });
+  assert.equal(watch.status, "stopped", JSON.stringify(watch));
+  assert.equal(watch.warning, null);
+  setRunLogin(null);
+
+  const notice = { windows: ["Cookies op deze website. Wij gebruiken cookies om bezoeken te tellen."], lines: ["Sessiecookies verlopen als u de browser sluit."] };
+  assert.equal(warningOf(notice, new Set()), null);
+});
+
+test("a window or a line that warns of the end of the session is reported, next to a cookie notice too", { timeout: 120_000 }, async () => {
+  const late = `<div role="dialog" id="einde" hidden><p>U bent al even niet actief. Wilt u doorgaan?</p><button>Doorgaan</button></div><script>setTimeout(() => { document.getElementById("einde").hidden = false; }, 1500);</script>`;
+  const own = await startFixture({ ports: { defect: 0, clean: 0, thirdParty: 0 }, logFile: join(scratch, "warns.log"), alter: (file, text) => (file.endsWith("mijn/index.html") ? text.replace("</body>", `${late}</body>`) : text) });
+  try {
+    const run = join(scratch, "warns");
+    await logInOn(own.origins.clean, { run });
+    await login({ run, url: `${own.origins.clean}/inloggen.html`, role: ROLE, headless: true, say: () => undefined, act: typeAccount, idle: true });
+    setRunLogin(run);
+    const watch = await watchSession(run, { gapsMinutes: [4], maxHours: 5 / 60, minuteMs: 1000, lookSeconds: 30 });
+    assert.match(watch.warning?.textNl ?? "", /niet actief/, JSON.stringify(watch));
+  } finally {
+    setRunLogin(null);
+    await own.close();
+  }
+
+  const cookies = "Wij gebruiken cookies om bezoeken te tellen.";
+  const before = new Set([cookies, "Mijn sessies"]);
+  assert.equal(warningOf({ windows: [cookies], lines: [cookies, "Mijn sessies"] }, before), null);
+  assert.equal(warningOf({ windows: [cookies], lines: [cookies, "Uw sessie verloopt over 2 minuten."] }, before), "Uw sessie verloopt over 2 minuten.");
+  assert.equal(warningOf({ windows: ["Uw sessie verloopt over 2 minuten. Lees ook wat wij met cookies doen."], lines: [] }, before)?.slice(0, 18), "Uw sessie verloopt");
 });

@@ -5,12 +5,12 @@ import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { HANDED_OVER_COMMANDS } from "../lib/commands.ts";
-import { readPackRecord, sizeNl } from "../lib/pack.ts";
+import { packedBytes, readPackRecord, sizeNl } from "../lib/pack.ts";
 import { bytesUnder, runDataDir } from "./opencode-data.ts";
 import { BACKENDS, choiceNl, choiceProblemNl, DEFAULT_AGENT, notReadyNl, sameChoice, toChoice, unusableNl, type Backend, type Choice, type RawChoice } from "./backend.ts";
 import { addSite, readBacklog, siteChoice, type Site } from "./backlog.ts";
 import { choiceCheck, doctor, doctorTextNl, freeFloorGb, freeGb, runChecks } from "./doctor.ts";
-import { FIXTURES, keyVerdictNl, metingHome, prepareBacklog, silent } from "./meting.ts";
+import { keyVerdictNl, metingHome, metingSet, prepareBacklog, silent } from "./meting.ts";
 import { backlogPath, cliArgs, homeDir, reportsDir, siteDir, stateDir, statePath, toolboxCli } from "./paths.ts";
 import { commandNl, commandStatusNl, quotedNl, vetCommand } from "./question.ts";
 import { lastWords, readTranscript } from "./run.ts";
@@ -70,7 +70,7 @@ const USAGE = `loep setup|add|run|status|pause|resume|stop|log|watch|doctor: het
                                          --probe laat elk model een getal in een afbeelding lezen
 
 De menselijke stappen van een run staan onder \`audit\`: \`loep audit login <site>\` opent het venster
-waarin je zelf met het testaccount inlogt, en \`loep audit answer|sign|decide <site>\` geven de terminal aan
+waarin je zelf met het testaccount inlogt, en \`loep audit answer|adjust|sign|decide <site>\` geven de terminal aan
 loep zelf; de verklaring is \`loep statement <site>\`, want die staat op zichzelf. Waar een stap een
 run vraagt, mag ook de site staan.
 
@@ -78,12 +78,15 @@ De backlog staat in ${backlogPath()} en de stand van de backlog in ${stateDir()}
 `;
 
 /** The help of `loep dev meting`: the one verb of the harness that lives under `dev`. */
-const METING_USAGE = `loep dev meting [--sites <n>] [--only <site>] [--new]
+const METING_USAGE = `loep dev meting [--set gebreken|lastig] [--sites <n>] [--only <site>] [--new]
                 [--agent <agent>] [--model <model>] [--command <programma>] [--pass-env <naam>]... [--images]
 
 Meet loep op zijn eigen testwebsites, met de regie en de skill, in een backlog apart van die van echte
-eigenaren. Vereist een draaiende testsite: just testsite.
+eigenaren. Vereist een draaiende testsite: just testsite, of voor --set lastig: just testsite-lastig.
 
+  --set <set>   gebreken (standaard): de testsite met ingebouwde gebreken en de schone tweeling. lastig:
+                pagina's die fout lijken en goed zijn, en dezelfde pagina's echt fout; de uitslag
+                zegt welk deel van de bevindingen onterecht is
   --sites <n>   Hoeveel testwebsites, één voor één
   --only <site> Alleen deze site
   --new         Begin naast de run die er al staat
@@ -93,6 +96,7 @@ eigenaren. Vereist een draaiende testsite: just testsite.
 `;
 
 const OPTIONS = {
+  set: { type: "string" },
   slug: { type: "string" },
   name: { type: "string" },
   organisation: { type: "string" },
@@ -186,7 +190,7 @@ function statusTextNl(site: Site, site_: SiteState, words: string[] = []): strin
   // Whether a run is packed is read from the run itself, never from the state: a run that a step
   // unpacked to work on is no longer packed, and the state would still say it is.
   const pack = site_.run === null ? null : readPackRecord(site_.run);
-  if (pack !== null) field("ingepakt", `${momentNl(pack.packedAt)}, ${sizeNl(pack.archiveBytes)}; uitpakken: loep audit unpack --run ${site_.run}`);
+  if (pack !== null) field("ingepakt", `${momentNl(pack.packedAt)}, ${sizeNl(packedBytes(pack))}; uitpakken: loep audit unpack --run ${site_.run}`);
   field("stap", site_.step);
   // The sessions of opencode for this run: loep removes them when the agent stops, so a large number is a regie that runs long.
   const opencodeBytes = site_.run === null ? 0 : bytesUnder(runDataDir(site_.run));
@@ -820,6 +824,7 @@ const goOnNl = (slug: string, left: Started[]): string =>
 const AFTER_NL: Record<string, string> = {
   login: "De mens logde in met loep audit login; loep bewaarde de sessie in de run.",
   answer: "De mens legde met answer een antwoord vast. Draai daarna stap 7 opnieuw, in deze volgorde: evaluate, render en seal. Was de run al verzegeld, dan legt seal --again met een aantekening vast welk antwoord erbij kwam, zoals de skill bij stap 9 zegt.",
+  adjust: "De mens liet met adjust een bevinding vervallen of stelde een oordeel bij. Draai daarna stap 7 opnieuw, in deze volgorde: evaluate, render en seal. Was de run al verzegeld, dan legt seal --again met een aantekening vast wat er is bijgesteld, zoals de skill bij stap 9 zegt.",
   sign: "De mens tekende met sign. Draai render en verify zoals de skill bij stap 10 zegt.",
   decide: "De mens legde met decide besluiten over gebreken vast. Draai render zoals de skill zegt.",
   statement: "De mens maakte met statement de toegankelijkheidsverklaring. Ga verder met de skill.",
@@ -1028,13 +1033,14 @@ async function main(argv: string[]): Promise<void> {
       return;
     }
     case "answer":
+    case "adjust":
     case "sign":
     case "decide":
     case "statement": {
       if (target === undefined) throw new Error(`loep ${command} heeft een site nodig`);
       const site = findSite(readBacklog(backlogPath()).sites, target);
       const known = siteState(readState(statePath()), site.slug);
-      if (known.run === null) throw new Error(`${site.slug} heeft nog geen run; er is niets om te ${command === "sign" ? "tekenen" : "beantwoorden"}`);
+      if (known.run === null) throw new Error(`${site.slug} heeft nog geen run; er is niets om te ${command === "sign" ? "tekenen" : command === "adjust" ? "bijstellen" : "beantwoorden"}`);
       const args = positionals.slice(2);
       const result = spawnSync("node", cliArgs(toolboxCli, command, "--run", known.run, ...args), { stdio: "inherit" });
       if (result.status !== 0) {
@@ -1042,7 +1048,9 @@ async function main(argv: string[]): Promise<void> {
         return;
       }
       // `answer --criterion x` without --point only shows the open points; the regie has nothing to do after it.
-      if (command !== "answer" || args.includes("--point")) afterPerson(site.slug, command);
+      // The same for `adjust` without the reason that goes with every step.
+      const records = command === "answer" ? args.includes("--point") : command === "adjust" ? args.some((arg) => arg === "--reason" || arg.startsWith("--reason=")) : true;
+      if (records) afterPerson(site.slug, command);
       process.stdout.write(`\nDaarna: loep resume ${site.slug}\n`);
       return;
     }
@@ -1090,19 +1098,20 @@ async function main(argv: string[]): Promise<void> {
         if (problem !== null) throw new Error(`${problem}. Er is niets gestart`);
         return choice;
       };
+      const { fixtures, recipe } = metingSet(values.set, values.only);
       process.env["LOEP_HOME"] = metingHome();
-      const silence = await silent();
+      const silence = await silent(fixtures);
       if (silence.length > 0) {
-        throw new Error(`de testsite antwoordt niet op ${silence.map((fixture) => fixture.url).join(" en ")}. Start hem in een ander venster met: just testsite, en probeer het daarna opnieuw`);
+        throw new Error(`de testsite antwoordt niet op ${silence.map((fixture) => fixture.url).join(" en ")}. Start hem in een ander venster met: just ${recipe}, en probeer het daarna opnieuw`);
       }
-      const prepared = prepareBacklog(backlogPath(), choose);
+      const prepared = prepareBacklog(backlogPath(), choose, fixtures);
       for (const fixture of prepared.added) process.stdout.write(`${fixture.slug} staat vanaf nu in de backlog van de meting.\n`);
-      process.stdout.write(`De meting van ${FIXTURES.map((fixture) => fixture.name).join(" en ")} staat in ${metingHome()}.\n`);
-      const wanted = values.sites === undefined ? FIXTURES.length : Number(values.sites);
+      process.stdout.write(`De meting van ${fixtures.map((fixture) => fixture.name).join(" en ")} staat in ${metingHome()}.\n`);
+      const wanted = values.sites === undefined ? fixtures.length : Number(values.sites);
       if (!Number.isInteger(wanted) || wanted < 1) throw new Error("--sites moet een heel getal van 1 of meer zijn");
       // The meting measures loep itself, so it runs one site at a time: two fixtures beside each other
       // would change what it measures (#760).
-      const slugs = values.only !== undefined ? [values.only] : FIXTURES.slice(0, wanted).map((fixture) => fixture.slug);
+      const slugs = values.only !== undefined ? [values.only] : fixtures.slice(0, wanted).map((fixture) => fixture.slug);
       for (const slug of slugs) {
         const notStarted = await runBacklog({ only: slug, sites: "1", newRun: values.new === true });
         // A paused run means loep was stopped: the next testwebsite would cost hours and tokens for nothing.

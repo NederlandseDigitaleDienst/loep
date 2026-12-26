@@ -5,9 +5,10 @@ import { siteChoice, type Site } from "./backlog.ts";
 import { choiceNl, dataHomeFor, gateFor, isClaude, notReadyNl, providerOf, regieArgs, regieEnvOf, sameChoice, type Choice } from "./backend.ts";
 import { removeDataHome, runDataDir, siteDataDir, sweepDataHomes } from "./opencode-data.ts";
 import { probeProblemNl } from "./probe.ts";
-import { freeFloorGb, freeGb } from "./doctor.ts";
+import { continueFloorGb, freeFloorGb, freeGb } from "./doctor.ts";
 import { isPacked } from "../lib/pack.ts";
 import { cliArgs, homeDir, reportsDir, runDirFor, siteDir, stateDir, statePath, toolboxCli } from "./paths.ts";
+import { fence, fenceNl, type Fence } from "./fence/fence.ts";
 import { continueNl, regiePrompt } from "./regie.ts";
 import { isSealed, lastErrorLine, readQuestion, runSnapshot, startRegie } from "./run.ts";
 import { changeSite, readStateOrThrow, regieRuns, siteState, updateSite, type SiteState } from "./state.ts";
@@ -93,10 +94,10 @@ export const lockPaths = (): string[] => {
 /** How often a run in flight looks at the free space: often enough to warn within the hour, rare enough to cost nothing (#783). */
 export const SPACE_CHECK_MS = 5 * 60 * 1000;
 
-/** What is wrong with the free space, or null when a run may begin. */
-export function spaceProblemNl(free: number | null): string | null {
-  const floor = freeFloorGb();
-  return free !== null && free < floor ? `er is ${free} GB vrij; onder ${floor} GB begint loep geen run. Maak ruimte, of zie loep doctor` : null;
+/** What is wrong with the free space, or null when a run may begin. One that `begun` already goes on under a lower floor. */
+export function spaceProblemNl(free: number | null, begun = false): string | null {
+  const floor = begun ? continueFloorGb() : freeFloorGb();
+  return free !== null && free < floor ? `er is ${free} GB vrij; onder ${floor} GB ${begun ? "gaat loep niet verder met een run" : "begint loep geen run"}. Maak ruimte, of zie loep doctor` : null;
 }
 
 /**
@@ -214,11 +215,11 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
   const { site } = options;
   // A function, because the answer changes while this waits for the model or for the regie.
   const stopped = (): boolean => options.signal?.aborted === true;
-  // A run of hours writes gigabytes; a disk that fills up costs the run and the reports.
-  const problem = spaceProblemNl(freeGb(homeDir()));
-  if (problem !== null) throw new NotStartedError(problem);
   const dir = siteDir(site.slug);
   const recorded = siteState(orNotStarted(() => readStateOrThrow(statePath())), site.slug);
+  // A run of hours writes gigabytes; a disk that fills up costs the run and the reports.
+  const problem = spaceProblemNl(freeGb(homeDir()), options.newRun !== true && recorded.run !== null && existsSync(recorded.run));
+  if (problem !== null) throw new NotStartedError(problem);
   // A loep that was killed with a signal it cannot catch leaves its regie running. A second start would
   // put a second regie in the same run, and both would write the same evidence.
   if (regieRuns(recorded)) {
@@ -456,6 +457,7 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
       const own = choice.opencodeProvider ? `, met provider ${choice.model.split("/")[0]!} uit je eigen configuratie, vastgelegd bij de run` : "";
       log(`regie: OpenCode draait op de configuratie van loep${own}`);
     }
+    log(`regie: ${fenceNl()}`);
     log(`regie start${resumeNl ? " (hervat)" : ""}: ${run}`);
 
     let continues = options.byPerson === true ? 0 : known.continues;
@@ -466,14 +468,17 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
       let result: Awaited<ReturnType<typeof startRegie>>;
       // The data folder of opencode for this turn: a resume starts a new session, so nothing in it outlives the regie.
       let dataHome: string | null = null;
+      let fenced: Fence | null = null;
       try {
         await gateFor(choice);
         dataHome = dataHomeFor(choice, run);
+        // `audit waves` reads the choice of this run from the state, so the regie and the waves cannot differ.
+        const env = { ...regieEnvOf(choice, process.env, dataHome), [STARTED_ENV]: started };
+        fenced = fence(env, { agent: choice.agent, model: choice.model, role: "regie", run, cwd: dir, origins: [site.url, ...site.alsoOrigins] });
         result = await startRegie({
           choice,
           args: regieArgs(choice, regiePrompt({ site, run, atOnce: site.atOnce, resumeNl }), run),
-          // `audit waves` reads the choice of this run from the state, so the regie and the waves cannot differ.
-          env: { ...regieEnvOf(choice, process.env, dataHome), [STARTED_ENV]: started },
+          env: fenced.env,
           cwd: dir,
           transcript: transcriptPath(site),
           onStep: (found) => {
@@ -492,6 +497,7 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
         });
       } catch (error) {
         if (dataHome !== null) removeDataHome(dataHome, log);
+        fenced?.close();
         log(`de regie startte niet: ${error instanceof Error ? error.message : String(error)}`);
         return settle({ phase: "fout", pid: null, regiePid: null, regieSince: null, step: "start" });
       }
@@ -509,7 +515,10 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
       // The regie is gone. Only after a stop can it still be stopping in its group, and then loep stops too: the
       // next start of the site sweeps the folder. After a normal turn whatever stays in the group (a tunnel of a
       // start script) does not use it, and a run of many turns would otherwise keep a database for every turn.
-      if (dataHome !== null && !(interrupted && agentRuns())) removeDataHome(dataHome, log);
+      if (!(interrupted && agentRuns())) {
+        if (dataHome !== null) removeDataHome(dataHome, log);
+        fenced.close();
+      }
       if (interrupted) {
         // Somebody stopped loep: no next turn and no next site. The run stays for resume.
         log(`regie onderbroken (code ${String(result.code)}${result.signal ? `, signaal ${result.signal}` : ""}, laatste stap ${step ?? "geen"}); de run blijft staan`);
@@ -533,7 +542,7 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
         log("loep is gestopt: er komt geen volgende beurt; de run blijft staan");
         return settle({ phase: "gepauzeerd", pid: null, step, continues, toldNl: null });
       }
-      const space = half && grew ? spaceProblemNl(freeGb(homeDir())) : null;
+      const space = half && grew ? spaceProblemNl(freeGb(homeDir()), true) : null;
       if (space !== null) log(`geen volgende beurt: ${space}`);
       if (half && grew && space === null && continues < MAX_CONTINUES) {
         continues += 1;

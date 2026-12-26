@@ -108,8 +108,8 @@ export function isImageFile(url: string): boolean {
   }
 }
 
-/** How much of a file is looked at to tell its kind by what is in it. */
-const SNIFF_BYTES = 65_536;
+/** How much of a file is looked at to tell its kind by what is in it. `kindOfContent` wants one byte more, to know that there is more. */
+export const SNIFF_BYTES = 65_536;
 
 /** The character set a `Content-Type` header names, lower case; null when it names none. */
 export function charsetOf(contentType: string | null): string | null {
@@ -359,7 +359,9 @@ export interface PdfFacts {
   /** Link tags without text inside a link tag with the same href; they are counted as part of the outer link and not listed in `links`. */
   nestedLinks: number;
   /** How many there are of each, before the lists were cut off at their limit. */
-  counts: { headings: number; images: number; tables: number; links: number; fields: number };
+  counts: { headings: number; images: number; tables: number; links: number; fields: number; /** Of all of them; absent in an older measurement. */ imagesWithoutAlternative?: number; tablesWithoutHeader?: number; fieldsWithoutName?: number };
+  /** False when the objects of the file were not read, so that an empty list or a missing language says nothing. Absent when they were. */
+  structureRead?: false;
 }
 
 export interface PlainTextFacts {
@@ -421,6 +423,15 @@ export interface ImageFacts {
 /** Thrown when a file is beyond what loep reads: a limit of loep, no fault in the file. The message goes into the facts and follows "want" in the report. */
 export class BeyondLimit extends Error {}
 
+/** Thrown when no program that can read the file is on this machine: no fault in the file either. */
+export class MissingProgram extends Error {}
+
+/**
+ * Why a document was not read, when that lies with loep or the machine it runs on: the file is too large, it did not
+ * arrive in time, the disk has no room for it, or a program that reads it is not installed.
+ */
+export type DocumentLimit = "size" | "time" | "space" | "tools";
+
 /** Everything measured in one document. Nothing here judges anything. */
 export interface DocumentFacts {
   label: string;
@@ -431,7 +442,7 @@ export interface DocumentFacts {
   /** With "notRead" and "failed": why. */
   reasonNl: string | null;
   /** With "failed": the limit of loep the document ran into, when that is why it was not read. Absent otherwise. */
-  limit?: "size" | "time";
+  limit?: DocumentLimit;
   bytes: number | null;
   sha256: string | null;
   measuredAt: string;
@@ -452,6 +463,10 @@ export interface DocumentFacts {
   files: { text: string | null; tagTree: string | null; pageImages: string[] };
   /** Programs that were missing, and what was therefore not measured. */
   notMeasuredNl: string[];
+  /** With "read": which parts of the document were not read, and why, a sentence each. A verdict on the document says nothing about them. Absent when everything was read that loep reads. */
+  partialNl?: string[];
+  /** With "read": time or disk space ran out, so the next `documents` reads the file again. Absent otherwise. */
+  readAgain?: true;
 }
 
 export const emptyFacts = (label: string, url: string, kind: DocumentKind, status: DocumentFacts["status"], reasonNl: string | null): DocumentFacts => ({
@@ -508,7 +523,7 @@ export interface EvaluationDocuments {
   notChosenByKind: Partial<Record<DocumentKind, number>>;
   /** The criteria whose procedure takes the documents into account. */
   criteria: string[];
-  items: { label: string; url: string; kind: DocumentKind; title: string | null; pages: number | null; status: DocumentFacts["status"] | "notMeasured"; reasonNl: string | null; reason: string; lastModified: string | null; /** The limit of loep that kept the document from being read; absent otherwise. */ limit?: "size" | "time"; /** A tagged pdf whose tag text could not be read; absent otherwise. */ tagTextNotRead?: true; /** Under the exemption for old office files: a finding on this document alone does not count (#964). Absent otherwise, and in an evaluation from before this was decided. */ exempt?: true; /** An old document a person said is needed for a running process: it counts like any other. Absent otherwise. */ needed?: NeededDocument }[];
+  items: { label: string; url: string; kind: DocumentKind; title: string | null; pages: number | null; status: DocumentFacts["status"] | "notMeasured"; reasonNl: string | null; reason: string; lastModified: string | null; /** The limit of loep that kept the document from being read; absent otherwise. */ limit?: DocumentLimit; /** The parts of a document that were not read; absent when all of it was. */ partialNl?: string[]; /** A tagged pdf whose tag text could not be read; absent otherwise. */ tagTextNotRead?: true; /** Under the exemption for old office files: a finding on this document alone does not count (#964). Absent otherwise, and in an evaluation from before this was decided. */ exempt?: true; /** An old document a person said is needed for a running process: it counts like any other. Absent otherwise. */ needed?: NeededDocument }[];
 }
 
 /** The date before which an office file falls under the exemption of the law, when it is not needed for a running process. */
@@ -544,8 +559,8 @@ function exemptionOf(item: SampleDocument, needed: ReadonlyMap<string, NeededDoc
   return said ? { needed: said } : { exempt: true };
 }
 
-/** Said of a document that ran into a limit of loep, with the reason that was recorded. */
-export const notReadByLimitNl = (reasonNl: string | null): string => `niet ingelezen door een grens van loep${reasonNl ? `, want ${reasonNl}` : ""}`;
+/** Said of a document that ran into a limit of loep or misses a program, with the reason that was recorded. */
+export const notReadByLimitNl = (item: { limit?: DocumentLimit; reasonNl: string | null }): string => `niet ingelezen ${item.limit === "tools" ? "doordat op de computer van het onderzoek een programma ontbreekt" : "door een grens van loep"}${item.reasonNl ? `, want ${item.reasonNl}` : ""}`;
 
 export function evaluationDocuments(documents: DocumentData[], population: { onSite: number; byKind: Partial<Record<DocumentKind, number>>; elsewhere: number; notChosen: number; notChosenByKind: Partial<Record<DocumentKind, number>> }, criteria: string[], needed: ReadonlyMap<string, NeededDocument> = new Map()): EvaluationDocuments {
   return {
@@ -555,7 +570,7 @@ export function evaluationDocuments(documents: DocumentData[], population: { onS
     notChosen: population.notChosen,
     notChosenByKind: population.notChosenByKind,
     criteria,
-    items: documents.map((document) => ({ label: document.label, url: document.item.url, kind: document.item.kind, title: document.facts?.title ?? null, pages: document.facts?.pages ?? null, status: document.facts?.status ?? "notMeasured", reasonNl: document.facts ? document.facts.reasonNl : "het document is niet gemeten: het commando documents is niet gedraaid", reason: document.item.reason, lastModified: document.item.lastModified, ...(document.facts?.limit ? { limit: document.facts.limit } : {}), ...(document.facts?.pdf?.tagged && !document.facts.pdf.tagTextRead ? { tagTextNotRead: true as const } : {}), ...exemptionOf(document.item, needed) })),
+    items: documents.map((document) => ({ label: document.label, url: document.item.url, kind: document.item.kind, title: document.facts?.title ?? null, pages: document.facts?.pages ?? null, status: document.facts?.status ?? "notMeasured", reasonNl: document.facts ? document.facts.reasonNl : "het document is niet gemeten: het commando documents is niet gedraaid", reason: document.item.reason, lastModified: document.item.lastModified, ...(document.facts?.limit ? { limit: document.facts.limit } : {}), ...(document.facts?.partialNl ? { partialNl: document.facts.partialNl } : {}), ...(document.facts?.pdf?.tagged && !document.facts.pdf.tagTextRead ? { tagTextNotRead: true as const } : {}), ...exemptionOf(document.item, needed) })),
   };
 }
 
@@ -589,15 +604,17 @@ export function documentScopeNl(documents: EvaluationDocuments | null, origins: 
   // A document that ran into a limit of loep is told apart: the site did nothing wrong there.
   const limited = documents.items.filter((item) => item.limit !== undefined);
   const failed = documents.items.filter((item) => (item.status === "failed" || item.status === "notMeasured") && item.limit === undefined);
+  const partial = documents.items.filter((item) => item.partialNl !== undefined);
   const tagText = documents.items.filter((item) => item.tagTextNotRead);
   const exempt = documents.items.filter((item) => item.exempt);
   const needed = documents.items.filter((item) => item.needed);
   const limitations = [
     `Documenten: op de site staan ${plural(documents.onSite, "document", "documenten")} (${kindsNl(documents.byKind)}). De toolbox leest de soorten ${readKinds} in. ${plural(read.length, "document is", "documenten zijn")} ingelezen en beoordeeld${read.length > 0 ? ` (${read.map((item) => item.label).join(", ")})` : ""}. Gelezen is wat in het bestand staat: tags, titel, taal, koppen, tekstalternatieven, tabellen, lijsten, links en formuliervelden, en bij een pdf de uitkomst van veraPDF (PDF/UA-1). Er is geen kantoorpakket en geen schermlezer gebruikt, en van een kantoorbestand is er geen beeld.`,
     `Documenten zijn beoordeeld op de criteria ${listNl(documents.criteria)}. Op de andere criteria zijn ze niet beoordeeld, bijvoorbeeld contrast, bediening met het toetsenbord en foutmeldingen in formulieren.`,
+    ...(partial.length > 0 ? [`${partial.map((item) => `Document ${item.label} is voor een deel ingelezen. ${item.partialNl!.join(" ")}`).join(" ")} Een uitkomst "voldoet" geldt niet voor wat niet is gelezen.`] : []),
     ...(tagText.length > 0 ? [`Van ${plural(tagText.length, "pdf-document", "pdf-documenten")} kon de toolbox de tekst bij de tags niet lezen (${tagText.map((item) => item.label).join(", ")}). Van de tags is dan alleen bekend welke er zijn, niet welke tekst erbij hoort. De koppen, links en tabellen in ${tagText.length === 1 ? "dit document zijn" : "deze documenten zijn"} daardoor minder zeker beoordeeld. Dat geldt voor de criteria 1.3.1, 1.3.2, 2.4.2, 2.4.4, 2.4.6 en 3.1.2. Een document zonder bevinding is hier dus geen goedkeuring.`] : []),
     ...(notRead.length > 0 ? [`${plural(notRead.length, "document is", "documenten zijn")} van een soort die niet wordt ingelezen (${kindsNl(countByKind(notRead))}: ${notRead.map((item) => item.label).join(", ")}) en ${notRead.length === 1 ? "is" : "zijn"} niet onderzocht. Dat is een open punt, geen goedkeuring.`] : []),
-    ...(limited.length > 0 ? [`${limited.map((item) => `Document ${item.label} is ${notReadByLimitNl(item.reasonNl)}.`).join(" ")} ${limited.length === 1 ? "Dit document is" : "Deze documenten zijn"} niet onderzocht. Een uitkomst "voldoet" geldt er niet voor.`] : []),
+    ...(limited.length > 0 ? [`${limited.map((item) => `Document ${item.label} is ${notReadByLimitNl(item)}.`).join(" ")} ${limited.length === 1 ? "Dit document is" : "Deze documenten zijn"} niet onderzocht. Een uitkomst "voldoet" geldt er niet voor.`] : []),
     ...(failed.length > 0 ? [`${plural(failed.length, "document was", "documenten waren")} niet op te halen of niet te openen en ${failed.length === 1 ? "is" : "zijn"} niet onderzocht: ${failed.map((item) => `${item.label} (${item.reasonNl ?? "reden onbekend"})`).join("; ")}.`] : []),
     ...(documents.notChosen > 0 ? [`${plural(documents.notChosen, "document is", "documenten zijn")} niet voor de steekproef gekozen (${kindsNl(documents.notChosenByKind)}) en ${documents.notChosen === 1 ? "is" : "zijn"} niet onderzocht.`] : []),
     ...(documents.elsewhere > 0 ? [`${plural(documents.elsewhere, "document staat", "documenten staan")} op een ander domein en ${documents.elsewhere === 1 ? "is" : "zijn"} niet onderzocht.`] : []),

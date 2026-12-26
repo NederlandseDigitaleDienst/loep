@@ -7,6 +7,8 @@ import { choiceNl, choiceProblemNl, notReadyNl, sameChoice, type Choice } from "
 import { backlogPath, homeDir, pluginFile, statePath, toolboxCli, workflowFile } from "./paths.ts";
 import { readBacklog, siteChoice, type Site } from "./backlog.ts";
 import { probeProblemNl } from "./probe.ts";
+import { FENCE_ENV, fenceIsOff } from "./fence/fence.ts";
+import { fenceLeaksNl } from "./fence/trial.ts";
 import { readSettings, settingsPath } from "./settings.ts";
 import { brokenStateNl, isGone, readStateStrict, regieRuns, standNl, type SiteState } from "./state.ts";
 import { momentNl } from "./time.ts";
@@ -35,6 +37,14 @@ export function freeFloorGb(): number {
   const given = Number(process.env["LOEP_MIN_FREE_GB"] ?? MIN_FREE_GB);
   return Number.isFinite(given) ? given : MIN_FREE_GB;
 }
+
+/**
+ * The floor under which loep does not go on with a run that already began. Such a run wrote most of what it
+ * writes, and standing still for hours costs more than the room it still takes: twice the largest run seen
+ * (2.5 GB, #541). A machine that lowered the first floor keeps the lower one here too.
+ */
+export const CONTINUE_FREE_GB = 5;
+export const continueFloorGb = (): number => Math.min(CONTINUE_FREE_GB, freeFloorGb());
 
 const which = (name: string): string | null => {
   try {
@@ -98,6 +108,18 @@ export async function choiceCheck(site: Site, known: SiteState, probe = false): 
   return choiceAnswers(choice, probe);
 }
 
+/** Whether the fence around the agents holds on this machine: a program of loep tries to get out of it. */
+export async function fenceCheck(): Promise<Check> {
+  const labelNl = "grens";
+  if (fenceIsOff()) return { labelNl, ok: false, detailNl: `staat uit met ${FENCE_ENV}=off: een agent kan dan overal bij waar jij bij kunt, en ook rechtstreeks naar het netwerk` };
+  try {
+    const leaks = await fenceLeaksNl();
+    return { labelNl, ok: leaks.length === 0, detailNl: leaks.length === 0 ? "houdt: een proefagent kwam niet bij het netwerk en schreef alleen in zijn eigen mappen" : leaks.join("; ") };
+  } catch (error) {
+    return { labelNl, ok: false, detailNl: `de proef ging mis: ${error instanceof Error ? error.message : String(error)}` };
+  }
+}
+
 export async function doctor(options: DoctorOptions = {}): Promise<Check[]> {
   const checks: Check[] = [];
   const node = process.versions.node;
@@ -108,6 +130,8 @@ export async function doctor(options: DoctorOptions = {}): Promise<Check[]> {
   checks.push({ labelNl: "plugin", ok: existsSync(pluginFile), detailNl: `versie ${versionNl(checkoutVersion())}` });
 
   checks.push({ labelNl: "just", ok: which("just") !== null, detailNl: which("just") ?? "niet gevonden; loep dev meting start de testsites en de taken van de justfile" });
+
+  checks.push(await fenceCheck());
 
   const free = freeGb(homeDir());
   const floor = freeFloorGb();

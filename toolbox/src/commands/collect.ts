@@ -6,22 +6,26 @@ import { join } from "node:path";
 import type { Browser, BrowserContext, Page } from "playwright";
 import { call } from "../browser/call.ts";
 import { wholePageScreenshot, type ScreenshotClip } from "../browser/screenshot.ts";
-import { confirmLogin, firstLineOf, INPAGE_PATH, launchBrowser, loadSampled, measureLoaded, newContext, PageContexts, RENDERING, retryOnce, withinPageTime, type ColorScheme, type ContextOptions } from "../browser/session.ts";
+import { confirmLogin, openContext, openTab, PAGE_LIMITS_MS, tryPages, withPages, type OpenOptions } from "../browser/open.ts";
+import { firstLineOf, launchBrowser, loadSampled, measureLoaded, RENDERING, retryOnce, type ColorScheme } from "../browser/session.ts";
 import { LoginExpired } from "../lib/login.ts";
 import { SiteUnavailable } from "../session/blockade.ts";
 import { readJson, sha256, writeFileAtomic, writeJson } from "../lib/canonical.ts";
+import { EvidenceRoom, sayRoom } from "../lib/evidence-room.ts";
 import { evidencePath, PAGE_FILES, PAGE_PROBES, writeEvidence } from "../lib/evidence-files.ts";
 import { enginesToRetry, runEngines, type EngineRun } from "../lib/engines.ts";
+import { isNotMeasured } from "../lib/not-measured.ts";
 import { stepStart, writeManifest } from "../lib/manifest.ts";
 import { ProgressFile } from "../lib/progress.ts";
 import { collectFacts, collectNamed } from "../instruments/facts.ts";
-import { arrowReach, findWayOut, skipLinkProbe, tabWalk } from "../instruments/keyboard.ts";
+import { arrowReach, findWayOut, skipLinkProbe, tabWalk, walkBack } from "../instruments/keyboard.ts";
 import { mediaReport, PLAYING_LIMIT_MS } from "../instruments/media.ts";
 import { pageOperables } from "../instruments/operables.ts";
 import { controlsOnlyWithSpacing, overflowProbe, textSpacing, textUnderFixedLayers, visibleControlKeys, VIEWPORT_PROBES } from "../instruments/overflow.ts";
 import { CONTENT_VERSION, missedNl, missedResources, missedToRetry, pageContentPath, pageKey, pageStampPath, readStamp, remeasureReason, standsUnder, SWEEP_STAMP_VERSION, type ContentNow, type Fresh, type PageStamp } from "../lib/sweepstamp.ts";
 import { runScope, watchNotLoaded, type NotLoaded } from "../session/safety.ts";
 import { languagesOf } from "../instruments/languages.ts";
+import { partsNotLoadedOrReason, watchOutsideMisses, type OutsideMiss } from "../instruments/notloaded.ts";
 import { textScaling, textSizes, type TextSize } from "../instruments/textsize.ts";
 import { visualOrder } from "../instruments/order.ts";
 import { picturesWithText, recountRecognised, type PictureReport } from "../instruments/pictures.ts";
@@ -33,6 +37,7 @@ import { colourOnlyOrReason } from "../instruments/colouronly.ts";
 import { ModelSweep } from "./modelsweep.ts";
 import { SESSION_WATCH_FILE, startSessionWatch } from "./watch-session.ts";
 import type { Sample, SampleItem } from "./sample.ts";
+import { findNotMeasured } from "../lib/not-measured.ts";
 
 /** The narrow window of the sweep: the width of a small phone. */
 /** Trying the controls of a player can hang on a player whose requests are held back; the rest of the page must still be measured. */
@@ -48,7 +53,7 @@ export interface CollectOptions {
   only?: string | undefined;
   /** Measure everything again, also what an earlier sweep measured and is still valid. */
   fresh?: Fresh;
-  /** Pages measured at the same time, at most what the session process of the run allows sessions. Default 1. */
+  /** Pages measured at the same time, at most what the session process of the run allows sessions. Default `DEFAULT_AT_ONCE`. */
   atOnce?: number | undefined;
 }
 
@@ -57,11 +62,6 @@ interface Noted {
   content?: ContentNow;
   pictures?: PictureReport;
 }
-
-/** One try at measuring one page, counted by Node: nine loads of the page, pictures read with text recognition, and the walks with Tab. */
-const PAGE_LIMIT_MS = 30 * 60_000;
-/** Loading a page only to see whether it changed, counted by Node. */
-const CHECK_LIMIT_MS = 4 * 60_000;
 
 /** How long the content of a page may keep changing after it loaded, and how often it is read meanwhile. */
 const STEADY = { intervalMs: 500, limitMs: 5000 };
@@ -85,27 +85,14 @@ export async function contentOf(page: Page): Promise<ContentNow> {
 /** Load a page the way the sweep measures it first, with the blockers closed, only to see whether it is still the page that was measured. */
 async function contentNow(browser: Browser, entry: SampleItem, sweep: ModelSweep): Promise<ContentNow | null> {
   const mark = sweep.mark();
-  const context = await newContext(browser, { colorScheme: "light" }, sweep.guard);
-  try {
-    await context.addInitScript({ path: INPAGE_PATH });
-    await sweep.install(context);
-    return await withinPageTime(
-      CHECK_LIMIT_MS,
-      async () => {
-        const tab = await context.newPage();
-        await sweep.watchRedirects(tab);
-        const { page } = await loadSampled(tab, entry, (loaded) => sweep.dismiss(context, loaded, "collect:check", "light"));
-        return await contentOf(page);
-      },
-      () => context.close(),
-    );
-  } catch {
-    return null;
-  } finally {
-    await context.close().catch(() => undefined);
-    // This load is no measurement: what it noted is not part of the sweep.
-    sweep.rewind(mark);
-  }
+  const read = await tryPages(PAGE_LIMITS_MS.unchanged, async () => {
+    const context = await openContext(browser, { colorScheme: "light", sweep });
+    const { page } = await loadSampled(await openTab(context, sweep), entry, (loaded) => sweep.dismiss(context, loaded, "collect:check", "light"));
+    return contentOf(page);
+  });
+  // This load is no measurement: what it noted is not part of the sweep.
+  sweep.rewind(mark);
+  return read.ok ? read.value : null;
 }
 
 /**
@@ -114,36 +101,42 @@ async function contentNow(browser: Browser, entry: SampleItem, sweep: ModelSweep
  */
 async function noteFailed(runDir: string, entry: SampleItem, error: string): Promise<void> {
   const path = evidencePath(join(runDir, "pages", entry.slug), PAGE_FILES, "facts");
+  // empty: facts that cannot be read are replaced; collectError says the page was not measured
   const facts = existsSync(path) ? await readJson<Record<string, unknown>>(path).catch(() => ({})) : {};
   await writeEvidence(join(runDir, "pages", entry.slug), PAGE_FILES, "facts", { ...facts, url: entry.url, collectError: error });
   await rm(pageStampPath(runDir, entry.slug), { force: true });
 }
 
 /**
- * `sweep` closes what covers the page before anything is measured. Every browser context is opened through `contexts`, which closes them all when the time is up.
+ * `sweep` closes what covers the page before anything is measured.
  * `retriedAfterTimeout` marks the runs of the rule engines as the one retry after an engine ran out of time on this page before.
  * `retriedAfterMiss` marks this measurement as the one retry after an earlier one missed a stylesheet or script of the site.
  */
-async function collectPage(browser: Browser, entry: SampleItem, runDir: string, sweep: ModelSweep, noted: Noted = {}, contexts = new PageContexts(), retriedAfterTimeout = false, retriedAfterMiss = false): Promise<Record<string, unknown>> {
+async function collectPage(browser: Browser, entry: SampleItem, runDir: string, sweep: ModelSweep, noted: Noted = {}, retriedAfterTimeout = false, retriedAfterMiss = false): Promise<Record<string, unknown>> {
   // Stylesheets and scripts of the site itself that did not arrive in any load of the page: what was measured then is not what a visitor gets.
   const missed: NotLoaded[] = [];
+  // Requests of other parties that did not get through here while they may well for a visitor.
+  const outsideMissed: OutsideMiss[] = [];
   const scope = runScope();
-  const open = async (options: ContextOptions): Promise<BrowserContext> => {
-    const context = contexts.add(await newContext(browser, options, sweep.guard));
+  const siteHosts = scope?.siteHosts ?? scope?.hosts ?? [new URL(entry.embeddedOn?.[0] ?? entry.url).host];
+  const open = async (options: OpenOptions): Promise<BrowserContext> => {
+    const context = await openContext(browser, { ...options, sweep });
     if (scope) watchNotLoaded(context, scope, (entry) => missed.push(entry));
-    await context.addInitScript({ path: INPAGE_PATH });
-    await sweep.install(context);
+    watchOutsideMisses(context, siteHosts, (miss) => outsideMissed.push(miss));
     return context;
   };
   // A load of the page in a new tab of `context`; a retry after the page navigated by itself loads it again in the same context.
   // The tab of the try before is closed first: it would go on asking and sending next to the one that is measured.
   const sampledIn = (context: BrowserContext, where: string, scheme?: ColorScheme) => async () => {
     await Promise.all(context.pages().map((tab) => tab.close().catch(() => undefined)));
-    const tab = await context.newPage();
-    // Watched before the load: a page that redirects into an excluded path is not opened at all (#739).
-    await sweep.watchRedirects(tab);
-    return loadSampled(tab, entry, (loaded) => sweep.dismiss(context, loaded, where, scheme));
+    return loadSampled(await openTab(context, sweep), entry, (loaded) => sweep.dismiss(context, loaded, where, scheme));
   };
+  /** Measure the page in a browser context of its own, which is closed with the work. */
+  const onFreshPage = (options: OpenOptions, where: string, work: (page: Page) => Promise<void>): Promise<void> =>
+    withPages(null, async () => {
+      const context = await open(options);
+      await measureLoaded(entry.url, sampledIn(context, where), ({ page }) => work(page));
+    });
   const dir = join(runDir, "pages", entry.slug);
   const summary: Record<string, unknown> = { url: entry.url, slug: entry.slug };
   let clippedAt: ScreenshotClip | null = null;
@@ -165,8 +158,8 @@ async function collectPage(browser: Browser, entry: SampleItem, runDir: string, 
       }
       return opened;
     };
-    let context = await openScheme();
-    try {
+    await withPages(null, async () => {
+      let context = await openScheme();
       const load = async (): Promise<Awaited<ReturnType<typeof loadSampled>>> => {
         // What a try before asked for is not what the page that is measured asks for.
         requested.clear();
@@ -230,6 +223,8 @@ async function collectPage(browser: Browser, entry: SampleItem, runDir: string, 
           await writeEvidence(dir, PAGE_PROBES, "hosts", { hosts: [...requested].sort() });
           // The arrow keys can change the page itself: a slide deck turns to the next slide on every
           // stop. So they come after everything that shows the page as it loaded.
+          const back = await walkBack(page, walk, join(dir, "probes", "focus"), "probes/focus");
+          if (back) walk.back = back;
           walk.arrowReach = await arrowReach(page, walk.stops as { path: string[]; tag: string; inputType?: string | null }[]);
           await findWayOut(page, walk);
           summary.tabwalk = { outcome: walk.outcome, stops: walk.stopCount };
@@ -243,166 +238,131 @@ async function collectPage(browser: Browser, entry: SampleItem, runDir: string, 
           await writeEvidence(dir, PAGE_PROBES, "tabwalk-dark", await tabWalk(page, { continueAfterFocusLoss: true, fromTop: true, focusDir: join(dir, "probes", "focus-dark"), focusPath: "probes/focus-dark" }));
         }
       });
-    } finally {
-      await context.close().catch(() => undefined);
-    }
+    });
   }
 
   // The drawn size of the text at 200% zoom, for the comparison with only the text larger below.
   let zoomSizes: TextSize[] = [];
   for (const probe of VIEWPORT_PROBES) {
-    const context = await open({ viewport: probe.viewport, deviceScaleFactor: probe.deviceScaleFactor });
-    try {
-      await measureLoaded(entry.url, sampledIn(context, `collect:${probe.name}`), async ({ page }) => {
-        // Optional: a page that does not answer this keeps its zoom measurement, and only the text larger is then not laid next to zoom.
-        if (probe.name === "zoom200") zoomSizes = await textSizes(page).catch(() => []); // empty: textScaling then counts 0 blocks compared with zoom
-        const { report, visibleControls, clickables, content } = await overflowProbe(page, join(dir, "probes", `${probe.name}.png`));
-        // Text under something fixed or sticky, followed through the scroll positions, for 1.4.10 and 1.4.4: after the picture, as it scrolls.
-        const underFixedLayers = probe.name === "portrait" ? undefined : await textUnderFixedLayers(page);
-        await writeEvidence(dir, PAGE_PROBES, probe.name, { ...probe, ...report, visibleControls, clickables, content, ...(underFixedLayers ? { underFixedLayers } : {}) });
-        summary[probe.name] = { horizontalScroll: report.horizontalScroll, offenders: (report.offenders as unknown[]).length, clipped: (report.clipped as unknown[]).length };
-      });
-    } finally {
-      await context.close().catch(() => undefined);
-    }
+    await onFreshPage({ viewport: probe.viewport, deviceScaleFactor: probe.deviceScaleFactor }, `collect:${probe.name}`, async (page) => {
+      // Optional: a page that does not answer this keeps its zoom measurement, and only the text larger is then not laid next to zoom.
+      if (probe.name === "zoom200") zoomSizes = await textSizes(page).catch(() => []); // empty: textScaling then counts 0 blocks compared with zoom
+      const { report, visibleControls, clickables, content } = await overflowProbe(page, join(dir, "probes", `${probe.name}.png`));
+      // Text under something fixed or sticky, followed through the scroll positions, for 1.4.10 and 1.4.4: after the picture, as it scrolls.
+      const underFixedLayers = probe.name === "portrait" ? undefined : await textUnderFixedLayers(page);
+      await writeEvidence(dir, PAGE_PROBES, probe.name, { ...probe, ...report, visibleControls, clickables, content, ...(underFixedLayers ? { underFixedLayers } : {}) });
+      summary[probe.name] = { horizontalScroll: report.horizontalScroll, offenders: (report.offenders as unknown[]).length, clipped: (report.clipped as unknown[]).length };
+    });
   }
 
   // The page at 320 pixels wide: target sizes, names against visible text, and last the wider text spacing, which the page keeps.
-  {
-    const context = await open({ viewport: SMALLEST });
-    try {
-      await measureLoaded(entry.url, sampledIn(context, "collect:smallest"), async ({ page }) => {
-        const targets = await call(page, "targetSizes", { followScroll: true });
-        const named = await collectNamed(page);
-        // The order of the code against the order on screen at this width, where blocks can change places (1.3.2).
-        await writeEvidence(dir, PAGE_PROBES, "order-320", await visualOrder(page));
-        const before = await visibleControlKeys(page);
-        const spacing = await textSpacing(page, join(dir, "probes", "smallest-textspacing.png"));
-        // A button that only exists with the wider spacing is opened while the spacing is in force.
-        const controls = await controlsOnlyWithSpacing(page, before, (index) => ({ path: join(dir, "probes", `smallest-textspacing-opened-${index}.png`), relative: `probes/smallest-textspacing-opened-${index}.png` }));
-        await writeEvidence(dir, PAGE_PROBES, "smallest", { viewport: SMALLEST, targets, ...named, textspacing: { ...spacing, controls } });
-        summary.smallest = { targets: (targets as unknown[]).length, newlyClipped: spacing.newlyClipped.length };
-      });
-    } finally {
-      await context.close().catch(() => undefined);
-    }
-  }
+  await onFreshPage({ viewport: SMALLEST }, "collect:smallest", async (page) => {
+    const targets = await call(page, "targetSizes", { followScroll: true });
+    const named = await collectNamed(page);
+    // The order of the code against the order on screen at this width, where blocks can change places (1.3.2).
+    await writeEvidence(dir, PAGE_PROBES, "order-320", await visualOrder(page));
+    const before = await visibleControlKeys(page);
+    const spacing = await textSpacing(page, join(dir, "probes", "smallest-textspacing.png"));
+    // A button that only exists with the wider spacing is opened while the spacing is in force.
+    const controls = await controlsOnlyWithSpacing(page, before, (index) => ({ path: join(dir, "probes", `smallest-textspacing-opened-${index}.png`), relative: `probes/smallest-textspacing-opened-${index}.png` }));
+    await writeEvidence(dir, PAGE_PROBES, "smallest", { viewport: SMALLEST, targets, ...named, textspacing: { ...spacing, controls } });
+    summary.smallest = { targets: (targets as unknown[]).length, newlyClipped: spacing.newlyClipped.length };
+  });
 
   // The page in a narrow window, where a menu sits behind a button and the order can differ.
-  {
-    const context = await open({ viewport: NARROW });
-    try {
-      await measureLoaded(entry.url, sampledIn(context, "collect:narrow"), async ({ page }) => {
-        const narrowShot = await wholePageScreenshot(page, { path: join(dir, "screenshot-narrow.png") });
-        await writeEvidence(dir, PAGE_PROBES, "overlays-narrow", await sweep.overlays(page));
-        await writeEvidence(dir, PAGE_PROBES, "operables-narrow", await pageOperables(page));
-        // What there is to reach with Tab in this window: the walk below is laid next to it.
-        await writeEvidence(dir, PAGE_PROBES, "named-narrow", { ...(await collectNamed(page)), ...(narrowShot.clippedAt ? { screenshotClippedAt: narrowShot.clippedAt } : {}) });
-        const walk = await tabWalk(page, { continueAfterFocusLoss: true, fromTop: true, focusDir: join(dir, "probes", "focus-narrow"), focusPath: "probes/focus-narrow", orderPicture: join(dir, "probes", "tabwalk-narrow.png") });
-        await writeEvidence(dir, PAGE_PROBES, "tabwalk-narrow", walk);
-        summary["tabwalk-narrow"] = { outcome: walk.outcome, stops: walk.stopCount };
-      });
-    } finally {
-      await context.close().catch(() => undefined);
-    }
-  }
+  await onFreshPage({ viewport: NARROW }, "collect:narrow", async (page) => {
+    const narrowShot = await wholePageScreenshot(page, { path: join(dir, "screenshot-narrow.png") });
+    await writeEvidence(dir, PAGE_PROBES, "overlays-narrow", await sweep.overlays(page));
+    await writeEvidence(dir, PAGE_PROBES, "operables-narrow", await pageOperables(page));
+    // What there is to reach with Tab in this window: the walk below is laid next to it.
+    await writeEvidence(dir, PAGE_PROBES, "named-narrow", { ...(await collectNamed(page)), ...(narrowShot.clippedAt ? { screenshotClippedAt: narrowShot.clippedAt } : {}) });
+    const walk = await tabWalk(page, { continueAfterFocusLoss: true, fromTop: true, focusDir: join(dir, "probes", "focus-narrow"), focusPath: "probes/focus-narrow", orderPicture: join(dir, "probes", "tabwalk-narrow.png") });
+    await writeEvidence(dir, PAGE_PROBES, "tabwalk-narrow", walk);
+    summary["tabwalk-narrow"] = { outcome: walk.outcome, stops: walk.stopCount };
+  });
 
   // Controls that show at none of the widths above, and the page at a width where they do (1.1.1, 1.3.1).
-  {
-    const context = await open({});
-    try {
-      await measureLoaded(entry.url, sampledIn(context, "collect:widths"), async ({ page }) => {
-        // A page that cannot be laid out again, such as an embedded window measured in its place, says why.
-        const found = await betweenWidths(page, join(dir, "probes"), "probes").catch((error: Error) => ({ widthsTried: [], breakpoints: [], controls: [], measuredAt: [], failedNl: error.message.split("\n")[0]! }));
-        await writeEvidence(dir, PAGE_PROBES, "widths", found);
-        summary.widths = { tried: found.widthsTried.length, onlyBetween: found.controls.length, measuredAt: found.measuredAt.map((entry) => entry.width) };
-      });
-    } finally {
-      await context.close().catch(() => undefined);
-    }
-  }
+  await onFreshPage({}, "collect:widths", async (page) => {
+    // A page that cannot be laid out again, such as an embedded window measured in its place, says why.
+    const found = await betweenWidths(page, join(dir, "probes"), "probes").catch((error: Error) => ({ widthsTried: [], breakpoints: [], controls: [], measuredAt: [], failedNl: error.message.split("\n")[0]! }));
+    await writeEvidence(dir, PAGE_PROBES, "widths", found);
+    summary.widths = { tried: found.widthsTried.length, onlyBetween: found.controls.length, measuredAt: found.measuredAt.map((entry) => entry.width) };
+  });
 
   // Skip link and moving content, each on a fresh page; motion is measured with animations allowed.
   for (const [name, reducedMotion] of [["skiplink", "reduce"], ["motion", "no-preference"]] as const) {
-    const context = await open({ reducedMotion });
-    try {
-      await measureLoaded(entry.url, sampledIn(context, `collect:${name}`), async ({ page }) => {
-        if (name === "skiplink") await writeEvidence(dir, PAGE_PROBES, "skiplink", await skipLinkProbe(page));
-        else {
-          await page.waitForTimeout(1500);
-          await writeEvidence(dir, PAGE_PROBES, "motion", await call(page, "motionReport"));
-          // This page is thrown away, so the controls that may stop a sound can be tried here.
-          const media = await withinTime(MEDIA_LIMIT_MS, () => mediaReport(page, { tryControls: true }));
-          await writeEvidence(dir, PAGE_PROBES, "media", media.ok ? media.value : { note: "Niet gemeten: de meting van audio en video kwam niet terug.", elements: [], framesNotInspected: [{ address: page.url(), reason: media.reason }] });
-        }
-      });
-    } finally {
-      await context.close().catch(() => undefined);
-    }
+    await onFreshPage({ reducedMotion }, `collect:${name}`, async (page) => {
+      if (name === "skiplink") await writeEvidence(dir, PAGE_PROBES, "skiplink", await skipLinkProbe(page));
+      else {
+        await page.waitForTimeout(1500);
+        await writeEvidence(dir, PAGE_PROBES, "motion", await call(page, "motionReport"));
+        // This page is thrown away, so the controls that may stop a sound can be tried here.
+        const media = await withinTime(MEDIA_LIMIT_MS, () => mediaReport(page, { tryControls: true }));
+        await writeEvidence(dir, PAGE_PROBES, "media", media.ok ? media.value : { note: "Niet gemeten: de meting van audio en video kwam niet terug.", elements: [], framesNotInspected: [{ address: page.url(), reason: media.reason }] });
+      }
+    });
   }
 
   // Pasting into every password field and field for a one-time code (3.3.8), on a page that is then thrown away.
   // A page whose facts show no such field is not loaded again for it; the file says so.
   {
+    // empty: without facts the page is loaded and every field is looked at
     const facts = await readJson<{ controls?: Parameters<typeof mayHoldPasteField>[0] }>(join(dir, "facts.json")).catch(() => null);
     if (facts && !mayHoldPasteField(facts.controls ?? [])) {
       await writeEvidence(dir, PAGE_PROBES, "paste", { note: PASTE_NOTE, pasted: PASTE_KIND, fields: [], skippedNl: "De feiten van de pagina tonen geen wachtwoordveld en geen veld voor een eenmalige code." } satisfies PasteProbe);
     } else {
       // The probe closes the context it pasted in, so every attempt gets a context of its own. A paste that fails leaves
       // no file: the page is then one the dossier names as not examined, and the rest of the page stands.
-      const opened: BrowserContext[] = [];
-      try {
-        const fresh = async (): Promise<Awaited<ReturnType<ReturnType<typeof sampledIn>>>> => {
-          const context = await open({});
-          opened.push(context);
-          return sampledIn(context, "collect:paste")();
-        };
-        await measureLoaded(entry.url, fresh, async ({ page }) => {
+      const pasted = await tryPages(null, () =>
+        measureLoaded(entry.url, async () => sampledIn(await open({}), "collect:paste")(), async ({ page }) => {
           const probe = await pasteProbe(page, sweep.guard, { passwordFieldsInFacts: passwordFieldsIn(facts?.controls ?? []) });
           await writeEvidence(dir, PAGE_PROBES, "paste", probe);
           summary.paste = { fields: probe.fields.length, arrived: probe.fields.filter((field) => field.arrived === true).length, refused: probe.fields.filter((field) => field.arrived === false).length };
-        });
-      } catch (error) {
+        }),
+      );
+      if (!pasted.ok) {
         // A session that ran out, a site that is down, or a browser that is gone, is no failure of the paste: it stops the page as everywhere else.
-        if (error instanceof LoginExpired || error instanceof SiteUnavailable || !browser.isConnected()) throw error;
-        const reason = (error as Error).message.split("\n")[0]!;
-        summary.paste = { failedNl: reason };
-        process.stderr.write(`${entry.url}: paste niet gemeten: ${reason}\n`);
-      } finally {
-        await Promise.all(opened.map((context) => context.close().catch(() => undefined)));
+        if (pasted.error instanceof LoginExpired || pasted.error instanceof SiteUnavailable || !browser.isConnected()) throw pasted.error;
+        summary.paste = { failedNl: pasted.reason };
+        process.stderr.write(`${entry.url}: paste niet gemeten: ${pasted.reason}\n`);
       }
     }
   }
 
   // Text at 200% the other way a browser offers (1.4.4): the default font size doubled in the default window,
   // against the same page at the default size, and laid next to the sizes at 200% zoom.
-  {
-    const context = await open({});
-    try {
-      await measureLoaded(entry.url, sampledIn(context, "collect:textscaling"), async ({ page }) => {
-        // A page that does not let its font size be set (an embedded window measured in its place can refuse) keeps the rest of its measurements and says why.
-        const scaling = await (async () => textScaling(page, await textSizes(page), zoomSizes, join(dir, "probes", "textscaling.png")))().catch((error: Error) => ({ failedNl: `alleen de tekst vergroten lukte niet: ${firstLineOf(error)}` }));
-        await writeEvidence(dir, PAGE_PROBES, "textscaling", scaling);
-        summary.textScaling = "failedNl" in scaling ? { failed: true } : { newlyClipped: scaling.textOnly.newlyClipped.length, textGone: scaling.textOnly.textGone.length, byNeither: scaling.byNeither.length };
-      });
-    } finally {
-      await context.close().catch(() => undefined);
-    }
-  }
+  await onFreshPage({}, "collect:textscaling", async (page) => {
+    // A page that does not let its font size be set (an embedded window measured in its place can refuse) keeps the rest of its measurements and says why.
+    const scaling = await (async () => textScaling(page, await textSizes(page), zoomSizes, join(dir, "probes", "textscaling.png")))().catch((error: Error) => ({ failedNl: `alleen de tekst vergroten lukte niet: ${firstLineOf(error)}` }));
+    await writeEvidence(dir, PAGE_PROBES, "textscaling", scaling);
+    summary.textScaling = "failedNl" in scaling ? { failed: true } : { newlyClipped: scaling.textOnly.newlyClipped.length, textGone: scaling.textOnly.textGone.length, byNeither: scaling.byNeither.length };
+  });
 
   // Text spacing: measure clipping before and after, on a page that is then thrown away.
-  const context = await open({});
-  try {
-    await measureLoaded(entry.url, sampledIn(context, "collect:textspacing"), async ({ page }) => {
-      const before = await visibleControlKeys(page);
-      const spacing = await textSpacing(page, join(dir, "probes", "textspacing.png"));
-      const controls = await controlsOnlyWithSpacing(page, before, (index) => ({ path: join(dir, "probes", `textspacing-opened-${index}.png`), relative: `probes/textspacing-opened-${index}.png` }));
-      await writeEvidence(dir, PAGE_PROBES, "textspacing", { ...spacing, controls });
-      summary.textspacing = { newlyClipped: spacing.newlyClipped.length };
-    });
-  } finally {
-    await context.close().catch(() => undefined);
-  }
+  await onFreshPage({}, "collect:textspacing", async (page) => {
+    const before = await visibleControlKeys(page);
+    const spacing = await textSpacing(page, join(dir, "probes", "textspacing.png"));
+    const controls = await controlsOnlyWithSpacing(page, before, (index) => ({ path: join(dir, "probes", `textspacing-opened-${index}.png`), relative: `probes/textspacing-opened-${index}.png` }));
+    await writeEvidence(dir, PAGE_PROBES, "textspacing", { ...spacing, controls });
+    summary.textspacing = { newlyClipped: spacing.newlyClipped.length };
+  });
+
+  // What another party shows only because its request did not get through here is no content a visitor gets (#973).
+  if (outsideMissed.length > 0) {
+    const mark = sweep.mark();
+    const parts = await withPages(null, () =>
+      partsNotLoadedOrReason([...outsideMissed], async () => {
+        const context = await open({});
+        const tab = await openTab(context, sweep);
+        const load = async (mayDismiss: Promise<void>): Promise<Page> => (await loadSampled(tab, entry, (loaded) => mayDismiss.then(() => sweep.dismiss(context, loaded, "collect:notloaded")))).page;
+        return { context, tab, load };
+      }),
+    );
+    // These loads are no measurement of the page itself: what they noted is not part of the sweep.
+    sweep.rewind(mark);
+    await writeEvidence(dir, PAGE_PROBES, "notloaded", parts);
+    summary.partsNotLoaded = isNotMeasured(parts) ? { failedNl: parts.reasonNl } : parts.parts.filter((part) => part.texts.length > 0).map((part) => part.party);
+  } else await rm(evidencePath(dir, PAGE_PROBES, "notloaded"), { force: true });
   // What did not arrive goes with the facts for the gate, and with the summary in the stamp: the next collect measures the page again.
   const notLoaded = missedResources(missed);
   if (notLoaded.length > 0) {
@@ -416,6 +376,14 @@ async function collectPage(browser: Browser, entry: SampleItem, runDir: string, 
   return summary;
 }
 
+/** What the evidence of a page says was not measured, for its stamp: the next sweep measures such a page again. */
+async function notMeasuredOn(dir: string): Promise<Pick<PageStamp, "notMeasured">> {
+  const facts = await readStamp<{ media?: unknown }>(evidencePath(dir, PAGE_FILES, "facts"));
+  const probes = await Promise.all((["media", "paste", "operables", "operables-narrow"] as const).map((name) => readStamp<object>(evidencePath(dir, PAGE_PROBES, name))));
+  const reasons = [...new Set(findNotMeasured([facts?.media, ...probes]).map((mark) => mark.reasonNl))];
+  return reasons.length > 0 ? { notMeasured: reasons } : {};
+}
+
 export async function collect(options: CollectOptions): Promise<void> {
   return recordTimeline(options.run, "collect", () => collectRecorded(options));
 }
@@ -424,10 +392,12 @@ async function collectRecorded(options: CollectOptions): Promise<void> {
   const startedAt = stepStart();
   const sample = await readJson<Sample>(join(options.run, "sample.json"));
   const pages = sample.items.filter((item) => !options.only || item.url.includes(options.only));
-  const settings = sweepAtOnce(options.run, options.atOnce ?? 1);
+  const settings = sweepAtOnce(options.run, options.atOnce);
   if (settings.noteNl) process.stderr.write(`collect: ${settings.noteNl}\n`);
   const browser = await launchBrowser();
   const summaries: Record<string, unknown>[] = [];
+  // Each page gets smaller as soon as it is done, next to the measurement of the pages after it (#541).
+  const room = new EvidenceRoom(options.run);
   try {
     // In a run with a login: stop before anything is measured when the session ran out.
     await confirmLogin(browser);
@@ -446,7 +416,7 @@ async function collectRecorded(options: CollectOptions): Promise<void> {
     let earlierContent: Promise<Map<string, string>> | null = null;
     const othersThan = async (entry: SampleItem): Promise<string[]> => {
       earlierContent ??= Promise.all(
-        sample.items.filter((item) => item.kind !== "embedded").map(async (item) => [item.slug, await readFile(pageContentPath(options.run, item.slug), "utf8").then((text) => text.replace(/\n$/, ""), () => null)] as const),
+        sample.items.filter((item) => item.kind !== "embedded").map(async (item) => [item.slug, await readFile(pageContentPath(options.run, item.slug), "utf8").then((text) => text.replace(/\n$/, ""), () => null)] as const), // empty: a page without an earlier measurement is left out of the comparison
       ).then((read) => new Map(read.filter((pair): pair is readonly [string, string] => pair[1] !== null)));
       return [...(await earlierContent)].filter(([slug]) => slug !== entry.slug).map(([, text]) => text);
     };
@@ -474,7 +444,7 @@ async function collectRecorded(options: CollectOptions): Promise<void> {
                 key,
                 sweep.blockersKey,
                 () => crowd.together(() => contentNow(browser, entry, scope)),
-                () => readFile(pageContentPath(options.run, entry.slug), "utf8").then((text) => text.replace(/\n$/, ""), () => null),
+                () => readFile(pageContentPath(options.run, entry.slug), "utf8").then((text) => text.replace(/\n$/, ""), () => null), // empty: without the earlier text the page is measured again
                 timedOut,
                 entry.kind === "embedded" ? undefined : { others: () => othersThan(entry), noted: (found) => (part = found) },
               );
@@ -486,11 +456,7 @@ async function collectRecorded(options: CollectOptions): Promise<void> {
           // A page gets one retry, alone: a page that loaded too slowly once, or a crashed renderer, must not cost the whole run.
           // A page with many measurements takes more than a minute: say every half minute that it still runs.
           try {
-            // A page that keeps the browser busy never answers: when the time is up, the contexts of the try are closed.
-            const measureOnce = (): Promise<Record<string, unknown>> => {
-              const contexts = new PageContexts();
-              return withinPageTime(PAGE_LIMIT_MS, () => collectPage(browser, entry, options.run, scope, noted, contexts, timedOut.length > 0, missedToRetry(stamp).length > 0), () => contexts.closeAll());
-            };
+            const measureOnce = (): Promise<Record<string, unknown>> => withPages(PAGE_LIMITS_MS.collect, () => collectPage(browser, entry, options.run, scope, noted, timedOut.length > 0, missedToRetry(stamp).length > 0));
             const summary = await sayingItRuns(`collect ${index + 1}/${pages.length} ${entry.url}`, () => retryOnce(entry.url, measureOnce, crowd));
             return { summary, key, noted, reused: false, reason, started, scope };
           } catch (error) {
@@ -526,9 +492,10 @@ async function collectRecorded(options: CollectOptions): Promise<void> {
           const content = measured.noted.content;
           if (content) {
             await writeFileAtomic(pageContentPath(options.run, entry.slug), `${content.snapshot}\n`);
-            await writeJson(pageStampPath(options.run, entry.slug), { key: measured.key, version: SWEEP_STAMP_VERSION, contentVersion: CONTENT_VERSION, blockers: sweep.blockersKey, contentSha256: content.sha256, summary: measured.summary, ...measured.scope.since({ dismissals: 0, refused: new Map() }) } satisfies PageStamp);
+            await writeJson(pageStampPath(options.run, entry.slug), { key: measured.key, version: SWEEP_STAMP_VERSION, contentVersion: CONTENT_VERSION, blockers: sweep.blockersKey, contentSha256: content.sha256, ...(await notMeasuredOn(join(options.run, "pages", entry.slug))), summary: measured.summary, ...measured.scope.since({ dismissals: 0, refused: new Map() }) } satisfies PageStamp);
           }
           process.stderr.write(`collect ${index + 1}/${pages.length} ${entry.url} ${Date.now() - measured.started}ms\n`);
+          room.later(join(options.run, "pages", entry.slug));
         },
       ),
     );
@@ -545,9 +512,11 @@ async function collectRecorded(options: CollectOptions): Promise<void> {
         })
       : null;
     if (captured) progress.end("siteStates");
+    if (captured) room.later(join(options.run, "site-states"));
     const kept = reused + sweep.reusedStates.length > 0 ? { reusedPages: reused, reusedStates: sweep.reusedStates.length } : {};
-    await writeManifest(options.run, { command: "collect", startedAt, pages: pages.length, only: options.only ?? null, ...(settings.atOnce > 1 ? { atOnce: settings.atOnce } : {}), laneSeconds: progress.finish(), ...(captured ? { siteStates: captured.states.length, siteStatesReached: captured.states.filter((state) => state.reached).length } : {}), ...kept }, browser.version());
+    await writeManifest(options.run, { command: "collect", startedAt, pages: pages.length, only: options.only ?? null, atOnce: settings.atOnce, laneSeconds: progress.finish(), ...(captured ? { siteStates: captured.states.length, siteStatesReached: captured.states.filter((state) => state.reached).length } : {}), ...kept }, browser.version());
   } finally {
+    await sayRoom(room, "collect");
     await browser.close();
   }
 }

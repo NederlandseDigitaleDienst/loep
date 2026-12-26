@@ -60,6 +60,8 @@ export const ROW_NATURE_PATHS: Record<string, NatureOf> = {
   "uiContrast.graphics.candidates": "kandidaat",
   "uiContrast.pointedAt.candidates": "kandidaat",
   "uiContrast.pointedAt.cantTell": "kandidaat",
+  "keyboard.widgetItemsNotReached": "kandidaat",
+  "keyboard.walkedBack.covered": "kandidaat",
   "readingOrder.wide.jumps": "kandidaat",
   "readingOrder.wide.cssOrder": "kandidaat",
   "readingOrder.wide.reversed": "kandidaat",
