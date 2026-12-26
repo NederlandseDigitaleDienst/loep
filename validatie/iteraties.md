@@ -433,3 +433,20 @@ Aanleiding: drie van de vier onterechte afkeuringen op Berkenveen in de tweede m
 - **Een terechte correctie blijft werken.** Dat was de voorwaarde.
 - **De winst is niet aangetoond.** De vier fouten kwamen ook met de oude regels niet terug, zelfs niet met de onterechte melding erbij.
 - **Twee echte gebreken op Berkenveen** zijn gevonden en hersteld.
+
+## Vennewaard volledig gemeten, 26 december 2026
+
+Alle 56 criteria op Vennewaard met commit `cad3a99e`, met twee blinde vergelijkers. Dat gaf 8 bevindingen: 2 terecht, 2 onterecht, 3 discutabel, en over 1 waren de vergelijkers het oneens. De versie zonder de herstelde gebreken en met de aangepaste procedures is nog niet gemeten.
+
+| Bevinding | Oordeel | Oorzaak en wat ermee is gedaan |
+|---|---|---|
+| 1.1.1 naam van de kaart | terecht | gebrek van de testsite, was al hersteld |
+| 1.4.10 toelichting bij `bloktijd` | terecht | testsite was al hersteld. Het bewijs klopte niet: `loep reflow` verkleint het venster, daardoor ging de toelichting dicht. Het commando zegt dat nu en geeft ook de maat met de toelichting open |
+| 1.4.5 bord in een tekening | onterecht | de procedure noemde een aankondiging altijd een fout; tekst op een voorwerp in het tafereel is nu uitgezonderd |
+| 1.4.1 uitgeschakelde knop | onterecht | niets veranderd: dit criterium is apart gehouden. De procedure rekent een verschil in lichtheid van 3:1 al goed, de beoordelaar en de verifieerder pasten dat niet toe |
+| 3.3.3 aantal van 120 | oneens | de procedure keurde elk veld af dat de browser ongeldig vindt; een waarde die het formulier aanneemt is geen opgemerkte fout |
+| 1.1.1 donkere laag | discutabel | de procedure zag elk klikbaar vlak als afbeelding; een vlak zonder beeld telt niet meer |
+| 2.4.5 overzichtspagina | discutabel | de sitemap en de zoekpagina hebben zelf aan één link op elke pagina genoeg |
+| 2.4.6 menuknop "Op pad" | discutabel | de knop op de testsite heet nu "Menu" |
+
+- **Zes van de acht echte gebreken zijn niet gemeld.** Drie stonden open omdat de voorleesdienst niet laadde. 2.4.11 is goedgekeurd met een zin uit de procedure die daarna is verbeterd. Bij 4.1.3 verschijnt de melding als een bezoeker het veld verlaat, en dat probeerde niemand; de procedure vraagt het nu.
