@@ -170,9 +170,28 @@ export interface FindingCheck {
   belongsTo?: string;
 }
 
+/**
+ * The account of a finding nobody checks after the round that made it: one the verifier added, or
+ * any of the finishing round. A finding of the judge is seen by two agents, and dropping it takes a
+ * passage of the procedure; a finding that comes later has neither unless its own round gives them.
+ */
+export interface UncheckedFinding {
+  key: string;
+  /** Observations of the round's own session that showed the finding first. */
+  first: string[];
+  /** Observations that showed it again, from a fresh page. */
+  repeated: string[];
+  /** The passage of the procedure, word for word between quotation marks, that calls this a fault, and why it fits. */
+  ruleNl?: string;
+  /** After "passed" or "inapplicable": what that verdict says about this place, and which own observation refutes it. */
+  answersNl?: string;
+}
+
 export interface Verification {
   judgeOutcome: Outcome;
   findings: FindingCheck[];
+  /** One entry per finding the verifier added itself (`V1`). */
+  added?: UncheckedFinding[];
   /** After "passed", "inapplicable" or "cantTell": what was tried to bring the verdict down, and what came of it. */
   attackNl?: string;
   /** Observations of the verifier's own session made during that attempt. */
@@ -237,7 +256,7 @@ export interface Finish {
   points: FinishedPoint[];
   /** Where was measured, with counts. */
   coverageNl: string;
-  findings: { key: string; first: string[]; repeated: string[] }[];
+  findings: UncheckedFinding[];
   /** One entry per point "proef werkte niet:", "niet bereikbaar:" or "versturen niet toegestaan:" in missingNl; `missing` is its place there, counted from 1. */
   attempts?: { missing: number; triedNl: string; evidence: string[] }[];
 }
@@ -633,6 +652,8 @@ export function indexObservations(records: Iterable<ObservationRecordLike>): Map
 }
 
 interface InstrumentContext {
+  /** The procedure of this criterion as the task of this round gave it. Without it, a passage a verifier or finisher quotes from it is not checked. */
+  procedureText?: string;
   criterion: string;
   /** Extractor names present in the dossier; empty when the judge worked without one. */
   evidenceNames: string[];
@@ -738,8 +759,6 @@ export interface VerificationContext extends InstrumentContext {
   session: string;
   /** The verdict of the judge, already validated. */
   judge: Verdict;
-  /** The procedure of this criterion as the verifier's task gave it. Without it, the passage a drop on the norm quotes is not checked. */
-  procedureText?: string;
   /**
    * Why a finding cannot move to this criterion as a finding, or null when it can: its judge failed it, so it gets
    * no finishing round to rule on what is passed on (#811). Without it, where a finding moves is not checked.
@@ -1485,6 +1504,62 @@ function attemptProblems(missing: string[], attempts: NonNullable<Verdict["attem
   return problems;
 }
 
+/** What `uncheckedFindingProblems` holds the findings of a round against. */
+interface UncheckedContext extends InstrumentContext {
+  session: string;
+  /** The outcome that stood before this round; null when there was none. */
+  before: Outcome | null;
+}
+
+/**
+ * What is wrong with the account of the findings no other agent checks (`UncheckedFinding`): each is
+ * seen twice, rests on a passage of the procedure, and, when it turns a pass, answers what that
+ * pass says about the place. It asks for reasons and never refuses the finding itself.
+ */
+function uncheckedFindingProblems(field: string, keys: string[], entries: unknown, context: UncheckedContext): string[] {
+  const problems: string[] = [];
+  const index = context.observations;
+  const refs = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+  const ownShowing = (ref: unknown): ref is string => typeof ref === "string" && sessionOfObservation(ref) === context.session && index.has(ref) && SHOWING.has(index.get(ref)!.command) && !index.get(ref)!.failed;
+  const opens = [...index.entries()].filter(([id, ref]) => sessionOfObservation(id) === context.session && ref.command === "open" && !ref.failed).map(([id]) => observationNumber(id));
+  const shown = refs(entries) as (Partial<UncheckedFinding> | null)[];
+  for (const key of keys) {
+    const at = `${field} "${key}"`;
+    const matching = shown.filter((entry) => entry?.key === key);
+    if (matching.length !== 1) {
+      problems.push(`${at}: every finding needs exactly one entry, because nobody checks it after you, with the observations that showed it first and the ones that showed it again`);
+      continue;
+    }
+    const entry = matching[0]!;
+    const first = refs(entry.first).filter(ownShowing);
+    const repeated = refs(entry.repeated).filter(ownShowing);
+    if (first.length === 0) problems.push(`${at}: first needs a look or measure observation of session "${context.session}"`);
+    if (repeated.length === 0) problems.push(`${at}: repeated needs a look or measure observation of session "${context.session}"`);
+    // Seen again means: after a fresh `open`. What is read from a stored file has no page to open, and is read a second time.
+    const again = repeated.some((later) =>
+      first.some((earlier) => {
+        const [from, to] = [observationNumber(earlier), observationNumber(later)];
+        if (!(from < to)) return false;
+        const stateless = STATELESS_COMMANDS.has(index.get(earlier)!.command) && STATELESS_COMMANDS.has(index.get(later)!.command);
+        return stateless || opens.some((open) => from < open && open < to);
+      }),
+    );
+    if (first.length > 0 && repeated.length > 0 && !again) problems.push(`${at}: the finding has to be seen again from a fresh page: an observation in repeated that was made after a new "open" that came after an observation in first. Nobody checks this finding after you, so one sighting is not enough`);
+    if (typeof context.procedureText === "string" && !(isText(entry.ruleNl) && quotesProcedure(entry.ruleNl, context.procedureText))) {
+      problems.push(`${at}: ruleNl quotes, between quotation marks and word for word (at least ${MIN_PROCEDURE_QUOTE} characters), the passage of the procedure for this criterion that calls this a fault, and says why it fits here. Is there no such passage, or does the procedure allow the case, then it is no finding: put what you saw in observations`);
+    }
+    if ((context.before === "passed" || context.before === "inapplicable") && !isText(entry.answersNl, 40)) {
+      problems.push(`${at}: the verdict before yours was "${context.before}". answersNl says what that verdict says about this place, or that it did not look there, and which observation of yours shows otherwise`);
+    }
+    for (const ref of [...refs(entry.first), ...refs(entry.repeated)]) {
+      const problem = typeof ref === "string" ? refProblem(ref, context) : "evidence reference is not text";
+      if (problem) problems.push(`${at}: ${problem}`);
+    }
+  }
+  for (const entry of shown) if (!keys.includes(entry?.key as string)) problems.push(`${field} "${String(entry?.key)}": there is no finding with this key`);
+  return problems;
+}
+
 /** Outcomes the verifier may reach from what the judge said. It never turns a failure into a pass; an open question it may settle either way. */
 export const VERIFIED_OUTCOMES: Record<Outcome, Outcome[]> = {
   passed: ["passed", "failed", "cantTell"],
@@ -1563,6 +1638,10 @@ export function validateVerification(input: unknown, context: VerificationContex
   for (const check of checks) if (!judgeKeys.includes(check.key)) problems.push(`verification.findings "${check.key}": the judge has no finding with this key; a finding of your own gets a key "V1" in findings and no entry here`);
   for (const key of finalKeys) if (typeof key === "string" && /^F\d+$/.test(key) && !judgeKeys.includes(key)) problems.push(`findings: "${key}" is not a finding of the judge; a finding of your own gets a key "V1"`);
 
+  // A finding of the verifier's own: the judge never saw it, and nobody reads it after this.
+  const added = [...finalKeys].filter((key): key is string => typeof key === "string" && /^V\d+$/.test(key));
+  problems.push(...uncheckedFindingProblems("verification.added", added, verification.added, { ...context, before: judge.outcome }));
+
   if (judge.outcome === "failed" && verdict.outcome === "cantTell" && checks.some((check) => check.reproduced === true)) problems.push('a reproduced finding makes the outcome "failed"');
   // Dropping a finding as notSupported is a reading of the norm. A new "keuze nodig:" next to it
   // hands that reading on to whoever signs the report; the judge's own choices may stay.
@@ -1596,6 +1675,8 @@ export interface FinishContext extends InstrumentContext {
   session: string;
   /** The points that stood open, as the task lists them, in that order. */
   openPoints: string[];
+  /** The outcome of the verdict this round started from; null when there was none that counts. */
+  before: Outcome | null;
   /** The documents under the exemption for old office files; absent when there are none. */
   exempt?: ExemptDocuments;
 }
@@ -1686,35 +1767,9 @@ export function validateFinish(input: unknown, context: FinishContext): string[]
 
   if (!isText(finish.coverageNl, 20)) problems.push('finish.coverageNl: say where was measured, with counts, such as "gemeten op 18 van de 18 paginatypen, breed en op 320 pixels, en in 5 geopende onderdelen"');
 
-  // No verifier comes after this round: a finding is shown twice, the second time from a fresh page.
-  const opens = [...index.entries()].filter(([id, ref]) => sessionOfObservation(id) === context.session && ref.command === "open" && !ref.failed).map(([id]) => observationNumber(id));
-  const shown = Array.isArray(finish.findings) ? finish.findings : [];
+  // No verifier comes after this round.
   const keys = (Array.isArray(verdict.findings) ? verdict.findings : []).map((finding) => finding.key).filter((key): key is string => typeof key === "string");
-  for (const key of keys) {
-    const at = `finish.findings "${key}"`;
-    const entries = shown.filter((entry) => entry?.key === key);
-    if (entries.length !== 1) {
-      problems.push(`${at}: every finding needs exactly one entry, with the observations that showed it first and the ones that showed it again`);
-      continue;
-    }
-    const first = refs(entries[0]!.first).filter(ownShowing);
-    const repeated = refs(entries[0]!.repeated).filter(ownShowing);
-    if (first.length === 0) problems.push(`${at}: first needs a look or measure observation of session "${context.session}"`);
-    if (repeated.length === 0) problems.push(`${at}: repeated needs a look or measure observation of session "${context.session}"`);
-    // Seen again means: after a fresh `open`. What is read from a stored file has no page to open, and is read a second time.
-    const again = repeated.some((later) =>
-      first.some((earlier) => {
-        const [from, to] = [observationNumber(earlier), observationNumber(later)];
-        if (!(from < to)) return false;
-        const stateless = STATELESS_COMMANDS.has(index.get(earlier)!.command) && STATELESS_COMMANDS.has(index.get(later)!.command);
-        return stateless || opens.some((open) => from < open && open < to);
-      }),
-    );
-    if (first.length > 0 && repeated.length > 0 && !again) problems.push(`${at}: the finding has to be seen again from a fresh page: an observation in repeated that was made after a new "open" that came after an observation in first. Nobody verifies this verdict, so one sighting is not enough`);
-    checkRefs(entries[0]!.first, at);
-    checkRefs(entries[0]!.repeated, at);
-  }
-  for (const entry of shown) if (!keys.includes(entry?.key)) problems.push(`finish.findings "${String(entry?.key)}": there is no finding with this key`);
+  problems.push(...uncheckedFindingProblems("finish.findings", keys, finish.findings, context));
   return problems;
 }
 
@@ -1731,6 +1786,11 @@ const CANDIDATE_ASPECTS = {
   },
 } as const;
 export type CandidateAspect = keyof typeof CANDIDATE_ASPECTS;
+
+/** The identifier of a candidate another criterion passed on: "X247-01", "XV247-01", "XA247-01". */
+const RECEIVED = /^X[VA]?\d+-\d+$/;
+/** A reason that places something at another criterion: "hoort bij criterium 2.4.3", "valt onder 2.4.3". */
+const BELONGS_TO = /\b(?:hoort|horen|valt|vallen)\s+(?:\w+\s+){0,2}(?:bij|onder)\s+(?:criterium\s+)?(\d\.\d\.\d{1,2})(?!\d)/gi;
 
 /**
  * What a ruling on a candidate of the sweep has to answer. The code measured the difference, so it is not reasoned
@@ -1754,6 +1814,15 @@ function candidateProblems(verdict: Partial<Verdict>, context: InstrumentContext
       }
     }
     if (ruling.ruling === "otherCriterion" && candidate.foundUnder !== undefined && ruling.criterion === candidate.foundUnder) problems.push(`${at}: "${candidate.id}" is a finding under ${candidate.foundUnder} already. The question here is whether ${context.criterion} is broken as well: rule "finding", or "noIssue" with your own observation and what ${context.criterion} asks that this does not break`);
+    if (RECEIVED.test(candidate.id) && candidate.foundUnder === undefined && typeof context.procedureText === "string" && isText(ruling.reasonNl)) {
+      // Another criterion saw this and placed it here. Sending it on, or back, on one's own reading is how a defect three
+      // criteria saw ended at none of them: 2.4.3 gave it to 2.4.7, that one to 2.4.11, and that one to 2.4.3 again.
+      if (ruling.ruling === "otherCriterion" && typeof ruling.criterion === "string" && !quotesProcedure(ruling.reasonNl, context.procedureText, ruling.criterion)) {
+        problems.push(`${at}: "${candidate.id}" was placed here by another criterion. Passing it on to ${ruling.criterion} rests on the procedure, not on your own reading: quote in reasonNl, between quotation marks and word for word (at least ${MIN_PROCEDURE_QUOTE} characters), the passage of the procedure for this criterion that places this under ${ruling.criterion} and names it. Is there no such passage, decide it here: "finding", or "noIssue" with what you saw that makes it no defect`);
+      }
+      const elsewhere = ruling.ruling === "noIssue" ? [...ruling.reasonNl.matchAll(BELONGS_TO)].map((match) => match[1]!).find((id) => id !== context.criterion) : undefined;
+      if (elsewhere && !quotesProcedure(ruling.reasonNl, context.procedureText, elsewhere)) problems.push(`${at}: "noIssue" says that nothing is wrong, and reasonNl says that it belongs to ${elsewhere}. Is something wrong, then rule "finding" here, or "otherCriterion" with the passage of the procedure that places it there; is nothing wrong, say what you saw that makes it no defect`);
+    }
     if (ruling.ruling === "finding" && candidate.aspect !== undefined) {
       const aspect = CANDIDATE_ASPECTS[candidate.aspect];
       const finding = (Array.isArray(verdict.findings) ? verdict.findings : []).find((entry) => entry?.key === ruling.finding);
@@ -1895,7 +1964,7 @@ export function validateCandidates(input: unknown, context: CandidateContext): s
  * a rule changes, so a refusal can say that the verdict was accepted under an earlier one. `evaluate` applies
  * the rules again whatever the stamp says, so a version that was not raised lets nothing through.
  */
-export const VERDICT_RULES_VERSION = 2;
+export const VERDICT_RULES_VERSION = 4;
 
 /** Every observation id a verdict leans on, sorted: what a stamp binds the verdict to. */
 export function citedObservations(verdict: Verdict, observations: { has(ref: string): boolean }): string[] {
@@ -1906,7 +1975,7 @@ export function citedObservations(verdict: Verdict, observations: { has(ref: str
     ...(verdict.verification?.findings ?? []).flatMap((check) => check.evidence ?? []),
     ...(verdict.verification?.attackEvidence ?? []),
     ...(verdict.finish?.points ?? []).flatMap((point) => point.evidence ?? []),
-    ...(verdict.finish?.findings ?? []).flatMap((entry) => [...(entry.first ?? []), ...(entry.repeated ?? [])]),
+    ...[...(verdict.verification?.added ?? []), ...(verdict.finish?.findings ?? [])].flatMap((entry) => [...(entry.first ?? []), ...(entry.repeated ?? [])]),
     ...(verdict.finish?.attempts ?? []).flatMap((attempt) => attempt.evidence ?? []),
     ...(verdict.attempts ?? []).flatMap((attempt) => attempt.evidence ?? []),
   ];

@@ -46,12 +46,16 @@ const sliderPhase = (from: string, to: string) => ({ appeared: [`${to} euro`], d
 const sliderAbort = { mode: "abort", completesOnDown: true, wentThrough: true, down: sliderPhase("150", "80"), afterAbort: sliderPhase("80", "150") };
 const slider = { path: ["#maxprijs"], ref: 3, role: "slider", tag: "input", text: "" };
 
+/** The two looks, with a fresh page between them, that the account of a finding of the verifier names. */
+const SEEN_TWICE = [record("v-141-0041", "look", "/afval.html"), record("v-141-0042", "open", "/afval.html"), record("v-141-0043", "look", "/afval.html")];
+
 const observations = indexObservations([
   record("v-141-0001", "open", "/afval.html"),
   record("v-141-0002", "look", "/"),
   record("v-141-0009", "style", "/afval.html"),
   record("v-141-0026", "distinct", "/afval.html", { result: tabsApart, target: { path: ["#tab-rest"], tag: "button", role: "tab", text: "Restafval" } }),
   record("v-141-0027", "crop", "/afval.html"),
+  ...SEEN_TWICE,
   record("v-141-0028", "distinct", "/afval.html", { result: tabsClose, target: { path: ["#tab-rest"], tag: "button", role: "tab", text: "Restafval" } }),
   record("j-141-0003", "distinct", "/afval.html", { result: tabsApart, target: { path: ["#tab-rest"], tag: "button", role: "tab", text: "Restafval" } }),
   record("b-252-0004", "look", "/producten.html"),
@@ -111,7 +115,7 @@ test("a finding rests on an observation of one's own on a page of its places, ne
 test("a finding the verifier adds in its attack is held to the same rule, and to distinct (#871, #867)", () => {
   const passedByJudge: Verdict = { ...failedOn("1.4.1", tabFinding), outcome: "passed", rule: "R1", findings: [], observations: [{ checkedNl: "Links in tekst", howNl: "Bekeken", observedNl: "Onderstreept", evidence: ["j-141-0003"], ruling: "noIssue" }] };
   const verifier: VerificationContext = { ...base, criterion: "1.4.1", session: "v-141", judge: passedByJudge };
-  const attack = { judgeOutcome: "passed" as const, findings: [], attackNl: "De links, de menukeuze en de tabbladen aangevallen; de gekozen tab valt op.", attackEvidence: ["v-141-0027"] };
+  const attack = { judgeOutcome: "passed" as const, findings: [], attackNl: "De links, de menukeuze en de tabbladen aangevallen; de gekozen tab valt op.", attackEvidence: ["v-141-0027"], added: [{ key: "V1", first: ["v-141-0041"], repeated: ["v-141-0043"], answersNl: "De beoordelaar keek naar links in tekst en niet naar de tabbladen; v-141-0041 toont ze." }] };
   const v1 = (evidence: string[]): Finding => ({ ...tabFinding, key: "V1", evidence });
 
   // The twin: V1 cites the distinct measurement that set the two tabs 9.4 to 1 apart.
@@ -125,7 +129,7 @@ test("a finding the verifier adds in its attack is held to the same rule, and to
   // Not citing it does not help: the measurement in its own session is about the tab at the place of the finding.
   assert.equal(validateVerification(failedOn("1.4.1", v1(["v-141-0027"]), { verification: attack }), verifier).length, 2);
   // Nor does the measurement of the judge on the same tab.
-  const judgeOnly = indexObservations([...["v-141-0027", "v-141-0009"].map((id) => record(id, id.endsWith("27") ? "crop" : "style", "/afval.html")), record("j-141-0003", "distinct", "/afval.html", { result: tabsApart, target: { path: ["#tab-rest"], tag: "button", role: "tab", text: "Restafval" } })]);
+  const judgeOnly = indexObservations([...SEEN_TWICE, ...["v-141-0027", "v-141-0009"].map((id) => record(id, id.endsWith("27") ? "crop" : "style", "/afval.html")), record("j-141-0003", "distinct", "/afval.html", { result: tabsApart, target: { path: ["#tab-rest"], tag: "button", role: "tab", text: "Restafval" } })]);
   assert.match(validateVerification(failedOn("1.4.1", v1(["v-141-0027"]), { verification: attack }), { ...verifier, observations: judgeOnly }).join(), /\(j-141-0003\)/);
 
   // An observation of one's own that refutes the measurement, named in resolved: it stands.
@@ -150,7 +154,7 @@ test("a finding the verifier adds in its attack is held to the same rule, and to
   // The test is the ratio as everybody sees them: 3 to 1 or more contradicts, also when one kind of vision is closer.
   assert.equal(observationContradictions({ command: "distinct", error: null, result: tabsApartButProtan, target: { role: "tab" } }).length, 1);
   // A distinct under 3 to 1 is a lead, and contradicts nothing.
-  assert.deepEqual(validateVerification(failedOn("1.4.1", v1(["v-141-0028"]), { verification: { ...attack, attackEvidence: ["v-141-0028"] } }), { ...verifier, observations: indexObservations([record("v-141-0028", "distinct", "/afval.html", { result: tabsClose, target: { path: ["#tab-rest"], role: "tab" } })]) }), []);
+  assert.deepEqual(validateVerification(failedOn("1.4.1", v1(["v-141-0028"]), { verification: { ...attack, attackEvidence: ["v-141-0028"] } }), { ...verifier, observations: indexObservations([...SEEN_TWICE, record("v-141-0028", "distinct", "/afval.html", { result: tabsClose, target: { path: ["#tab-rest"], role: "tab" } })]) }), []);
 });
 
 const priceFinding: Finding = {

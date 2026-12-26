@@ -252,6 +252,36 @@ test("reflow, zoom and spacing measure and put the page back", async () => {
   assert.deepEqual(after.style, { "letter-spacing": "normal" }, "the forced spacing is gone again");
 });
 
+test("reflow says what the change of the window closed, and measures a narrow window as it stands", async () => {
+  await loep("open", ["/tooltip.html"], { width: "320" });
+  const closed = await loep("reflow");
+  assert.equal(closed.scrollWidth, 320);
+  assert.equal(closed.closedByResize, undefined, "nothing was open");
+  assert.equal(closed.asItStands, undefined, "both sizes say the same");
+  await loep("click", [await ref("css:#word")]);
+  const open = await loep("reflow");
+  assert.equal(open.horizontalScroll, false, "the note closed when the window changed");
+  assert.deepEqual(open.closedByResize, ["Een bloktijd is een vast deel van de dag."]);
+  assert.match(open.asItStands as string, /^voor het verkleinen, ook 320 breed: schuift opzij \(inhoud 4\d\d px breed\)$/);
+  assert.match(open.closedNote as string, /geldt `asItStands`/);
+  // From a wide window the narrow layout hides a line by itself, which is not a closed part; what stays away afterwards is.
+  await loep("open", ["/tooltip.html"]);
+  assert.equal((await loep("reflow")).closedByResize, undefined);
+  await loep("click", [await ref("css:#once")]);
+  const wide = await loep("reflow");
+  assert.deepEqual(wide.closedByResize, ["Dit paneel sluit als het venster verandert."]);
+  assert.equal(wide.asItStands, undefined);
+  assert.match(wide.closedNote as string, /--width 320 --state/);
+});
+
+test("leaving a field shows its message and whether a live region says it (4.1.3)", async () => {
+  await loep("open", ["/leave-field.html"]);
+  await loep("type", [await ref("css:#mail"), "invalid-email"]);
+  const left = await loep("key", ["Tab"]);
+  assert.deepEqual(left.appeared, ["Vul een e-mailadres in."]);
+  assert.equal(left.live, undefined, "no live region: the visitor hears nothing");
+});
+
 test("contrast measures the lines and areas of an svg drawing, grouped by colour (#324)", async () => {
   await loep("open", ["/diagram.html"]);
   const measured = await loep("contrast", [await ref("css:#diagram")]);

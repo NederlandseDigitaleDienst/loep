@@ -100,7 +100,7 @@ ${notice}
 <header class="kop">
   <a class="merk" href="/">Recreatieschap ${name}</a>
   <nav aria-label="Hoofdmenu">
-    <button type="button" class="menuknop" id="menuknop" <!--@bad 4.1.2-uitklapmenu--><!--@good-->aria-haspopup="true" aria-expanded="false" <!--@end-->aria-controls="menu">Op pad</button>
+    <button type="button" class="menuknop" id="menuknop" <!--@bad 4.1.2-uitklapmenu--><!--@good-->aria-haspopup="true" aria-expanded="false" <!--@end-->aria-controls="menu">Menu</button>
     <ul class="menu" id="menu" hidden>
       ${MENU.map((item) => `<li><a href="${item.path}"${item.path === page.path ? ' aria-current="page"' : ""}${item.file === "visitors.html" ? ' lang="en" hreflang="en"' : ""}>${item.title}</a></li>`).join("\n      ")}
     </ul>

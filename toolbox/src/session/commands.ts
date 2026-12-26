@@ -5,7 +5,7 @@ import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ElementHandle } from "playwright";
 import { PNG } from "pngjs";
-import { axInfo, type AxInfo } from "../browser/call.ts";
+import { axInfo, call, type AxInfo } from "../browser/call.ts";
 import { clipboardMark, clipboardReport, clipboardSince } from "../browser/clipboard.ts";
 import { fullscreenChange, fullscreenReading } from "../browser/fullscreen.ts";
 import { clipboardNote, hasClipboardPermission, settlePage } from "../browser/session.ts";
@@ -903,27 +903,45 @@ function overlapPrint(now: OverlappingText, before: OverlappingText | null, befo
   };
 }
 
+/** The visible text of the page, line by line. */
+const textLines = async (page: Context["surface"]["page"]): Promise<string[]> => (await call<string>(page, "bodyText")).split("\n").filter(Boolean);
+
+const closedNl = (width: number, standing: boolean): string =>
+  `deze tekst verdween door het verkleinen van het venster: de maten hierboven zijn van de pagina zonder dat onderdeel. ${standing ? "Voor het geopende onderdeel geldt `asItStands`" : `Open de toestand in een venster van ${width} breed (\`loep open <label> --width ${width} --state <naam>\`) en meet opnieuw: dan staat er ook \`asItStands\``}`;
+
 async function overflow(context: Context, viewport: { width: number; height: number }, note: string, alsoAtSize?: () => Promise<void>): Promise<Outcome> {
   const { surface, images } = context;
   const path = images.image();
   let underFixedLayers: TextUnderFixedLayers | null = null;
   let overlapping: OverlappingText | null = null;
+  const textBefore = await textLines(surface.page);
+  // A window that already has the width is measured as it stands too: changing only its height can close what the pointer or the focus opened.
+  const asItStands = surface.page.viewportSize()?.width === viewport.width ? await call<{ horizontalScroll: boolean; scrollWidth: number }>(surface.page, "overflowReport") : null;
+  let textAtSize = textBefore;
   // Text under something fixed or sticky is followed through the scroll positions at this size, after the picture.
   const measured = await overflowAtSize(surface.page, viewport, path, async () => {
+    textAtSize = await textLines(surface.page);
     await alsoAtSize?.();
     underFixedLayers = await textUnderFixedLayers(surface.page);
     overlapping = await overlappingText(surface.page);
   });
+  // Text that is gone at this size while the width stayed the same was closed by the change of the window: the measurement is of the page without it.
+  // From a wider window the layout can hide text too, and that is back with the window; what stays away was closed.
+  const textAfter = new Set(await textLines(surface.page));
+  const atSize = new Set(textAtSize);
+  const closedByResize = textBefore.filter((line) => !atSize.has(line) && (asItStands !== null || !textAfter.has(line)));
   // Only when there is something to compare: looking scrolls the page, and a menu can close on that. The size measured comes first for the same reason.
   const overlappingBefore = overlapFound(overlapping!) ? await overlappingText(surface.page) : null;
   const report = measured.report as { horizontalScroll: boolean; scrollsToNothing?: true; pastEdge?: { tag: string; text: string }[]; scrollWidth: number; viewportWidth: number; offenders: { tag: string; text: string; right: number; overflowContainer: { tag: string; overflowX: string } | null }[]; clipped: { tag: string; text: string }[] };
   const under = (underFixedLayers as TextUnderFixedLayers | null)?.lines ?? [];
   return {
-    result: { note, viewport, ...measured.report, visibleControls: measured.visibleControls, clickables: measured.clickables, ...(underFixedLayers ? { underFixedLayers } : {}), overlappingText: overlapping, overlappingTextBefore: overlappingBefore },
+    result: { note, viewport, ...measured.report, visibleControls: measured.visibleControls, clickables: measured.clickables, ...(asItStands ? { asItStands } : {}), ...(closedByResize.length > 0 ? { closedByResize } : {}), ...(underFixedLayers ? { underFixedLayers } : {}), overlappingText: overlapping, overlappingTextBefore: overlappingBefore },
     print: {
       viewport: `${viewport.width}x${viewport.height}`,
       horizontalScroll: report.horizontalScroll,
       scrollWidth: report.scrollWidth,
+      ...(asItStands && (closedByResize.length > 0 || asItStands.horizontalScroll !== report.horizontalScroll) ? { asItStands: `voor het verkleinen, ook ${viewport.width} breed: ${asItStands.horizontalScroll ? "schuift opzij" : "schuift niet opzij"} (inhoud ${asItStands.scrollWidth} px breed)` } : {}),
+      ...(closedByResize.length > 0 ? { closedByResize: closedByResize.slice(0, MAX_LISTED).map((line) => line.slice(0, 80)), closedNote: closedNl(viewport.width, asItStands !== null) } : {}),
       ...(report.scrollsToNothing ? { note: "de pagina schuift opzij, maar voorbij de rand van het venster staat geen tekst, bedieningselement of afbeelding" } : {}),
       ...(report.pastEdge ? { pastEdge: report.pastEdge.map(where) } : {}),
       offenders: report.offenders.length,

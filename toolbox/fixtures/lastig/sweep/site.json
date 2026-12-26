@@ -124,7 +124,7 @@
     {
       "id": "menu",
       "type": "menu",
-      "descriptionNl": "Menu Op pad achter een knop. Staat op elke pagina; geopend op de startpagina",
+      "descriptionNl": "Menu achter een knop. Staat op elke pagina; geopend op de startpagina",
       "pageTypes": [
         "start"
       ],

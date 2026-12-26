@@ -276,6 +276,32 @@ describe("fixture server", () => {
     assert.deepEqual(problems, []);
   });
 
+  test("no heading of the twin is cut off or moves the page sideways at 320 pixels", async (context) => {
+    if (!browser) return context.skip("no browser available");
+    const page = await browser.newPage({ viewport: { width: 320, height: 640 } });
+    await page.route("**/vragenlijst/bezoek", (route) => route.abort());
+    const past: string[] = [];
+    for (const entry of PAGES.filter((one) => !one.path.startsWith("/mijn/"))) {
+      await page.goto(`${fixture.origins.clean}${entry.path}`);
+      const cut = await page.evaluate(() => [...document.querySelectorAll("h1")].filter((heading) => heading.scrollWidth > heading.clientWidth || heading.getBoundingClientRect().right > innerWidth).length);
+      if (cut > 0) past.push(entry.path);
+    }
+    await page.close();
+    assert.deepEqual(past, []);
+  });
+
+  test("the page numbers under the news mark the page in the address as the current one, on both twins", async (context) => {
+    if (!browser) return context.skip("no browser available");
+    const page = await browser.newPage();
+    for (const origin of [fixture.origins.defect, fixture.origins.clean]) {
+      for (const [address, number] of [["/nieuws/", "1"], ["/nieuws/?pagina=2", "2"], ["/nieuws/?pagina=3", "3"]] as const) {
+        await page.goto(`${origin}${address}`);
+        assert.deepEqual(await page.locator('.paginering a[aria-current="page"]').allTextContents(), [`Pagina ${number}`], `${origin}${address}`);
+      }
+    }
+    await page.close();
+  });
+
   test("the chat on the twin keeps Tab inside, so it is a modal dialog with a name, takes the focus and gives it back", async (context) => {
     if (!browser) return context.skip("no browser available");
     const browserContext = await browser.newContext();

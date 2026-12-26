@@ -41,7 +41,7 @@ import { weighInto, weighingLineNl } from "./weigh.ts";
 import { neededDocuments } from "../lib/exemption.ts";
 import { adjustmentsFile, standingAdjustments, storedAdjustments, withdrawnFindings, withWithdrawn, type Adjustments, findingFingerprint } from "../lib/adjustment.ts";
 import { countingVerdict, loadAnswers } from "./answer.ts";
-import { verdictStanding, isInstrumentRun, loadInstrumentIndex, crossLoops, loadObservations, NO_TASKS_NL, skippedForOutage, strandedFindings, unruledCrossPoints, type InstrumentTask, type MeasuredRecords } from "./instrument-tasks.ts";
+import { verdictStanding, isInstrumentRun, loadInstrumentIndex, circlePoints, crossLoops, loadObservations, NO_TASKS_NL, skippedForOutage, strandedFindings, unruledCrossPoints, type InstrumentTask, type MeasuredRecords } from "./instrument-tasks.ts";
 
 export interface EvaluateOptions {
   run: string;
@@ -240,7 +240,7 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
       procedure: procedure ? { version: procedure.version, sha256: procedure.sha256, class: procedure.class, limitsNl: procedure.limitsNl === null ? null : runLimitsNl(procedure.limitsNl, { screenReader: [instrumentTask?.judge.session, instrumentTask?.verify?.session, instrumentTask?.finish?.session].some((session) => session !== undefined && readAloud.has(session)), loggedIn: Boolean(run.login) }) } : null,
       provenance: { dossierSha256: instrumentTask?.dossierSha256 ?? null, verdictSha256: hashes },
       // Also for a criterion outside the run (`tasks --only`): what was passed on to it stays an open point.
-      unruledNl: unruledCrossPoints(passing, criterion.id, [verdicts.final, verdicts.finish], observations.records),
+      unruledNl: [...unruledCrossPoints(passing, criterion.id, [verdicts.final, verdicts.finish], observations.records), ...circlePoints(passing, criterion.id)],
       // What this criterion and another passed on to each other: looked at by both, and open at neither.
       loops: crossLoops(passing, criterion.id, observations.records).loops,
       outage: instrumentTask !== undefined && !verdicts.finish && skippedForOutage(options.run, instrumentTask),
@@ -280,8 +280,9 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
         const check = (carried ? (verdicts.final?.verification?.findings ?? []) : checks).find((entry) => entry.key === key);
         const repeat = repeats.find((entry) => entry.key === key);
         // After the finishing round no verifier comes: its agent showed the finding twice itself, and the report says so.
-        // A finding the verifier added itself has been seen once, by the verifier: nobody reproduced it.
-        finding.verification = counted.finish && !carried ? { status: "repeated", evidence: repeat?.repeated ?? [] } : check?.reproduced ? { status: "reproduced", evidence: check.evidence } : { status: "unverified", evidence: [] };
+        // A finding the verifier added itself was seen twice by the verifier and by nobody else; in a verdict from before that was asked, once.
+        const added = (verdicts.final?.verification?.added ?? []).find((entry) => entry?.key === key);
+        finding.verification = counted.finish && !carried ? { status: "repeated", evidence: repeat?.repeated ?? [] } : check?.reproduced ? { status: "reproduced", evidence: check.evidence } : added ? { status: "added", evidence: added.repeated } : { status: "unverified", evidence: [] };
       }
     }
     // Which elements of the vendor a finding touches. Where it is does not say whose fault it is, so the owner stays

@@ -420,3 +420,36 @@ De eerste meting op Vennewaard (49 goede plekken die fout lijken) en Hollerwoude
 
 - **Acht van de tien bevindingen op de goede site klopten.** Het waren gebreken van de testsite zelf. Ze zijn hersteld en een test bewaakt ze.
 - **De onterechte van 1.3.1 is weg, die van 2.5.8 staat nog open.** Dat criterium was apart gehouden, dus daar is niet op bijgesteld.
+
+## Meting met agents: een goedkeuring omdraaien, 25 december 2026
+
+Aanleiding: drie van de vier onterechte afkeuringen op Berkenveen in de tweede meting draaiden een eerder "voldoet" om. De uitwerking staat in [testsite/2026-12-25-omgedraaide-goedkeuringen/](testsite/2026-12-25-omgedraaide-goedkeuringen/uitkomst.md).
+
+| | Oude regels | Nieuwe regels |
+|---|---|---|
+| Lindewaard: verkeerde goedkeuring omgedraaid | 10 van 10, 31 bevindingen | 10 van 10, 31 bevindingen |
+| Berkenveen: een van de vier onterechte afkeuringen terug | 0 van 16 | 0 van 16 |
+
+- **Een terechte correctie blijft werken.** Dat was de voorwaarde.
+- **De winst is niet aangetoond.** De vier fouten kwamen ook met de oude regels niet terug, zelfs niet met de onterechte melding erbij.
+- **Twee echte gebreken op Berkenveen** zijn gevonden en hersteld.
+
+## Vennewaard volledig gemeten, 26 december 2026
+
+Alle 56 criteria op Vennewaard met commit `cad3a99e`, met twee blinde vergelijkers. Dat gaf 8 bevindingen: 2 terecht, 2 onterecht, 3 discutabel, en over 1 waren de vergelijkers het oneens. De versie zonder de herstelde gebreken en met de aangepaste procedures is nog niet gemeten.
+
+| Bevinding | Oordeel | Oorzaak en wat ermee is gedaan |
+|---|---|---|
+| 1.1.1 naam van de kaart | terecht | gebrek van de testsite, was al hersteld |
+| 1.4.10 toelichting bij `bloktijd` | terecht | testsite was al hersteld. Het bewijs klopte niet: `loep reflow` verkleint het venster, daardoor ging de toelichting dicht. Het commando zegt dat nu en geeft ook de maat met de toelichting open |
+| 1.4.5 bord in een tekening | onterecht | de procedure noemde een aankondiging altijd een fout; tekst op een voorwerp in het tafereel is nu uitgezonderd |
+| 1.4.1 uitgeschakelde knop | onterecht | niets veranderd: dit criterium is apart gehouden. De procedure rekent een verschil in lichtheid van 3:1 al goed, de beoordelaar en de verifieerder pasten dat niet toe |
+| 3.3.3 aantal van 120 | oneens | de procedure keurde elk veld af dat de browser ongeldig vindt; een waarde die het formulier aanneemt is geen opgemerkte fout |
+| 1.1.1 donkere laag | discutabel | de procedure zag elk klikbaar vlak als afbeelding; een vlak zonder beeld telt niet meer |
+| 2.4.5 overzichtspagina | discutabel | de sitemap en de zoekpagina hebben zelf aan één link op elke pagina genoeg |
+| 2.4.6 menuknop "Op pad" | discutabel | de knop op de testsite heet nu "Menu" |
+
+- **Zes van de acht echte gebreken zijn niet gemeld.** Drie stonden open, ook omdat de voorleesdienst niet laadde. 2.4.11 is goedgekeurd met een zin uit de procedure die daarna is verbeterd. Bij 4.1.3 verschijnt de melding als een bezoeker het veld verlaat, en dat probeerde niemand; de procedure vraagt het nu.
+- **Drie criteria zagen hetzelfde gebrek en geen ervan keurde het af.** Met het hoofdmenu of het filter open liggen er Tab-stops onder het menu of de donkere laag. 2.4.11 gaf dat aan 2.4.3, dat gaf het aan 2.4.7, en dat gaf het weer aan 2.4.11, op elf pagina's. Wie iets krijgt van een ander criterium, beslist het nu zelf, of haalt de zin uit de procedure aan die het ergens anders plaatst. Gaat het toch rond, dan blijft het laagste criterium open met een punt voor een mens. Met de oordelen van deze meting geeft dat bij 2.4.3 één punt met de elf pagina's.
+- **De voorbeeldknop (4.1.2) stond wel in het dossier, maar in geen enkel oordeel.** Zo'n knop die iets toont en verbergt zonder dat te melden, is nu een kandidaat waarover de beoordelaar moet beslissen.
+- **Over de donkere laag spraken 1.1.1 en 4.1.2 elkaar tegen.** Allebei zien ze een laag zonder beeld nu niet als fout zolang een knop met een naam hetzelfde doet; 4.1.2 beoordeelt of die knop er is.

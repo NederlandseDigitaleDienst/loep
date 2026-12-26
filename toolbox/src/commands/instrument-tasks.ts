@@ -51,6 +51,7 @@ import {
   pagesOfObservation,
   addressedPages,
   type Candidate,
+  type CandidateRuling,
   type CandidateList,
   type CrossCandidate,
   type CrossLoop,
@@ -58,6 +59,7 @@ import {
   type FindingMove,
   type ObservationIndex,
   type ObservationRecordLike,
+  type Outcome,
   type Verdict,
   outsideScopePointProblems,
   sessionOfObservation,
@@ -718,6 +720,15 @@ export const NO_FINAL_OUTAGE_NL = "De verificatie is door een storing van het mo
 export const NO_VERDICT_OUTAGE_NL = "De beoordeling is door een storing van het model niet gedaan. Het criterium is daardoor niet beoordeeld.";
 
 /**
+ * Why a finishing round is there. After a pass it is there only because an agent of another criterion passed something on:
+ * a round told that nobody had judged the criterion reads that remark as the defect, and not as a question (1.4.10 on the test site).
+ */
+export const finishReasonNl = (before: Outcome | undefined): string =>
+  before === "passed" || before === "inapplicable"
+    ? `is voor één website beoordeeld en gecontroleerd, met als uitkomst ${before === "passed" ? "\"voldoet\"" : "\"niet van toepassing\""}. Het ging alleen weer open omdat een agent van een ander criterium onderweg iets zag en het aan dit criterium doorgaf. Zo'n doorgegeven punt is een vraag, geen gebrek: die agent kende de procedure van dit criterium niet. Jij beantwoordt haar met je eigen meting. Houdt het punt geen stand, dan blijft de uitkomst wat ze was. Wil je haar omdraaien, lees dan eerst "Als je een goedkeuring omdraait".`
+    : "is voor één website beoordeeld en gecontroleerd, en heeft toch geen oordeel. Dat ligt niet aan de site maar aan het onderzoek zelf: iets is vooraf niet gemeten, een proef stopte bij een grens, een instrument gaf geen antwoord, of het budget van een agent was op. Jij maakt het af. Je meet zelf wat ontbreekt en je komt tot een oordeel.";
+
+/**
  * The open points a finishing round has to settle, or null when the criterion needs none. It
  * needs one when the evaluation itself left the question open: the final verdict is "cantTell"
  * with a point about coverage, budget or a probe, or no final verdict came at all. Every open
@@ -982,6 +993,53 @@ export function crossLoops(verdicts: Map<string, PassingVerdicts>, criterion: st
   }
   return { closed, loops: loops.map((entry) => entry.loop) };
 }
+
+/**
+ * What three or more criteria passed on in a circle, each saying it belongs to the next, as open points for the first of
+ * them. A loop of two is closed (`crossLoops`); in a longer one every criterion ruled on what it was given, so nothing was
+ * unruled, and what all of them saw stood nowhere. The steps are read from the rulings by the identifier of the candidate;
+ * from there to what that criterion passed on, the page has to be the same. A circle in which one of them decided on what
+ * it got from another, on that page, is no open point. It asks a person: another round would go round again.
+ */
+export function circlePoints(verdicts: Map<string, PassingVerdicts>, criterion: string): string[] {
+  const all: readonly PassingRound[] = ["a", "final", "finish"];
+  const received = new Map([...verdicts.keys()].map((id) => [id, passedOn(verdicts, id, all).filter((entry) => !entry.isFinding)]));
+  const rulingsOf = (id: string, candidate: string): CandidateRuling[] => all.flatMap((round) => verdicts.get(id)?.[round]?.candidates ?? []).filter((ruling) => ruling.id === candidate);
+  const decided = (members: string[], page: string): boolean =>
+    members.some((id) => (received.get(id) ?? []).some((entry) => entry.cross.page === page && members.includes(entry.source) && rulingsOf(id, entry.candidate.id).some((ruling) => ruling.ruling === "finding" || ruling.ruling === "noIssue")));
+  const circles = new Map<string, { members: string[]; from: string; places: Set<string> }>();
+  const seen = new Set<string>();
+  /** From what `at` received, along what it said it belongs to, until a criterion that was there already. */
+  const follow = (at: string, entry: PassedOn, path: string[], first: Candidate): void => {
+    for (const { ruling, criterion: next } of rulingsOf(at, entry.candidate.id)) {
+      if (ruling !== "otherCriterion" || !next) continue;
+      const start = path.indexOf(next);
+      if (start >= 0) {
+        const members = path.slice(start);
+        if (members.length < 3 || [...members].sort(byCriterion)[0] !== criterion || decided(members, entry.cross.page)) continue;
+        const turned = members.indexOf(criterion);
+        const inOrder = [...members.slice(turned), ...members.slice(0, turned)];
+        // The places in the words of one round only: the others describe the same places in theirs.
+        const from = first.id.split("-")[0]!;
+        const known = circles.get(inOrder.join()) ?? { members: inOrder, from, places: new Set<string>() };
+        if (known.from === from || ![...known.places].some((place) => place.startsWith(`${first.page} (`))) known.places.add(`${first.page} (${first.where})`);
+        circles.set(inOrder.join(), known);
+        continue;
+      }
+      for (const onward of received.get(next) ?? []) {
+        if (onward.source !== at || onward.cross.page !== entry.cross.page) continue;
+        const step = `${first.id}|${path.join()}|${next}|${onward.candidate.id}`;
+        if (seen.has(step)) continue;
+        seen.add(step);
+        follow(next, onward, [...path, next], first);
+      }
+    }
+  };
+  for (const [at, entries] of received) for (const entry of entries) follow(at, entry, [entry.source, at], entry.candidate);
+  return [...circles.values()].map(({ members, places }) => `mens nodig: ${members.join(", ")} en weer ${members[0]} gaven dit aan elkaar door, en geen van die criteria besliste erover. Beslis of het een gebrek is en bij welk criterium: ${[...places].join("; ")}`);
+}
+
+const byCriterion = (a: string, b: string): number => a.localeCompare(b, "en", { numeric: true });
 
 /** A moved finding that stays a finding, and the criterion it stands at in the evaluation. */
 export interface StrandedFinding {
@@ -1551,6 +1609,7 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
           maxMinutes: String(finish.maxMinutes),
           points: points.map((point, position) => `${position + 1}. ${point.replace(/\s+/g, " ").trim()}`).join("\n"),
           pointCount: String(points.length),
+          reason: finishReasonNl(standing.verdict?.outcome),
           earlier: earlierNl,
           candidates: join(absoluteRun, finish.candidates),
           notWalked: join(absoluteRun, NOT_WALKED),
@@ -2017,7 +2076,7 @@ async function ruleProblems(runDir: string, task: InstrumentTask, round: Round, 
     // The task says to read the dossier in full: a pass rests on it, so the parts the criterion counts on must have been read.
     if (verdict.outcome === "passed") problems.push(...unreadPartsProblems(dossier as unknown as Record<string, unknown>, dossierReads(readsOfSession(runDir, part.session), task.dossier, sha256(dossierText)), part.session));
   }
-  else if (round === "finish") problems = validateFinish(verdict, { ...context, session: part.session, openPoints: task.finish!.points, exempt: exemptDocumentsOf(runDir) });
+  else if (round === "finish") problems = validateFinish(verdict, { ...context, session: part.session, openPoints: task.finish!.points, before: (await standingVerdict(runDir, task, observations)).verdict?.outcome ?? null, exempt: exemptDocumentsOf(runDir), ...procedureOfTask(runDir, part.prompt) });
   else {
     problems = validateVerification(verdict, {
       ...context,

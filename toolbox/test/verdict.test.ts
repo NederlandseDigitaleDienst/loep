@@ -28,6 +28,7 @@ import {
   type Finding,
   type JudgeContext,
   type ObservationRecordLike,
+  type UncheckedFinding,
   type Verdict,
   type VerificationContext,
 } from "../src/lib/verdict.ts";
@@ -356,7 +357,23 @@ test("a pass survives only an attack that used instruments, and a counterexample
   assert.match(validateVerification({ ...upheld, verification: { ...upheld.verification!, attackEvidence: ["j143-0003"] } }, afterPass).join(), /attacking "passed" needs at least one look or measure observation of session "v143"/);
   assert.match(validateVerification({ ...upheld, verification: { ...upheld.verification!, attackNl: "Niets." } }, afterPass).join(), /attackNl/);
   const counter: Verdict = { ...upheld, outcome: "failed", rule: "R1", findings: [{ ...finding, key: "V1", evidence: ["v143-0002"] }] };
-  assert.deepEqual(validateVerification(counter, afterPass), []);
+  // Nobody checks a finding the verifier adds: it is seen twice, rests on the procedure and answers the pass it turns.
+  const twice = indexObservations([record("v143-0001", "open"), record("v143-0002", "contrast"), record("v143-0010", "open"), record("v143-0011", "contrast"), record("j143-0003", "contrast")]);
+  const procedureText = "- R1. Tekst heeft een contrast onder de 4,5 op 1: `failed`. Tekst in een logo heeft geen eis.";
+  const attacked: VerificationContext = { ...afterPass, observations: twice, procedureText };
+  const entry: UncheckedFinding = { key: "V1", first: ["v143-0002"], repeated: ["v143-0011"], ruleNl: "De procedure zegt \u201eTekst heeft een contrast onder de 4,5 op 1\u201d, en de datum meet 3,1.", answersNl: "De beoordelaar mat alleen de kop; v143-0002 meet de datum eronder: 3,1 op 1." };
+  const turned = (change: Partial<UncheckedFinding>): string => validateVerification({ ...counter, verification: { ...counter.verification!, added: [{ ...entry, ...change }] } }, attacked).join("\n");
+  assert.equal(turned({}), "");
+  assert.match(validateVerification(counter, attacked).join(), /verification\.added "V1": every finding needs exactly one entry/);
+  assert.match(turned({ repeated: ["v143-0002"] }), /has to be seen again from a fresh page/);
+  assert.match(turned({ repeated: ["j143-0003"] }), /repeated needs a look or measure observation of session "v143"/);
+  assert.match(turned({ ruleNl: "Lichte tekst is slecht te lezen, dus dit is een fout." }), /ruleNl quotes, between quotation marks and word for word/);
+  assert.match(turned({ answersNl: "Niet gezien." }), /the verdict before yours was "passed"\. answersNl says/);
+  assert.match(turned({ key: "V2" }), /verification\.added "V2": there is no finding with this key/);
+  // After an open or failed verdict there is no pass to answer; the rest stays asked.
+  const open: VerificationContext = { ...attacked, judge: { ...passed, outcome: "cantTell", missingNl: ["Het menu ging niet open op P01."] } };
+  const { answersNl: _answer, ...unanswered } = entry;
+  assert.deepEqual(validateVerification({ ...counter, verification: { ...counter.verification!, judgeOutcome: "cantTell", added: [unanswered] } }, open), []);
   assert.match(validateVerification({ ...counter, findings: [{ ...finding, key: "F1", evidence: ["v143-0002"] }] }, afterPass).join(), /is not a finding of the judge/);
   assert.match(validateVerification({ ...upheld, outcome: "inapplicable" }, afterPass).join(), /the final outcome can only be passed, failed, cantTell/);
   // An open question may be settled either way, but only with an attempt of the verifier's own.

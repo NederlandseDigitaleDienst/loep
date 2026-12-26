@@ -128,9 +128,10 @@ export interface ReportFinding extends Omit<Finding, "owner"> {
   /**
    * Whether the finding was seen a second time from a fresh page: by a verifier ("reproduced"),
    * or by the agent of the finishing round itself ("repeated"), after whom no verifier comes.
-   * "unverified": seen once. Absent when no verification was done.
+   * "added": the verifier found it and saw it twice, and nobody else did. "unverified": added by the
+   * verifier in a verdict from before that was asked, seen once. Absent when no verification was done.
    */
-  verification?: { status: "reproduced" | "unverified" | "repeated"; evidence: string[] };
+  verification?: { status: "reproduced" | "added" | "unverified" | "repeated"; evidence: string[] };
   /**
    * A finding a verifier moved to another criterion on which no round there decided (#817): it stands
    * here so it does not vanish. Absent for every other finding, and in an evaluation from before this was kept.
