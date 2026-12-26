@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, createReadStream, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { maskBytes, maskText } from "./secrets.ts";
 
@@ -35,8 +35,11 @@ export function stableId(prefix: string, ...parts: string[]): string {
   return `${prefix}-${sha256(parts.join("\u0000")).slice(0, 12)}`;
 }
 
+/** The hash of a file, read in pieces: a document of a run can be a gigabyte. */
 export async function sha256File(path: string): Promise<string> {
-  return sha256(await readFile(path));
+  const hash = createHash("sha256");
+  for await (const piece of createReadStream(path)) hash.update(piece as Buffer);
+  return hash.digest("hex");
 }
 
 /**
@@ -48,9 +51,13 @@ export async function writeFileAtomic(path: string, data: string | Uint8Array): 
   await writeWhole(path, typeof data === "string" ? maskText(path, data) : maskBytes(path, data));
 }
 
+let writes = 0;
+
 async function writeWhole(path: string, data: string | Uint8Array): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
-  const temporary = `${path}.tmp`;
+  // A name of its own for every write: two that write the same file beside each other would take the half file from one another.
+  writes += 1;
+  const temporary = `${path}.${String(process.pid)}-${String(writes)}.tmp`;
   await writeFile(temporary, data);
   await rename(temporary, path);
 }

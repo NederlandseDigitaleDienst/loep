@@ -95,12 +95,12 @@ function layout(page: HardPage, body: string, name: string): string {
 <link rel="alternate" type="application/rss+xml" title="Nieuws" href="/nieuws.xml">
 </head>
 <body${page.file === "veelgesteld.html" ? ' class="plakkop"' : ""}>
-<!--@bad 2.4.3-melding--><!--@good-->${notice}<!--@end-->
+${notice}
 <ul class="springen">${skips}</ul>
 <header class="kop">
   <a class="merk" href="/">Recreatieschap ${name}</a>
   <nav aria-label="Hoofdmenu">
-    <button type="button" class="menuknop" id="menuknop" <!--@bad 4.1.2-uitklapmenu--><!--@good-->aria-haspopup="true" aria-expanded="false" <!--@end-->aria-controls="menu">Op pad</button>
+    <button type="button" class="menuknop" id="menuknop" <!--@bad 4.1.2-uitklapmenu--><!--@good-->aria-haspopup="true" aria-expanded="false" <!--@end-->aria-controls="menu">Menu</button>
     <ul class="menu" id="menu" hidden>
       ${MENU.map((item) => `<li><a href="${item.path}"${item.path === page.path ? ' aria-current="page"' : ""}${item.file === "visitors.html" ? ' lang="en" hreflang="en"' : ""}>${item.title}</a></li>`).join("\n      ")}
     </ul>
@@ -115,7 +115,6 @@ ${main}
   </ul>
   <p>Vragen? Bel de receptie: <a href="tel:0000123456">0000 123 456</a>.</p>
 </footer>
-<!--@bad 2.4.3-melding-->${notice}<!--@good--><!--@end-->
 <script src="/site.js"></script>
 </body>
 </html>

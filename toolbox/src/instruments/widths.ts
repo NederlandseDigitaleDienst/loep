@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import type { Page } from "playwright";
 import { call } from "../browser/call.ts";
-import { wholePageScreenshot } from "../browser/screenshot.ts";
+import { pictureFile, wholePageScreenshot } from "../browser/screenshot.ts";
 import { collectNamed, type Described } from "./facts.ts";
 
 /** The widths every page is measured at: the default window, the narrow window and the smallest width of WCAG. */
@@ -141,7 +141,7 @@ export async function betweenWidths(page: Page, dir: string, relative: string): 
         const text = (await call<string[]>(page, "textChunks")).filter((chunk) => !textBefore.has(chunk));
         const tree = addedLines(treeBefore, await page.locator("body").ariaSnapshot()).join("\n").slice(0, 4000);
         const picture = `between-${width}-opened-${number}.png`;
-        await page.screenshot({ path: join(dir, picture), animations: "disabled" });
+        await pictureFile(page, join(dir, picture));
         opened.push({ control: nameOf(entry.control), where, controls: shown.map(nameOf), text: text.slice(0, 20).map((chunk) => chunk.slice(0, 80)), tree, screenshot: `${relative}/${picture}` });
         // Close it again for the next one: Escape, and a second click when Escape did not.
         await page.keyboard.press("Escape");
@@ -162,7 +162,7 @@ export async function betweenWidths(page: Page, dir: string, relative: string): 
       await page.waitForTimeout(SETTLE_MS);
       const handle = (await page.evaluateHandle((chain) => (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLElement | null } }).__loep.resolve(chain), entry.control.path)).asElement();
       const picture = `between-control-${index + 1}.png`;
-      if (handle && (await handle.screenshot({ path: join(dir, picture), animations: "disabled", timeout: 3000 }).then(() => true).catch(() => false))) screenshot = `${relative}/${picture}`;
+      if (handle && (await pictureFile(handle, join(dir, picture), { timeout: 3000 }).then(() => true).catch(() => false))) screenshot = `${relative}/${picture}`;
     }
     const ax = named.get(where)?.ax as { role?: string | null; name?: string | null } | null | undefined;
     result.controls.push({ control: nameOf(entry.control), where, shownAt: entry.widths.sort((a, b) => a - b), role: ax?.role ?? null, name: ax?.name ?? null, iconOnly: !entry.control.text, screenshot });

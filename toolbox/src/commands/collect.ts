@@ -11,6 +11,7 @@ import { firstLineOf, launchBrowser, loadSampled, measureLoaded, RENDERING, retr
 import { LoginExpired } from "../lib/login.ts";
 import { SiteUnavailable } from "../session/blockade.ts";
 import { readJson, sha256, writeFileAtomic, writeJson } from "../lib/canonical.ts";
+import { EvidenceRoom, sayRoom } from "../lib/evidence-room.ts";
 import { evidencePath, PAGE_FILES, PAGE_PROBES, writeEvidence } from "../lib/evidence-files.ts";
 import { enginesToRetry, runEngines, type EngineRun } from "../lib/engines.ts";
 import { isNotMeasured } from "../lib/not-measured.ts";
@@ -52,7 +53,7 @@ export interface CollectOptions {
   only?: string | undefined;
   /** Measure everything again, also what an earlier sweep measured and is still valid. */
   fresh?: Fresh;
-  /** Pages measured at the same time, at most what the session process of the run allows sessions. Default 1. */
+  /** Pages measured at the same time, at most what the session process of the run allows sessions. Default `DEFAULT_AT_ONCE`. */
   atOnce?: number | undefined;
 }
 
@@ -391,10 +392,12 @@ async function collectRecorded(options: CollectOptions): Promise<void> {
   const startedAt = stepStart();
   const sample = await readJson<Sample>(join(options.run, "sample.json"));
   const pages = sample.items.filter((item) => !options.only || item.url.includes(options.only));
-  const settings = sweepAtOnce(options.run, options.atOnce ?? 1);
+  const settings = sweepAtOnce(options.run, options.atOnce);
   if (settings.noteNl) process.stderr.write(`collect: ${settings.noteNl}\n`);
   const browser = await launchBrowser();
   const summaries: Record<string, unknown>[] = [];
+  // Each page gets smaller as soon as it is done, next to the measurement of the pages after it (#541).
+  const room = new EvidenceRoom(options.run);
   try {
     // In a run with a login: stop before anything is measured when the session ran out.
     await confirmLogin(browser);
@@ -492,6 +495,7 @@ async function collectRecorded(options: CollectOptions): Promise<void> {
             await writeJson(pageStampPath(options.run, entry.slug), { key: measured.key, version: SWEEP_STAMP_VERSION, contentVersion: CONTENT_VERSION, blockers: sweep.blockersKey, contentSha256: content.sha256, ...(await notMeasuredOn(join(options.run, "pages", entry.slug))), summary: measured.summary, ...measured.scope.since({ dismissals: 0, refused: new Map() }) } satisfies PageStamp);
           }
           process.stderr.write(`collect ${index + 1}/${pages.length} ${entry.url} ${Date.now() - measured.started}ms\n`);
+          room.later(join(options.run, "pages", entry.slug));
         },
       ),
     );
@@ -508,9 +512,11 @@ async function collectRecorded(options: CollectOptions): Promise<void> {
         })
       : null;
     if (captured) progress.end("siteStates");
+    if (captured) room.later(join(options.run, "site-states"));
     const kept = reused + sweep.reusedStates.length > 0 ? { reusedPages: reused, reusedStates: sweep.reusedStates.length } : {};
-    await writeManifest(options.run, { command: "collect", startedAt, pages: pages.length, only: options.only ?? null, ...(settings.atOnce > 1 ? { atOnce: settings.atOnce } : {}), laneSeconds: progress.finish(), ...(captured ? { siteStates: captured.states.length, siteStatesReached: captured.states.filter((state) => state.reached).length } : {}), ...kept }, browser.version());
+    await writeManifest(options.run, { command: "collect", startedAt, pages: pages.length, only: options.only ?? null, atOnce: settings.atOnce, laneSeconds: progress.finish(), ...(captured ? { siteStates: captured.states.length, siteStatesReached: captured.states.filter((state) => state.reached).length } : {}), ...kept }, browser.version());
   } finally {
+    await sayRoom(room, "collect");
     await browser.close();
   }
 }

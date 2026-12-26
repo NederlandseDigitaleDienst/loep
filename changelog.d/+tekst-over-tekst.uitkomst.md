@@ -1,0 +1,1 @@
+`reflow`, `zoom` en `spacing` noemen tekst die over andere tekst staat, en tekst die uit zijn vak loopt en onder het onderdeel ernaast verdwijnt. Dat schuift niet opzij en wordt niet afgekapt, dus stond er eerst nul. Het antwoord zegt ook of het in het gewone venster, of zonder de ruimere tekstafstand, al zo was. De veegronde meet dit nog niet.

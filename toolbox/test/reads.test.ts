@@ -228,7 +228,7 @@ test("evaluate tells whoever leads the audit which search questions were held ba
   }
 });
 
-test("only the read requests of a model that passed check-site and did not change since are let through", async () => {
+test("only the read requests that passed check-site and did not change since are let through", async () => {
   const dir = tempDir("loep-reads-approved-");
   try {
     assert.deepEqual(approvedReads(dir), []);
@@ -241,6 +241,13 @@ test("only the read requests of a model that passed check-site and did not chang
     assert.deepEqual(approvedReads(dir).map((entry) => entry.id), ["zoekdienst"], "a rule that is too wide or names no service is never let through, whatever the check file says");
     writeFileSync(join(dir, "site.json"), model.replace("queries", "query"));
     assert.deepEqual(approvedReads(dir), [], "changed after the check");
+    // The check keeps the rules it found in order: those pass while the rest of the model is still being written (#460).
+    const other = rule({ id: "nieuw", path: "/nieuw/queries" });
+    writeFileSync(join(dir, "site-check.json"), JSON.stringify({ ok: false, siteSha256: "een eerder model", reads: [rule(), rule({ id: "breed", path: "/*" })] }));
+    writeFileSync(join(dir, "site.json"), JSON.stringify({ version: 1, components: [{ id: "af" }], readRequests: [rule(), other, rule({ id: "breed", path: "/*" })] }));
+    assert.deepEqual(approvedReads(dir).map((entry) => entry.id), ["zoekdienst"], "not the rule nobody checked, and not one that is too wide");
+    writeFileSync(join(dir, "site-check.json"), JSON.stringify({ ok: false, siteSha256: "een eerder model", reads: [] }));
+    assert.deepEqual(approvedReads(dir), [], "refused by the check");
     // The manifest keeps what was let through, for the report.
     await recordReads(dir, [rule()]);
     assert.deepEqual(readsForRun(dir), [rule()]);

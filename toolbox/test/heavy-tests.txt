@@ -52,6 +52,7 @@ test/looks-operable.test.ts
 test/mailbox-boundary.test.ts
 test/mailbox.test.ts
 test/mailroute.test.ts
+test/new-window.test.ts
 test/no-false-failures.test.ts
 test/operables.test.ts
 test/opinions.test.ts
@@ -98,6 +99,7 @@ test/textspacing.test.ts
 test/timelimits.test.ts
 test/timeline-replay.test.ts
 test/timeout-retry.test.ts
+test/tool-gaps.test.ts
 test/trigger-probe.test.ts
 test/upload.test.ts
 test/voiceover-session.test.ts

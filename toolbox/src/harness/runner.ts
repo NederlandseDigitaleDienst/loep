@@ -5,7 +5,7 @@ import { siteChoice, type Site } from "./backlog.ts";
 import { choiceNl, dataHomeFor, gateFor, isClaude, notReadyNl, providerOf, regieArgs, regieEnvOf, sameChoice, type Choice } from "./backend.ts";
 import { removeDataHome, runDataDir, siteDataDir, sweepDataHomes } from "./opencode-data.ts";
 import { probeProblemNl } from "./probe.ts";
-import { freeFloorGb, freeGb } from "./doctor.ts";
+import { continueFloorGb, freeFloorGb, freeGb } from "./doctor.ts";
 import { isPacked } from "../lib/pack.ts";
 import { cliArgs, homeDir, reportsDir, runDirFor, siteDir, stateDir, statePath, toolboxCli } from "./paths.ts";
 import { fence, fenceNl, type Fence } from "./fence/fence.ts";
@@ -94,10 +94,10 @@ export const lockPaths = (): string[] => {
 /** How often a run in flight looks at the free space: often enough to warn within the hour, rare enough to cost nothing (#783). */
 export const SPACE_CHECK_MS = 5 * 60 * 1000;
 
-/** What is wrong with the free space, or null when a run may begin. */
-export function spaceProblemNl(free: number | null): string | null {
-  const floor = freeFloorGb();
-  return free !== null && free < floor ? `er is ${free} GB vrij; onder ${floor} GB begint loep geen run. Maak ruimte, of zie loep doctor` : null;
+/** What is wrong with the free space, or null when a run may begin. One that `begun` already goes on under a lower floor. */
+export function spaceProblemNl(free: number | null, begun = false): string | null {
+  const floor = begun ? continueFloorGb() : freeFloorGb();
+  return free !== null && free < floor ? `er is ${free} GB vrij; onder ${floor} GB ${begun ? "gaat loep niet verder met een run" : "begint loep geen run"}. Maak ruimte, of zie loep doctor` : null;
 }
 
 /**
@@ -215,11 +215,11 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
   const { site } = options;
   // A function, because the answer changes while this waits for the model or for the regie.
   const stopped = (): boolean => options.signal?.aborted === true;
-  // A run of hours writes gigabytes; a disk that fills up costs the run and the reports.
-  const problem = spaceProblemNl(freeGb(homeDir()));
-  if (problem !== null) throw new NotStartedError(problem);
   const dir = siteDir(site.slug);
   const recorded = siteState(orNotStarted(() => readStateOrThrow(statePath())), site.slug);
+  // A run of hours writes gigabytes; a disk that fills up costs the run and the reports.
+  const problem = spaceProblemNl(freeGb(homeDir()), options.newRun !== true && recorded.run !== null && existsSync(recorded.run));
+  if (problem !== null) throw new NotStartedError(problem);
   // A loep that was killed with a signal it cannot catch leaves its regie running. A second start would
   // put a second regie in the same run, and both would write the same evidence.
   if (regieRuns(recorded)) {
@@ -542,7 +542,7 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
         log("loep is gestopt: er komt geen volgende beurt; de run blijft staan");
         return settle({ phase: "gepauzeerd", pid: null, step, continues, toldNl: null });
       }
-      const space = half && grew ? spaceProblemNl(freeGb(homeDir())) : null;
+      const space = half && grew ? spaceProblemNl(freeGb(homeDir()), true) : null;
       if (space !== null) log(`geen volgende beurt: ${space}`);
       if (half && grew && space === null && continues < MAX_CONTINUES) {
         continues += 1;

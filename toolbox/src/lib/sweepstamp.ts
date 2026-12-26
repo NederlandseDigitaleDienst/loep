@@ -66,8 +66,10 @@ import type { Blocker, Postcondition } from "./sitemodel.ts";
  * 27: a walk from the top follows a positive tabindex, a page is walked back with Shift+Tab (`tabwalk.back`), the facts have the item
  * above a nested list, the caption of a figure, the columns of a table and a block styled as a heading, a page says where all
  * the skip links it starts with point, a state which text came up outside a live region, and a player is no longer stopped before its button is tried.
+ * 28: text, a control or a drawing that something fixed or sticky lies over is measured for contrast without that layer (1.4.3, 1.4.11),
+ * and what is said by itself also names a live region that comes into the page with its text (`spokenByItself.revealed`, 4.1.3).
  */
-export const SWEEP_STAMP_VERSION = 27;
+export const SWEEP_STAMP_VERSION = 28;
 
 /**
  * How the content of a page is read for its stamp. Raise when that changes: an older hash can then never match,
@@ -115,7 +117,7 @@ export const DOCUMENT_STAMP = "document.stamp.json";
  * Raise when what `measureDocument` reads from a file changes, so that a document measured before is read again.
  * The versions of the programs it calls are in the stamp as well.
  */
-export const DOCUMENTS_STAMP_VERSION = 2;
+export const DOCUMENTS_STAMP_VERSION = 3;
 
 export const PAGE_STAMP = "sweep.stamp.json";
 export const STATE_STAMP = "sweep.stamp.json";

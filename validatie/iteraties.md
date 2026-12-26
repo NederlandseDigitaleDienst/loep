@@ -408,3 +408,67 @@ Issue #546. Gemeten is de kandidaat voor 0.29.0 (branch `meting/0.29.0`, commit 
 - **Marge gehaald** op elk punt. Geen derde run nodig: L1 en L2 hadden bij alle 56 criteria en alle 79 gebreken dezelfde uitkomst. Op de tweeling één afkeuring in plaats van drie, beide vergelijkers noemen haar discutabel.
 - **Verkenner.** Bediende dit keer het controlevenster en de externe videospeler wel. Op de tweeling is 1.2.1 daardoor vermoedelijk niet meer open.
 - **Weeklimiet.** L1 en B1 pauzeerden op de weeklimiet van het abonnement en gingen daarna verder zonder iets over te slaan.
+
+## Meting met agents op de lastige testsite, 25 december 2026
+
+De eerste meting op Vennewaard (49 goede plekken die fout lijken) en Hollerwoude (46 echte gebreken). De uitwerking staat in [testsite/2026-12-25-lastige-paginas/](testsite/2026-12-25-lastige-paginas/uitkomst.md).
+
+| | Eerste ronde, 27 criteria | Na herstel, 11 criteria |
+|---|---|---|
+| Bevindingen op Vennewaard | 7, waarvan 1 onterecht | 3, waarvan 1 onterecht |
+| Gebreken gevonden op Hollerwoude | 43 van 46 | 26 van 26 |
+
+- **Acht van de tien bevindingen op de goede site klopten.** Het waren gebreken van de testsite zelf. Ze zijn hersteld en een test bewaakt ze.
+- **De onterechte van 1.3.1 is weg, die van 2.5.8 staat nog open.** Dat criterium was apart gehouden, dus daar is niet op bijgesteld.
+
+## Meting met agents: een goedkeuring omdraaien, 25 december 2026
+
+Aanleiding: drie van de vier onterechte afkeuringen op Berkenveen in de tweede meting draaiden een eerder "voldoet" om. De uitwerking staat in [testsite/2026-12-25-omgedraaide-goedkeuringen/](testsite/2026-12-25-omgedraaide-goedkeuringen/uitkomst.md).
+
+| | Oude regels | Nieuwe regels |
+|---|---|---|
+| Lindewaard: verkeerde goedkeuring omgedraaid | 10 van 10, 31 bevindingen | 10 van 10, 31 bevindingen |
+| Berkenveen: een van de vier onterechte afkeuringen terug | 0 van 16 | 0 van 16 |
+
+- **Een terechte correctie blijft werken.** Dat was de voorwaarde.
+- **De winst is niet aangetoond.** De vier fouten kwamen ook met de oude regels niet terug, zelfs niet met de onterechte melding erbij.
+- **Twee echte gebreken op Berkenveen** zijn gevonden en hersteld.
+
+## Vennewaard volledig gemeten, 26 december 2026
+
+Alle 56 criteria op Vennewaard met commit `cad3a99e`, met twee blinde vergelijkers. Dat gaf 8 bevindingen: 2 terecht, 2 onterecht, 3 discutabel, en over 1 waren de vergelijkers het oneens. De versie zonder de herstelde gebreken en met de aangepaste procedures is nog niet gemeten.
+
+| Bevinding | Oordeel | Oorzaak en wat ermee is gedaan |
+|---|---|---|
+| 1.1.1 naam van de kaart | terecht | gebrek van de testsite, was al hersteld |
+| 1.4.10 toelichting bij `bloktijd` | terecht | testsite was al hersteld. Het bewijs klopte niet: `loep reflow` verkleint het venster, daardoor ging de toelichting dicht. Het commando zegt dat nu en geeft ook de maat met de toelichting open |
+| 1.4.5 bord in een tekening | onterecht | de procedure noemde een aankondiging altijd een fout; tekst op een voorwerp in het tafereel is nu uitgezonderd |
+| 1.4.1 uitgeschakelde knop | onterecht | niets veranderd: dit criterium is apart gehouden. De procedure rekent een verschil in lichtheid van 3:1 al goed, de beoordelaar en de verifieerder pasten dat niet toe |
+| 3.3.3 aantal van 120 | oneens | de procedure keurde elk veld af dat de browser ongeldig vindt; een waarde die het formulier aanneemt is geen opgemerkte fout |
+| 1.1.1 donkere laag | discutabel | de procedure zag elk klikbaar vlak als afbeelding; een vlak zonder beeld telt niet meer |
+| 2.4.5 overzichtspagina | discutabel | de sitemap en de zoekpagina hebben zelf aan één link op elke pagina genoeg |
+| 2.4.6 menuknop "Op pad" | discutabel | de knop op de testsite heet nu "Menu" |
+
+- **Zes van de acht echte gebreken zijn niet gemeld.** Drie stonden open, ook omdat de voorleesdienst niet laadde. 2.4.11 is goedgekeurd met een zin uit de procedure die daarna is verbeterd. Bij 4.1.3 verschijnt de melding als een bezoeker het veld verlaat, en dat probeerde niemand; de procedure vraagt het nu.
+- **Drie criteria zagen hetzelfde gebrek en geen ervan keurde het af.** Met het hoofdmenu of het filter open liggen er Tab-stops onder het menu of de donkere laag. 2.4.11 gaf dat aan 2.4.3, dat gaf het aan 2.4.7, en dat gaf het weer aan 2.4.11, op elf pagina's. Wie iets krijgt van een ander criterium, beslist het nu zelf, of haalt de zin uit de procedure aan die het ergens anders plaatst. Gaat het toch rond, dan blijft het laagste criterium open met een punt voor een mens. Met de oordelen van deze meting geeft dat bij 2.4.3 één punt met de elf pagina's.
+- **De voorbeeldknop (4.1.2) stond wel in het dossier, maar in geen enkel oordeel.** Zo'n knop die iets toont en verbergt zonder dat te melden, is nu een kandidaat waarover de beoordelaar moet beslissen.
+- **Over de donkere laag spraken 1.1.1 en 4.1.2 elkaar tegen.** Allebei zien ze een laag zonder beeld nu niet als fout zolang een knop met een naam hetzelfde doet; 4.1.2 beoordeelt of die knop er is.
+
+## Hollerwoude volledig gemeten, 26 december 2026
+
+Alle 56 criteria op Hollerwoude met commit `cad3a99e`: 43 van de 46 gebreken gevonden, 1 half, 2 gemist, en geen van de 53 bevindingen onterecht.
+
+- **De sleutel had drie rijen die geen gebrek waren**: 2.4.3-melding, 2.5.8-stappen en 2.4.3-filterpaneel. De eerste twee bleken dat al bij de meting met agents van 25 december. Loep meldde ze allebei, dus twee van de 53 bevindingen zijn onterecht. Het filterpaneel meldde loep niet, en dat klopt: na de knop gaat de focus langs twee links en dan het paneel in, en zo staat het ook op het scherm. De sleutel zei dat de focus langs alle routes ging. Zonder die drie rijen is het 41 van de 43. De site is aangepast, zodat het nu wel gebreken zijn, en een test bewaakt dat.
+- **1.4.13 half**: dat Escape de toelichting niet sluit, stond er niet bij. Sindsdien is elke eis van 1.4.13 een eigen kandidaat.
+- **Gemist: de ontwerptekening (1.1.1).** De beoordelaar bekeek haar en vond het genoeg dat de maten in een tabel staan. Waar de delen liggen, en dat er een bank, een hek en een trap zijn, staat nergens. De verifieerder keek er niet naar. Een beeldbestand waar een pagina naartoe linkt, is nu een kandidaat: beoordelaar en verifieerder vergelijken het deel voor deel met de tekst bij de link.
+- De twee kleine links met alleen een cijfer hebben nu een naam die zegt waar ze heen gaan. Ze horen bij 2.5.8 en gaven ook een discutabele bevinding bij 2.4.4.
+
+## Derde meting, Berkenveen, 26 december 2026
+
+Alle 56 criteria op Berkenveen met commit `9248eb4a`: 2 criteria afgekeurd (was 7), waarvan 1 onterecht (was 4), en 5 open (was 3). Het is één meting per versie, dus een deel van het verschil kan toeval zijn.
+
+- **De onterechte: 1.1.1, de eerste foto van de fotogalerij.** De beoordelaar zag op het bord één fiets en keurde goed. De verifieerder zag er twee en draaide dat om. Hun uitsneden zijn byte voor byte dezelfde afbeelding, en er staat één fiets op, 42 bij 42 pixels groot. De eis om een gebrek twee keer te zien hielp hier niet: wie een klein beeld verkeerd ziet, ziet het de tweede keer weer verkeerd.
+- **Wat ermee is gedaan.** Een agent kan een stuk van een element vergroten (`loep crop <ref> --at`), en de opdrachten vragen dat voor kleine details in een beeld. Draait een verifieerder een goedkeuring om en rust dat alleen op een andere lezing van hetzelfde beeld, dan kijkt een derde agent, vergroot en voordat die leest wat de anderen zagen. In de oordelen van deze meting en die van Vennewaard geldt dat voor 1 criterium: precies deze. Of een derde agent het beeld goed leest, is niet gemeten.
+- **Waarom niet altijd open bij onenigheid.** Dan gaat elke vergissing van één agent naar een mens. Met een derde lezing telt de meerderheid, en alleen bij twijfel van de derde blijft het criterium open. Het risico is een gemist gebrek: ziet de verifieerder terecht een fout in een beeld en de derde niet, dan vervalt die, en eerder bleef die staan.
+- **3.3.4 ging van voldoet naar open**, omdat de site een inlog heeft en alleen het account van een aanvrager is bekeken. De procedure ging ervan uit dat loep nooit inlogt. Is de run ingelogd, dan is een andere rol nu een beperking die het rapport noemt, en geen open punt. De opdracht zegt dat bij elk criterium van zo'n run.
+- **4.1.3 heeft een open punt erbij**: of een echte schermlezer het welkomstbericht van de chat voorleest. Dat klopt zolang VoiceOver niet meedraait, en het criterium stond al open omdat de run niet mocht versturen. Er is niets veranderd.

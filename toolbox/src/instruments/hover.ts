@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { Page } from "playwright";
 import { call } from "../browser/call.ts";
+import { pictureFile } from "../browser/screenshot.ts";
 import { isNotMeasured, measuredOr, orNotMeasured } from "../lib/not-measured.ts";
 import type { States } from "../lib/rundata.ts";
 import type { Described } from "./activate.ts";
@@ -204,7 +205,7 @@ export async function probeHoverTarget(page: Page, target: Described, options: H
     }
     if (appeared.length === 0 && dialogsAfter === dialogsBefore) continue;
     const shot = options.screenshot(trigger);
-    await page.screenshot({ path: join(options.outDir, shot), animations: "disabled" });
+    await pictureFile(page, join(options.outDir, shot));
     await page.keyboard.press("Escape");
     await page.waitForTimeout(250);
     const afterEscape = new Set(await call<string[]>(page, "textChunks"));

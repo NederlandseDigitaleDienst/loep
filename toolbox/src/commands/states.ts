@@ -9,6 +9,7 @@ import { firstLineOf, launchBrowser, loadPage, loadSampled, markRefused, PageBus
 import { isLogout, LoginExpired, runLoginMark, throwIfLoginExpired } from "../lib/login.ts";
 import { canonicalJson, sha256, sha256File, slugForUrl, writeJson } from "../lib/canonical.ts";
 import { RUN_FILES, writeEvidence } from "../lib/evidence-files.ts";
+import { EvidenceRoom, sayRoom } from "../lib/evidence-room.ts";
 import { measuredPages, pageKey, pageStampPath, readStamp, standsUnder, STATE_STAMP, STATES_UNITS, SWEEP_STAMP_VERSION, UNITS_VERSION, type Fresh } from "../lib/sweepstamp.ts";
 import { inOrder, Slots, sweepAtOnce, Turns, withSpacing } from "../lib/atonce.ts";
 import { stepStart, writeManifest } from "../lib/manifest.ts";
@@ -1666,7 +1667,7 @@ export async function states(runDir: string, options: { fresh?: Fresh; atOnce?: 
 async function statesRecorded(runDir: string, options: { fresh?: Fresh; atOnce?: number; limits?: { hover?: number; down?: number } }): Promise<States> {
   const startedAt = stepStart();
   const run = await loadRun(runDir);
-  const settings = sweepAtOnce(runDir, options.atOnce ?? 1);
+  const settings = sweepAtOnce(runDir, options.atOnce);
   if (settings.noteNl) process.stderr.write(`states: ${settings.noteNl}\n`);
   const browser: Browser = await launchBrowser();
   Object.assign(mainLane, { guard: { active: false, blocked: 0 }, skipped: [], windows: new Map() });
@@ -1910,7 +1911,7 @@ async function statesRecorded(runDir: string, options: { fresh?: Fresh; atOnce?:
     await writeEvidence(runDir, RUN_FILES, "states", result);
     await writeJson(join(runDir, STATES_UNITS), { version: UNITS_VERSION, base, units: units.now } satisfies UnitsFile);
     if (units.kept > 0) process.stderr.write(`states: ${units.kept} van de ${units.kept + units.measured} delen overgenomen uit de vorige veegronde, want de pagina of toestand en wat de delen ervoor deden is hetzelfde; ${units.measured} opnieuw gemeten${units.measured > 0 ? `: ${[...units.measuredIds].sort().join(", ")}` : ""}\n`);
-    await writeManifest(runDir, { command: "states", startedAt, ...result.examined, ...(atOnce > 1 ? { atOnce } : {}), laneSeconds: tracked.finish(), unitsKept: units.kept, unitsMeasured: units.measured }, browser.version());
+    await writeManifest(runDir, { command: "states", startedAt, ...result.examined, atOnce, laneSeconds: tracked.finish(), unitsKept: units.kept, unitsMeasured: units.measured }, browser.version());
   } catch (error) {
     // A session that ran out, or a site that is down: the units that were done are kept, and so is what was sent, so the next run does the rest and sends no form twice (#978).
     if (error instanceof LoginExpired || error instanceof SiteUnavailable) {
@@ -1922,6 +1923,9 @@ async function statesRecorded(runDir: string, options: { fresh?: Fresh; atOnce?:
     progress = null;
     memo = { units: new Units(null), page: () => null, state: () => null };
     await browser.close();
+    const room = new EvidenceRoom(runDir);
+    room.later(join(runDir, "states"));
+    await sayRoom(room, "states");
   }
   return result;
 }

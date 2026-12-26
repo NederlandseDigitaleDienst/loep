@@ -87,7 +87,6 @@ button { border: 2px solid var(--accent); color: var(--accent); font-weight: 600
 "use strict";
 (() => {
   const pack = document.body.dataset.pakket;
-  const store = `loep-deskundige-${pack}`;
   const sections = [...document.querySelectorAll("section.bevinding")];
   const byId = (id) => document.getElementById(id);
   const checked = (name) => document.querySelector(`input[name="${name}"]:checked`)?.value ?? null;
@@ -131,10 +130,36 @@ button { border: 2px solid var(--accent); color: var(--accent); font-weight: 600
     progress();
   };
 
-  const keep = () => {
+  const finish = (request) => new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+    request.onabort = () => reject(request.error);
+    setTimeout(() => reject(new Error("De opslag van de browser antwoordt niet.")), 5_000);
+  });
+
+  // IndexedDB and not localStorage: for a file opened from disk, Chromium often gives an empty
+  // localStorage after a reload when the page also read it while loading, as this one has to.
+  let database;
+  const memory = async (mode) => {
+    database ??= (() => {
+      const request = indexedDB.open(`loep-deskundige-${pack}`, 1);
+      request.onupgradeneeded = () => request.result.createObjectStore("antwoorden");
+      return finish(request);
+    })();
+    return (await database).transaction("antwoorden", mode).objectStore("antwoorden");
+  };
+
+  const keep = async () => {
     progress();
+    const answers = collect();
     try {
-      localStorage.setItem(store, JSON.stringify(collect()));
+      const store = await memory("readwrite");
+      const written = new Promise((resolve, reject) => {
+        store.transaction.oncomplete = resolve;
+        store.transaction.onabort = () => reject(store.transaction.error);
+      });
+      store.put(answers, "laatste");
+      await written;
     } catch {
       say("Deze browser onthoudt uw antwoorden niet. Bewaar ze tussendoor als bestand.");
     }
@@ -196,13 +221,19 @@ button { border: 2px solid var(--accent); color: var(--accent); font-weight: 600
 
   document.addEventListener("change", (event) => { if (event.target.id !== "openen") keep(); });
   document.addEventListener("input", (event) => { if (event.target.matches("textarea")) keep(); });
-  try {
-    const saved = localStorage.getItem(store);
-    if (saved) restore(JSON.parse(saved));
-  } catch {
-    say("De antwoorden van de vorige keer zijn niet teruggevonden. Open uw bewaarde bestand.", "melding-openen");
-  }
-  progress();
+  // Nobody can answer before the earlier answers are back: those would replace the new ones.
+  const main = document.querySelector("main");
+  main.inert = true;
+  (async () => {
+    try {
+      const saved = await finish((await memory("readonly")).get("laatste"));
+      if (saved) restore(saved);
+    } catch {
+      say("De antwoorden van de vorige keer zijn niet teruggevonden. Open uw bewaarde bestand.", "melding-openen");
+    }
+    progress();
+    main.inert = false;
+  })();
 })();
 </script>
 </body>

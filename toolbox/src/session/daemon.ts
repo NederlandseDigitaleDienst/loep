@@ -10,7 +10,7 @@ import { RECORDING_LIMIT_MS } from "../instruments/record-media.ts";
 import { startListening, stopListening, type Heard } from "../instruments/methods/speech.ts";
 import { EXTENSION, extensionOf, MIN_EXTENSION_REASON, type Extension } from "../lib/budget.ts";
 import { canonicalJson, readJson, writeJson } from "../lib/canonical.ts";
-import { COMMANDS, PUBLIC_COMMANDS, UsageError, type Context, type Options, type Outcome, type Spec } from "./commands.ts";
+import { COMMANDS, FOLLOWING_COMMANDS, followsWindow, PUBLIC_COMMANDS, UsageError, type Context, type Options, type Outcome, type Spec } from "./commands.ts";
 import { Jobs } from "./jobs.ts";
 import { cleanModel } from "../lib/models.ts";
 import { refuseUnderSeal, underSeal } from "../lib/seal.ts";
@@ -748,7 +748,7 @@ export class Daemon {
     const sameStep = (first: Step, second: Step): boolean => first.command === second.command && canonicalJson(first.args) === canonicalJson(second.args) && canonicalJson(first.target) === canonicalJson(second.target);
     // The steps of a component recipe that close a blocker first: those are not what opens the component.
     const prefix = recipe ? Math.max(0, ...[...blockerRecipes.values()].map((steps) => (steps.length <= recipe.steps.length && steps.every((step, index) => sameStep(step, recipe.steps[index]!)) ? steps.length : 0))) : 0;
-    const leavesItsPage = recipe ? recipe.steps.some((step) => step.command === "goto") || (recipe.url !== null && recipe.start !== null && recipe.url.split("#")[0] !== recipe.start.url.split("#")[0]) : false;
+    const leavesItsPage = recipe ? recipe.steps.some((step) => step.command === "goto" || followsWindow(step)) || (recipe.url !== null && recipe.start !== null && recipe.url.split("#")[0] !== recipe.start.url.split("#")[0]) : false;
     // A component or process state on another page than the one it was recorded on.
     const elsewhere = recipe !== null && !isBlocker && asked !== null && recipe.start !== null && asked !== recipe.start.url && asked !== recipe.url;
     // A recipe that site.json does not describe and that stays on its page is replayed first and the page opened after it: that is how a blocker recipe is used before there is a model.
@@ -939,7 +939,8 @@ export async function execute(context: Context, command: string, args: string[],
   // Noted before the action: afterwards the element may be gone. A replayed step keeps what was noted when it was recorded.
   const changes = typeof spec.changes === "function" ? spec.changes(options) : spec.changes;
   const locators = !changes || !home.target ? null : recorded !== undefined ? recorded : await tgs<Locators | null>(home.surface, "locatorsFor", home.target.ref).catch(() => null);
-  const outcome = await spec.run(home, args, options);
+  if (options.follow === true && !FOLLOWING_COMMANDS.includes(command)) throw new UsageError(`--follow hoort bij ${FOLLOWING_COMMANDS.join(" en ")}: de handeling die een nieuw venster opent`);
+  const outcome = await spec.run(options.follow === true ? { ...home, follow: true } : home, args, options);
   if (changes) context.surface.steps.push({ command, ...(outcome.step ?? { args, options }), target: context.target?.path ?? null, ...(locators ? { locators } : {}), ...(focus ? { focus } : {}) });
   return outcome;
 }

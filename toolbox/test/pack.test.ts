@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { handout } from "../src/commands/handout.ts";
 import { checkSeal, seal } from "../src/commands/verify.ts";
+import { sessionElements, contribute } from "../src/commands/contribute.ts";
+import { packOlder } from "../src/commands/pack-older.ts";
 import { isPacked, openPack, PACK_ARCHIVE, packRun, readPackRecord, SUMMARY_FILE, unpackRun } from "../src/lib/pack.ts";
 import type { Site } from "../src/harness/backlog.ts";
 import { statePath } from "../src/harness/paths.ts";
@@ -225,6 +227,129 @@ test("a step that is not one of the front steps unpacks a packed run before it s
     assert.equal(isPacked(run), false);
     assert.ok(existsSync(join(run, "manifest.json")));
     assert.ok(existsSync(join(run, "observations", "a", "0001.png")));
+  } finally {
+    rmSync(run, { recursive: true, force: true });
+  }
+});
+
+/** A home with runs of a site on several days, each sealed unless said otherwise. */
+async function homeWithRuns(runs: { path: string; at: string; sealed?: boolean }[]): Promise<string> {
+  const home = tempDir("loep-pack-older-");
+  for (const { path, at, sealed } of runs) {
+    const made = makeRun();
+    const run = join(home, path);
+    cpSync(made, run, { recursive: true });
+    rmSync(made, { recursive: true, force: true });
+    const evaluation = JSON.parse(readFileSync(join(run, "evaluation.json"), "utf8")) as object;
+    writeFileSync(join(run, "evaluation.json"), JSON.stringify({ ...evaluation, evaluatedAt: at }));
+    if (sealed !== false) await seal(run);
+  }
+  return home;
+}
+const plenty = (): number => Number.MAX_SAFE_INTEGER;
+
+test("pack --older packs every run but the newest of each site, and what it found stays readable", async () => {
+  const home = await homeWithRuns([
+    { path: "a.nl/2026-10-01", at: "2026-10-01T10:00:00.000Z" },
+    { path: "a.nl/2026-10-01-2", at: "2026-10-01T15:00:00.000Z" },
+    { path: "a.nl/2026-12-01", at: "2026-12-01T10:00:00.000Z" },
+    { path: "b.nl/2026-09-01", at: "2026-09-01T10:00:00.000Z" },
+    { path: "meting/c/2026-08-01", at: "2026-08-01T10:00:00.000Z" },
+    { path: "meting/c/2026-08-02", at: "2026-08-02T10:00:00.000Z" },
+  ]);
+  try {
+    const picture = readFileSync(join(home, "a.nl/2026-10-01/observations/a/0001.png"));
+    const looked = await packOlder(home, { dryRun: true, freeRoom: plenty });
+    assert.equal(looked.planned.length, 3);
+    assert.equal(looked.packed.length, 0);
+    assert.equal(isPacked(join(home, "a.nl/2026-10-01")), false, "kijken verandert niets");
+
+    const result = await packOlder(home, { freeRoom: plenty });
+    assert.deepEqual(result.packed.map(({ run }) => run.slice(home.length + 1)).sort(), ["a.nl/2026-10-01", "a.nl/2026-10-01-2", "meting/c/2026-08-01"]);
+    assert.deepEqual([result.passed, result.failed], [[], []]);
+    for (const path of ["a.nl/2026-12-01", "b.nl/2026-09-01", "meting/c/2026-08-02"]) assert.equal(isPacked(join(home, path)), false, path);
+    const old = join(home, "a.nl/2026-10-01");
+    for (const name of ["evaluation.json", "report/rapport.pdf", "verdicts/1.1.1/oordeel.json", SUMMARY_FILE]) assert.ok(existsSync(join(old, name)), name);
+    assert.equal((await checkSeal(old))?.problems.length, 0);
+
+    const again = await packOlder(home, { freeRoom: plenty });
+    assert.equal(again.already, 3);
+    assert.equal(again.packed.length, 0);
+    // The newest goes too when someone asks for it, also when the state still names it as the run of the site.
+    updateSite(join(home, ".loep", "state.json"), "a.nl", { run: join(home, "a.nl/2026-12-01"), phase: "klaar" });
+    const all = await packOlder(home, { all: true, freeRoom: plenty });
+    assert.equal(all.packed.length, 3);
+    assert.deepEqual([all.newest, all.passed], [[], []]);
+    unpackRun(old, plenty);
+    assert.deepEqual(readFileSync(join(old, "observations/a/0001.png")), picture);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("pack --older leaves a run alone when there is doubt, and says why", async () => {
+  const day = (n: number): string => `2026-10-0${String(n)}T10:00:00.000Z`;
+  const home = await homeWithRuns([
+    { path: "a.nl/open", at: day(1), sealed: false },
+    { path: "a.nl/vraag", at: day(2) },
+    { path: "a.nl/stand", at: day(3) },
+    { path: "a.nl/veranderd", at: day(4) },
+    { path: "a.nl/nieuwste", at: day(5) },
+    { path: "b.nl/oud", at: day(1) },
+    { path: "b.nl/ongezegeld-nieuw", at: day(2), sealed: false },
+  ]);
+  try {
+    writeFileSync(join(home, "a.nl/vraag/vraag.md"), "Welke?");
+    writeFileSync(join(home, "a.nl/veranderd/observations/a/0001.png"), "iets anders");
+    updateSite(join(home, ".loep", "state.json"), "a.nl", { run: join(home, "a.nl/stand"), phase: "loopt" });
+    const result = await packOlder(home, { freeRoom: plenty });
+    assert.deepEqual(result.packed, []);
+    const why = new Map(result.passed.map(({ run, whyNl }) => [run.slice(home.length + 1), whyNl]));
+    assert.match(why.get("a.nl/open") ?? "", /niet verzegeld/);
+    assert.match(why.get("a.nl/vraag") ?? "", /wacht nog op een mens/);
+    assert.match(why.get("a.nl/stand") ?? "", /staat op "loopt", niet op klaar/);
+    assert.match(why.get("a.nl/veranderd") ?? "", /zegel dat niet klopt/);
+    // An unfinished run does not make the last finished one an older run.
+    assert.ok(result.newest.includes(join(home, "b.nl/oud")));
+    assert.ok(existsSync(join(home, "a.nl/veranderd/observations/a/0001.png")));
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("pack --older does not fill the disk: a run whose archive does not fit is passed by", async () => {
+  const home = await homeWithRuns([
+    { path: "a.nl/oud", at: "2026-10-01T10:00:00.000Z" },
+    { path: "a.nl/nieuw", at: "2026-10-02T10:00:00.000Z" },
+  ]);
+  try {
+    const result = await packOlder(home, { freeRoom: () => 1024 });
+    assert.match(result.passed[0]?.whyNl ?? "", /extra nodig/);
+    assert.equal(isPacked(join(home, "a.nl/oud")), false);
+    const line = spawnSync("node", [cli, "audit", "pack", "--older", "--under", home, "--dry-run"], { encoding: "utf8" });
+    assert.equal(line.status, 0, line.stderr);
+    assert.match(line.stdout, /1 onderzoek is in te pakken/);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("a packed run gives the same sheet as before, and stays packed", async () => {
+  const run = makeRun();
+  try {
+    writeFileSync(join(run, "observations", "a", "session.json"), JSON.stringify({ startedAt: "2026-11-15T09:00:00.000Z", scope: { runDir: run } }));
+    writeFileSync(join(run, "observations", "a", "0001.json"), JSON.stringify({ command: "rules", page: { url: "https://www.example.nl/" }, result: { grouped: { elements: [{ criterion: "1.1.1", where: "img", verdicts: { axe: "failed" }, rules: { axe: ["image-alt"] } }] } } }));
+    writeFileSync(join(run, "observations", "b", "0002.json"), "{ half");
+    await seal(run);
+    const elements = sessionElements(run);
+    assert.equal(elements.length, 1);
+    const before = contribute(run, { key: "k".repeat(64) });
+    assert.equal(before.evidence?.sessions.length, 1);
+    await packRun(run);
+    assert.deepEqual(sessionElements(run), elements);
+    const after = contribute(run, { key: "k".repeat(64) });
+    assert.deepEqual([after.sheet, after.evidence], [before.sheet, before.evidence]);
+    assert.equal(isPacked(run), true);
   } finally {
     rmSync(run, { recursive: true, force: true });
   }

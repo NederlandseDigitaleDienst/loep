@@ -15,7 +15,7 @@ const run = promisify(execFile);
 export const TEMPLATES = fileURLToPath(new URL("../../../templates", import.meta.url));
 const FONTS = join(TEMPLATES, "fonts");
 
-interface CommandResult {
+export interface CommandResult {
   found: boolean;
   ok: boolean;
   stdout: string;
@@ -83,10 +83,10 @@ export interface PdfUaResult {
   failedRules: { clause: string; test: number; description: string; failedChecks: number }[];
 }
 
-/** PDF/UA-1 validation with veraPDF: whether the file complies, and every rule it fails with the number of times. */
-export async function pdfUa(pdf: string, timeoutMs = 0): Promise<PdfUaResult> {
+/** PDF/UA-1 validation with veraPDF: whether the file complies, and every rule it fails with the number of times. `run` starts the program, for a caller that bounds what it may use. */
+export async function pdfUa(pdf: string, run: (command: string, args: string[]) => Promise<CommandResult> = tool): Promise<PdfUaResult> {
   // veraPDF exits non-zero on a failed validation; the report on stdout is what counts.
-  const result = await tool("verapdf", ["--flavour", "ua1", "--format", "json", pdf], timeoutMs);
+  const result = await run("verapdf", ["--flavour", "ua1", "--format", "json", pdf]);
   if (!result.found) return { available: false, compliant: null, reasonNl: "veraPDF is niet geïnstalleerd: de volledige PDF/UA-validatie is niet uitgevoerd.", failedRules: [] };
   let validation;
   try {

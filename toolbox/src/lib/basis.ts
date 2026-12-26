@@ -42,12 +42,12 @@ export function placeBasis(evidence: unknown, index: ObservationIndex): "measure
  * place it found a defect at, rests on an instrument. A pass, or not applicable, is measured when
  * every place it found in order does. What a person established is the person's.
  */
-export function criterionBasis(criterion: Pick<CriterionResult, "outcome" | "observations" | "findings" | "exemptFindings" | "established">, index: ObservationIndex): Basis {
+export function criterionBasis(criterion: Pick<CriterionResult, "outcome" | "observations" | "findings" | "exemptFindings" | "withdrawnFindings" | "established">, index: ObservationIndex): Basis {
   if (criterion.outcome === "cantTell" || criterion.outcome === "untested") return "open";
   if (criterion.established?.by === "person") return "person";
   if (criterion.outcome === "failed") {
-    // What a finding under the exemption rests on carries no part of the outcome (#964).
-    const spared = new Set((criterion.exemptFindings ?? []).map((finding) => finding.key));
+    // What a finding under the exemption rests on carries no part of the outcome (#964), nor what a withdrawn one rests on (#339).
+    const spared = new Set([...(criterion.exemptFindings ?? []), ...(criterion.withdrawnFindings ?? [])].map((finding) => finding.key));
     const grounds = [...criterion.findings.map((finding) => finding.evidence), ...criterion.observations.filter((observation) => observation.ruling === "finding" && !(observation.finding !== undefined && spared.has(observation.finding))).map((observation) => observation.evidence)];
     return grounds.some((evidence) => placeBasis(evidence, index) === "measured") ? "measured" : "observed";
   }

@@ -9,7 +9,7 @@ import { type Manifest, stepStart, toolboxSource, toolboxVersion, writeManifest 
 import { fill, readTemplate } from "../lib/templates.ts";
 import { EXPLORE_TOTAL_MINUTES, exploreRoundBudget, exploreTime, exploreTimeSpentNl, exploreTotalMinutes, sweepMinutes } from "../lib/explore-budget.ts";
 import { agentLoginNl, loginForRun } from "../lib/login.ts";
-import { heldBackSearches, heldBackSearchNl, recordReads, type HeldBackSearch } from "../lib/reads.ts";
+import { heldBackSearches, heldBackSearchNl, recordReads, type HeldBackSearch, type ReadRequest } from "../lib/reads.ts";
 import { draftOf, makeWorkDir, takeDraft } from "../lib/workdir.ts";
 import { notFoundProbes, siteLabel } from "../lib/origins.ts";
 import { mailboxForRun } from "../lib/mailbox.ts";
@@ -29,6 +29,8 @@ import { pageLooksOperable, pageOperables } from "../instruments/operables.ts";
 import { controlsBetweenWidths, MEASURED_WIDTHS, widthToTry, type WidthsForExplorer } from "../instruments/widths.ts";
 import { framesNotRead, mergeWidths, uncoveredOperables, type CountedPage } from "../lib/operables.ts";
 import type { Recipe } from "../session/daemon.ts";
+import { followsWindow } from "../session/commands.ts";
+import { urlInScope, type Scope } from "../session/safety.ts";
 import type { BrowserContext } from "playwright";
 import type { Gate } from "./gate.ts";
 import type { Inventory, InventoryPage } from "./inventory.ts";
@@ -138,7 +140,7 @@ export async function explore(runDir: string, options: ExploreOptions = {}): Pro
   // How long the last check took, so the explorer gives the command a time limit that fits, or runs it in the background (#460).
   // empty: without a check that can be read the task gives no time for it
   const lastCheck = existsSync(join(runDir, SITE_CHECK_FILE)) ? await readJson<SiteCheck>(join(runDir, SITE_CHECK_FILE)).catch(() => null) : null;
-  const lastCheckNl = lastCheck?.seconds !== undefined ? lastCheckDurationNl(lastCheck.seconds, lastCheck.replays.length) : null;
+  const lastCheckNl = lastCheck?.seconds !== undefined ? lastCheckDurationNl(lastCheck.seconds, lastCheck.replays.length, lastCheck.reused) : null;
   const previous = !existsSync(join(runDir, SITE_MODEL_FILE))
     ? ""
     : [
@@ -325,18 +327,43 @@ function blockadeStopNl(runDir: string): string | null {
   return running ? refusalNl(running) : null;
 }
 
+/** What of the model every part of a check depends on: how the blockers close, and which read requests pass. */
+const sharedByParts = (model: SiteModel, recipes: Record<string, Recipe>): Record<string, unknown> => ({
+  blockers: model.blockers.map((blocker) => ({ postcondition: blocker.postcondition, recipe: recipes[blocker.recipe] })),
+  readRequests: model.readRequests ?? [],
+});
+
+/** What was counted on one page type, as `CheckParts` keeps it. */
+interface CountedPart {
+  counted: CountedPage;
+  widths: { pageType: string } & (WidthsForExplorer | NotMeasured);
+  leftScope: string[];
+}
+
 /**
  * Count the forms and loose controls on the representative page of every page type, with
  * the blockers closed, in the default window and in a narrow one. `stop` is asked before each page:
  * a caller that must not go on while the site is not asked throws from it.
  */
-export async function countOperables(env: Env, model: SiteModel, recipes: Record<string, Recipe>, stop?: () => void): Promise<{ counted: CountedPage[]; problems: string[]; widths: ({ pageType: string } & (WidthsForExplorer | NotMeasured))[]; leftScope: string[] }> {
+export async function countOperables(env: Env, model: SiteModel, recipes: Record<string, Recipe>, stop?: () => void, parts?: CheckParts): Promise<{ counted: CountedPage[]; problems: string[]; widths: ({ pageType: string } & (WidthsForExplorer | NotMeasured))[]; leftScope: string[] }> {
   const counted: CountedPage[] = [];
   const problems: string[] = [];
   const leftScope: string[] = [];
   const widths: ({ pageType: string } & (WidthsForExplorer | NotMeasured))[] = [];
+  const add = (page: CountedPart): void => {
+    counted.push(page.counted);
+    widths.push(page.widths);
+    leftScope.push(...page.leftScope);
+  };
   for (const type of model.pageTypes) {
     stop?.();
+    const name = `telling ${type.id}`;
+    const inputs = { id: type.id, representative: type.representative, ...sharedByParts(model, recipes) };
+    const standing = parts?.standing<CountedPart>(name, inputs);
+    if (standing) {
+      add(standing.value);
+      continue;
+    }
     try {
       await withPages(PAGE_LIMITS_MS.operables, async () => {
         const { surface } = await openSurface(env, { url: type.representative, ...WIDE, scheme: "light" });
@@ -352,12 +379,15 @@ export async function countOperables(env: Env, model: SiteModel, recipes: Record
         const wide = await pageOperables(surface.page, { focusProbe: true });
         // The same scan of the widths in between as the sweep makes: a control that only shows there is tried at such a width.
         // Whatever the probe above left open shows at every width, so the scan does not report it as only between widths.
-        widths.push({ pageType: type.id, ...(await orNotMeasured("welke bedieningselementen alleen tussen de gemeten breedtes in beeld staan", controlsBetweenWidths(surface.page))) });
+        const between = { pageType: type.id, ...(await orNotMeasured("welke bedieningselementen alleen tussen de gemeten breedtes in beeld staan", controlsBetweenWidths(surface.page))) };
         await surface.page.setViewportSize(NARROW);
         await surface.page.waitForTimeout(300);
         const narrow = await pageOperables(surface.page, { focusProbe: true });
-        leftScope.push(...framesNotRead(wide, narrow).map((mark) => `paginatype "${type.id}", ${type.representative}: ${mark.reasonNl}. De veegronde probeert dat venster opnieuw; lukt dat niet, dan blijft het een beperking van de meting.`));
-        counted.push({ pageType: type.id, url: type.representative, groups: mergeWidths(wide, narrow), ...(looksOperable.length > 0 ? { looksOperable } : {}) });
+        const notRead = framesNotRead(wide, narrow).map((mark) => `paginatype "${type.id}", ${type.representative}: ${mark.reasonNl}. De veegronde probeert dat venster opnieuw; lukt dat niet, dan blijft het een beperking van de meting.`);
+        const page: CountedPart = { counted: { pageType: type.id, url: type.representative, groups: mergeWidths(wide, narrow), ...(looksOperable.length > 0 ? { looksOperable } : {}) }, widths: between, leftScope: notRead };
+        add(page);
+        // A frame or a width that was not read is tried again by the next check.
+        if (notRead.length === 0 && !isNotMeasured(between)) await parts?.keep(name, inputs, page);
       });
     } catch (error) {
       const message = (error as Error).message.split("\n")[0]!;
@@ -463,11 +493,14 @@ async function componentOnPageTypes(env: Env, model: SiteModel, id: string, reci
     const type = model.pageTypes.find((entry) => entry.id === typeId);
     if (!type) continue;
     const opened = await withPages(null, () => openComponentOn(env, recipe, post, type.representative, size));
-    const accepted = acceptedGapFor(model, { check: NOT_OPENED_ON_PAGE_TYPE, page: type.representative, component: id }) !== undefined;
+    const accepted = gapAccepted(model, id, type.representative);
     rows.push({ pageType: typeId, url: type.representative, viewport: size, reached: opened.reached, reasonNl: opened.reasonNl, accepted });
   }
   return rows;
 }
+
+/** Whether the model accepts that a component does not open on the representative page of a page type. */
+const gapAccepted = (model: SiteModel, component: string, page: string): boolean => acceptedGapFor(model, { check: NOT_OPENED_ON_PAGE_TYPE, page, component }) !== undefined;
 
 /** Why a component's recipe does not end in what the component shows, from what the recipe changed; null when it does. */
 function componentEffectNl(model: SiteModel, id: string, post: Postcondition, effect: Effect, options: { recipeOnly?: boolean } = {}): string | null {
@@ -497,16 +530,26 @@ async function searchTermProblem(env: Env, chosen: { term: string; page: string 
   }
 }
 
+export interface CheckOptions {
+  navigationDelayMs?: number;
+  progress?: (line: string) => void;
+  /** Replay everything, also what an earlier check found in order on the same inputs. */
+  fresh?: boolean;
+  /** The checkout that checks; a test names one, so what it finds does not depend on uncommitted changes. */
+  toolbox?: ToolboxSource;
+}
+
 /**
- * Validate the site model and replay every recipe from a clean page. An entry whose
+ * Validate the site model and replay every recipe from a clean page, except what an earlier check
+ * found in order on the same inputs (`CheckParts`). An entry whose
  * recipe does not run, or whose postcondition does not hold afterwards, is refused; so is
  * a component that does not open on one of its page types, as the sweep will open it. The
  * outcome is written next to the model; the sweep only accepts a model that passed.
  */
-export async function checkSite(runDir: string, options: { navigationDelayMs?: number; progress?: (line: string) => void; fresh?: boolean } = {}): Promise<SiteCheck> {
+export async function checkSite(runDir: string, options: CheckOptions = {}): Promise<SiteCheck> {
   await takeDraft(runDir, SITE_MODEL_FILE);
   if (!options.fresh) {
-    const standing = await checkStands(runDir);
+    const standing = await checkStands(runDir, Date.now(), options.toolbox);
     if (standing) {
       const startedAt = stepStart();
       options.progress?.(`het sitemodel, de recepten en de inventaris zijn niet veranderd sinds de controle van ${standing.checkedAt}, die slaagde: niet opnieuw afgespeeld (--fresh speelt alles opnieuw af)`);
@@ -523,6 +566,8 @@ const writeOriginsFor = (runDir: string): string[] | null => {
   return permission ? writeOriginsOf(permission) : null;
 };
 
+type ToolboxSource = ReturnType<typeof toolboxSource>;
+
 /** How long a check that passed stands for the same inputs: the site itself can change too, so a check of yesterday is done again. */
 export const CHECK_STANDS_HOURS = 6;
 
@@ -533,41 +578,112 @@ export const CHECK_STANDS_HOURS = 6;
  * toolbox that checks. A checkout with changes that are not committed has no stamp: its code may differ from
  * the code of the check before.
  */
-export async function checkInputs(runDir: string, toolbox: { commit: string | null; dirty: boolean } = toolboxSource()): Promise<string | null> {
+export async function checkInputs(runDir: string, toolbox: ToolboxSource = toolboxSource()): Promise<string | null> {
   if (toolbox.dirty) return null;
   const recipesDir = join(runDir, "recipes");
   const recipes: Record<string, string> = {};
   if (existsSync(recipesDir)) for (const name of (await readdir(recipesDir)).filter((file) => file.endsWith(".json")).sort()) recipes[name] = await sha256File(join(recipesDir, name));
+  return sha256(canonicalJson({ site: await sha256File(join(runDir, SITE_MODEL_FILE)), recipes, ...(await runInputs(runDir, toolbox)) }));
+}
+
+/** What every part of a check depends on besides the model and its recipes: the inventory with the scope, the search term, the settings of the run and the toolbox. */
+async function runInputs(runDir: string, toolbox: ToolboxSource): Promise<Record<string, unknown>> {
   const inventory = join(runDir, "inventory.json");
-  return sha256(
-    canonicalJson({
-      site: await sha256File(join(runDir, SITE_MODEL_FILE)),
-      recipes,
-      inventory: existsSync(inventory) ? await sha256File(inventory) : null,
-      searchTerm: searchTermForRun(runDir),
-      // The origins writes may go to, not the budget: a raised budget changes nothing a replay sees. A new login has another loggedInAt.
-      settings: { writeOrigins: writeOriginsFor(runDir), linkOrigins: mailboxForRun(runDir)?.linkOrigins ?? null, login: loginForRun(runDir) },
-      toolbox: { version: toolboxVersion(), commit: toolbox.commit },
-    }),
-  );
+  return {
+    inventory: existsSync(inventory) ? await sha256File(inventory) : null,
+    searchTerm: searchTermForRun(runDir),
+    // The origins writes may go to, not the budget: a raised budget changes nothing a replay sees. A new login has another loggedInAt.
+    settings: { writeOrigins: writeOriginsFor(runDir), linkOrigins: mailboxForRun(runDir)?.linkOrigins ?? null, login: loginForRun(runDir) },
+    toolbox: { version: toolboxVersion(), commit: toolbox.commit },
+  };
+}
+
+const youngEnough = (at: string, now: number): boolean => {
+  const age = now - Date.parse(at);
+  return age >= 0 && age < CHECK_STANDS_HOURS * 3_600_000;
+};
+
+/** Where a check keeps what it found per part, written as each part ends: a check that was cut off goes on from there (#460). */
+export const CHECK_PARTS_FILE = join("explore", "check-parts.json");
+
+/**
+ * The parts of a check that stand on their own: a recipe with its pages, or the count on one page type. Each is
+ * kept with a hash of what it read, so the next check replays only what changed or what did not pass. A part stands
+ * as long as a whole check does. Nothing is taken over from a toolbox with changes that are not committed.
+ */
+export class CheckParts {
+  private readonly path: string;
+  private readonly shared: Record<string, unknown> | null;
+  private readonly now: () => number;
+  private readonly kept: Record<string, { inputsSha256: string; at: string; value: unknown }>;
+
+  private constructor(path: string, shared: Record<string, unknown> | null, kept: CheckParts["kept"], now: () => number) {
+    this.path = path;
+    this.shared = shared;
+    this.kept = kept;
+    this.now = now;
+  }
+
+  static async open(runDir: string, options: { fresh?: boolean | undefined; toolbox?: ToolboxSource | undefined; now?: () => number } = {}): Promise<CheckParts> {
+    const path = join(runDir, CHECK_PARTS_FILE);
+    const toolbox = options.toolbox ?? toolboxSource();
+    // empty: parts that cannot be read are not taken over, so everything is replayed
+    const kept = options.fresh || !existsSync(path) ? {} : await readJson<CheckParts["kept"]>(path).catch(() => ({}));
+    return new CheckParts(path, toolbox.dirty ? null : await runInputs(runDir, toolbox), kept, options.now ?? Date.now);
+  }
+
+  private hash(inputs: unknown): string {
+    return sha256(canonicalJson({ inputs, shared: this.shared }));
+  }
+
+  /** What an earlier check found for this part on the same inputs, and when; null when it has to be done. */
+  standing<T>(name: string, inputs: unknown): { value: T; at: string } | null {
+    const kept = this.shared && Object.hasOwn(this.kept, name) ? this.kept[name]! : null;
+    return kept && kept.inputsSha256 === this.hash(inputs) && youngEnough(kept.at, this.now()) ? { value: kept.value as T, at: kept.at } : null;
+  }
+
+  async keep(name: string, inputs: unknown, value: unknown): Promise<void> {
+    if (!this.shared) return;
+    this.kept[name] = { inputsSha256: this.hash(inputs), at: new Date(this.now()).toISOString(), value };
+    await writeJson(this.path, this.kept);
+  }
 }
 
 /**
  * The last check, when it passed on exactly the inputs there are now and is younger than `CHECK_STANDS_HOURS`:
  * replaying every recipe again would only find what it found. Null otherwise, also for a check from before the inputs were kept.
  */
-export async function checkStands(runDir: string, now = Date.now(), toolbox: { commit: string | null; dirty: boolean } = toolboxSource()): Promise<SiteCheck | null> {
+export async function checkStands(runDir: string, now = Date.now(), toolbox: ToolboxSource = toolboxSource()): Promise<SiteCheck | null> {
   const checkPath = join(runDir, SITE_CHECK_FILE);
   if (!existsSync(checkPath) || !existsSync(join(runDir, SITE_MODEL_FILE))) return null;
   // empty: a check that cannot be read does not stand, and is done again
   const check = await readJson<SiteCheck>(checkPath).catch(() => null);
   if (!check?.ok || !check.inputsSha256) return null;
-  const age = now - Date.parse(check.checkedAt);
-  if (!(age >= 0 && age < CHECK_STANDS_HOURS * 3_600_000)) return null;
+  // A recipe that was taken over from an earlier check is as old as the replay itself.
+  if (![check.checkedAt, ...check.replays.map((replay) => replay.replayedAt ?? check.checkedAt)].every((at) => youngEnough(at, now))) return null;
   return (await checkInputs(runDir, toolbox)) === check.inputsSha256 ? check : null;
 }
 
-async function checkSiteRecorded(runDir: string, options: { navigationDelayMs?: number; progress?: (line: string) => void }): Promise<SiteCheck> {
+/** What a check found for one recipe, as `CheckParts` keeps it. */
+interface CheckedEntry {
+  replay: SiteCheck["replays"][number];
+  hintsNl: string[];
+}
+
+/** The read requests of the model that the validator found nothing against. A message names the rule it is about by its place in the list. */
+function passedReads(model: unknown, problems: string[]): ReadRequest[] {
+  const rules = (model as { readRequests?: unknown } | null)?.readRequests;
+  return Array.isArray(rules) ? (rules as ReadRequest[]).filter((_, index) => !problems.some((problem) => problem.includes(`readRequests[${index}]`))) : [];
+}
+
+/** The windows a recipe opened and left alone that show a page of the site the inventory does not have. */
+export function newWindowsBeside(opened: string[], scope: Scope, inventory: Pick<Inventory, "pages">): string[] {
+  const plain = (url: string): string => url.split("#")[0]!;
+  const known = new Set(inventory.pages.map((page) => plain(page.url)));
+  return [...new Set(opened.filter((url) => /^https?:/.test(url)).map(plain))].filter((url) => urlInScope(scope, url) && !known.has(url));
+}
+
+async function checkSiteRecorded(runDir: string, options: CheckOptions): Promise<SiteCheck> {
   const startedAt = stepStart();
   const began = Date.now();
   // While it runs, a line per recipe: a check that a time limit cuts off still shows how far it came (#460).
@@ -592,6 +708,7 @@ async function checkSiteRecorded(runDir: string, options: { navigationDelayMs?: 
   const replays: SiteCheck["replays"] = [];
   const hintsNl: string[] = problems.length === 0 ? partsBesideRepresentative(parsed as SiteModel, inventory) : [];
   let operables: SiteCheck["operables"];
+  const parts = await CheckParts.open(runDir, options);
   /** A blockade noted since `since` stops the check: such a refusal is no problem of the model, and nothing is written as rejected. */
   const stopAfter = (since: number): void => {
     const noted = readBlockades(runDir).filter((entry) => Date.parse(entry.at) >= since);
@@ -615,16 +732,35 @@ async function checkSiteRecorded(runDir: string, options: { navigationDelayMs?: 
       // The read requests of the model passed the validator above; a recipe that searches is replayed with them, as the sweep will.
       const env: Env = { ...(await replayEnv(browser, runDir, options.navigationDelayMs === undefined ? {} : { navigationDelayMs: options.navigationDelayMs })), reads: withRunTerms(runDir, model.readRequests ?? []) };
       const term = searchTermForRun(runDir);
-      say(`${entries.length} ${entries.length === 1 ? "recept" : "recepten"} afspelen`);
-      for (const [index, entry] of entries.entries()) await timelineSpan(`check-site ${entry.kind} ${entry.id}`, async () => {
+      // The steps that close a blocker are skipped in another recipe when the blocker is gone already, so every part depends on them.
+      const everywhere = sharedByParts(model, recipes);
+      const plan = entries.map((entry) => {
+        const component = entry.kind === "component" ? model.components.find((candidate) => candidate.id === entry.id)! : null;
+        const inputs = { entry, recipe: recipes[entry.recipe], ...everywhere, ...(component ? { pageTypes: model.pageTypes, standsOn: component.pageTypes, siteWide: component.siteWide === true, viewport: component.viewport } : {}) };
+        const name = `${entry.kind} ${entry.id}`;
+        const standing = parts.standing<CheckedEntry>(name, inputs);
+        // Whether a page type where it does not open is accepted, is asked of the model as it is now.
+        const onPageTypes = standing?.value.replay.onPageTypes?.map((row) => ({ ...row, accepted: gapAccepted(model, entry.id, row.url) }));
+        const reused = standing && (onPageTypes ?? []).every((row) => row.reached || row.accepted) ? { replay: { ...standing.value.replay, ...(onPageTypes ? { onPageTypes } : {}), replayedAt: standing.at }, hintsNl: standing.value.hintsNl } : null;
+        return { entry, inputs, name, reused };
+      });
+      const toPlay = plan.filter((item) => !item.reused).length;
+      say(`${toPlay} ${toPlay === 1 ? "recept" : "recepten"} afspelen${toPlay < plan.length ? `; ${plan.length - toPlay} niet veranderd sinds een eerdere controle en overgenomen (--fresh speelt alles opnieuw af)` : ""}`);
+      for (const [index, { entry, inputs, name, reused }] of plan.entries()) if (reused) {
+        replays.push(reused.replay);
+        hintsNl.push(...reused.hintsNl);
+      } else await timelineSpan(`check-site ${entry.kind} ${entry.id}`, async () => {
         const entryStart = Date.now();
         const recipe = recipes[entry.recipe]!;
+        const problemsBefore = problems.length;
+        const entryHintsNl: string[] = [];
         let reasonNl: string | null = null;
         let before = "";
         let after = "";
         let sendsTo: SiteCheck["replays"][number]["sendsTo"];
         if (recipe.steps.length > MAX_RECIPE_STEPS) reasonNl = `het recept heeft ${recipe.steps.length} stappen, meer dan ${MAX_RECIPE_STEPS}; begin met een verse open en doe alleen wat nodig is`;
         else if (entry.kind === "blocker" && recipe.steps.some((step) => step.command === "goto")) reasonNl = "het recept van een blokkade gaat door naar een andere pagina; bewaar het direct na het sluiten, op de pagina waar je begon";
+        else if (entry.kind === "blocker" && recipe.steps.some(followsWindow)) reasonNl = "het recept van een blokkade gaat verder in een nieuw venster (--follow); een blokkade sluit je op de pagina waar ze ligt";
         else {
           // A part with sendsTo is replayed twice, and the addresses it opened or sent to have to fall under the pattern both times.
           const seen: string[][] = [];
@@ -645,6 +781,8 @@ async function checkSiteRecorded(runDir: string, options: { navigationDelayMs?: 
             }
             const replay = played.value;
             reasonNl = replay.reasonNl;
+            // A window the recipe opened and did not go on in: what is in it, nobody looked at (#574).
+            if (round === 0 && replay.surface) for (const url of newWindowsBeside(replay.surface.popups, env.scope, inventory)) entryHintsNl.push(`${entry.kind} "${entry.id}" (recept ${entry.recipe}): opent ${url} in een nieuw venster, en die pagina staat niet in de inventaris. Hoort ze bij het proces, neem het recept dan opnieuw op met --follow bij de stap die het venster opent.`);
             before = replay.before?.detail ?? "";
             after = replay.after?.detail ?? "";
             // A component's recipe has to end in what the component shows, on its own page: what it changed says whether it does.
@@ -654,7 +792,7 @@ async function checkSiteRecorded(runDir: string, options: { navigationDelayMs?: 
               const also = componentEffectNl(model, entry.id, entry.postcondition, replay.effect, { recipeOnly: true });
               if (also) reasonNl = `${reasonNl}. Ook met een andere postconditie keurt de controle dit recept af: ${also}`;
             }
-            else if (reasonNl === null && entry.kind === "component" && round === 0) hintsNl.push(`component "${entry.id}" (recept ${entry.recipe}): niet vastgelegd wat het recept veranderde, want ${replay.effectUnknownNl ?? "de pagina antwoordde niet"}. Of het recept eindigt in wat het onderdeel toont, is daarom niet gecontroleerd.`);
+            else if (reasonNl === null && entry.kind === "component" && round === 0) entryHintsNl.push(`component "${entry.id}" (recept ${entry.recipe}): niet vastgelegd wat het recept veranderde, want ${replay.effectUnknownNl ?? "de pagina antwoordde niet"}. Of het recept eindigt in wat het onderdeel toont, is daarom niet gecontroleerd.`);
             if (reasonNl !== null) break;
           }
           if (entry.sendsTo && reasonNl === null) {
@@ -671,12 +809,16 @@ async function checkSiteRecorded(runDir: string, options: { navigationDelayMs?: 
         const onPageTypes = entry.kind === "component" && reasonNl === null && recipe.start ? await componentOnPageTypes(env, model, entry.id, { ...recipe, start: recipe.start }, entry.postcondition) : undefined;
         stopAfter(entryStart);
         say(`${index + 1}/${entries.length} ${reasonNl === null ? "ok  " : "FOUT"} ${entry.kind} ${entry.id} (recept ${entry.recipe})`);
-        replays.push({ kind: entry.kind, id: entry.id, recipe: entry.recipe, ok: reasonNl === null, reasonNl, before, after, ...(onPageTypes ? { onPageTypes } : {}), ...(sendsTo ? { sendsTo } : {}) });
+        const replay: CheckedEntry["replay"] = { kind: entry.kind, id: entry.id, recipe: entry.recipe, ok: reasonNl === null, reasonNl, before, after, ...(onPageTypes ? { onPageTypes } : {}), ...(sendsTo ? { sendsTo } : {}) };
+        replays.push(replay);
+        hintsNl.push(...entryHintsNl);
         if (reasonNl !== null) problems.push(`${entry.kind} "${entry.id}" (recept ${entry.recipe}): ${reasonNl}`);
         for (const row of onPageTypes ?? []) {
           if (row.reached || row.accepted) continue;
           problems.push(`component "${entry.id}" (recept ${entry.recipe}): gaat op paginatype "${row.pageType}" (${row.url}) niet open in een staand venster van ${row.viewport.width} bij ${row.viewport.height}: ${row.reasonNl ?? "geen reden vastgelegd"}. ${notOpenedAdviceNl(row.reasonNl)}${model.components.find((component) => component.id === entry.id)?.siteWide ? ' Het onderdeel heeft "pageTypes": "all"; staat het niet op elke pagina, geef dan de lijst van paginatypen waar het wel staat.' : ""}`);
         }
+        // What went wrong is tried again by the next check: a page can have been slow.
+        if (problems.length === problemsBefore) await parts.keep(name, inputs, { replay, hintsNl: entryHintsNl } satisfies CheckedEntry);
       });
       // Another search term has to stand in the text of the page the explorer named.
       if (model.searchTerm) {
@@ -689,7 +831,7 @@ async function checkSiteRecorded(runDir: string, options: { navigationDelayMs?: 
       if (replays.every((replay) => replay.kind !== "blocker" || replay.ok)) {
         say("tellen wat er te bedienen is op elk paginatype");
         const countStart = Date.now();
-        const { counted, problems: notCounted, widths, leftScope } = await countOperables(env, model, recipes, () => stopAfter(countStart));
+        const { counted, problems: notCounted, widths, leftScope } = await countOperables(env, model, recipes, () => stopAfter(countStart), parts);
         stopAfter(countStart);
         const compared = uncoveredOperables(model, recipes, counted);
         hintsNl.push(...widthHints(model, recipes, widths));
@@ -716,19 +858,23 @@ async function checkSiteRecorded(runDir: string, options: { navigationDelayMs?: 
     }
   }
   // The inputs after the unused recipes were set aside: what a next check compares with.
-  const inputsSha256 = await checkInputs(runDir);
-  const check: SiteCheck = { ok: problems.length === 0, siteSha256: await sha256File(path), ...(inputsSha256 ? { inputsSha256 } : {}), checkedAt: new Date().toISOString(), seconds: Math.round((Date.now() - began) / 1000), problems, replays, unusedRecipes, ...(operables ? { operables } : {}), ...(hintsNl.length > 0 ? { hintsNl } : {}) };
+  const inputsSha256 = await checkInputs(runDir, options.toolbox);
+  const reused = replays.filter((replay) => replay.replayedAt !== undefined).length;
+  // A read request that holds by itself passes in a session, whatever else is still wrong with the model (#460).
+  const reads = passedReads(parsed, problems);
+  const check: SiteCheck = { ok: problems.length === 0, siteSha256: await sha256File(path), ...(inputsSha256 ? { inputsSha256 } : {}), checkedAt: new Date().toISOString(), seconds: Math.round((Date.now() - began) / 1000), problems, replays, ...(reused > 0 ? { reused } : {}), reads, unusedRecipes, ...(operables ? { operables } : {}), ...(hintsNl.length > 0 ? { hintsNl } : {}) };
   await writeJson(join(runDir, SITE_CHECK_FILE), check);
   // Which read requests the run lets through is part of its record, as the permission to write is.
   if (check.ok) await recordReads(runDir, withRunTerms(runDir, (await readSiteModel(runDir))?.readRequests ?? []));
-  await writeManifest(runDir, { command: "check-site", startedAt, ok: check.ok, problems: problems.length, replays: replays.length });
+  await writeManifest(runDir, { command: "check-site", startedAt, ok: check.ok, problems: problems.length, replays: replays.length, ...(reused > 0 ? { replaysReused: reused } : {}) });
   return check;
 }
 
 /** For the next task of the explorer: how long the last check took, and what that means for the command. */
-export function lastCheckDurationNl(seconds: number, replays: number): string {
+export function lastCheckDurationNl(seconds: number, replays: number, reused = 0): string {
   const minutes = Math.max(1, Math.round(seconds / 60));
-  const span = `${minutes} ${minutes === 1 ? "minuut" : "minuten"} voor ${replays} ${replays === 1 ? "recept" : "recepten"}`;
+  const played = replays - reused;
+  const span = `${minutes} ${minutes === 1 ? "minuut" : "minuten"} voor ${played} ${played === 1 ? "recept" : "recepten"}${reused > 0 ? ` (${reused} overgenomen van een eerdere controle)` : ""}`;
   return seconds >= 300
     ? `De vorige controle van stap 7 duurde ${span}. Geeft je shell een commando minder tijd, start de controle dan op de achtergrond en lees haar uitvoer als ze klaar is: ze schrijft per recept een regel terwijl ze loopt.`
     : `De vorige controle van stap 7 duurde ${span}.`;

@@ -256,7 +256,7 @@ export const EVIDENCE: Evidence[] = [
   },
   // Documents: the facts that `documents` writes per document of the sample.
   { defect: "1.3.1-agenda-pdf", whereNl: "documents/<document>/facts.json: de pdf is gelezen en heeft geen tags", found: (look) => { const facts = documentFacts(look, "/documenten/agenda-raadsvergadering-2026-03-12.pdf"); return facts?.status === "read" && facts.pdf?.tagged === false; } },
-  { defect: "1.3.1-begroting-pdf", agentNl: "Het bestand is groter dan de 250 MB die de toolbox ophaalt. Dat het geen tags heeft, ziet alleen wie het zelf opent." },
+  { defect: "1.3.1-begroting-pdf", whereNl: "documents/<document>/facts.json: de pdf van 262 MB is gelezen en heeft geen tags", found: (look) => { const facts = documentFacts(look, "/documenten/begroting-2027.pdf"); return facts?.status === "read" && facts.partialNl === undefined && facts.pdf?.tagged === false; } },
   { defect: "1.3.1-ontheffing-docx", whereNl: "documents/<document>/facts.json: office.fakeHeadings noemt de vette alinea's", found: (look) => list(documentFacts(look, "/documenten/ontheffing-parkeren.docx")?.office?.fakeHeadings).length > 0 },
   { defect: "1.3.1-afvalwijzer-extern", agentNl: "Het document staat op een ander domein. De toolbox telt het en haalt het niet op." },
   { defect: "1.1.1-plattegrond", whereNl: "documents/<document>/facts.json: tekstherkenning leest woorden in de afbeelding", found: (look) => (documentFacts(look, "/documenten/plattegrond-gemeentehuis.png")?.image?.recognisedWords ?? 0) > 0 },
