@@ -4,6 +4,7 @@ import {
   citedObservations,
   failedEngineRules,
   frameFocusProblems,
+  notLoadedProblems,
   KINDS_AFTER_FINISH,
   NOT_SENT,
   notSentOrigins,
@@ -1016,4 +1017,22 @@ test("a finding does not rest on instruments that found nothing (#967)", () => {
   assert.equal(problems("2.4.1", "j122-0011"), "");
   assert.equal(problems("2.4.1", "j122-0010", "j122-0013"), "");
   assert.equal(problems("2.4.3", "j122-0010"), "", "for another criterion a walk cut short shows what it walked");
+});
+
+test("a finding on what stands on a page only because a request failed in this run is refused, at every criterion", () => {
+  const url = "https://site.test/nieuws/";
+  const legend = {
+    P05: { url, partsNotLoaded: { rows: [{ party: "voorlezen.test", reasonNl: "POST voorlezen.test/taal is mislukt.", texts: [{ text: "An error has occurred, try again", where: "#main > div > p" }, { text: "[?]", where: "#main > div > p > a" }] }] } },
+    P06: { url: "https://site.test/anders/" },
+  };
+  const at = (path: string[] | null) => ({ page: { url }, target: path ? { path } : null, state: null, result: {} });
+  const records = new Map<string, object>([["a-1", at(null)], ["a-2", at(["#main > div > p > a"])], ["a-3", at(["#main > h1"])]]) as unknown as Parameters<typeof notLoadedProblems>[2];
+  const verdict = (location: object, evidence: string[], criterion = "2.4.4"): Verdict => ({ criterion, outcome: "failed", rule: "R2", summaryNl: "", observations: [], findings: [{ key: "F1", locations: [{ page: "P05", where: "voorleesblok", ...location }], evidence }] }) as unknown as Verdict;
+  for (const criterion of ["2.4.4", "3.1.2", "1.4.3"]) assert.match(notLoadedProblems(verdict({ text: "An error has occurred, try again [?]" }, ["a-1"], criterion), legend, records).join(), /did not load in this run.*no finding at any criterion/, criterion);
+  assert.equal(notLoadedProblems(verdict({ text: "[?]" }, ["a-1"]), legend, records).length, 1);
+  assert.equal(notLoadedProblems(verdict({}, ["a-1", "a-2"]), legend, records).length, 1, "measured only at an element of that part");
+  // What a visitor sees as well stays a finding: another element, another page, and a text that only holds the same few characters.
+  assert.deepEqual(notLoadedProblems(verdict({}, ["a-2", "a-3"]), legend, records), []);
+  assert.deepEqual(notLoadedProblems(verdict({ text: "Meer plek voor de fiets [?]" }, ["a-3"]), legend, records), []);
+  assert.deepEqual(notLoadedProblems(verdict({ page: "P06", text: "An error has occurred, try again" }, ["a-1"]), legend, records), []);
 });
