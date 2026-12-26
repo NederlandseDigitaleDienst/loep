@@ -57,6 +57,7 @@
   var haze = one('#waas');
   function showPanel(open) {
     panel.hidden = !open;
+    /*@bad 2.4.3-filterpaneel*/panel.style.position = 'absolute'; panel.style.top = panelButton.offsetTop + panelButton.offsetHeight + 'px';/*@good*//*@end*/
     haze.hidden = !open;
     panelButton.setAttribute('aria-expanded', String(open));
   }

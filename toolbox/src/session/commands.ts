@@ -15,6 +15,7 @@ import { elementContrast, type ContrastMeasurement } from "../instruments/contra
 import { focusIndicatorOf } from "../instruments/focus.ts";
 import { distinctByColour, type Side, type Vision, type VisionRatios } from "../instruments/distinct.ts";
 import { colourModeView, type Fate } from "../instruments/forced.ts";
+import { picture as drawnPicture } from "../instruments/thumb.ts";
 import { startAtTop } from "../instruments/focusstart.ts";
 import { tabWalk, withoutSmoothScrolling } from "../instruments/keyboard.ts";
 import { agreementLine, measuredBy, TOOLBOX_VERSION } from "../instruments/methods.ts";
@@ -30,7 +31,7 @@ import { OriginBlocked } from "./blockade.ts";
 import { paste, press } from "./inputs.ts";
 import type { Images } from "./observations.ts";
 import { media } from "./media-command.ts";
-import { actWith, axWith, contrastWith, focusWith, holdLive, lang, layoutWith, motion, name, ocrCommand, restoreLive, rules, source, targetWith, taborderWith, type Services } from "./opinions.ts";
+import { actWith, axWith, contrastWith, focusWith, holdLive, lang, layoutWith, motion, name, ocrCommand, pointedBox, restoreLive, rules, source, targetWith, taborderWith, type Services } from "./opinions.ts";
 import { fittingTestValue, kindHintNl, readConstraints } from "../lib/fitting-value.ts";
 import { KEY_PATTERN, TEST_VALUES, testValuesForRun } from "./safety.ts";
 import { speakActs, speakWith } from "./speak.ts";
@@ -698,10 +699,48 @@ const look: Handler = async (context, _args, options) => {
   };
 };
 
+/** The longest side a piece of an element is enlarged to, in pixels of its picture, and the most times it is enlarged. */
+const ENLARGED = { side: 1000, times: 8 } as const;
+
+/**
+ * A piece of an element, drawn again at a larger scale. A drawing or photo that is only small on the
+ * page is misread at its own size: two agents read one and the same picture differently, and one of
+ * them turned an approval around on it. The picture has no place in a report: it has its own scale.
+ */
+async function enlargedPiece(context: Context, target: TargetInfo, at: string | boolean): Promise<Outcome> {
+  const { surface: { page }, images } = context;
+  const piece = pointedBox(at, target.box);
+  const viewport = page.viewportSize()!;
+  if (piece.width > viewport.width || piece.height > viewport.height) throw new UsageError(`--at: het kader is groter dan het venster van ${viewport.width} bij ${viewport.height} pixels; kies een kleiner kader`);
+  const placed = await page.evaluate(({ ref, piece }) => {
+    const element = (window as unknown as { __loeps: { get: (ref: number) => HTMLElement | null } }).__loeps.get(ref)!;
+    const original = [window.scrollX, window.scrollY] as [number, number];
+    const outside = (): DOMRect | null => {
+      const rect = element.getBoundingClientRect();
+      const [left, top] = [rect.left + piece.x, rect.top + piece.y];
+      return left < 0 || top < 0 || left + piece.width > innerWidth || top + piece.height > innerHeight ? rect : null;
+    };
+    if (outside()) element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+    // An element larger than the window: the piece itself goes to the middle.
+    const rect = outside();
+    if (rect) window.scrollBy({ left: rect.left + piece.x + piece.width / 2 - innerWidth / 2, top: rect.top + piece.y + piece.height / 2 - innerHeight / 2, behavior: "instant" });
+    const now = element.getBoundingClientRect();
+    return { original, x: now.x + piece.x, y: now.y + piece.y };
+  }, { ref: target.ref, piece });
+  const scale = Math.max(1, Math.min(ENLARGED.times, ENLARGED.side / Math.max(piece.width, piece.height)));
+  const path = images.image();
+  const drawn = await drawnPicture(page, { x: placed.x, y: placed.y, width: piece.width, height: piece.height }, scale);
+  await writeFile(path, PNG.sync.write(drawn));
+  await page.evaluate(([left, top]) => window.scrollTo({ left: left!, top: top!, behavior: "instant" }), placed.original);
+  const times = Math.round((drawn.width / piece.width) * 10) / 10;
+  return { result: { box: target.box, at: piece, times }, print: { image: images.relative(path), at: `${piece.x},${piece.y},${piece.width},${piece.height}`, times, size: `${drawn.width}x${drawn.height}` } };
+}
+
 const crop: Handler = async (context, _args, options) => {
   const { surface, images } = context;
   const { page } = surface;
   const target = needTarget(context);
+  if (options.at !== undefined) return enlargedPiece(context, target, options.at);
   const margin = numberOption(options, "margin", 16, 200);
   const viewport = page.viewportSize()!;
   const path = images.image();

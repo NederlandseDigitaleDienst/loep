@@ -73,7 +73,7 @@ Zoek een tegenvoorbeeld. Kijk waar de beoordelaar niet keek:
 
 Een goedkeuring omdraaien mag, en is nodig als ze niet klopt. Maar een bevinding die in deze ronde ontstaat, maakt niemand na jou nog na. Beantwoord daarom eerst, per bevinding, deze vragen:
 
-1. **Verschil je van mening over een feit of over de regel?** Lees wat het eerdere oordeel over deze plek zegt, ook bij `candidates`. Zag de vorige agent iets niet, of mat jij iets anders: laat dat met je eigen waarneming zien. Zag de vorige agent hetzelfde als jij en noemde die het geen fout, dan beslist de tekst van de procedure en niet jouw lezing: draai alleen om als de procedure dit geval een fout noemt.
+1. **Verschil je van mening over een feit of over de regel?** Lees wat het eerdere oordeel over deze plek zegt, ook bij `candidates`. Zag de vorige agent iets niet, of mat jij iets anders: laat dat met je eigen waarneming zien. Gaat het om wat er op een afbeelding staat, vergroot dat stuk dan eerst (`crop <ref> --at x,y,breedte,hoogte`), en doe dat ook bij de herhaling: dezelfde uitsnede nog eens bekijken geeft dezelfde vergissing. Zag de vorige agent hetzelfde als jij en noemde die het geen fout, dan beslist de tekst van de procedure en niet jouw lezing: draai alleen om als de procedure dit geval een fout noemt.
 2. **Noemt de procedure precies dit een fout?** Leg elke voorwaarde van de beslisregel naast wat je zag. Geldt er één niet, dan geldt de regel niet. Lees ook de uitzonderingen, in de regel zelf, in de werkwijze en bij de valkuilen.
 3. **Kan de bezoeker er op een andere manier bij?** Ga na wat de procedure als uitweg toestaat, zoals scrollen of een andere knop met dezelfde functie, en probeer het.
 

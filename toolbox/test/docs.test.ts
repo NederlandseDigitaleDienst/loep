@@ -1051,6 +1051,13 @@ test("procedure 3.3.4 leaves a held-back request open only after the decision ru
   assert.match(step, /Pas eerst de beslisregels toe; keurt geen daarvan af, dan blijft het een open punt `versturen niet toegestaan:`/);
 });
 
+test("procedure 3.3.4 stays open for a login only when the run did not log in", () => {
+  const rule = (id: string): string => read("procedures/3.3.4.md").split("\n").find((line) => line.startsWith(`- ${id}.`))!;
+  assert.match(rule("R4"), /geen inlog gevonden of de run is ingelogd/);
+  assert.match(rule("R5"), /geen inlog op of de run is ingelogd/);
+  assert.match(rule("R6"), /er is een inlog en de run is niet ingelogd/);
+});
+
 test("procedure 3.3.4 does not fail on a sentence that only says an action cannot be undone", () => {
   const text = read("procedures/3.3.4.md");
   const rules = text.slice(text.indexOf("## Beslisregels"), text.indexOf("## Bewijs bij goedkeuring"));
