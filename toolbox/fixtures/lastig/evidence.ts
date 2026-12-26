@@ -301,8 +301,8 @@ export const HARD_EVIDENCE: HardEvidence[] = [
   // 4.1.x
   {
     case: "4.1.2-uitklapmenu", whereNl: "dialogs: triggerState, wat de knop meldt voor en na het openen",
-    right: (look) => { const state = opened(look, "4.1.2", "Op pad")?.triggerState; return state?.before.expanded === "false" && state.after.expanded === "true"; },
-    seen: (look) => { const state = opened(look, "4.1.2", "Op pad")?.triggerState; return state !== undefined && state.after.expanded === null; },
+    right: (look) => { const state = opened(look, "4.1.2", "Menu")?.triggerState; return state?.before.expanded === "false" && state.after.expanded === "true"; },
+    seen: (look) => { const state = opened(look, "4.1.2", "Menu")?.triggerState; return state !== undefined && state.after.expanded === null; },
   },
   {
     case: "4.1.2-doelanker", whereNl: "controls.clickableNotFocusable: clickableBecause",
