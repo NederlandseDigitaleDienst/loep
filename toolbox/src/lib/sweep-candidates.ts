@@ -120,6 +120,26 @@ export function silentExpanderCandidates(run: RunData): SweepCandidate[] {
   return [...byTrigger.values()].map(({ places, ...candidate }) => ({ ...candidate, ...(places.length > 1 ? { places } : {}) }));
 }
 
+/**
+ * Candidates for 1.1.1 from the picture files a page links to, such as a floor plan or a technical drawing. The file cannot
+ * hold an alternative, so all it says has to stand in the link or beside it. A judge saw the sizes in a table and called the
+ * drawing covered, while where the parts lie stood nowhere; a ruling of its own asks for the comparison part by part.
+ */
+export function pictureFileCandidates(run: RunData): SweepCandidate[] {
+  return (run.documents ?? []).flatMap(({ label, item, facts }) => {
+    if (facts?.status !== "read" || facts.kind !== "image") return [];
+    const from = item.linkedFrom.map((link) => ({ text: link.text, page: run.pages.find((page) => page.item.url === link.page)?.label })).sort((a, b) => Number(!a.page) - Number(!b.page))[0];
+    return [{
+      criterion: "1.1.1",
+      page: from?.page ?? label,
+      where: `het beeldbestand ${label}${from ? `, achter de link "${from.text}"` : ""}`,
+      evidence: facts.files.pageImages.slice(0, 1),
+      noteNl: "Dit bestand is zelf een beeld en kan geen tekstalternatief hebben. Noem wat het beeld toont, ook waar de delen liggen, en zoek per deel de tekst bij de link. Alleen een titel of de maten is niet genoeg.",
+      support: "gemeten" as const,
+    }];
+  });
+}
+
 /** A ratio as the report writes it: a decimal comma. */
 const ratioNl = (ratio: number): string => String(ratio).replace(".", ",");
 
@@ -402,9 +422,10 @@ const SOURCES: [prefix: string, find: (run: RunData) => SweepCandidate[]][] = [
   ["S-H", helpCandidates],
   ["S-A", hoverCandidates],
   ["S-T", silentExpanderCandidates],
+  ["S-B", pictureFileCandidates],
 ];
 
-/** Every candidate that code found in the sweep, numbered per source: `S-K01`, `S-M01`, `S-C01`, `S-G01`, `S-V01`, `S-H01`, `S-A01`, `S-T01` and on. */
+/** Every candidate that code found in the sweep, numbered per source: `S-K01`, `S-M01`, `S-C01`, `S-G01`, `S-V01`, `S-H01`, `S-A01`, `S-T01`, `S-B01` and on. */
 export function sweepCandidates(run: RunData): Candidate[] {
   return SOURCES.flatMap(([prefix, find]) => find(run).map((candidate, index) => ({ id: `${prefix}${String(index + 1).padStart(2, "0")}`, ...candidate })));
 }

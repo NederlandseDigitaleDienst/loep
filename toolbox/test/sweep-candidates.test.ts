@@ -287,3 +287,13 @@ test("4.1.2: a button that shows and hides something without another state is on
   // It reports its state, it does not hide what it showed, or it opened a dialog: nothing for this measurement.
   assert.deepEqual(found([silent("Meldt", { stateChanged: true } as Partial<DialogState>), silent("Blijft open", {}, false), silent("Niet gemeten", {}, null), silent("Venster", { kind: "dialoog" } as Partial<DialogState>)]), []);
 });
+
+test("1.1.1: a picture file a page links to is a candidate at that page, and a pdf or an unread file is not", () => {
+  const file = (label: string, kind: string, status = "read", page = "http://site.test/") => ({ label, item: { url: `http://site.test/${label}`, linkedFrom: [{ page: "http://site.test/elders", text: "Tekening" }, { page, text: "Ontwerptekening" }] }, facts: { status, kind, files: { pageImages: [`documents/${label}/page-1.png`] } } });
+  const found = (...documents: object[]) => sweepCandidates(runWith([], { documents } as unknown as Partial<RunData>));
+  const [candidate, ...rest] = found(file("D01", "pdf"), file("D02", "image"), file("D03", "image", "failed"));
+  assert.deepEqual(rest, []);
+  assert.deepEqual([candidate!.id, candidate!.criterion, candidate!.page, candidate!.where, candidate!.support], ["S-B01", "1.1.1", "P01", 'het beeldbestand D02, achter de link "Ontwerptekening"', "gemeten"]);
+  assert.deepEqual(candidate!.evidence, ["documents/D02/page-1.png"]);
+  assert.equal(found(file("D02", "image", "read", "http://site.test/buiten"))[0]!.page, "D02", "no page of the sample links to it");
+});
