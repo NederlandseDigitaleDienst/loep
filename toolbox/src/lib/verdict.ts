@@ -1787,6 +1787,11 @@ const CANDIDATE_ASPECTS = {
 } as const;
 export type CandidateAspect = keyof typeof CANDIDATE_ASPECTS;
 
+/** The identifier of a candidate another criterion passed on: "X247-01", "XV247-01", "XA247-01". */
+const RECEIVED = /^X[VA]?\d+-\d+$/;
+/** A reason that places something at another criterion: "hoort bij criterium 2.4.3", "valt onder 2.4.3". */
+const BELONGS_TO = /\b(?:hoort|horen|valt|vallen)\s+(?:\w+\s+){0,2}(?:bij|onder)\s+(?:criterium\s+)?(\d\.\d\.\d{1,2})(?!\d)/gi;
+
 /**
  * What a ruling on a candidate of the sweep has to answer. The code measured the difference, so it is not reasoned
  * away: setting it aside takes an observation of one's own, and when pages differ from each other, one on each side.
@@ -1809,6 +1814,15 @@ function candidateProblems(verdict: Partial<Verdict>, context: InstrumentContext
       }
     }
     if (ruling.ruling === "otherCriterion" && candidate.foundUnder !== undefined && ruling.criterion === candidate.foundUnder) problems.push(`${at}: "${candidate.id}" is a finding under ${candidate.foundUnder} already. The question here is whether ${context.criterion} is broken as well: rule "finding", or "noIssue" with your own observation and what ${context.criterion} asks that this does not break`);
+    if (RECEIVED.test(candidate.id) && candidate.foundUnder === undefined && typeof context.procedureText === "string" && isText(ruling.reasonNl)) {
+      // Another criterion saw this and placed it here. Sending it on, or back, on one's own reading is how a defect three
+      // criteria saw ended at none of them: 2.4.3 gave it to 2.4.7, that one to 2.4.11, and that one to 2.4.3 again.
+      if (ruling.ruling === "otherCriterion" && typeof ruling.criterion === "string" && !quotesProcedure(ruling.reasonNl, context.procedureText, ruling.criterion)) {
+        problems.push(`${at}: "${candidate.id}" was placed here by another criterion. Passing it on to ${ruling.criterion} rests on the procedure, not on your own reading: quote in reasonNl, between quotation marks and word for word (at least ${MIN_PROCEDURE_QUOTE} characters), the passage of the procedure for this criterion that places this under ${ruling.criterion} and names it. Is there no such passage, decide it here: "finding", or "noIssue" with what you saw that makes it no defect`);
+      }
+      const elsewhere = ruling.ruling === "noIssue" ? [...ruling.reasonNl.matchAll(BELONGS_TO)].map((match) => match[1]!).find((id) => id !== context.criterion) : undefined;
+      if (elsewhere && !quotesProcedure(ruling.reasonNl, context.procedureText, elsewhere)) problems.push(`${at}: "noIssue" says that nothing is wrong, and reasonNl says that it belongs to ${elsewhere}. Is something wrong, then rule "finding" here, or "otherCriterion" with the passage of the procedure that places it there; is nothing wrong, say what you saw that makes it no defect`);
+    }
     if (ruling.ruling === "finding" && candidate.aspect !== undefined) {
       const aspect = CANDIDATE_ASPECTS[candidate.aspect];
       const finding = (Array.isArray(verdict.findings) ? verdict.findings : []).find((entry) => entry?.key === ruling.finding);
@@ -1950,7 +1964,7 @@ export function validateCandidates(input: unknown, context: CandidateContext): s
  * a rule changes, so a refusal can say that the verdict was accepted under an earlier one. `evaluate` applies
  * the rules again whatever the stamp says, so a version that was not raised lets nothing through.
  */
-export const VERDICT_RULES_VERSION = 3;
+export const VERDICT_RULES_VERSION = 4;
 
 /** Every observation id a verdict leans on, sorted: what a stamp binds the verdict to. */
 export function citedObservations(verdict: Verdict, observations: { has(ref: string): boolean }): string[] {

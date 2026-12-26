@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { crossCandidates, crossLoops } from "../src/commands/instrument-tasks.ts";
+import { circlePoints, crossCandidates, crossLoops } from "../src/commands/instrument-tasks.ts";
 import { consistency } from "../src/lib/extractors.ts";
 import { movedItems, orderChange, sameNavigation } from "../src/lib/item-order.ts";
 import type { PageData, RunData } from "../src/lib/rundata.ts";
@@ -192,4 +192,36 @@ test("a finding of a neighbour is never closed as a loop, nor handed back: it is
   assert.deepEqual(crossLoops(passing, "3.2.3", new Map()).loops, []);
   const back: Verdict = { ...pass([]), candidates: [{ id: "X326-02", ruling: "otherCriterion", criterion: "3.2.6", reasonNl: "Dat staat daar al." }], crossCandidates: [{ criterion: "3.2.6", page: "P03", where: "menu", evidence: ["b-1-0002"], noteNl: "Contact staat vooraan in het menu." }] };
   assert.match(validateJudgeVerdict(back, context({ id: "X326-02", support: "bekeken", foundUnder: "3.2.6" })).join(), /is a finding under 3\.2\.6 already/);
+});
+
+const covered = "Wisselen stoppen ligt met focus achter het open menu.";
+const passes = (from: string, to: string, extra: Partial<Verdict> = {}): Verdict => verdict(from, [], { crossCandidates: [{ criterion: to, page: "P01", where: `de knop onder het menu, volgens ${from}`, evidence: [], noteNl: covered }], ...extra });
+const ruled = (id: string, ruling: "otherCriterion" | "finding" | "noIssue", criterion?: string): Pick<Verdict, "candidates"> => ({ candidates: [{ id, ruling, reasonNl: covered, ...(criterion ? { criterion } : {}) }] });
+
+test("what three criteria pass on in a circle is an open point for a person at the first of them, unless one of them decided", () => {
+  // As on the test site: 2.4.11 gave it to 2.4.3, that one to 2.4.7, and that one to 2.4.11 again.
+  const round = (last: Verdict): Map<string, { a: Verdict; final?: Verdict; finish?: Verdict }> => new Map([
+    ["2.4.11", { a: passes("2.4.11", "2.4.3"), finish: last }],
+    ["2.4.3", { a: verdict("2.4.3", []), final: passes("2.4.3", "2.4.7", ruled("X2411-01", "otherCriterion", "2.4.7")) }],
+    ["2.4.7", { a: verdict("2.4.7", []), finish: passes("2.4.7", "2.4.11", ruled("XV243-01", "otherCriterion", "2.4.11")) }],
+  ]);
+  const circle = round(verdict("2.4.11", [], ruled("XA247-01", "otherCriterion", "2.4.3")));
+  assert.deepEqual(circlePoints(circle, "2.4.3"), ["mens nodig: 2.4.3, 2.4.7, 2.4.11 en weer 2.4.3 gaven dit aan elkaar door, en geen van die criteria besliste erover. Beslis of het een gebrek is en bij welk criterium: P01 (de knop onder het menu, volgens 2.4.7)"]);
+  assert.deepEqual([circlePoints(circle, "2.4.7"), circlePoints(circle, "2.4.11")], [[], []], "one place, so a person decides once");
+  for (const ruling of ["finding", "noIssue"] as const) assert.deepEqual(circlePoints(round(verdict("2.4.11", [], ruled("XA247-01", ruling))), "2.4.3"), []);
+});
+
+test("a candidate from another criterion is decided, or passed on with the passage of the procedure that places it there", () => {
+  const procedureText = "- Staat de focus achter een open dialoog, dan is dat een fout voor 2.4.3.\n- Een aanduiding die ontbreekt, hoort bij criterium 2.4.7.";
+  const held = { ...context({ id: "X247-01", support: "bekeken" }, "2.4.11"), procedureText };
+  const problems = (ruling: "otherCriterion" | "noIssue", reasonNl: string, given: JudgeContext = held): string => {
+    const crossCandidates = ruling === "otherCriterion" ? [{ criterion: "2.4.3", page: "P03", where: "de knop", evidence: ["b-1-0002"], noteNl: covered }] : undefined;
+    return validateJudgeVerdict({ ...pass([]), criterion: "2.4.11", candidates: [{ id: given.candidateIds[0]!, ruling, reasonNl, evidence: ["b-1-0002"], ...(ruling === "otherCriterion" ? { criterion: "2.4.3" } : {}) }], ...(crossCandidates ? { crossCandidates } : {}) }, given).join("\n");
+  };
+  assert.match(problems("otherCriterion", "Het menu is zelf geopend; dat hoort bij 2.4.3."), /placed here by another criterion/);
+  assert.doesNotMatch(problems("otherCriterion", 'De procedure zegt: "Staat de focus achter een open dialoog, dan is dat een fout voor 2.4.3."'), /placed here by another/);
+  assert.match(problems("noIssue", "Het menu is zelf geopend, dus dit hoort bij criterium 2.4.3."), /reasonNl says that it belongs to 2\.4\.3/);
+  assert.doesNotMatch(problems("noIssue", "De knop is met focus voor de helft te zien."), /belongs to/);
+  // A candidate of the walk was placed here by nobody.
+  assert.doesNotMatch(problems("otherCriterion", "Dat hoort bij 2.4.3.", { ...context({ id: "P03-K01", support: "bekeken" }, "2.4.11"), procedureText }), /placed here/);
 });

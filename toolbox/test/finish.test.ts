@@ -659,7 +659,7 @@ test("a candidate two criteria pass on to each other closes the loop: it opens n
   // The finishing round of 4.1.2 measures the same name of the same region, and passes it back: role and name are there.
   const again = measure(loop, "a-412", "name", REGION);
   const evidence = await loop.passEvidence("4.1.2", "a-412");
-  const back = "Rol region en naam Collectie zijn er; of die naam de rij beschrijft, hoort bij 2.4.6.";
+  const back = "Rol region en naam Collectie zijn er; of die naam de rij beschrijft, hoort bij 2.4.6. In de procedure: \"Of een naam duidelijk genoeg is, hoort bij 2.4.4 en 2.4.6.\"";
   loop.write(join("verdicts", "4.1.2", "afmaak.json"), { criterion: "4.1.2", outcome: "passed", rule: "R1", summaryNl: "Ook het gebied met de evenementen heeft een rol en een naam.", observations: [loop.seen(evidence), { ...loop.seen([again]), ruling: "otherCriterion" }], findings: [], candidates: [{ id: "XV246-01", ruling: "otherCriterion", criterion: "2.4.6", reasonNl: back, evidence: [again] }], crossCandidates: [{ criterion: "2.4.6", page: "P1", where: "het gebied met de evenementen", evidence: [again], noteNl: NAME_ONLY }], finish: { points: [{ point: 1, settled: true, howNl: "De naam van het gebied gemeten: rol region, naam Collectie.", evidence: [again] }], coverageNl: "Gemeten op 2 van de 2 pagina's.", findings: [] } } satisfies Verdict);
   assert.deepEqual(await checkInstrumentVerdict(loop.dir, "4.1.2", "finish"), []);
 
