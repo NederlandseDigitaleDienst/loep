@@ -76,7 +76,7 @@ Een rapport wordt gepubliceerd. De sessiebestanden van een inlog kan een agent n
 
 Elke agent die loep zelf start, draait achter een grens van het besturingssysteem: [bubblewrap](https://github.com/containers/bubblewrap) op Linux, `sandbox-exec` op macOS. Hoe die werkt en wat je ervoor nodig hebt, staat in [docs/harnas.md](docs/harnas.md#de-grens-om-een-agent). Kan de grens niet staan, dan start er geen agent. Alleen jij kunt haar uitzetten, met `LOEP_AGENT_FENCE=off`. Dat staat dan in het log van de run, in het logboek van elke agent en in `loep doctor`.
 
-**Op macOS is de grens alleen beproefd met OpenCode, op één Mac** (macOS 26.7, Apple silicon). Met Claude Code is ze daar nog niet gedraaid. **Dat ze ook persoonlijke mappen afsluit, is nog op geen enkele Mac gedraaid.** `loep doctor` probeert de grens op je eigen computer: het start een programma dat eruit wil en kijkt wat er lukte. Staat er bij `grens` niet `houdt`, vertrouw haar dan niet.
+**Op macOS is de grens alleen beproefd met OpenCode, op één Mac** (macOS 26.7, Apple silicon). Met Claude Code is ze daar nog niet gedraaid. Dat ze persoonlijke mappen afsluit, is op die Mac in een losse proef gezien bij twee mappen, `~/Documents` en `~/Library/Containers`. De andere mappen op de lijst zijn niet geprobeerd. `loep doctor` probeert de grens op je eigen computer: het start een programma dat eruit wil en kijkt wat er lukte. Staat er bij `grens` niet `houdt`, vertrouw haar dan niet.
 
 Wat de grens niet tegenhoudt:
 

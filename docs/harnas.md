@@ -236,7 +236,7 @@ profile bwrap /usr/bin/bwrap flags=(unconfined) {
 
 Laad het met `sudo apparmor_parser -r /etc/apparmor.d/bwrap`. Op die computer kan dan elk programma via bubblewrap een eigen omgeving maken, zoals op Debian en Fedora.
 
-Op macOS gebruikt loep `sandbox-exec`, dat al op je computer staat. Dat profiel is alleen beproefd met OpenCode, op één Mac (macOS 26.7, Apple silicon), en nog niet met Claude Code. Draai daarom eerst `loep doctor`. **Dat de grens ook persoonlijke mappen afsluit, is nog op geen enkele Mac gedraaid.**
+Op macOS gebruikt loep `sandbox-exec`, dat al op je computer staat. Dat profiel is alleen beproefd met OpenCode, op één Mac (macOS 26.7, Apple silicon), en nog niet met Claude Code. Draai daarom eerst `loep doctor`. Dat de grens persoonlijke mappen afsluit, is op die Mac in een losse proef gezien bij twee mappen: `~/Documents` en `~/Library/Containers`. De andere mappen zijn niet geprobeerd.
 
 ### Je persoonlijke mappen
 
@@ -249,6 +249,8 @@ Staat loep zelf, een onderzoek of het programma van de agent in zo'n map, bijvoo
 Een agent neemt de dichtstbijzijnde git-repository boven zijn werkmap als zijn project. Is je thuismap zelf een repository, ook een lege, dan is dat dus je hele thuismap. OpenCode loopt daar bij de start doorheen en bekijkt de namen van alle mappen en bestanden. Claude Code zet de uitvoer van `git status` in de vraag aan het model, met de namen van je mappen.
 
 Daarom maakt loep van elke werkmap een eigen, lege repository (`.git` in `.loep/<site>/`). Dat gebeurt ook als de grens uit staat. Een agent kan er niets in schrijven. Draait een agent zelf `git` in de map van een onderzoek, dan zoekt git ook niet verder omhoog (`GIT_CEILING_DIRECTORIES`). Een onderzoek dat buiten de map van loep staat, krijgt zijn werkmap in `.loep/.elders/`.
+
+OpenCode leest bij de start nog wel één keer de namen in elke map boven zijn werkmap, ook in je thuismap. In een proef op Linux stond geen van die namen in de vragen aan het model.
 
 Valt de map van loep zelf onder een andere repository, dan meldt `loep doctor` dat achter `git`. Loep heeft daar geen last van, maar andere programma's nemen dan wel die hele map als project.
 
