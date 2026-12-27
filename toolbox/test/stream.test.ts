@@ -167,6 +167,7 @@ async function youtubeLike(onPlay: string): Promise<{ page: Page; asked: string[
     const url = new URL(route.request().url());
     if (route.request().method() === "POST") asked.push(url.pathname);
     if (url.pathname === "/videoplayback") return route.fulfill({ body: film, contentType: "video/webm", headers: { "access-control-allow-origin": "*" } });
+    if (url.pathname === "/api/timedtext") return route.fulfill({ json: { wireMagic: "pb3", events: [{ tStartMs: 0, dDurationMs: 9000 }, { tStartMs: 500, dDurationMs: 2000, segs: [{ utf8: "Goedemiddag, " }, { utf8: "welkom\nbij de raad." }] }, { tStartMs: 60000, dDurationMs: 2000, segs: [{ utf8: "Tot ziens." }] }] } });
     return url.pathname.startsWith("/youtubei/") ? route.fulfill({ json: { stream: "https://rr1---sn-voorbeeld.googlevideo.com/videoplayback" } }) : route.fulfill({ body: html, contentType: "text/html; charset=utf-8" });
   });
   const page = await context.newPage();
@@ -199,6 +200,56 @@ test("a player that stays still names what loep held back meanwhile (#505)", asy
     const recorded = await recordMedia(page, ["#film"], join(root, "stil.webm"), () => join(root, "stil.png"));
     assert.match(recorded.ok ? "" : recorded.reason, /ook niet na een druk op afspelen; ondertussen hield loep tegen: POST https:\/\/www\.youtube\.com\/youtubei\/v1\/log_event$/);
     assert.deepEqual(asked, []);
+  } finally {
+    await page.context().close();
+  }
+});
+
+/** The film of the test site in a player like YouTube's, which draws its subtitles itself: the element has no text track. */
+const CAPTIONED = (subtitles: string): string => `
+  const film = document.querySelector("video");
+  ${subtitles}
+  const { stream } = await (await fetch("/youtubei/v1/player", { method: "POST", body: "{}" })).json();
+  film.src = URL.createObjectURL(await (await fetch(stream, { method: "POST" })).blob());
+  await film.play();`;
+
+test("subtitles that YouTube's player fetches for itself are read with their times, and say so when recognition made them (#505)", async () => {
+  for (const automatic of [false, true]) {
+    const { page } = await youtubeLike(CAPTIONED(`await fetch("/api/timedtext?v=voorbeeld&lang=nl&expire=99&signature=geheim&fmt=json3${automatic ? "&kind=asr" : ""}");`));
+    try {
+      const recorded = await recordMedia(page, ["#film"], join(root, "ondertiteld.webm"), (index) => join(root, `ondertiteld-${index}.png`), SHORT);
+      assert.ok(recorded.ok, JSON.stringify(recorded));
+      assert.deepEqual(recorded.facts.tracks, [{ kind: "captions", language: "nl", label: automatic ? "automatisch gemaakt" : "", src: `https://www.youtube.com/api/timedtext?v=voorbeeld&lang=nl${automatic ? "&kind=asr" : ""}`, cues: [{ from: 0.5, to: 2.5, text: "Goedemiddag, welkom bij de raad." }, { from: 60, to: 62, text: "Tot ziens." }], ...(automatic ? { automatic: true } : {}) }]);
+    } finally {
+      await page.context().close();
+    }
+  }
+});
+
+test("subtitles that a player draws over the picture are read from the page, and its button, title and hidden text are not (#505)", async () => {
+  const { page } = await youtubeLike(CAPTIONED(`
+    const over = (name, text, tag = "div", style = "") => {
+      const part = document.createElement(tag);
+      part.className = name;
+      part.textContent = text;
+      part.style = "position:absolute;left:200px;top:280px;" + style;
+      film.parentElement.append(part);
+      return part;
+    };
+    over("ytp-title", "De titel");
+    over("ytp-subtitles-button", "Ondertitels", "button");
+    over("caption-help", "Verborgen uitleg", "div", "opacity:0");
+    over("caption-below", "Bijschrift onder de video", "p", "top:900px");
+    const line = over("caption-window", "");
+    line.innerHTML = '<span style="display:block"><span>Eerst gaan we</span></span><span style="display:block"><span>kort in op de raad.</span></span>';
+    film.addEventListener("timeupdate", () => { if (film.currentTime > 2) line.textContent = "Daarna volgt de rest."; });`));
+  try {
+    const recorded = await recordMedia(page, ["#film"], join(root, "getekend.webm"), (index) => join(root, `getekend-${index}.png`), { wholeSeconds: 20, moments: 3, momentSeconds: 1.5 });
+    assert.ok(recorded.ok, JSON.stringify(recorded));
+    const [track, ...rest] = recorded.facts.tracks;
+    assert.deepEqual([track!.kind, track!.src, rest.length], ["drawn", null, 0], JSON.stringify(recorded.facts.tracks));
+    assert.deepEqual(track!.cues!.map((cue) => cue.text), ["Eerst gaan we kort in op de raad.", "Daarna volgt de rest."]);
+    assert.ok(track!.cues![0]!.to > 1.5 && track!.cues![1]!.from >= 2 && track!.cues![1]!.to > 7, JSON.stringify(track!.cues));
   } finally {
     await page.context().close();
   }

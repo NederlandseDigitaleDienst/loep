@@ -11,7 +11,8 @@
 import { open, writeFile } from "node:fs/promises";
 import type { Page, Route } from "playwright";
 import { withWritesHeld } from "../browser/session.ts";
-import { elementFactsIn, type ElementFacts } from "./listen-media.ts";
+import { SubtitleWatch } from "./fetched-subtitles.ts";
+import { DRAWN_SUBTITLES, elementFactsIn, type ElementFacts } from "./listen-media.ts";
 import { withinTime } from "./limit.ts";
 
 /** A film up to this length is recorded whole. */
@@ -95,6 +96,8 @@ interface InPage {
   recorder: MediaRecorder;
   parts: Blob[];
   recorded: number;
+  /** Text the player drew over the picture where subtitles go, with the times in the film. */
+  drawn: { from: number; to: number; text: string }[];
   /** Set by `finish`: a moment still running then stops. */
   over: boolean;
   file?: Blob;
@@ -199,7 +202,7 @@ function prepare(page: Page, path: string[]): Promise<{ ok: true; filmSeconds: n
         track.mode = "hidden";
         before.hiddenTracks.push(track);
       }
-      const state: InPage = { player, before, source: { address: player.currentSrc, object: player.srcObject, duration: player.duration }, recorder, parts: [], recorded: 0, over: false };
+      const state: InPage = { player, before, source: { address: player.currentSrc, object: player.srcObject, duration: player.duration }, recorder, parts: [], drawn: [], recorded: 0, over: false };
       recorder.addEventListener("dataavailable", (event) => void state.parts.push(event.data));
       shared.__loepRecording = state;
       return { ok: true as const, filmSeconds: player.duration };
@@ -208,6 +211,11 @@ function prepare(page: Page, path: string[]): Promise<{ ok: true; filmSeconds: n
   );
 }
 
+/** What a player calls the part in which it draws its subtitles. */
+const DRAWN_IN = ["caption", "subtitle", "ondertitel", "text-track"].flatMap((name) => [`[class*="${name}" i]`, `[id*="${name}" i]`]).join(",");
+/** How often the text over the picture is read. */
+const DRAWN_EVERY_MS = 250;
+
 /**
  * Record one moment. Runs in the page. While the player waits for more of the stream the recorder waits too, so a stretch may
  * come in parts. `ended` says that nothing can be recorded after this: the player went on with something else, or the browser
@@ -215,7 +223,7 @@ function prepare(page: Page, path: string[]): Promise<{ ok: true; filmSeconds: n
  */
 function record(page: Page, moment: { from: number; seconds: number }): Promise<{ parts: Moment[]; reason: string | null; ended: boolean }> {
   return page.evaluate(
-    async ([wanted, seekMs]) => {
+    async ([wanted, seekMs, drawnIn, drawnEveryMs]) => {
       const { from, seconds } = wanted as { from: number; seconds: number };
       const state = (window as unknown as { __loepRecording: InPage }).__loepRecording;
       const { player, recorder, source } = state;
@@ -263,6 +271,37 @@ function record(page: Page, moment: { from: number; seconds: number }): Promise<
         state.recorded += Math.max(0, last.at - opened.at) / 1000;
         opened = null;
       };
+      // A player that draws its subtitles itself gives the element no text track: they are read from the page as a visitor sees them.
+      const drawnText = (): string => {
+        const picture = player.getBoundingClientRect();
+        const found: HTMLElement[] = [];
+        for (let around: Node | null = player.parentNode; around && found.length === 0; around = around instanceof ShadowRoot ? around.host : around.parentNode) {
+          if (!(around instanceof Element || around instanceof ShadowRoot)) break;
+          // Where another player stands as well, the text may be of that one.
+          if ([...around.querySelectorAll("video,audio")].some((other) => other !== player)) break;
+          for (const part of around.querySelectorAll<HTMLElement>(drawnIn as string)) {
+            // Not a button or menu for subtitles, and not the player as a whole.
+            if (found.some((outer) => outer.contains(part)) || part.contains(player) || part.closest("button,[role=button],[role^=menu],[role=dialog],select") || part.querySelector("button,[role=button],[role^=menu],input,select")) continue;
+            const box = part.getBoundingClientRect();
+            const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+            if (box.width === 0 || box.height === 0 || x < picture.left || x > picture.right || y < picture.top || y > picture.bottom || !part.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+            if (part.innerText.trim() !== "") found.push(part);
+          }
+        }
+        return found.map((part) => part.innerText).join(" ").replace(/\s+/g, " ").trim();
+      };
+      let looked = -Infinity;
+      let line: InPage["drawn"][number] | null = null;
+      const look = (): void => {
+        if (performance.now() - looked < (drawnEveryMs as number)) return;
+        looked = performance.now();
+        const text = drawnText();
+        const at = player.currentTime;
+        if (line && at >= line.from) line.to = Math.max(line.to, at);
+        if (text === (line?.text ?? "")) return;
+        line = text === "" ? null : { from: at, to: at, text };
+        if (line) state.drawn.push(line);
+      };
       const start = player.currentTime;
       const latest = performance.now() + seconds * 1000 + (seekMs as number);
       let ended = false;
@@ -286,6 +325,7 @@ function record(page: Page, moment: { from: number; seconds: number }): Promise<
           if (state.recorded > recordedBefore && opened.from - last.time > 0.5) skipped += opened.from - last.time;
         } else if (!plays && opened) close();
         advance();
+        if (opened) look();
         if (player.paused) await resume();
         await tick();
       }
@@ -305,7 +345,7 @@ function record(page: Page, moment: { from: number; seconds: number }): Promise<
       ];
       return { parts, reason: reasons.join("; ") || null, ended };
     },
-    [moment, SEEK_MS] as const,
+    [moment, SEEK_MS, DRAWN_IN, DRAWN_EVERY_MS] as const,
   );
 }
 
@@ -331,6 +371,16 @@ function finish(page: Page): Promise<{ bytes: number; contentType: string }> {
     state.file = new Blob(state.parts, { type: recorder.mimeType });
     return { bytes: state.file.size, contentType: recorder.mimeType.split(";")[0]! };
   });
+}
+
+/** The facts of the element with the subtitles it has no track for: what the player fetched, or else what it drew. */
+async function withOwnSubtitles(page: Page, facts: ElementFacts, watch: SubtitleWatch): Promise<ElementFacts> {
+  const tracks = [...facts.tracks, ...(await watch.tracks("", new Set(facts.tracks.flatMap((track) => (track.src === null ? [] : [track.src])))))];
+  // Of these the lines are known, or stand in a file of the page.
+  if (tracks.some((track) => (track.kind === "captions" || track.kind === "subtitles") && ((track.cues ?? []).length > 0 || facts.tracks.includes(track) && track.src !== null))) return { ...facts, tracks };
+  const drawn = await page.evaluate(() => (window as unknown as { __loepRecording: InPage }).__loepRecording.drawn);
+  const cues = drawn.map((line) => ({ from: round(line.from), to: round(line.to), text: line.text }));
+  return { ...facts, tracks: [...tracks, ...(cues.length > 0 ? [{ kind: DRAWN_SUBTITLES, language: "", label: "", src: null, cues }] : [])] };
 }
 
 async function takeFile(page: Page, bytes: number, to: string): Promise<void> {
@@ -388,17 +438,19 @@ export async function recordMedia(page: Page, path: string[], to: string, pictur
   };
   return withWritesHeld(context, async (_held, refused) => {
     await context.route("**/*", stay);
+    const watch = new SubtitleWatch(context, page.mainFrame());
     try {
-      const recorded = await recordHeld(page, path, to, pictureAt, sampling);
+      const recorded = await recordHeld(page, path, to, pictureAt, sampling, watch);
       // What loep held back itself may be why the player stayed still: then the reason names it.
       return recorded.ok || refused().length === 0 ? recorded : { ok: false, reason: `${recorded.reason}; ondertussen hield loep tegen: ${refused().slice(0, 3).join(", ")}${refused().length > 3 ? ` en ${refused().length - 3} andere` : ""}` };
     } finally {
+      watch.stop();
       await context.unroute("**/*", stay).catch(() => undefined);
     }
   }, { playerReads: true });
 }
 
-async function recordHeld(page: Page, path: string[], to: string, pictureAt: (index: number) => string, sampling: typeof SAMPLING): Promise<Recorded> {
+async function recordHeld(page: Page, path: string[], to: string, pictureAt: (index: number) => string, sampling: typeof SAMPLING, watch: SubtitleWatch): Promise<Recorded> {
   const recorded = await withinTime(RECORDING_LIMIT_MS, async (): Promise<Recorded> => {
     const started = Date.now();
     const ready = await prepare(page, path);
@@ -431,7 +483,8 @@ async function recordHeld(page: Page, path: string[], to: string, pictureAt: (in
     recording.whole = wanted.length === 1 && recording.missedNl.length === 0 && recording.moments.reduce((sum, moment) => sum + moment.to - moment.from, 0) >= recording.filmSeconds - 1;
     if (wanted.length === 1 && !recording.whole && recording.missedNl.length === 0) recording.missedNl.push("een deel van de stream");
     // Read while the text tracks are still on: their lines are then there.
-    const facts = await elementFactsIn(page, path);
+    const seen = await elementFactsIn(page, path);
+    const facts = seen && (await withOwnSubtitles(page, seen, watch));
     const { bytes, contentType } = await finish(page);
     if (!facts) return { ok: false, reason: "het element verdween van de pagina tijdens het afspelen" };
     if (recording.moments.length === 0 || bytes === 0) return { ok: false, reason: recording.missedNl[0] ?? "de browser gaf geen beeld of geluid vrij" };

@@ -29,7 +29,7 @@ import { StreamRecorder } from "./stream-recorder.ts";
 import { type NotMeasured } from "../lib/not-measured.ts";
 
 /** Raise when what a row holds or how it is measured changes: a row of another version is listened to again. */
-export const LISTEN_VERSION = 5;
+export const LISTEN_VERSION = 6;
 export const LISTENED_FILE = RUN_FILES.mediaListened.file;
 
 export { LISTEN_LIMITS };
