@@ -43,22 +43,44 @@ export interface Reach {
   address: string | null;
   /** "open" when the connection was made, "timeout", or the code of the error, such as EHOSTUNREACH or ECONNREFUSED. Null without an address. */
   port22: string | null;
+  /** The same connection made by the nc of macOS, tried when this process has no route: whether it was made. Left out when it was not tried or nc could not run. */
+  byNc?: "open" | "closed";
 }
 
 /**
  * No route from this process to a guest that lume says runs: a connection ends at once with "No
- * route to host". It has two known causes that look the same from here. macOS does it to a process
- * without access to the local network; the same guest answers a process that has it (#657). And it
- * happened to every process at once, with that access in order, until the guest was stopped and
- * booted again. So `start` does that once, and only names the setting when it did not help.
+ * route to host". Either the guest has lost its network, which another boot can mend, or macOS keeps
+ * this process from the local network (#657), which it cannot: see `keptOut`.
  */
 export const hostRefuses = (reach: Reach | undefined): reach is Reach => reach?.state === "running" && reach.port22 === "EHOSTUNREACH";
+
+/**
+ * macOS keeps this process from the guest, and the guest is fine: the nc of macOS, started by this
+ * same process, does get through. macOS lets its own programs onto the local network, and decides for
+ * every other program by the app it was started under (Apple, TN3179). A process that outlives that
+ * app was seen to lose its access while it ran. `lume ssh` is kept out in the same way.
+ */
+export const keptOut = (reach: Reach | undefined): boolean => hostRefuses(reach) && reach.byNc === "open";
 
 /** What the commands of lume and a connection to the guest are made with; a test passes its own. */
 export interface LumeTools {
   lume(args: string[], options: { timeout: number }): Promise<{ stdout: string }>;
   /** Try a TCP connection: "open", "timeout", or the code of the error. */
   connect(address: string, port: number, seconds: number): Promise<string>;
+  /** Try the same with the nc of macOS; null when it could not run. */
+  nc(address: string, port: number, seconds: number): Promise<"open" | "closed" | null>;
+}
+
+/** Whether a program of macOS itself gets a connection. By its full path: an nc of Homebrew is kept out as this process is. */
+export async function connectWithNc(address: string, port: number, seconds: number, program = "/usr/bin/nc"): Promise<"open" | "closed" | null> {
+  try {
+    await run(program, ["-z", "-G", String(seconds), address, String(port)], { timeout: (seconds + 5) * 1000 });
+    return "open";
+  } catch (error) {
+    // An exit code, or stopped at the time limit: nc ran and got no connection. Anything else: it did not run.
+    const { code, killed } = error as { code?: unknown; killed?: boolean };
+    return typeof code === "number" || killed ? "closed" : null;
+  }
 }
 
 export function connectTo(address: string, port: number, seconds: number): Promise<string> {
@@ -74,7 +96,7 @@ export function connectTo(address: string, port: number, seconds: number): Promi
   });
 }
 
-const LUME_TOOLS: LumeTools = { lume: (args, options) => run("lume", args, options), connect: connectTo };
+const LUME_TOOLS: LumeTools = { lume: (args, options) => run("lume", args, options), connect: connectTo, nc: connectWithNc };
 
 export const VM_NAME = (): string => process.env.LOEP_VOICEOVER_VM ?? "loep-voiceover";
 export const GUEST_DIR = "loep-voiceover";
@@ -110,7 +132,9 @@ export function lumeGuest(name = VM_NAME(), tools: LumeTools = LUME_TOOLS): Gues
     },
     async reach() {
       const { state, address } = await get();
-      return { state, address, port22: address ? await tools.connect(address, 22, 5) : null };
+      const port22 = address ? await tools.connect(address, 22, 5) : null;
+      const byNc = address && port22 === "EHOSTUNREACH" ? await tools.nc(address, 22, 5) : null;
+      return { state, address, port22, ...(byNc ? { byNc } : {}) };
     },
     async boot() {
       const logs = stateDir();
@@ -366,6 +390,8 @@ const hhmm = (iso: string): string => new Date(iso).toLocaleTimeString("nl-NL", 
 const refusedNl = (reach: Reach): string => `een verbinding naar poort 22 van ${reach.address} geeft "No route to host", terwijl lume meldt dat de virtuele Mac draait`;
 /** Where to look when another boot did not help, after "kijk ". */
 const LOCAL_NETWORK_NL = "onder Systeeminstellingen > Privacy en beveiliging > Lokaal netwerk of het programma waarin loep draait daar aan staat";
+/** What to do when macOS keeps this process out, after what shows it. */
+const KEPT_OUT_NL = `Het programma nc van macOS komt er vanuit ditzelfde proces wel bij. De virtuele Mac is dus in orde, maar macOS laat dit proces niet toe tot het lokale netwerk. Dat kan gebeuren als het programma waaruit loep is gestart, intussen is gestopt. De virtuele Mac opnieuw starten helpt niet. Start loep opnieuw vanuit Terminal of een ander programma dat toegang heeft, of kijk ${LOCAL_NETWORK_NL}`;
 /** What the port of ssh said for a guest that gave no answer, after "geen antwoord over ssh binnen ... seconden". */
 const reachNl = (reach: Reach | undefined): string =>
   !reach ? "" : reach.address === null ? "; lume geeft geen adres voor de virtuele Mac" : reach.port22 === "open" ? `; poort 22 van ${reach.address} neemt wel een verbinding aan` : reach.port22 === "timeout" ? `; poort 22 van ${reach.address} neemt binnen 5 seconden geen verbinding aan` : `; een verbinding naar poort 22 van ${reach.address} geeft ${reach.port22}`;
@@ -379,6 +405,7 @@ export function statusNl(status: VoiceoverStatus): string {
   if (status.starting) return `wordt gestart sinds ${hhmm(status.starting.since)} (loep audit voiceover start, proces ${status.starting.pid}): dat duurt 9 minuten, of 20 tot 30 met een herstart`;
   const failed = status.lastStart && !status.lastStart.ok ? `; de laatste start, om ${hhmm(status.lastStart.at)}, mislukte: ${status.lastStart.error ?? "onbekende reden"}` : "";
   if (status.state === "stopped") return `is ingericht maar draait niet${failed}. Start hem met ${START_HINT}`;
+  if (status.refused && keptOut(status.refused)) return `draait maar is vanuit dit proces niet bereikbaar: ${refusedNl(status.refused)}. ${KEPT_OUT_NL}`;
   if (status.refused) return `draait maar is vanuit dit proces niet bereikbaar: ${refusedNl(status.refused)}${failed}. Draai ${START_HINT}; die stopt hem en start hem één keer opnieuw als geen ander onderzoek hem gebruikt. Helpt dat niet, kijk dan ${LOCAL_NETWORK_NL}`;
   if (!status.bootedAt) return `draait maar geeft geen antwoord: hij start nog op of hangt${failed}. Draai ${START_HINT}; die start hem zo nodig opnieuw`;
   const why = status.notWarm === "otherBoot" ? " (het merkteken van de opwarming is van een eerdere start)" : status.notWarm === "noMark" ? " (er is geen merkteken van een opwarming)" : "";
@@ -449,7 +476,7 @@ async function awaitDesktop(guest: Guest, clock: Clock, bootedHere: boolean): Pr
  * Boot the virtual Mac and warm it up, at most three boots. Each boot: wait for the desktop,
  * wait until the guest is calm, copy the files, speak three sentences, start and stop
  * VoiceOver once. A boot whose warm-up fails is shut down and done again. A guest without a route
- * to it is stopped and booted again once. A guest that this start did not boot and cannot see into
+ * to it is stopped and booted again once, unless only this process is kept from it. A guest that this start did not boot and cannot see into
  * may be in use by another run: `claim` says so, and then it is left as it is.
  */
 export async function start(guest: Guest, progress: (line: string) => void, clock: Clock = realClock, files: (name: string) => Buffer = guestFile, claim: StopClaim = NOBODY_ELSE): Promise<Started> {
@@ -493,8 +520,12 @@ export async function start(guest: Guest, progress: (line: string) => void, cloc
     const desktop = await awaitDesktop(guest, clock, bootedHere);
     if (desktop.found === "refused") {
       const fact = `de virtuele Mac is vanuit dit proces niet bereikbaar: ${refusedNl(desktop.reach!)}`;
+      if (keptOut(desktop.reach)) {
+        attempts.push(`start ${boot}: macOS laat dit proces niet bij de virtuele Mac`);
+        return giveUp(`${fact}. ${KEPT_OUT_NL}`);
+      }
       attempts.push(`start ${boot}: geen route naar de virtuele Mac`);
-      if (rebooted || boot === LIMITS.boots) return giveUp(`${fact}. ${rebooted ? "Stoppen en opnieuw starten hielp niet. De" : "De"} virtuele Mac draait nog. Kijk ${LOCAL_NETWORK_NL}`);
+      if (rebooted || boot === LIMITS.boots) return giveUp(`${fact}. ${rebooted ? "Stoppen en opnieuw starten hielp niet. De" : "De"} virtuele Mac draait nog. ${desktop.reach!.byNc === "closed" ? "Ook het programma nc van macOS komt er niet bij, dus aan de toegang tot het lokale netwerk ligt het waarschijnlijk niet" : `Kijk ${LOCAL_NETWORK_NL}`}`);
       const busy = await claim.take();
       if (busy) return giveUp(`${fact}. Stoppen en opnieuw starten kan dit oplossen, maar loep doet dat nu niet, want ${busy}. Draai deze start opnieuw als de virtuele Mac vrij is. Helpt dat niet, kijk dan ${LOCAL_NETWORK_NL}`);
       say(`${fact}; loep stopt hem en start hem één keer opnieuw`);

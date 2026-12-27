@@ -10,7 +10,7 @@ import { setupLines } from "../src/commands/voiceover.ts";
 import { speechDifferences } from "../src/instruments/methods/speech.ts";
 import { GUEST_VERSION, METHODS, toolStatus } from "../src/instruments/methods/registry.ts";
 import { MEASURE_COMMANDS } from "../src/lib/verdict.ts";
-import { addressFor, connectTo, COPIED_FILES, FIRST_NUMBER, framed, GuestQueue, hostRefuses, isReady, job, LIMITS, lumeGuest, read, readingOf, markStarting, recordedStart, shutdown, SILENT_NOTE, start, statusNl, VOICEOVER, VOICEOVER_NOTE, voiceoverStatus, warmUpDue, voiceoverWarningNl, type Clock, type Guest, type GuestAnswer, type GuestState, type Reach, type Versions } from "../src/lib/voiceover.ts";
+import { addressFor, connectTo, connectWithNc, COPIED_FILES, FIRST_NUMBER, framed, GuestQueue, hostRefuses, isReady, job, keptOut, LIMITS, lumeGuest, read, readingOf, markStarting, recordedStart, shutdown, SILENT_NOTE, start, statusNl, VOICEOVER, VOICEOVER_NOTE, voiceoverStatus, warmUpDue, voiceoverWarningNl, type Clock, type Guest, type GuestAnswer, type GuestState, type Reach, type Versions } from "../src/lib/voiceover.ts";
 import { guardLines, loadedLine, planSteps, playedOf, policyOf, testPage } from "../src/lib/voiceover-page.ts";
 import type { Step } from "../src/session/observations.ts";
 import { tempDir } from "./temp-dir.ts";
@@ -709,15 +709,22 @@ test("start: a guest that gives no answer over ssh is not called a guest without
 
 test("the guest of lume tries port 22 of the address lume get gives, and passes on what the connection said", async () => {
   const asked: string[] = [];
-  const tools = (get: string, connect: string) => ({
+  const tools = (get: string, connect: string, nc: "open" | "closed" | null = null) => ({
     lume: async () => ({ stdout: get }),
     connect: async (address: string, port: number) => (asked.push(`${address}:${port}`), connect),
+    nc: async () => nc,
   });
   const running = JSON.stringify([{ name: "vm", status: "running", ipAddress: "192.0.2.7" }]);
   const reach = await lumeGuest("vm", tools(running, "EHOSTUNREACH")).reach!();
   assert.deepEqual(reach, { state: "running", address: "192.0.2.7", port22: "EHOSTUNREACH" });
   assert.equal(hostRefuses(reach), true);
   assert.deepEqual(asked, ["192.0.2.7:22"]);
+  // Without a route the nc of macOS is asked as well: it tells a guest that is gone from a process that is kept out.
+  const out = await lumeGuest("vm", tools(running, "EHOSTUNREACH", "open")).reach!();
+  assert.equal(out.byNc, "open");
+  assert.deepEqual([keptOut(out), keptOut(reach), keptOut({ ...out, byNc: "closed" }), keptOut({ ...out, port22: "open" })], [true, false, false, false]);
+  assert.equal((await lumeGuest("vm", tools(running, "EHOSTDOWN", "open")).reach!()).byNc, undefined);
+  asked.length = 1;
   assert.equal(await lumeGuest("vm", tools(running, "open")).state(), "running");
   // A guest without an address: nothing to connect to.
   assert.deepEqual(await lumeGuest("vm", tools(JSON.stringify([{ name: "vm", status: "stopped", ipAddress: null }]), "open")).reach!(), { state: "stopped", address: null, port22: null });
@@ -754,4 +761,37 @@ test("status: a running guest the host keeps this process from is said to be out
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("start: a guest that only this process is kept from is never stopped, and the way out is told", async () => {
+  const { guest, api } = silentGuest({ address: "192.0.2.7", port22: "EHOSTUNREACH", byNc: "open" });
+  const started = await start(api, () => undefined, fakeClock(), files, { take: async () => assert.fail("no stop is considered"), release: () => undefined });
+  assert.equal(started.ok, false);
+  assert.deepEqual([guest.halts, guest.boots, guest.state], [0, 0, "running"]);
+  assert.deepEqual(started.attempts, ["start 1: macOS laat dit proces niet bij de virtuele Mac"]);
+  assert.match(started.error!, /nc van macOS komt er vanuit ditzelfde proces wel bij.*opnieuw starten helpt niet.*Start loep opnieuw vanuit Terminal/);
+
+  // nc does not get there either: the guest is stopped and booted again once, and then the setting is not blamed.
+  const gone = silentGuest({ address: "192.0.2.7", port22: "EHOSTUNREACH", byNc: "closed" });
+  const gaveUp = await start(gone.api, () => undefined, fakeClock(), files);
+  assert.deepEqual([gone.guest.halts, gone.guest.boots], [1, 1]);
+  assert.match(gaveUp.error!, /Ook het programma nc van macOS komt er niet bij/);
+  assert.doesNotMatch(gaveUp.error!, /Privacy en beveiliging/);
+});
+
+test("status: a process that macOS keeps from the guest is not told to boot it again", async () => {
+  const dir = tempDir("loep-voiceover-");
+  try {
+    const text = statusNl(await voiceoverStatus(silentGuest({ address: "192.0.2.7", port22: "EHOSTUNREACH", byNc: "open" }).api, "vm", dir));
+    assert.match(text, /macOS laat dit proces niet toe tot het lokale netwerk/);
+    assert.doesNotMatch(text, /Draai loep audit voiceover start/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("nc that connects, that does not, and that cannot run are three answers", async () => {
+  assert.equal(await connectWithNc("192.0.2.7", 22, 1, "true"), "open");
+  assert.equal(await connectWithNc("192.0.2.7", 22, 1, "false"), "closed");
+  assert.equal(await connectWithNc("192.0.2.7", 22, 1, "/nonexistent/nc"), null);
 });
