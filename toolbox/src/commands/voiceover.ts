@@ -137,7 +137,7 @@ export function stopRefusedNl(others: SessionProcess[]): string {
 }
 
 /** Why a run that is not entered as a user does not shut the virtual Mac down. */
-const NOT_ENTERED_NL = "geweigerd: de virtuele Mac blijft aan, want dit onderzoek is niet aangemeld als gebruiker en heeft hem dus niet gestart. De virtuele Mac kan nog ergens anders voor in gebruik zijn. Voor dit onderzoek hoef je niets meer te doen. Weet je zeker dat niemand hem nog gebruikt, stop hem dan met: loep audit voiceover stop --force";
+const NOT_ENTERED_NL = "geweigerd: de virtuele Mac blijft aan, want dit onderzoek is niet aangemeld en heeft de virtuele Mac dus niet gestart. Die kan nog ergens anders voor in gebruik zijn. Voor dit onderzoek hoef je niets meer te doen. Is de virtuele Mac zeker niet meer nodig, gebruik dan: loep audit voiceover stop --force";
 
 /** Who uses the virtual Mac, after "want"; empty when nobody does. */
 function usersNl({ users, starting }: InUse): string {

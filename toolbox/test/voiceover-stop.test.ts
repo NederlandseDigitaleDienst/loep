@@ -92,7 +92,7 @@ test("a run that is not entered as a user does not shut the virtual Mac down, an
   const { guest, api } = fakeGuest("running");
   const refused = await stop({ run }, api, async () => assert.fail("no reason to look at other runs"), nobody);
   assert.deepEqual([refused.code, guest.state, guest.commands.length], [1, "running", 0]);
-  assert.match(refused.printed.error!, /niet aangemeld als gebruiker.*--force/);
+  assert.match(refused.printed.error!, /niet aangemeld en heeft de virtuele Mac dus niet gestart.*--force/);
   enterUser(run);
   assert.equal((await stop({ run }, api, async () => [], nobody)).code, 0);
   assert.equal(guest.state, "stopped");
