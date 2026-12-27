@@ -34,6 +34,8 @@ export interface Guest {
   halt(): Promise<void>;
   /** Whether this process can reach the guest at all, asked when the guest gives no answer over ssh. A guest without it is not asked. */
   reach?(): Promise<Reach>;
+  /** Make addresses of this machine work under the same address in the guest, until the returned function is called. */
+  forward?(origins: string[]): Promise<() => void>;
 }
 
 /** What a connection from this process to the ssh port of the guest gives, and what lume says of the guest at that moment. */
@@ -71,6 +73,8 @@ export interface LumeTools {
   nc(address: string, port: number, seconds: number): Promise<"open" | "closed" | null>;
   /** Run a command in the guest at this address and give what it printed, also when it ended with an error. */
   ssh(address: string, command: string, seconds: number): Promise<string>;
+  /** Open a way back from the guest to these ports of this machine; resolves once it is there, with what closes it. */
+  tunnel(address: string, forwards: string[]): Promise<() => void>;
 }
 
 /** Nothing of the person's own ssh: no config, no keys, no agent, and no known hosts, because every new virtual Mac has another key at the same address. */
@@ -82,19 +86,72 @@ const SSH_OPTIONS = ["-n", "-F", "/dev/null", "-o", "ConnectTimeout=10", "-o", "
  * password from a program only; it is the public one of the public image.
  */
 export async function runBySsh(address: string, command: string, seconds: number, program = "/usr/bin/ssh", dir = stateDir()): Promise<string> {
+  const env = passwordEnv(dir);
+  try {
+    const { stdout } = await run(program, [...SSH_OPTIONS, `lume@${address}`, command], { timeout: (seconds + 10) * 1000, maxBuffer: 16 * 1024 * 1024, env });
+    return stdout;
+  } catch (error) {
+    // A command in the guest that ends with an error still printed its answer.
+    return String((error as { stdout?: string }).stdout ?? "");
+  }
+}
+
+/** The environment in which ssh gets the password: from a small program, written here. */
+function passwordEnv(dir: string): NodeJS.ProcessEnv {
   mkdirSync(dir, { recursive: true });
   const askpass = join(dir, "askpass.sh");
   // Moved into place whole: another process of loep can be starting it at this moment.
   const fresh = `${askpass}.${String(process.pid)}`;
   writeFileSync(fresh, "#!/bin/sh\necho lume\n", { mode: 0o700 });
   renameSync(fresh, askpass);
-  try {
-    const { stdout } = await run(program, [...SSH_OPTIONS, `lume@${address}`, command], { timeout: (seconds + 10) * 1000, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, SSH_ASKPASS: askpass, SSH_ASKPASS_REQUIRE: "force" } });
-    return stdout;
-  } catch (error) {
-    // A command in the guest that ends with an error still printed its answer.
-    return String((error as { stdout?: string }).stdout ?? "");
+  return { ...process.env, SSH_ASKPASS: askpass, SSH_ASKPASS_REQUIRE: "force" };
+}
+
+/** Whether the guest can get an address of this machine under the same address: only the loopback names every machine has. */
+export const canForward = (url: string): boolean => /^https?:$/.test(new URL(url).protocol) && /^(?:localhost|127\.0\.0\.1|\[::1\])$/i.test(new URL(url).hostname);
+
+/** What ssh -R takes for these origins: the port in the guest, and the same address as this machine knows it. One per port. */
+export function forwardsOf(origins: string[]): string[] {
+  const byPort = new Map<string, string>();
+  for (const origin of origins) {
+    const { protocol, hostname, port } = new URL(origin);
+    const number = port || (protocol === "https:" ? "443" : "80");
+    if (!byPort.has(number)) byPort.set(number, `${number}:${hostname}:${number}`);
   }
+  return [...byPort.values()];
+}
+
+const TUNNEL_READY = "loep-tunnel";
+/**
+ * A site on this machine is another machine for the guest. ssh listens in the guest on the loopback
+ * address only, on the same port, and passes on what arrives there. The command in the guest ends by itself,
+ * so a tunnel does not stay when this process is gone.
+ */
+export function tunnelBySsh(address: string, forwards: string[], program = "/usr/bin/ssh", dir = stateDir()): Promise<() => void> {
+  const env = passwordEnv(dir);
+  return new Promise((resolve, reject) => {
+    const args = [...SSH_OPTIONS, "-o", "ExitOnForwardFailure=yes", ...forwards.flatMap((forward) => ["-R", forward]), `lume@${address}`, `echo ${TUNNEL_READY}; sleep ${LIMITS.staleLockSeconds}`];
+    const child = spawn(program, args, { stdio: ["ignore", "pipe", "pipe"], env });
+    const close = (): void => void child.kill();
+    let said = "";
+    let failed = "";
+    const refuse = (why: string): void => {
+      clearTimeout(timer);
+      close();
+      reject(new Error(`de virtuele Mac kreeg geen verbinding met de site op deze machine: ${why}`));
+    };
+    const timer = setTimeout(() => refuse("ssh gaf geen antwoord binnen 20 seconden"), 20_000);
+    child.stderr.on("data", (chunk: Buffer) => (failed += chunk.toString()));
+    child.stdout.on("data", (chunk: Buffer) => {
+      said += chunk.toString();
+      if (!said.includes(TUNNEL_READY)) return;
+      clearTimeout(timer);
+      resolve(close);
+    });
+    child.once("error", (error) => refuse(error.message));
+    // After `resolve` this does nothing: a tunnel that falls away during a reading shows as scripts that did not load.
+    child.once("close", () => refuse(failed.trim().split("\n").at(-1) || "ssh stopte"));
+  });
 }
 
 /** Whether a program of macOS itself gets a connection. By its full path: an nc of Homebrew is kept out as this process is. */
@@ -122,7 +179,7 @@ export function connectTo(address: string, port: number, seconds: number): Promi
   });
 }
 
-const LUME_TOOLS: LumeTools = { lume: (args, options) => run("lume", args, options), connect: connectTo, nc: connectWithNc, ssh: runBySsh };
+const LUME_TOOLS: LumeTools = { lume: (args, options) => run("lume", args, options), connect: connectTo, nc: connectWithNc, ssh: runBySsh, tunnel: tunnelBySsh };
 
 export const VM_NAME = (): string => process.env.LOEP_VOICEOVER_VM ?? "loep-voiceover";
 export const GUEST_DIR = "loep-voiceover";
@@ -174,6 +231,11 @@ export function lumeGuest(name = VM_NAME(), tools: LumeTools = LUME_TOOLS): Gues
       const wrapped = `( ${command} ) > /tmp/loep-voiceover-out.txt 2>&1; echo; echo; echo '${BEGIN}'; cat /tmp/loep-voiceover-out.txt; echo '${END}'`;
       const { address } = await get();
       return address === null ? null : framed(await tools.ssh(address, wrapped, seconds));
+    },
+    async forward(origins) {
+      const { address } = await get();
+      if (address === null) throw new Error("de virtuele Mac heeft geen adres");
+      return tools.tunnel(address, forwardsOf(origins));
     },
     async halt() {
       await run("lume", ["stop", name], { timeout: 60_000 }).catch(() => undefined);
@@ -666,11 +728,12 @@ export interface ReadOptions {
   press?: string;
   /** A test page that plays steps: the reader waits until the page says it is done before VoiceOver starts, and reads its address again at the end. */
   played?: boolean;
+  /** Origins on this machine that the page needs: the guest gets them under the same address while it reads. */
+  local?: string[];
 }
 
-/** Where the guest finds the page: the address itself, or the copy of a local file. Throws on an address the guest cannot reach. */
+/** Where the guest finds the page: the address itself, or the copy of a local file. */
 export async function addressFor(guest: Guest, url: string, readLocal: (path: string) => Buffer = (path) => readFileSync(path)): Promise<string> {
-  if (/^https?:\/\/(localhost|127\.|\[::1\])/i.test(url)) throw new Error("localhost van deze machine is in de virtuele Mac een andere machine: geef een bestand (een pad of file://) of een adres dat de virtuele Mac kan bereiken");
   if (/^https?:\/\//i.test(url)) return url;
   const path = url.startsWith("file://") ? fileURLToPath(url) : url;
   const name = basename(path).replace(/[^A-Za-z0-9._-]/g, "_");
@@ -687,9 +750,16 @@ export async function read(guest: Guest, options: ReadOptions, clock: Clock = re
   const address = await addressFor(guest, options.url, readLocal);
   // The reader of this version of the toolbox, also when the virtual Mac was started by another.
   for (const name of COPIED_FILES) if (!(await putFile(guest, name, files(name)))) throw new Error("de bestanden konden niet naar de virtuele Mac worden gekopieerd");
-  const began = clock.now();
-  const answer = await job(guest, clock, ["read", address, String(options.steps), ...(options.press || options.played ? [options.press ?? ""] : []), ...(options.played ? ["played"] : [])], LIMITS.readSeconds);
-  return readingOf(answer, clock.now() - began);
+  const local = [...(/^https?:/i.test(options.url) && canForward(options.url) ? [options.url] : []), ...(options.local ?? [])];
+  if (local.length > 0 && !guest.forward) throw new Error("deze virtuele Mac kan een site op deze machine niet bereiken");
+  const close = local.length > 0 ? await guest.forward!(local) : null;
+  try {
+    const began = clock.now();
+    const answer = await job(guest, clock, ["read", address, String(options.steps), ...(options.press || options.played ? [options.press ?? ""] : []), ...(options.played ? ["played"] : [])], LIMITS.readSeconds);
+    return readingOf(answer, clock.now() - began);
+  } finally {
+    close?.();
+  }
 }
 
 /** How long a reading waited for the virtual Mac, and how many readings went before it. */

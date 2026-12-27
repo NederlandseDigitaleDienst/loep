@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runLoginMark } from "../lib/login.ts";
 import { isLocalHost } from "../lib/writes.ts";
-import { GuestQueue, LIMITS, lumeGuest, read, realClock, type Clock, type Guest, type Waited } from "../lib/voiceover.ts";
+import { canForward, GuestQueue, LIMITS, lumeGuest, read, realClock, type Clock, type Guest, type Waited } from "../lib/voiceover.ts";
 import { decodePage, guardLines, imitatedLine, loadedLine, planSteps, playedOf, testPage, type Played } from "../lib/voiceover-page.ts";
 import { UsageError, type Options, type Outcome } from "./commands.ts";
 import type { Images, StateRecord } from "./observations.ts";
@@ -83,10 +83,9 @@ export async function voiceoverOutcome(request: VoiceOverRequest): Promise<Outco
   const { planned, unplayable } = planSteps(state.steps, testValuesForRun(env.runDir));
   if (unplayable.length > 0) throw new UsageError(`deze toestand is in Safari niet na te spelen: ${unplayable.map((entry) => `stap ${entry.step} (${entry.command}) ${entry.reason}`).join("; ")}. Open een toestand zonder zo'n stap, of lees zonder handelingen vooraf. Dit commando kostte niets`);
 
-  const own = request.guest ?? VOICEOVER_FOR_TESTS.guest;
-  // The scripts of the page come from the site itself; a site on this machine is another machine for the virtual Mac.
-  if (!own && isLocalHost(new URL(start.url).hostname)) throw new UsageError("deze site draait op deze machine; de virtuele Mac kan haar niet bereiken. Dit commando kostte niets");
-  const guest = own ?? lumeGuest();
+  // The scripts of the page come from the site itself. For a site on this machine the virtual Mac gets a way back, but only under a name that means the machine itself there too.
+  if (isLocalHost(new URL(start.url).hostname) && !canForward(start.url)) throw new UsageError("deze site draait op deze machine onder een naam die de virtuele Mac niet kent; alleen localhost, 127.0.0.1 en [::1] gaan. Dit commando kostte niets");
+  const guest = request.guest ?? VOICEOVER_FOR_TESTS.guest ?? lumeGuest();
   if ((await guest.state()) !== "running") throw new UsageError(UNAVAILABLE_NL);
 
   // The page itself, once, with GET, inside the scope; every hop of a redirect is asked again.
@@ -117,8 +116,10 @@ export async function voiceoverOutcome(request: VoiceOverRequest): Promise<Outco
   const file = request.images.file("-proefpagina.html");
   await writeFileAtomic(file, page);
 
+  // Every origin of the run on this machine, also that of a window of another party on a port of its own.
+  const local = [...new Set([new URL(fetched).origin, ...env.scope.hosts.map((host) => `http://${host}`)])].filter(canForward);
   const press = typeof options.press === "string" ? options.press.trim() : undefined;
-  const { value: reading, waited } = await (request.queue ?? VOICEOVER_FOR_TESTS.queue ?? queue()).turn(() => read(guest, { url: file, steps: Math.min(MAX_STEPS, steps), ...(press ? { press } : {}), played: true }, request.clock ?? VOICEOVER_FOR_TESTS.clock ?? realClock));
+  const { value: reading, waited } = await (request.queue ?? VOICEOVER_FOR_TESTS.queue ?? queue()).turn(() => read(guest, { url: file, steps: Math.min(MAX_STEPS, steps), ...(press ? { press } : {}), played: true, local }, request.clock ?? VOICEOVER_FOR_TESTS.clock ?? realClock));
   const before = playedOf(reading.marks?.start);
   const after = playedOf(reading.marks?.end) ?? before;
   const reached = before !== null && before.done && before.steps.length === planned.length && before.steps.every((step) => step.ok);

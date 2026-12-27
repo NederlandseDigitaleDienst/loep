@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
 import { createRequire } from "node:module";
 import { createServer, type AddressInfo } from "node:net";
@@ -11,7 +11,7 @@ import { setupLines } from "../src/commands/voiceover.ts";
 import { speechDifferences } from "../src/instruments/methods/speech.ts";
 import { GUEST_VERSION, METHODS, toolStatus } from "../src/instruments/methods/registry.ts";
 import { MEASURE_COMMANDS } from "../src/lib/verdict.ts";
-import { addressFor, connectTo, connectWithNc, COPIED_FILES, FIRST_NUMBER, framed, GuestQueue, hostRefuses, isReady, job, keptOut, LIMITS, lumeGuest, read, readingOf, markStarting, recordedStart, runBySsh, shutdown, SILENT_NOTE, start, statusNl, VOICEOVER, VOICEOVER_NOTE, voiceoverStatus, warmUpDue, voiceoverWarningNl, type Clock, type Guest, type GuestAnswer, type GuestState, type Reach, type Versions } from "../src/lib/voiceover.ts";
+import { addressFor, canForward, connectTo, connectWithNc, COPIED_FILES, FIRST_NUMBER, forwardsOf, framed, GuestQueue, hostRefuses, isReady, job, keptOut, LIMITS, lumeGuest, read, readingOf, markStarting, recordedStart, runBySsh, shutdown, SILENT_NOTE, start, statusNl, tunnelBySsh, VOICEOVER, VOICEOVER_NOTE, voiceoverStatus, warmUpDue, voiceoverWarningNl, type Clock, type Guest, type GuestAnswer, type GuestState, type Reach, type Versions } from "../src/lib/voiceover.ts";
 import { guardLines, loadedLine, planSteps, playedOf, policyOf, testPage } from "../src/lib/voiceover-page.ts";
 import type { Step } from "../src/session/observations.ts";
 import { tempDir } from "./temp-dir.ts";
@@ -264,14 +264,13 @@ test("VoiceOver and the simulated reader can be laid side by side with the compa
   assert.match(differences[0]!, /^stap 2: @guidepup\/virtual-screen-reader ".*", voiceover ".*invalid data edit text"$/);
 });
 
-test("read copies a local file into the guest, passes an address on, and refuses localhost of this machine", async () => {
+test("read copies a local file into the guest, and passes an address on", async () => {
   const { guest, api } = fakeGuest({ state: "running", read: { ...READ, press: undefined } });
   const local = (path: string): Buffer => Buffer.from(`<title>${path}</title>`);
   assert.equal(await addressFor(api, "/tmp/mijn pagina.html", local), "file:///Users/lume/loep-voiceover/pages/mijn_pagina.html");
   assert.equal(guest.files.get("pages/mijn_pagina.html"), "<title>/tmp/mijn pagina.html</title>");
   assert.equal(await addressFor(api, "file:///tmp/a.html", local), "file:///Users/lume/loep-voiceover/pages/a.html");
   assert.equal(await addressFor(api, "https://example.test/x?y=1", local), "https://example.test/x?y=1");
-  for (const own of ["http://localhost:4710/", "http://127.0.0.1:4710/a", "http://[::1]/"]) await assert.rejects(addressFor(api, own, local), /localhost van deze machine is in de virtuele Mac een andere machine/);
 
   const reading = await read(api, { url: "/tmp/proef.html", steps: 7, press: "bedankje" }, fakeClock(), local, files);
   assert.equal(guest.files.get("reader.js"), "content of reader.js", "read brings the reader of this version along");
@@ -279,6 +278,56 @@ test("read copies a local file into the guest, passes an address on, and refuses
   // The reader in the guest gets the address in the guest, the steps and the name to press, each as one quoted word.
   const started = guest.commands.find((command) => command.includes("'read'"))!;
   assert.match(started, /'read' '\/tmp\/loep-voiceover-\d+\.json' 'file:\/\/\/Users\/lume\/loep-voiceover\/pages\/proef\.html' '7' 'bedankje'/);
+});
+
+test("a site on this machine is open to the guest under the same address for as long as the reading takes", async () => {
+  const { guest, api } = fakeGuest({ state: "running", read: READ });
+  const seen: string[] = [];
+  const forwarding: Guest = {
+    ...api,
+    forward: async (origins) => (seen.push(`open ${origins.join(" ")}`), () => void seen.push(guest.commands.some((command) => command.includes("'read'")) ? "closed after the reading" : "closed too early")),
+  };
+  await read(forwarding, { url: "http://127.0.0.1:4710/a", steps: 3 }, fakeClock(), undefined, files);
+  await read(forwarding, { url: "/tmp/proef.html", steps: 3, local: ["http://localhost:4712"] }, fakeClock(), () => Buffer.from("<p>proef</p>"), files);
+  assert.deepEqual(seen, ["open http://127.0.0.1:4710/a", "closed after the reading", "open http://localhost:4712", "closed after the reading"]);
+  // A site elsewhere, and a file: no way back is opened.
+  await read(forwarding, { url: "https://example.test/", steps: 3 }, fakeClock(), undefined, files);
+  assert.equal(seen.length, 4);
+  // It is closed after a reading that failed too.
+  const failing = fakeGuest({ state: "running", read: { ok: false, error: "stuk" } });
+  await assert.rejects(read({ ...failing.api, forward: async () => () => void seen.push("closed") }, { url: "http://localhost/", steps: 3 }, fakeClock(), undefined, files), /stuk/);
+  assert.equal(seen.at(-1), "closed");
+
+  // Only names that mean the machine itself everywhere: a name of its own is not known in the guest.
+  assert.deepEqual(["http://localhost:4710/", "http://127.0.0.1/", "https://[::1]:8443/", "http://127.0.0.2/", "http://site.localhost/", "http://site.test/", "https://example.nl/"].map(canForward), [true, true, true, false, false, false, false]);
+  assert.deepEqual(forwardsOf(["http://127.0.0.1:4710/a", "http://127.0.0.1:4710", "http://localhost:4712", "https://[::1]", "http://localhost"]), ["4710:127.0.0.1:4710", "4712:localhost:4712", "443:[::1]:443", "80:localhost:80"]);
+});
+
+test("the way back from the guest is an ssh -R that is there before the reading starts, and says why when it is not", async () => {
+  const dir = tempDir("loep-voiceover-");
+  try {
+    const program = join(dir, "ssh");
+    const said = join(dir, "said");
+    writeFileSync(program, `#!/bin/sh\nfor word in "$@"; do echo "$word"; done > ${said}\necho loep-tunnel\nexec sleep 30\n`, { mode: 0o755 });
+    const close = await tunnelBySsh("192.0.2.7", ["4710:127.0.0.1:4710", "4712:localhost:4712"], program, join(dir, "state"));
+    close();
+    const words = readFileSync(said, "utf8").trim().split("\n");
+    assert.ok(words.includes("ExitOnForwardFailure=yes"));
+    assert.deepEqual(words.slice(-6, -1), ["-R", "4710:127.0.0.1:4710", "-R", "4712:localhost:4712", "lume@192.0.2.7"]);
+    assert.match(words.at(-1)!, /^echo loep-tunnel; sleep \d+$/);
+    writeFileSync(program, "#!/bin/sh\necho 'Error: remote port forwarding failed for listen port 80' >&2\nexit 255\n", { mode: 0o755 });
+    await assert.rejects(tunnelBySsh("192.0.2.7", ["80:localhost:80"], program, join(dir, "state")), /geen verbinding met de site op deze machine: Error: remote port forwarding failed for listen port 80/);
+    await assert.rejects(tunnelBySsh("192.0.2.7", ["80:localhost:80"], join(dir, "none"), join(dir, "state")), /ENOENT/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the procedures and the tasks of the agents name the command an agent may use", () => {
+  const root = fileURLToPath(new URL("../../", import.meta.url));
+  for (const folder of ["procedures", "templates"]) {
+    for (const name of readdirSync(join(root, folder)).filter((file) => file.endsWith(".md"))) assert.doesNotMatch(readFileSync(join(root, folder, name), "utf8"), /audit voiceover/, `${folder}/${name}`);
+  }
 });
 
 test("read without a running virtual Mac says what to do first", async () => {
@@ -716,6 +765,7 @@ test("the guest of lume tries port 22 of the address lume get gives, and passes 
     connect: async (address: string, port: number) => (asked.push(`${address}:${port}`), connect),
     nc: async () => nc,
     ssh: async () => "",
+    tunnel: async () => () => undefined,
   });
   const running = JSON.stringify([{ name: "vm", status: "running", ipAddress: "192.0.2.7" }]);
   const reach = await lumeGuest("vm", tools(running, "EHOSTUNREACH")).reach!();
@@ -764,6 +814,7 @@ test("a command in the guest goes by the ssh of macOS to the address lume gives,
       connect: async () => "open",
       nc: async () => null,
       ssh: async (address: string, command: string, seconds: number) => (seen.push([address, command, seconds]), "motd\n@@LOEP-BEGIN@@\nhallo\n@@LOEP-END@@\n"),
+      tunnel: async () => () => undefined,
     });
     assert.equal(await lumeGuest("vm", tools("192.0.2.7")).exec("echo hallo", 10), "hallo");
     assert.deepEqual([seen[0]![0], seen[0]![2]], ["192.0.2.7", 10]);
