@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { chromium } from "playwright";
-import { checkSite } from "../src/commands/explore.ts";
+import { checkSite, sharedByParts } from "../src/commands/explore.ts";
 import { ModelSweep } from "../src/commands/modelsweep.ts";
 import { writeJson } from "../src/lib/canonical.ts";
 import { validateSiteModel, type SiteModel } from "../src/lib/sitemodel.ts";
@@ -157,4 +157,9 @@ test("a model without the field keeps the measurements it has; the field is part
   assert.equal(stateKey(state, plain[0]!.postcondition, recipes), stateKey(state, plain[0]!.postcondition, recipes, undefined));
   assert.notEqual(stateKey(state, plain[0]!.postcondition, recipes), stateKey(state, plain[0]!.postcondition, recipes, 1));
   assert.ok(existsSync(join(run, "recipes", "blocker-cookies.json")));
+});
+
+test("a part of the check is done again when the number of steps that call the notice up changes", () => {
+  // Every part starts with the notice closed, by the steps after triggerSteps.
+  assert.notDeepEqual(sharedByParts(model({ triggerSteps: 1 }), {}), sharedByParts(model({ triggerSteps: 2 }), {}));
 });

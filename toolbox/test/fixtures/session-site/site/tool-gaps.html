@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<title>Gaten in hulpmiddelen - Testsite sessie</title>
+<style>
+  body { font: 16px/1.4 sans-serif; margin: 16px; }
+  h3 { font-size: 20px; margin: 0; }
+  .drie { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0 0 24px; }
+  .kaart { padding: 4px; }
+  #achter .kaart { background: #eee; }
+  #blok { width: 80px; height: 24px; margin: 0; white-space: nowrap; }
+  #vlak { background: #ddd; height: 24px; margin: -24px 0 24px 90px; }
+  #dia { position: relative; height: 60px; }
+  #dia p { position: absolute; inset: 0; margin: 0; background: #fff; }
+  #krap { line-height: 1; font-size: 30px; margin: 0 0 24px; }
+  #breed-ook { position: relative; height: 40px; }
+  #breed-ook span { position: absolute; left: 0; top: 0; }
+  .schrik { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: hidden; white-space: nowrap; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Gaten in hulpmiddelen</h1>
+  <form onsubmit="return false">
+    <p><label>Naam <input id="naam" autocomplete="organization"></label></p>
+    <p><label for="mail">E-mailadres (verplicht)</label> <input id="mail" autocomplete="name"></p>
+    <p><label for="tel">Telefoonnummer</label> <input id="tel" autocomplete="tel-extension"></p>
+    <p><label for="achternaam">Achternaam</label> <input id="achternaam" autocomplete="section-a family-name"></p>
+    <p><label for="onderwerp">Onderwerp</label> <input id="onderwerp"></p>
+    <p><label for="wijk">Wijk</label> <select id="wijk" onfocus="document.getElementById('hulp').textContent = 'Kies de wijk waar u woont'"><option>Noord</option><option>Zuid</option></select></p>
+    <p id="hulp"></p>
+    <p><label for="bestand">Bijlage</label> <input id="bestand" type="file"></p>
+    <input id="verstuur" type="submit" value="Aanvraag nakijken">
+  </form>
+  <p id="los">Alinea zonder bediening.</p>
+  <button id="laatste" type="button">Laatste knop</button>
+
+  <table id="rooster">
+    <caption>Ophaaldagen</caption>
+    <thead><tr><td></td><th>Restafval</th><th>Papier</th></tr></thead>
+    <tbody><tr><th>Noord</th><td>Maandag</td><td>Dinsdag</td></tr></tbody>
+  </table>
+  <table role="presentation"><tr><td>Alleen opmaak</td></tr></table>
+  <article><header>Kop van een artikel</header><p>Paspoort&shy;aanvraag</p></article>
+  <section>Zonder naam</section>
+  <section aria-label="Met naam">Met naam</section>
+  <div role="Status">Hoofdletter</div>
+  <div role="logo">Bestaat niet</div>
+  <select id="meer" multiple aria-label="Meer"><optgroup label="Buitengebied"><option>Haven</option></optgroup></select>
+
+  <div class="drie" id="over">
+    <div class="kaart"><h3>Identiteitskaart</h3></div>
+    <div class="kaart"><h3>Parkeren</h3></div>
+    <div class="kaart"><h3>Rij</h3></div>
+  </div>
+  <div class="drie" id="achter">
+    <div class="kaart"><h3>Bewonersvergunning</h3></div>
+    <div class="kaart"><h3>Markt</h3></div>
+    <div class="kaart"><h3>Grof</h3></div>
+  </div>
+  <div id="dia"><p>De eerste dia van twee</p><p>De tweede dia van twee</p></div>
+  <p id="krap">Regels die dicht op elkaar staan in een alinea met weinig ruimte</p>
+  <p>Een regel met <b>vet</b> en m<sup>2</sup> en H<sub>2</sub>O.<span class="schrik">Alleen voor de schermlezer</span></p>
+  <p id="blok">Tekst die over een vlak heen loopt</p><div id="vlak"></div>
+  <div id="breed-ook"><span>Altijd over elkaar</span><span>Steeds op dezelfde plek</span></div>
+</main>
+</body>
+</html>

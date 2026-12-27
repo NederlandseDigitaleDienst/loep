@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
-import { basename, dirname, join, relative, isAbsolute } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { AGENTS_LOG, recordJudgedOn } from "../lib/judged-on.ts";
 import { OWNER_ENV, ownerOfAgent, releaseSessionsOf } from "../session/client.ts";
 import { agentArgs, choiceNl, dataHomeFor, finalTextOf, gateFor, isClaude, notReadyNl, programOf, regieEnvOf, sameChoice, secretValues, streamErrorsOf, toChoice, toolsUsed, type Choice, type RawChoice } from "./backend.ts";
@@ -60,10 +60,16 @@ interface AgentOptions {
   compares?: string;
 }
 
-/** The folder an agent works in: the work folder of the site, next to the run, as the regie has it. */
+/**
+ * The folder an agent works in: the work folder of the site, next to the run, as the regie has it. A run
+ * outside the home of loep gets one in the state of loep too, because loep makes this folder a repository
+ * and must not do that in a folder of somebody else.
+ */
 export function workDirFor(run: string): string {
   const inside = relative(homeDir(), dirname(run));
-  return inside === "" || inside.startsWith("..") || isAbsolute(inside) ? dirname(run) : join(stateDir(), inside);
+  const elsewhere = inside === "" || inside.startsWith("..") || isAbsolute(inside);
+  if (!elsewhere) return join(stateDir(), inside);
+  return join(stateDir(), ".elders", `${basename(dirname(run))}-${createHash("sha256").update(resolve(dirname(run))).digest("hex").slice(0, 8)}`);
 }
 
 const realPath = (path: string): string => {

@@ -134,11 +134,15 @@ quick-key run:
 expert-comparison *args:
     node {{toolbox}}/scripts/expert-comparison.ts {{args}}
 
+# Vergelijk de lijst met de gedeelde lezing van de onderzoeksbureaus (toolbox/data/shared-readings.json) met de issues van WCAG-Audit-Discussions op GitHub. Faalt als een status veranderde of een issue nieuw is
+shared-readings:
+    node {{toolbox}}/scripts/shared-readings.ts
+
 # Meet op de testsite wat de poort van een afgerond onderzoek (quick --from) vangt en hoeveel ze meldt als er niets veranderde. Met --quick ook wat gewoon quick op dezelfde pagina's vangt. Zie validatie/snelle-meting/README.md
 gate-key out *flags:
     node {{toolbox}}/scripts/gate-key.ts {{out}} {{flags}}
 
-# Na de verkenner: controleer het sitemodel, trek de steekproef opnieuw (vensters van derden vallen eruit), meet alles, ook de documenten, en vraag de poort. Een tweede keer meet alleen wat veranderd is en slaat de controle over als niets veranderde sinds een geslaagde controle in de laatste zes uur; met --fresh alles opnieuw, ook de controle. Met --at-once <n> meet de veegronde n pagina's tegelijk, als de eigenaar van de site meer agents toestaat: nooit meer dan het sessieproces van de run toelaat, met dezelfde tijd tussen twee navigaties
+# Na de verkenner: controleer het sitemodel, trek de steekproef opnieuw (vensters van derden vallen eruit), meet alles, ook de documenten, en vraag de poort. Een tweede keer meet alleen wat veranderd is en slaat de controle over als niets veranderde sinds een geslaagde controle in de laatste zes uur; met --fresh alles opnieuw, ook de controle. De veegronde meet drie pagina's tegelijk; met --at-once <n> zijn het er n, meer dan drie alleen als de eigenaar van de site meer agents toestaat: nooit meer dan het sessieproces van de run toelaat, met dezelfde tijd tussen twee navigaties
 sweep run *flags:
     {{cli}} audit check-site --run {{run}} $(case " {{flags}} " in (*" --fresh "*) echo --fresh;; esac)
     {{cli}} audit sample --run {{run}}

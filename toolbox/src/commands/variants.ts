@@ -4,6 +4,7 @@ import { constants, cpSync, existsSync, mkdirSync, readdirSync, readFileSync } f
 import { platform } from "node:os";
 import { basename, join, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
+import { ADJUSTMENTS_DIR } from "../lib/adjustment.ts";
 import { readJson, writeFileAtomic, writeJson } from "../lib/canonical.ts";
 import type { CriterionOutcome, Evaluation } from "../lib/evaluation.ts";
 import { stepStart, toolchain, writeManifest, type Manifest } from "../lib/manifest.ts";
@@ -33,7 +34,7 @@ export const VARIANT_FILE = "variant.json";
  * What the agent phases wrote, and what was made from their verdicts afterwards. A copy leaves these out, and
  * the 429 mark too: it names the moment and the pace of the run it was noted in, and a copy is a run of its own.
  */
-const AGENT_OUTPUTS = [AGENTS_LOG, "tasks", "rondgang", "verdicts", "evaluation.json", "report", "signed", "verklaring", "verklaring-invoer.json", "evidence-index.json", "antwoorden", "compare", VARIANT_FILE, SLOWED_FILE];
+const AGENT_OUTPUTS = [AGENTS_LOG, "tasks", "rondgang", "verdicts", "evaluation.json", "report", "signed", "verklaring", "verklaring-invoer.json", "evidence-index.json", "antwoorden", ADJUSTMENTS_DIR, "compare", VARIANT_FILE, SLOWED_FILE];
 /** Points at the session process of the run it was made in: a copy that kept it would send its commands to that run. */
 const DAEMON_POINTER = "session-daemon.json";
 const AGENT_ROLES: ReadonlySet<AgentRole> = new Set(["walk", "judge", "verifier", "finisher"]);

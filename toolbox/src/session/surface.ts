@@ -73,7 +73,12 @@ export interface Surface {
   refBase: number;
   /** Where each reference that was shown to the agent pointed, with the chain from the tab down, to find the element again when a page redraws itself. */
   refs: Map<number, { doc: string; path: string[]; tag?: string; text?: string }>;
+  /** The addresses of the windows the page opened beside itself, which are closed. */
   popups: string[];
+  /** Set while an action runs whose new window the session goes on in (see `followWindow`): takes the first window that opens. */
+  following?: ((window: Page) => void) | undefined;
+  /** Watch a tab the way the first page of the surface is watched; the tab the session goes on in gets it too. */
+  watch?: (page: Page) => Promise<void>;
   alerts: { type: string; message: string }[];
   /** Counts navigations of the main frame, to tell whether an action caused one. */
   navigations: number;
@@ -166,13 +171,14 @@ export async function openSurface(env: Env, start: StartState, onContext?: (cont
     await context.addInitScript({ content: INPAGE_SOURCE });
     await context.addInitScript({ content: SESSION_INPAGE_SOURCE });
     const page = await context.newPage();
-    // Pausing a response needs Chromium's protocol; another browser gets the same watch through its routes.
-    if (env.browser.browserType().name() === "chromium") await guardRedirects(page, env.scope, guard);
-    else await guardRedirectsByRoute(context, env.scope, guard);
     const surface = topSurface({ context, page, guard, start, steps: [], refBase: 0, refs: new Map(), popups: [], alerts: [], navigations: 0, framesNavigated: new Set() });
-    // A session has one window. Whatever else a page opens is noted and closed.
+    // A session has one window. Whatever else a page opens is noted and closed, unless the action asked to go on in it.
     context.on("page", (other) => {
-      if (other === page) return;
+      if (surface.following) {
+        const take = surface.following;
+        surface.following = undefined;
+        return take(other);
+      }
       void other
         .waitForLoadState("domcontentloaded", { timeout: 2000 })
         .catch(() => undefined)
@@ -182,23 +188,31 @@ export async function openSurface(env: Env, start: StartState, onContext?: (cont
         })
         .catch(() => undefined);
     });
-    page.on("dialog", (dialog) => {
-      surface.alerts.push({ type: dialog.type(), message: dialog.message().slice(0, 300) });
-      dialog.dismiss().catch(() => undefined);
-    });
-    page.on("framenavigated", (frame) => {
-      if (frame !== page.mainFrame()) return void surface.framesNavigated.add(frame);
-      surface.navigations++;
-      env.politeness.seen(frame.url());
-    });
-    // Only the reference is kept; the body is asked for when a command wants the source.
-    page.on("response", (response) => {
-      try {
-        if (response.frame() === page.mainFrame() && response.request().isNavigationRequest() && !(response.status() >= 300 && response.status() < 400)) surface.received = response;
-      } catch {
-        // A response without a frame, such as one for a worker: not the document.
-      }
-    });
+    surface.watch = async (tab) => {
+      tab.on("dialog", (dialog) => {
+        surface.alerts.push({ type: dialog.type(), message: dialog.message().slice(0, 300) });
+        dialog.dismiss().catch(() => undefined);
+      });
+      tab.on("framenavigated", (frame) => {
+        if (frame === tab.mainFrame()) env.politeness.seen(frame.url());
+        // The window a session left behind may still load something: that is no change of the page it works in.
+        if (surface.page !== tab) return;
+        if (frame === tab.mainFrame()) surface.navigations++;
+        else surface.framesNavigated.add(frame);
+      });
+      // Only the reference is kept; the body is asked for when a command wants the source.
+      tab.on("response", (response) => {
+        try {
+          if (surface.page === tab && response.frame() === tab.mainFrame() && response.request().isNavigationRequest() && !(response.status() >= 300 && response.status() < 400)) surface.received = response;
+        } catch {
+          // A response without a frame, such as one for a worker: not the document.
+        }
+      });
+      // Pausing a response needs Chromium's protocol; another browser gets the same watch through its routes.
+      if (env.browser.browserType().name() === "chromium") await guardRedirects(tab, env.scope, guard);
+      else await guardRedirectsByRoute(context, env.scope, guard);
+    };
+    await surface.watch(page);
     if (loginForRun(env.runDir)) sentAway = watchSentAway(page, env.scope, guard, start.url);
     await env.politeness.before(start.url);
     const load = await loadPage(page, start.url, embeddingPage(env.runDir, start.url));
@@ -244,6 +258,41 @@ export async function leftScope(env: Env, surface: Surface): Promise<void> {
   await page.goto("about:blank").catch(() => undefined);
   const where = /^(https?|wss?):/.test(url) ? new URL(url).hostname : `een adres dat begint met ${url.split(":")[0]}:`;
   throw new Error(`de pagina kwam uit op ${where}, buiten de scope van deze run; de pagina is verlaten, begin opnieuw met open`);
+}
+
+/** How long an action gets to open its new window, and that window to leave the empty page it starts on. */
+const NEW_WINDOW_MS = 5000;
+
+/**
+ * Do an action that opens a new window and go on in that window, as a visitor does (#574). The window that opened
+ * it stays: the new one may still talk to it. Every limit of the run holds in the new window, as they sit on the context;
+ * the redirects of its first load are the exception, as for any window that opens, so the caller asks `leftScope` where it ended.
+ */
+export async function followWindow(surface: Surface, action: () => Promise<void>): Promise<void> {
+  const { top } = surface;
+  if (!top.watch) throw new Error("op deze pagina kan loep niet verder in een nieuw venster");
+  let timer: NodeJS.Timeout | undefined;
+  const opened = new Promise<Page>((resolve) => (top.following = resolve));
+  try {
+    await action();
+    const window = await Promise.race([opened, new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), NEW_WINDOW_MS)))]);
+    if (!window) throw new Error("er ging geen nieuw venster open; laat --follow weg als de pagina in hetzelfde venster verandert");
+    await top.watch(window);
+    // A script often opens an empty window first and sends it on after that.
+    await window.waitForURL((url) => url.href !== "about:blank", { timeout: NEW_WINDOW_MS, waitUntil: "commit" }).catch(() => undefined);
+    if (/^(about:blank$|chrome-error:|$)/.test(window.url())) {
+      await window.close().catch(() => undefined);
+      throw new Error("het nieuwe venster bleef leeg: het kreeg geen adres, of de grens van de run weigerde dat adres; de sessie bleef op haar pagina");
+    }
+    top.page = window;
+    // The source of the new document came in before anybody could listen to it.
+    delete top.received;
+    top.framesNavigated.clear();
+    top.navigations++;
+  } finally {
+    clearTimeout(timer);
+    top.following = undefined;
+  }
 }
 
 /** Wait for whatever an action set in motion: a short pause, and the full settling of a page when it navigated. */

@@ -1,3 +1,4 @@
+import { ReadableStream as WebStream } from "node:stream/web";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import { createRequire } from "node:module";
@@ -9,7 +10,7 @@ import type { Browser, BrowserContext, BrowserContextOptions } from "playwright"
 import { renewSessionSecrets } from "../lib/login.ts";
 import { MAIL_LINK_SOURCE, mailboxForRun } from "../lib/mailbox.ts";
 import { spelledSecretsInUrl } from "../lib/mailparse.ts";
-import { endContextSecrets, noteSecretEvent, registerGuarded, registerSecrets, shieldForRun, type Shield } from "../lib/secrets.ts";
+import { endContextSecrets, noteSecretEvent, registerGuarded, isBinaryBody, LONGEST_SPELLING, registerSecrets, shieldForRun, type Shield } from "../lib/secrets.ts";
 import { claimLink, isLocalHost, isThisMachine, trialFetch, usedLinks, writeAccess, writeOriginsOf, writesForRun } from "../lib/writes.ts";
 
 /*
@@ -704,35 +705,57 @@ export async function boundaryForContext(browser: Browser, runDir: string | unde
 }
 
 export interface FetchLimits {
-  /** Stop reading somewhat past this: the caller cuts it off, and a value across that point has been swapped by then. */
+  /** Stop reading a text somewhat past this: the caller cuts it off, and a value across that point has been swapped by then. */
   maxBytes?: number;
   /** Where to note a short value in a binary answer. */
   runDir?: string | undefined;
 }
 
-/** How much is read past `maxBytes`: more than the longest spelling of a value, each character escaped. */
-const READ_PAST_BYTES = 64 * 1024;
+/** A text is searched as a whole, because what counts as a value in it depends on what the text is. A larger one is refused. */
+const MAX_HELD_MB = 250;
 
-/** The body of an answer, up to a limit. When the signal of the request ends it, what arrived is kept: the caller knows the time was up and says so. */
-async function boundedBody(body: ReadableStream<Uint8Array> | null, limit: number, signal: AbortSignal | null | undefined): Promise<Buffer> {
-  const parts: Uint8Array[] = [];
-  let size = 0;
+/** What arrives of an answer. When the signal of the request ends it, what arrived is kept: the caller knows the time was up and says so. */
+async function* arriving(body: ReadableStream<Uint8Array> | null, signal: AbortSignal | null | undefined): AsyncGenerator<Uint8Array> {
   try {
-    for await (const chunk of (body ?? []) as AsyncIterable<Uint8Array>) {
-      parts.push(chunk);
-      size += chunk.length;
-      if (size >= limit) break;
-    }
+    yield* (body ?? []) as AsyncIterable<Uint8Array>;
   } catch (error) {
     if (!signal?.aborted) throw error;
+  }
+}
+
+/** The start of a body, at least `enough` bytes when it has them. The rest stays in `body`. */
+async function startOfBody(body: AsyncGenerator<Uint8Array>, enough: number): Promise<Buffer> {
+  const parts: Uint8Array[] = [];
+  for (let size = 0; size < enough; ) {
+    const next = await body.next();
+    if (next.done) break;
+    parts.push(next.value);
+    size += next.value.length;
   }
   return Buffer.concat(parts);
 }
 
+/** A binary body with the aliases in it, passed on while it arrives. */
+async function* inwardWhileArriving(shield: Shield, start: Buffer, rest: AsyncGenerator<Uint8Array>, noteShort: (sources: string[]) => void): AsyncGenerator<Uint8Array> {
+  const pieces = shield.inwardPieces();
+  try {
+    const first = pieces.push(start);
+    if (first.length > 0) yield first;
+    for await (const chunk of rest) {
+      const done = pieces.push(chunk);
+      if (done.length > 0) yield done;
+    }
+    const last = pieces.end();
+    if (last.length > 0) yield last;
+  } finally {
+    noteShort([...pieces.shortFound]);
+  }
+}
+
 /**
  * A request outside the browser, in a run with secrets: the same swap as at the boundary, so what
- * comes back has aliases in it, and a binary answer stays whole. It is read here, so the limits of the
- * caller have to hold here. Any other run, and any other origin, gets a plain `fetch`.
+ * comes back has aliases in it, and a binary answer stays whole. A binary answer is passed on while it
+ * arrives. A text is read here, so the limits of the caller have to hold here. Any other run, and any other origin, gets a plain `fetch`.
  */
 export async function shieldedFetch(shield: Shield | null, url: string, init: RequestInit, limits: FetchLimits = {}): Promise<Response> {
   if (process.env[LOCAL_ONLY_ENV] === "1" && !isLocalHost(new URL(url).hostname)) {
@@ -750,8 +773,18 @@ export async function shieldedFetch(shield: Shield | null, url: string, init: Re
   // Set-Cookie is not kept here: a file is asked for with a session, not to change it.
   const answered = { status: answer.status, statusText: answer.statusText, headers };
   if ([101, 204, 205, 304].includes(answer.status)) return new Response(null, answered);
-  const read = await boundedBody(answer.body, limits.maxBytes === undefined ? Number.POSITIVE_INFINITY : limits.maxBytes + READ_PAST_BYTES, init.signal);
-  const { data, shortFound } = shield.inwardBody(read, answer.headers.get("content-type") ?? undefined);
-  if (limits.runDir !== undefined) noteShortFound(limits.runDir, shield.inward(url), shortFound);
+  const type = answer.headers.get("content-type") ?? undefined;
+  const noteShort = (sources: string[]): void => {
+    if (limits.runDir !== undefined) noteShortFound(limits.runDir, shield.inward(url), sources);
+  };
+  const body = arriving(answer.body, init.signal);
+  const start = await startOfBody(body, 8192);
+  if (isBinaryBody(type, start)) return new Response(WebStream.from(inwardWhileArriving(shield, start, body, noteShort)) as ReadableStream<Uint8Array>, answered);
+  const held = MAX_HELD_MB * 1024 * 1024;
+  const text = Buffer.concat([start, await startOfBody(body, Math.min(held, limits.maxBytes === undefined ? held : limits.maxBytes + LONGEST_SPELLING) - start.length)]);
+  await body.return(undefined);
+  if (text.length >= held) throw new Error(`tekst boven ${MAX_HELD_MB} MB is in een run met geheimen niet te doorzoeken`);
+  const { data, shortFound } = shield.inwardBody(text, type);
+  noteShort(shortFound);
   return new Response(new Uint8Array(data), answered);
 }

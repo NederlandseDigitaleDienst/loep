@@ -50,6 +50,8 @@ export interface MergeRecord {
   rulesVersion: number;
   /** The optional second step, in which a language model proposes what else belongs together. */
   proposal: { status: "not-run" } | { status: "applied"; templateSha256: string; proposalSha256: string; joined: number; mainOverridden: number };
+  /** The defects with the findings a person withdrew still in them (#339): what the weighing was made for. Absent when nothing was withdrawn. */
+  allDefects?: Defect[];
 }
 
 export interface MergeProposal {
@@ -628,6 +630,27 @@ function uniqueIds(defects: Defect[]): void {
     defect.id = id;
     used.add(id);
   }
+}
+
+/**
+ * The defects without the findings a person withdrew (#339). A defect that lost every finding is
+ * gone; one that lost some keeps its identifier and is described by what is left. No finding
+ * changes places: whoever grouped them had all of them in front of them.
+ */
+export function defectsThatCount(evaluation: Evaluation, all: Defect[]): Defect[] {
+  const pages = pageIndex(evaluation);
+  const byId = new Map(evaluation.criteria.flatMap((criterion) => criterion.findings).map((finding) => [finding.id, finding]));
+  const defects = all.flatMap((defect): Defect[] => {
+    const left = defect.findingIds.filter((id) => byId.has(id));
+    // A copy: the weighing sets a severity on these, and the whole list keeps what the judges gave.
+    if (left.length === defect.findingIds.length) return [{ ...defect }];
+    if (left.length === 0) return [];
+    const members = left.map((id) => member(byId.get(id)!, pages));
+    const same = members.some((entry) => entry.finding.criterion === defect.mainCriterion);
+    const chosen = same ? { criterion: defect.mainCriterion, reasonNl: left.length > 1 ? defect.mainReasonNl : null } : undefined;
+    return [{ ...buildDefect(members, left.length > 1 ? defect.mergedBy : [], pages, chosen), id: defect.id }];
+  });
+  return sortDefects(defects);
 }
 
 const sortDefects = (defects: Defect[]): Defect[] => defects.sort((a, b) => compareCriterionIds(a.mainCriterion, b.mainCriterion) || a.mainFindingId.localeCompare(b.mainFindingId));

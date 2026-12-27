@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { Page, Request, WebSocket } from "playwright";
 import { axInfo, call, handleFor } from "../browser/call.ts";
+import { pictureFile } from "../browser/screenshot.ts";
 import { isNotMeasured, orNotMeasured, type NotMeasured } from "../lib/not-measured.ts";
 import type { Appeared, AppearedText } from "../lib/rundata.ts";
 import { isMeaningfulWrite, isRefusedWrite } from "../lib/meaningful-write.ts";
@@ -523,7 +524,7 @@ export async function revealedScreenshot(page: Page, outDir: string, file: strin
     if (trigger) window.scrollBy({ top: trigger.getBoundingClientRect().top - 120, behavior: "instant" });
   });
   await page.waitForTimeout(SETTLE_MS);
-  await page.screenshot({ path: join(outDir, file), animations: "disabled" });
+  await pictureFile(page, join(outDir, file));
   return file;
 }
 

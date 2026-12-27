@@ -1,0 +1,23 @@
+name: Gedeelde lezing
+
+# Vergelijkt één keer per week de lijst in toolbox/data/shared-readings.json met de issues van
+# WCAG-Audit-Discussions. Faalt als een status veranderde of als er een issue bij kwam (#969).
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  vergelijk:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: node toolbox/scripts/shared-readings.ts
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

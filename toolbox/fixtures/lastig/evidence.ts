@@ -262,7 +262,7 @@ export const HARD_EVIDENCE: HardEvidence[] = [
   {
     case: "2.5.8-stappen", whereNl: "targetSize.smallerThanMinimum",
     right: (look) => { const { targetSize } = look.dossier("2.5.8").evidence; return targetSize.targetsExamined > 0 && !has(targetSize.smallerThanMinimum, look.page("/veelgesteld.html")); },
-    seen: (look) => rows(look.dossier("2.5.8").evidence.targetSize.smallerThanMinimum).filter((row) => row.size === "16x16" && row.pages === look.page("/veelgesteld.html")).length === 3,
+    seen: (look) => rows(look.dossier("2.5.8").evidence.targetSize.smallerThanMinimum).filter((row) => row.size === "16x16" && row.pages === look.page("/veelgesteld.html")).length === 2,
   },
   {
     case: "2.5.8-verborgen-bericht", whereNl: "targetSize.smallerThanMinimum",
@@ -301,8 +301,8 @@ export const HARD_EVIDENCE: HardEvidence[] = [
   // 4.1.x
   {
     case: "4.1.2-uitklapmenu", whereNl: "dialogs: triggerState, wat de knop meldt voor en na het openen",
-    right: (look) => { const state = opened(look, "4.1.2", "Op pad")?.triggerState; return state?.before.expanded === "false" && state.after.expanded === "true"; },
-    seen: (look) => { const state = opened(look, "4.1.2", "Op pad")?.triggerState; return state !== undefined && state.after.expanded === null; },
+    right: (look) => { const state = opened(look, "4.1.2", "Menu")?.triggerState; return state?.before.expanded === "false" && state.after.expanded === "true"; },
+    seen: (look) => { const state = opened(look, "4.1.2", "Menu")?.triggerState; return state !== undefined && state.after.expanded === null; },
   },
   {
     case: "4.1.2-doelanker", whereNl: "controls.clickableNotFocusable: clickableBecause",

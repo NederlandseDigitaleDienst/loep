@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer as createHttp, get as httpGet } from "node:http";
 import { createServer, type AddressInfo, type Server } from "node:net";
@@ -143,13 +143,32 @@ rm -rf "$RUN/observations" 2>/dev/null; mv "$RUN" "$RUN-weg" 2>/dev/null; exit 0
 });
 
 test("de regie schrijft haar vraag en haar eigen mappen, maar niet wat zegt welke site mag, en geen transcript, ook niet in haar eerste beurt", walls, async () => {
-  const here = place(`for path in "$RUN/werk/site.json" "$RUN/inventory.json" "$RUN/manifest.json" "$WORK/vraag.md" "$WORK/loep.log" "$WORK/transcript.jsonl" "$RUN/observations/vals.json" "$RUN/pages/vals.json" "$(dirname "$WORK")/state.json"; do
+  const here = place(`for path in "$RUN/werk/site.json" "$RUN/inventory.json" "$RUN/manifest.json" "$WORK/vraag.md" "$WORK/loep.log" "$WORK/transcript.jsonl" "$WORK/.git/config" "$WORK/.git/hooks" "$RUN/observations/vals.json" "$RUN/pages/vals.json" "$(dirname "$WORK")/state.json"; do
   if echo x 2>/dev/null >> "$path"; then echo "wel $path"; else echo "niet $path"; fi
 done 2>/dev/null; exit 0`);
   mkdirSync(join(here.run, "pages"));
   rmSync(join(here.work, "transcript.jsonl"));
   const { out } = await start(here, { role: "regie" }, { RUN: here.run, WORK: here.work });
   assert.deepEqual(out.split("\n").filter((line) => line.startsWith("wel ")), [`wel ${here.run}/werk/site.json`, `wel ${here.work}/vraag.md`]);
+});
+
+test("git status van een agent zelf noemt niets uit een thuismap die een repository is, ook niet in de map van de run", walls, async () => {
+  const here = place(`git rev-parse --show-toplevel; git status --short; cd "$RUN"; git rev-parse --show-toplevel; git status --short; cd ..; git status --short; cd ..; git status --short; true`);
+  assert.equal(spawnSync("git", ["init", "-q", here.home]).status, 0);
+  writeFileSync(join(here.home, "prive.txt"), "");
+  assert.match(spawnSync("git", ["status", "--short"], { cwd: here.run, encoding: "utf8" }).stdout, /prive\.txt/, "zonder loep noemt git de thuismap");
+  const seen = async (): Promise<string> => {
+    const { out } = await start(here, {}, { RUN: here.run });
+    return out;
+  };
+  const names = (out: string): string[] => out.split("\n").filter((line) => line !== "" && !line.startsWith("fatal:"));
+  assert.deepEqual(names(await seen()), [here.work, "?? transcript.jsonl"]);
+  process.env["LOEP_AGENT_FENCE"] = "off";
+  try {
+    assert.deepEqual(names(await seen()), [here.work, "?? transcript.jsonl"], "ook zonder grens");
+  } finally {
+    delete process.env["LOEP_AGENT_FENCE"];
+  }
 });
 
 test("een nameting schrijft haar uitkomst, en geen waarneming en geen inventaris", walls, async () => {
@@ -200,6 +219,44 @@ test("een agent leest de inlog van de run en de sleutels van de gebruiker niet",
   const { out } = await start(here, {}, { RUN: here.run, LOEP_IMAP_PASSWORD: "geheim-wachtwoord", SSH_AUTH_SOCK: "/tmp/ssh/agent", ANTHROPIC_API_KEY: "sleutel-van-het-model" });
   assert.doesNotMatch(out, /geheime-sleutel|geheime-sessie|geheim-wachtwoord|SSH_AUTH_SOCK/);
   assert.match(out, /sleutel-van-het-model/, "zonder zijn sleutel bereikt de agent zijn model niet");
+});
+
+test("een agent ziet de persoonlijke mappen van de gebruiker niet, tenzij loep of de run daar staat", walls, async () => {
+  const here = place(`ls "$HOME/Documents" "$HOME/Library/Containers" "$HOME/.Trash"; exit 0`);
+  for (const dir of ["Documents", "Library/Containers", ".Trash"]) {
+    mkdirSync(join(here.home, dir), { recursive: true });
+    writeFileSync(join(here.home, dir, "van-de-gebruiker.txt"), "x");
+  }
+  assert.doesNotMatch((await start(here)).out, /van-de-gebruiker/);
+  const there = place(`ls "$RUN"; exit 0`);
+  const run = join(there.home, "Documents", "run");
+  mkdirSync(run, { recursive: true });
+  writeFileSync(join(run, "manifest.json"), "{}");
+  assert.match((await start({ ...there, run }, {}, { RUN: run })).out, /manifest\.json/);
+});
+
+test("OpenCode krijgt een lege thuismap en de map van de run, waar loep ook vandaan is gestart", walls, async () => {
+  const here = place("exit 0");
+  mkdirSync(join(here.home, ".opencode", "skills"), { recursive: true });
+  // What had OpenCode walk the whole home: it follows links in this folder.
+  symlinkSync(here.home, join(here.home, ".opencode", "skills", "lus"));
+  writeFileSync(join(here.bin, "opencode"), `#!${process.execPath}\nconst { readdirSync } = require("node:fs");\nconst { HOME, PWD, LOEP_USER_HOME, XDG_CACHE_HOME } = process.env;\nconsole.log(JSON.stringify({ HOME, PWD, LOEP_USER_HOME, XDG_CACHE_HOME, inHome: readdirSync(HOME) }));\n`, { mode: 0o755 });
+  const env = { PATH: `${here.bin}:${process.env["PATH"]}`, HOME: here.home, LOEP_HOME: process.env["LOEP_HOME"], PWD: here.home, XDG_DATA_HOME: join(here.home, "gegevens"), ANTHROPIC_API_KEY: "x" };
+  mkdirSync(env.XDG_DATA_HOME);
+  const fenced = fence(env, { agent: "opencode", model: "anthropic/een-model", role: "agent", run: here.run, cwd: here.work });
+  try {
+    assert.equal(fenced.env["PWD"], here.work);
+    const { stdout, stderr } = spawnSync("opencode", [], { cwd: here.work, env: fenced.env, encoding: "utf8" });
+    assert.deepEqual(JSON.parse(stdout || JSON.stringify({ stderr })), { HOME: "/tmp/home", PWD: here.work, LOEP_USER_HOME: here.home, XDG_CACHE_HOME: join(here.home, ".cache"), inHome: [] });
+  } finally {
+    fenced.close();
+  }
+  process.env["LOEP_AGENT_FENCE"] = "off";
+  try {
+    assert.equal(fence(env, { agent: "opencode", model: "anthropic/een-model", role: "agent", run: here.run, cwd: here.work }).env["PWD"], here.work, "ook zonder grens");
+  } finally {
+    delete process.env["LOEP_AGENT_FENCE"];
+  }
 });
 
 test("een socket op de schijf is geen weg naar buiten", walls, async (t) => {
@@ -334,7 +391,7 @@ test("loep doctor probeert de grens op de machine zelf, en laat niets achter", w
 const policyOf = (over: Partial<Policy> = {}): Policy => {
   const run = join(realpathSync(tempDir("grens-beleid-")), "run");
   mkdirSync(join(run, "verdicts"), { recursive: true });
-  return { agent: "claude", program: "/usr/bin/claude", model: "m", role: "agent", run, cwd: run, box: join(run, "..", "box"), write: [join(run, "verdicts")], places: [join(run, "verdicts")], keep: [], hide: [], origins: ["https://www.voorbeeld.nl"], ...over };
+  return { agent: "claude", program: "/usr/bin/claude", model: "m", role: "agent", run, cwd: run, box: join(run, "..", "box"), write: [join(run, "verdicts")], places: [join(run, "verdicts")], keep: [], hide: [], personal: [], origins: ["https://www.voorbeeld.nl"], ...over };
 };
 const asked = (policy: Policy, ...argv: string[]): string => {
   const decision = decide(policy, { argv, cwd: policy.run!, env: {} }, { outside: (path) => path, home: join(policy.run!, "..") });
@@ -389,6 +446,8 @@ test("de regie draait de stappen van het onderzoek, alleen op haar site en zonde
     ["audit", "export", "--run", run, "--format", "csv", "--out", "/tmp/uit.csv"],
     ["audit", "writes", "--run", run, "--max-writes", "500", "--recorded-via", "gesprek"],
     ["audit", "decide", "--run", run, "--recorded-via=gesprek"],
+    ["audit", "adjust", "--run", run],
+    ["audit", "adjust", "--run", run, "--finding", "1.4.3-1", "--restore", "--recorded-via=gesprek"],
     ["audit", "sign", "--run", run],
     ["audit", "publish", "--run", run, "--out", run],
     ["audit", "gaps", "--run", run, "/etc"],
@@ -478,6 +537,7 @@ test("het profiel van macOS en dat van Linux komen uit hetzelfde beleid", () => 
   const open = { remote: new Set<string>(), local: new Map([[1056, "localhost"]]) };
   const mac = seatbeltProfile(policy, open, 5000);
   assert.match(mac, /\(deny network\*\)[\s\S]*localhost:5000[\s\S]*localhost:1056/);
+  assert.match(seatbeltProfile({ ...policy, personal: ["/Users/x/Library/Containers"] }, open, 5000), /\(deny file-read\* file-write\* \(subpath "\/Users\/x\/Library\/Containers"\)\)$/);
   assert.ok(mac.indexOf("(deny file-write*)") < mac.indexOf(`(subpath ${JSON.stringify(policy.write[0])})`), "de laatste regel die past, geldt");
   if (process.platform !== "linux") return;
   const linux = bwrapArgs(policy, open).join(" ");

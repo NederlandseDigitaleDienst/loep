@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { HANDED_OVER_COMMANDS } from "../lib/commands.ts";
-import { readPackRecord, sizeNl } from "../lib/pack.ts";
+import { packedBytes, readPackRecord, sizeNl } from "../lib/pack.ts";
 import { bytesUnder, runDataDir } from "./opencode-data.ts";
 import { BACKENDS, choiceNl, choiceProblemNl, DEFAULT_AGENT, notReadyNl, sameChoice, toChoice, unusableNl, type Backend, type Choice, type RawChoice } from "./backend.ts";
 import { addSite, readBacklog, siteChoice, type Site } from "./backlog.ts";
@@ -70,7 +70,7 @@ const USAGE = `loep setup|add|run|status|pause|resume|stop|log|watch|doctor: het
                                          --probe laat elk model een getal in een afbeelding lezen
 
 De menselijke stappen van een run staan onder \`audit\`: \`loep audit login <site>\` opent het venster
-waarin je zelf met het testaccount inlogt, en \`loep audit answer|sign|decide <site>\` geven de terminal aan
+waarin je zelf met het testaccount inlogt, en \`loep audit answer|adjust|sign|decide <site>\` geven de terminal aan
 loep zelf; de verklaring is \`loep statement <site>\`, want die staat op zichzelf. Waar een stap een
 run vraagt, mag ook de site staan.
 
@@ -190,7 +190,7 @@ function statusTextNl(site: Site, site_: SiteState, words: string[] = []): strin
   // Whether a run is packed is read from the run itself, never from the state: a run that a step
   // unpacked to work on is no longer packed, and the state would still say it is.
   const pack = site_.run === null ? null : readPackRecord(site_.run);
-  if (pack !== null) field("ingepakt", `${momentNl(pack.packedAt)}, ${sizeNl(pack.archiveBytes)}; uitpakken: loep audit unpack --run ${site_.run}`);
+  if (pack !== null) field("ingepakt", `${momentNl(pack.packedAt)}, ${sizeNl(packedBytes(pack))}; uitpakken: loep audit unpack --run ${site_.run}`);
   field("stap", site_.step);
   // The sessions of opencode for this run: loep removes them when the agent stops, so a large number is a regie that runs long.
   const opencodeBytes = site_.run === null ? 0 : bytesUnder(runDataDir(site_.run));
@@ -824,6 +824,7 @@ const goOnNl = (slug: string, left: Started[]): string =>
 const AFTER_NL: Record<string, string> = {
   login: "De mens logde in met loep audit login; loep bewaarde de sessie in de run.",
   answer: "De mens legde met answer een antwoord vast. Draai daarna stap 7 opnieuw, in deze volgorde: evaluate, render en seal. Was de run al verzegeld, dan legt seal --again met een aantekening vast welk antwoord erbij kwam, zoals de skill bij stap 9 zegt.",
+  adjust: "De mens liet met adjust een bevinding vervallen of stelde een oordeel bij. Draai daarna stap 7 opnieuw, in deze volgorde: evaluate, render en seal. Was de run al verzegeld, dan legt seal --again met een aantekening vast wat er is bijgesteld, zoals de skill bij stap 9 zegt.",
   sign: "De mens tekende met sign. Draai render en verify zoals de skill bij stap 10 zegt.",
   decide: "De mens legde met decide besluiten over gebreken vast. Draai render zoals de skill zegt.",
   statement: "De mens maakte met statement de toegankelijkheidsverklaring. Ga verder met de skill.",
@@ -1032,13 +1033,14 @@ async function main(argv: string[]): Promise<void> {
       return;
     }
     case "answer":
+    case "adjust":
     case "sign":
     case "decide":
     case "statement": {
       if (target === undefined) throw new Error(`loep ${command} heeft een site nodig`);
       const site = findSite(readBacklog(backlogPath()).sites, target);
       const known = siteState(readState(statePath()), site.slug);
-      if (known.run === null) throw new Error(`${site.slug} heeft nog geen run; er is niets om te ${command === "sign" ? "tekenen" : "beantwoorden"}`);
+      if (known.run === null) throw new Error(`${site.slug} heeft nog geen run; er is niets om te ${command === "sign" ? "tekenen" : command === "adjust" ? "bijstellen" : "beantwoorden"}`);
       const args = positionals.slice(2);
       const result = spawnSync("node", cliArgs(toolboxCli, command, "--run", known.run, ...args), { stdio: "inherit" });
       if (result.status !== 0) {
@@ -1046,7 +1048,9 @@ async function main(argv: string[]): Promise<void> {
         return;
       }
       // `answer --criterion x` without --point only shows the open points; the regie has nothing to do after it.
-      if (command !== "answer" || args.includes("--point")) afterPerson(site.slug, command);
+      // The same for `adjust` without the reason that goes with every step.
+      const records = command === "answer" ? args.includes("--point") : command === "adjust" ? args.some((arg) => arg === "--reason" || arg.startsWith("--reason=")) : true;
+      if (records) afterPerson(site.slug, command);
       process.stdout.write(`\nDaarna: loep resume ${site.slug}\n`);
       return;
     }

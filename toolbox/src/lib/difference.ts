@@ -163,12 +163,17 @@ function exemptThere(finding: ReportFinding, ownSide: Side, other: Evaluation): 
   return kept.some((entry) => entry.locations.some((location) => here.has(addresses.get(location.page) ?? "")));
 }
 
+/** Whether a person withdrew this finding in the other evaluation (#339): the criterion was judged there, and the finding was made there too. */
+const withdrawnThere = (finding: ReportFinding, own: Evaluation, other: Evaluation): boolean =>
+  matchFindings({ ...sideOf(own), criteria: own.criteria.map((criterion) => ({ ...criterion, findings: criterion.findings.filter((entry) => entry.id === finding.id) })) }, { ...sideOf(other), criteria: other.criteria.map((criterion) => ({ ...criterion, findings: criterion.withdrawnFindings ?? [] })) }).size > 0;
+
 /** Whether the other evaluation looked at the place of this finding. */
 function examinedIn(finding: ReportFinding, own: Evaluation, ownSide: Side, other: Evaluation, when: "toen" | "nu"): { examined: Examined; examinedNl: string } {
   const otherLabels = pageIndex(other).labels;
   const otherPages = new Map<string, string>(other.sample.items.flatMap((item, index) => [item.url, ...item.aliases].map((url): [string, string] => [address(url), otherLabels[index]!])));
   for (const item of other.documents?.items ?? []) otherPages.set(address(item.url), item.label);
   if (exemptThere(finding, ownSide, other)) return { examined: "examined", examinedNl: `de bevinding telde ${when} niet mee: het document viel ${when} onder de uitzondering voor oude kantoorbestanden` };
+  if (withdrawnThere(finding, own, other)) return { examined: "examined", examinedNl: `een persoon liet dezelfde bevinding ${when} vervallen, met een reden die in dat rapport staat` };
   const shared = [...new Set(finding.locations.map((location) => ownSide.urlOf(location.page)))].filter((url) => otherPages.has(url));
   if (shared.length === 0) return { examined: "notExamined", examinedNl: `de pagina zat ${when} niet in de steekproef` };
   const outcome = other.criteria.find((criterion) => criterion.id === finding.criterion)?.outcome ?? "untested";
