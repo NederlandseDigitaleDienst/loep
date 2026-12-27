@@ -26,6 +26,7 @@ const AFTER_PRESS_MS = 6_000;
 const HINT_MS = 3_000;
 const PLAYED_MS = 30_000;
 const FOCUS_AGAIN_MS = 5_000;
+const ADDRESS_MS = 10_000;
 const PLAYED_MARK = "#loep-played=";
 const PREFERENCES = "de voorkeuren waarmee VoiceOver wordt geleverd";
 
@@ -150,21 +151,86 @@ async function warmup() {
   return { ok: true, says, startAttempts: attempts, firstPhrase: phrase, notes, versions: versions() };
 }
 
-/** Open the address in Safari and wait until Safari says it has a page. */
+/** What AppleScript prints for nothing. */
+const given = (text) => (text === null || text === "" || text === "missing value" ? null : text);
+
+/** The address of the page in Safari now; null when Safari gives none. */
+const addressNow = () => given(osascript('tell application "Safari" to get URL of front document'));
+
+/** The title and the address of the page in Safari now. A window without an address is not the page yet, and its title "Untitled" is Safari's own. */
+function pageNow(ask = osascript) {
+  const url = given(ask('tell application "Safari" to get URL of front document'));
+  return { url, title: url === null ? null : given(ask('tell application "Safari" to get name of front document')) };
+}
+
+/** Open the address in Safari and wait until Safari says it has a page. A window that keeps giving no address is read all the same, with a note. */
 async function openInSafari(url, notes) {
   for (let attempt = 1; attempt <= 5; attempt += 1) {
     run("/usr/bin/open", ["-a", "Safari", url]);
     await sleep(5000);
     const title = osascript('tell application "Safari" to get name of front document');
-    const at = osascript('tell application "Safari" to get URL of front document');
-    if (title !== null && at !== null && at !== "" && !title.includes("Failed to open")) return { title, url: at };
+    if (title !== null && !title.includes("Failed to open")) {
+      for (const until = Date.now() + ADDRESS_MS; Date.now() < until; await sleep(500)) {
+        const page = pageNow();
+        if (page.url !== null) return page;
+      }
+      notes.push("Safari gaf geen adres van de pagina");
+      return { url: null, title: null };
+    }
     notes.push(`Safari had de pagina nog niet (poging ${attempt})`);
   }
   return null;
 }
 
-/** The address of the page in Safari now; null when Safari gives none. */
-const addressNow = () => osascript('tell application "Safari" to get URL of front document');
+/** The name of the modal window the test page says is open, from the address it wrote; null when there is none, undefined when the page did not say. */
+function modalOf(address) {
+  const at = address ? address.indexOf(PLAYED_MARK) : -1;
+  if (at === -1) return undefined;
+  const raw = address.slice(at + PLAYED_MARK.length);
+  for (const read of [decodeURIComponent, String]) {
+    try {
+      const modal = JSON.parse(read(raw)).page?.modal;
+      return typeof modal === "string" || modal === null ? modal : undefined;
+    } catch {
+      // Not this form; try the other.
+    }
+  }
+  return undefined;
+}
+
+/** An item that is a whole window: "Cookies web dialog with 5 items". */
+const DIALOG = /\bdialog with \d+ items?$/;
+
+/**
+ * From the first item on, step by step, what VoiceOver says; whether it came to the end before the steps were used up.
+ * An open modal window is one item until a person steps into it (VO-Shift-Down). "Next" on that item can still get
+ * somewhere: VoiceOver then says the text of SVG images behind the window, and nothing of what is in it (measured).
+ * So into such a window at once. Any other item that holds others is stepped into only where "next" gets no further.
+ */
+async function walk({ spoken, steps, dialog, notes, next, stepIn, onItem }) {
+  let stepsIn = 0;
+  while (spoken.length < steps) {
+    // At the end of the web content VoiceOver stays on the last item: it says nothing, or the same again.
+    const lastSaid = spoken.findLast((entry) => entry !== "");
+    const atDialog = dialog !== null && stepsIn === 0 && DIALOG.test(spoken[spoken.length - 1]);
+    let phrase = atDialog ? lastSaid : await next();
+    const stuck = () => (phrase === "" && spoken[spoken.length - 1] === "") || (phrase !== "" && phrase === lastSaid);
+    // Only into an item that holds others ("dialog with 4 items"), not into the title of a button at the end.
+    if (stuck() && stepsIn < MAX_STEPS_IN && /with \d+ items?$/.test(lastSaid ?? "")) {
+      stepsIn += 1;
+      const inside = await stepIn();
+      phrase = inside !== "" && inside !== lastSaid ? inside : await next();
+      if (phrase !== "" && phrase !== lastSaid) notes.push(`stap ${spoken.length + 1}: in het onderdeel gestapt (VO-Shift-pijl-omlaag)`);
+    }
+    if (stuck()) {
+      while (spoken.length > 1 && spoken[spoken.length - 1] === "") spoken.pop();
+      return true;
+    }
+    spoken.push(phrase);
+    await onItem(spoken.length - 1);
+  }
+  return false;
+}
 
 /** Wait until the test page says it played every step it could, or the time is up; the address it had then. */
 async function waitPlayed() {
@@ -240,32 +306,15 @@ async function read(url, steps, press, played) {
       pressed = { step: index + 1, control: spoken[index], spokenByItself: after };
     };
     await pressIfNamed(0);
-    let ended = false;
-    // Where "next" does not get further, a person steps into the item (VO-Shift-Down): an open
-    // dialog, which VoiceOver keeps the cursor in, is one item until then.
-    let stepsIn = 0;
-    while (spoken.length < steps) {
-      let phrase = await saidAfter(() => command("move right"));
-      // At the end of the web content VoiceOver stays on the last item: it says nothing, or the same again.
-      const lastSaid = spoken.findLast((entry) => entry !== "");
-      const stuck = () => (phrase === "" && spoken[spoken.length - 1] === "") || (phrase !== "" && phrase === lastSaid);
-      // Only into an item that holds others ("dialog with 4 items"), not into the title of a button at the end.
-      if (stuck() && stepsIn < MAX_STEPS_IN && /with \d+ items?$/.test(lastSaid ?? "")) {
-        stepsIn += 1;
-        const inside = await saidAfter(() => voKey(KEY.down, ", shift down"));
-        phrase = inside !== "" && inside !== lastSaid ? inside : await saidAfter(() => command("move right"));
-        if (phrase !== "" && phrase !== lastSaid) notes.push(`stap ${spoken.length + 1}: in het onderdeel gestapt (VO-Shift-pijl-omlaag)`);
-      }
-      if (stuck()) {
-        while (spoken.length > 1 && spoken[spoken.length - 1] === "") spoken.pop();
-        ended = true;
-        break;
-      }
-      spoken.push(phrase);
-      await pressIfNamed(spoken.length - 1);
-    }
+    // A page that loads after Safari made its window has its title and address by now.
+    const { title, url: at } = pageNow();
+    // An open window that holds VoiceOver. The test page knows whether one is modal; VoiceOver calls a banner that is not a dialog as well.
+    // Without a test page the first thing VoiceOver came to has to tell.
+    const modal = marks ? modalOf(marks.start) : undefined;
+    const dialog = modal !== undefined ? modal : DIALOG.test(spoken[0]) ? spoken[0] : null;
+    const ended = await walk({ spoken, steps, dialog, notes, next: () => saidAfter(() => command("move right")), stepIn: () => saidAfter(() => voKey(KEY.down, ", shift down")), onItem: pressIfNamed });
     if (marks) marks.end = addressNow();
-    return { ok: true, url: page.url, title: page.title, spoken, ended, way, startAttempts: attempts, preferences: PREFERENCES, ...(press ? { press: { asked: press, ...(pressed ?? { step: null }) } } : {}), ...(marks ? { marks } : {}), notes, versions: versions() };
+    return { ok: true, url: at ?? page.url ?? url, title: title ?? page.title ?? "", spoken, ended, ...(dialog !== null ? { dialog } : {}), way, startAttempts: attempts, preferences: PREFERENCES, ...(press ? { press: { asked: press, ...(pressed ?? { step: null }) } } : {}), ...(marks ? { marks } : {}), notes, versions: versions() };
   } catch (error) {
     return { ok: false, error: `VoiceOver gaf geen antwoord: ${causes(error)}`, notes };
   } finally {
@@ -292,4 +341,4 @@ async function main() {
 }
 
 if (require.main === module) main();
-else module.exports = { focusWeb };
+else module.exports = { focusWeb, modalOf, pageNow, walk };

@@ -75,6 +75,8 @@ Zo gaat het:
 5. **Het script schrijft wat het deed in het adres van de pagina** (`#loep-played=...`). De lezer in de gast wacht daarop voordat VoiceOver begint, en leest het adres aan het eind opnieuw: dan staat erin wat na de druk is tegengehouden.
 6. **VoiceOver leest** zoals bij `voiceover read`: vanaf het begin van de webinhoud, of vanaf het venster dat open staat, en met `--press` drukt het met VO-spatie op het eerste onderdeel waarvan de uitgesproken zin die tekst bevat.
 
+**Een open venster.** Staat er een modaal venster open, zoals een cookiemelding, dan blijft VoiceOver daarin. De lezer stapt het venster meteen in (VO-Shift-pijl-omlaag). Deed hij dat niet, dan ging VoiceOver op 27 december 2026 van de titel van de cookiemelding naar de tekst in de logo's achter het venster, en bleven de tekst en de knoppen van de melding ongelezen. Het antwoord zegt onder `dialog` welk venster open stond en dat de pagina erachter niet is voorgelezen. Een agent sluit het venster dan eerst in zijn sessie; de proefpagina doet die klik na. `voiceover read` met de hand kan niets sluiten.
+
 Het antwoord heeft de sleutels van `voiceover read` en daarnaast:
 
 - `state`: welke toestand, en hoeveel stappen Safari naspeelde. `notReached` als een stap mislukte of niet terugkwam: dan las VoiceOver een andere toestand, en dat is geen bewijs voor de gevraagde.

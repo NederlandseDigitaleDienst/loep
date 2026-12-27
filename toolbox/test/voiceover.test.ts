@@ -246,6 +246,12 @@ test("with a press the answer says where the control was and what was spoken by 
 
   const absent = readingOf({ ...READ, press: { asked: "afrekenen", step: null } }, 1);
   assert.match(String(absent.print.pressed), /geen onderdeel met "afrekenen" in de naam gevonden/);
+  const inDialog = readingOf({ ...READ, press: undefined, ended: true, dialog: "Cookies web dialog with 5 items" }, 1);
+  assert.match(String(inDialog.print.ended), /eind van het open venster.*niet aan het eind van de pagina$/);
+  assert.match(String(inDialog.print.dialog), /"Cookies web dialog with 5 items".*de pagina erachter is niet voorgelezen.*loep session voiceover/);
+  // After a press the window can be gone: then the answer does not say that the page was not read.
+  assert.match(String(readingOf({ ...READ, dialog: "" }, 1).print.dialog), /^er stond een venster open toen VoiceOver begon.*na de druk/);
+  assert.equal(inDialog.result.methods[0]!.result.dialog, "Cookies web dialog with 5 items");
   assert.equal(readingOf({ ...READ, press: undefined, ended: true }, 1).print.ended, "VoiceOver was aan het eind van de pagina voordat de stappen op waren");
 });
 
@@ -800,6 +806,39 @@ test("in the guest the web content of Safari is looked for once more, and only w
     assert.deepEqual(await look("focused web area: true", "unused"), { found: true, waits: 0, notes: 0, left: 1 });
     assert.deepEqual(await look("no web area found", "focused web area: true"), { found: true, waits: 1, notes: 1, left: 0 });
     assert.deepEqual(await look(null, "no web area found", "unused"), { found: false, waits: 1, notes: 2, left: 1 });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("in the guest VoiceOver steps into an open window at once, and the title and address are those of the page", async () => {
+  const dir = tempDir("loep-voiceover-");
+  try {
+    const copy = join(dir, "reader.cjs");
+    writeFileSync(copy, readFileSync(new URL("../voiceover/guest/reader.js", import.meta.url)));
+    type Walk = { spoken: string[]; steps: number; dialog: string | null; notes: string[]; next: () => Promise<string>; stepIn: () => Promise<string>; onItem: (index: number) => Promise<void> };
+    const { walk, pageNow, modalOf } = createRequire(import.meta.url)(copy) as { walk(options: Walk): Promise<boolean>; pageNow(ask: (line: string) => string | null): { url: string | null; title: string | null }; modalOf(address: string | null): string | null | undefined };
+    // As measured on 27 December: "next" from the window got to the text of the logos behind it.
+    const heard = async (first: string, dialog: string | null, steps = 10) => {
+      const inside = ["heading level 2 Cookies", "Weigeren button"];
+      const outside = ["Gemeente", "Berkenveen"];
+      let entered = false;
+      const spoken = [first];
+      const next = async (): Promise<string> => (entered ? inside : outside).shift() ?? "";
+      const ended = await walk({ spoken, steps, dialog, notes: [], next, stepIn: async () => ((entered = true), inside.shift()!), onItem: async () => undefined });
+      return { spoken, ended };
+    };
+    const cookies = "Cookies web dialog with 2 items";
+    assert.deepEqual(await heard(cookies, cookies), { spoken: [cookies, "heading level 2 Cookies", "Weigeren button"], ended: true });
+    assert.deepEqual(await heard(cookies, cookies, 2), { spoken: [cookies, "heading level 2 Cookies"], ended: false });
+    // A window that holds nobody is passed over, as any other item.
+    assert.deepEqual((await heard(cookies, null)).spoken, [cookies, "Gemeente", "Berkenveen"]);
+
+    const safari = (url: string | null, name: string | null) => (line: string) => (line.includes("URL") ? url : name);
+    assert.deepEqual(pageNow(safari("missing value", "Untitled")), { url: null, title: null });
+    assert.deepEqual(pageNow(safari("http://127.0.0.1:4711/", "Contact")), { url: "http://127.0.0.1:4711/", title: "Contact" });
+    const mark = (modal: string | null) => `file:///p.html#loep-played=${encodeURIComponent(JSON.stringify({ page: { modal } }))}`;
+    assert.deepEqual([modalOf(mark("Cookies 100%")), modalOf(mark(null)), modalOf("file:///p.html"), modalOf(null)], ["Cookies 100%", null, undefined, undefined]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

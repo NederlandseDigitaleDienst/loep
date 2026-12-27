@@ -51,7 +51,7 @@ async function playInBrowser(files: Map<string, Buffer>, url: string, steps: num
         pressed = { asked: press, step: index + 1, control: spoken[index]!, spokenByItself: byItself };
       }
     }
-    return { ok: true, url: start, title: await page.title(), spoken: spoken.slice(0, steps), ended: false, preferences: "de voorkeuren waarmee VoiceOver wordt geleverd", ...(pressed ? { press: pressed } : {}), marks: { start, end: page.url() }, versions: VERSIONS };
+    return { ok: true, url: start, title: await page.title(), spoken: spoken.slice(0, steps), ended: false, ...(await page.evaluate(() => { const modal = (JSON.parse(decodeURIComponent(location.hash.slice("#loep-played=".length))) as { page: { modal: string | null } }).page.modal; return modal === null ? {} : { dialog: modal }; })), preferences: "de voorkeuren waarmee VoiceOver wordt geleverd", ...(pressed ? { press: pressed } : {}), marks: { start, end: page.url() }, versions: VERSIONS };
   } finally {
     await page.close();
   }
@@ -149,6 +149,16 @@ test("without the virtual Mac the agent hears so, and the command costs nothing"
   // The guest gets a site on this machine only under a name that means the machine itself there too: refused before it is asked, for free.
   const start = { url: "http://site.test/", width: 1280, height: 800, scheme: "light" as const };
   await assert.rejects(voiceoverOutcome({ env: { runDir: run } as Env, current: { id: "x", start, steps: [] }, args: [], options: {}, images: null as never, blocked: [], resolveUrl: async (url) => url, loadRecipe: async () => assert.fail("no state was named") }), /onder een naam die de virtuele Mac niet kent; .*kostte niets/);
+});
+
+test("a window over the page is named in the answer, and closed in the session it is closed in Safari as well", async () => {
+  await loep("open", ["/voiceover-notice.html"]);
+  const covered = await loep("voiceover");
+  assert.match(String(covered.dialog), /^er stond een venster open \("Cookies op deze website"\) en VoiceOver blijft daarin: de pagina erachter is niet voorgelezen\..*loep click/);
+  await loep("click", [await ref("#refuse")]);
+  const page = await loep("voiceover");
+  assert.equal(page.state, "de toestand van je sessie: 1 van 1 stappen in Safari gespeeld");
+  assert.equal(page.dialog, undefined);
 });
 
 test("VoiceOver reads the state of the session: the page is fetched once, the steps are played with the site's own script, and the mail program does not open", async () => {

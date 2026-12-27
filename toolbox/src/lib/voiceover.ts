@@ -274,6 +274,8 @@ export interface GuestAnswer {
   title?: string;
   spoken?: string[];
   ended?: boolean;
+  /** What VoiceOver said of the modal window it read in, or its name; "" for one without a name. Absent when none was open. */
+  dialog?: string;
   way?: string[];
   press?: { asked: string; step: number | null; control?: string; spokenByItself?: string[] };
   /** For a test page: the address of the page in Safari before VoiceOver started and at the end; the page writes what it played into it. */
@@ -677,8 +679,10 @@ const PRINCIPLE = "een echte schermlezer: VoiceOver in Safari in een virtuele Ma
 export interface VoiceOverAnswer extends SpokenBy {
   /** The language VoiceOver speaks roles and states in. */
   language: string;
-  /** Whether VoiceOver came to the end of the page before the steps were used up. */
+  /** Whether VoiceOver came to the end of the page before the steps were used up; with `dialog` the end of that window. */
   ended: boolean;
+  /** The modal window that was open: VoiceOver read that, and not the page behind it. */
+  dialog?: string;
   /** With --press: the step where the control was, and what VoiceOver said by itself after the press. */
   pressed?: { step: number | null; asked: string; control?: string; spokenByItself?: string[] };
 }
@@ -693,6 +697,11 @@ export interface Reading {
 export const versionLine = (versions: Versions): string => `macOS ${versions.macos} (${versions.build}), Safari ${versions.safari}, node ${versions.node}`;
 const short = (text: string, length: number): string => (text.length > length ? `${text.slice(0, length - 1)}…` : text);
 
+/** Said when a modal window was open: what was read is that window. Only a session can close it first. */
+const dialogNl = (name: string, session: boolean, pressed: boolean): string =>
+  pressed ? `er stond een venster open toen VoiceOver begon${name === "" ? "" : ` ("${short(name, 100)}")`}; wat na de druk komt, kan van de pagina erachter zijn als het venster dichtging` :
+  `er stond een venster open${name === "" ? "" : ` ("${short(name, 100)}")`} en VoiceOver blijft daarin: de pagina erachter is niet voorgelezen. ${session ? "Wil je de pagina horen, sluit het venster dan eerst in je sessie (loep click op de knop ervan) en geef dit commando opnieuw: Safari doet die klik na" : "Wil je de pagina horen, lees haar dan voor in een onderzoek met loep session voiceover, na een klik die het venster sluit"}`;
+
 /** The answer of the guest in the shape `speak` gives: every reader side by side in `methods`, and a short print. */
 export function readingOf(answer: GuestAnswer, ms: number): Reading {
   if (!answer.ok || !answer.spoken || !answer.versions) throw new Error(`VoiceOver gaf geen antwoord: ${[answer.error ?? "onbekende reden", ...(answer.notes ?? [])].join("; ")}`);
@@ -704,15 +713,17 @@ export function readingOf(answer: GuestAnswer, ms: number): Reading {
     version: versionLine(versions),
     principle: PRINCIPLE,
     ms,
-    result: { spoken: answer.spoken, simulated: false, language: versions.language.startsWith("en") ? "en" : versions.language, ended: answer.ended === true, ...(pressed ? { pressed } : {}) },
+    result: { spoken: answer.spoken, simulated: false, language: versions.language.startsWith("en") ? "en" : versions.language, ended: answer.ended === true, ...(answer.dialog !== undefined ? { dialog: answer.dialog } : {}), ...(pressed ? { pressed } : {}) },
   };
   const after = pressed?.spokenByItself ?? [];
+  const inPress = pressed !== undefined && pressed.step !== null;
   return {
     ...(answer.marks ? { marks: answer.marks } : {}),
     result: { ...measuredBy([method]), probe: pressed ? "after-action" : "walk", url: (answer.url ?? "").split("#loep-played=")[0]!, title: answer.title ?? "", source: { reader: "VoiceOver", virtualMachine: VM_NAME(), preferences: answer.preferences ?? "onbekend", ...versions } },
     print: {
       steps: answer.spoken.map((phrase, index) => `${index + 1} ${phrase === "" ? "(niets uitgesproken)" : short(phrase, 160)}`),
-      ...(answer.ended ? { ended: "VoiceOver was aan het eind van de pagina voordat de stappen op waren" } : {}),
+      ...(answer.dialog !== undefined ? { dialog: dialogNl(answer.dialog, answer.marks !== undefined, inPress) } : {}),
+      ...(answer.ended ? { ended: answer.dialog !== undefined && !inPress ? "VoiceOver was aan het eind van het open venster voordat de stappen op waren, niet aan het eind van de pagina" : "VoiceOver was aan het eind van de pagina voordat de stappen op waren" } : {}),
       ...(pressed ? (pressed.step === null ? { pressed: `geen onderdeel met "${pressed.asked}" in de naam gevonden binnen de stappen` } : { pressed: `stap ${pressed.step}: ${short(pressed.control ?? "", 120)}`, ...(after.length > 0 ? { spoken: after.map((phrase) => short(phrase, 200)) } : { silent: "er werd niets uit zichzelf uitgesproken", silentNote: SILENT_NOTE }) }) : {}),
       reader: `VoiceOver, ${versionLine(versions)}`,
       readerNote: VOICEOVER_NOTE,
