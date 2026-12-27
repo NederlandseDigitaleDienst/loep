@@ -54,7 +54,7 @@ node toolbox/src/cli.ts audit voiceover stop --run <run>
 - `read` opent de pagina in Safari, gaat de webinhoud in en geeft per stap de zin die VoiceOver uitsprak. Een bestand op de eigen machine wordt naar de virtuele Mac gekopieerd. Een adres op localhost van de eigen machine weigert het commando: in de virtuele Mac is dat een andere machine.
 - Met `--press` drukt VoiceOver het eerste onderdeel in waarvan de uitgesproken zin die tekst bevat, met de toetsen VO-spatie. Geef daarom de naam met de rol erbij (`--press "Verstuur button"`). Het antwoord bewaart wat VoiceOver in de 6 seconden daarna uit zichzelf zei.
 - `--out` bewaart het volledige antwoord, met de versies van macOS, Safari en node in de virtuele Mac en de voorkeuren waarmee VoiceOver draaide.
-- `stop` sluit de virtuele Mac af. Er is één virtuele Mac per machine. Daarom weigert `stop` zolang het sessieproces van een andere run op deze machine nog sessies heeft: dat onderzoek kan VoiceOver nog nodig hebben. Met `--run <run>` tellen de sessies van je eigen run niet mee, en met `--force` sluit hij toch af. Een onderzoek dat op dat moment geen sessie heeft, zoals tijdens de veegronde, ziet `stop` aan zijn aanmelding (hierboven).
+- `stop` sluit de virtuele Mac af. Er is één virtuele Mac per machine. Daarom weigert `stop` zolang het sessieproces van een andere run op deze machine nog sessies heeft: dat onderzoek kan VoiceOver nog nodig hebben. Met `--run <run>` tellen de sessies van je eigen run niet mee, en met `--force` sluit hij toch af. Een run die niet is aangemeld, heeft de virtuele Mac niet gestart en sluit hem met `stop --run` ook niet af: hij kan met de hand zijn gestart. Een onderzoek dat op dat moment geen sessie heeft, zoals tijdens de veegronde, ziet `stop` aan zijn aanmelding (hierboven).
 
 De afdruk van `read` heeft de sleutels van `speak --steps`: `steps`, `reader` en `readerNote`. Het volledige antwoord heeft `methods`, `agreement` en `differences` zoals elke meting met meer bronnen, met VoiceOver als bron die niet is nagebootst (`simulated: false`) en de taal van de uitspraak (`language`).
 
@@ -131,7 +131,7 @@ Wat niet is uitgezocht: of het aan het virtuele geluidsapparaat ligt of aan de s
 
 ## Geen route naar de virtuele Mac
 
-loep werkt in de virtuele Mac via `/usr/bin/ssh`, het programma van macOS zelf, en niet via `lume ssh`. macOS kan loep en lume van het lokale netwerk houden, maar laat zijn eigen programma's toe. Dat ssh ook echt doorgaat terwijl loep wordt geweigerd, is nog niet op een Mac gezien; voor `/usr/bin/nc` wel.
+loep werkt in de virtuele Mac via `/usr/bin/ssh`, het programma van macOS zelf, en niet via `lume ssh`. macOS kan loep en lume van het lokale netwerk houden, maar laat zijn eigen programma's toe. Op één machine werd node ruim vijf uur geweigerd, terwijl `/usr/bin/ssh` en `/usr/bin/nc` vanuit dezelfde processen steeds verbinding kregen.
 
 Soms meldt lume dat de virtuele Mac draait, terwijl elke verbinding vanuit loep "No route to host" geeft. Dat kan twee dingen betekenen:
 

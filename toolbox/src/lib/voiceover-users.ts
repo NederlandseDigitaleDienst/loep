@@ -55,9 +55,12 @@ export function renewUser(runDir: string, name = VM_NAME(), dir = stateDir(), no
   if (existsSync(entryFile(dir, name, fullPath(runDir)))) enterUser(runDir, name, dir, now);
 }
 
-/** Take a run out again; nothing happens when it was not entered. */
-export function leaveUser(runDir: string, name = VM_NAME(), dir = stateDir()): void {
-  rmSync(entryFile(dir, name, fullPath(runDir)), { force: true });
+/** Take a run out again; whether it was entered. */
+export function leaveUser(runDir: string, name = VM_NAME(), dir = stateDir()): boolean {
+  const path = entryFile(dir, name, fullPath(runDir));
+  const entered = existsSync(path);
+  rmSync(path, { force: true });
+  return entered;
 }
 
 /**

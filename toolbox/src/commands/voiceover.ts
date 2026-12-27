@@ -136,6 +136,9 @@ export function stopRefusedNl(others: SessionProcess[]): string {
   return `geweigerd: de virtuele Mac blijft aan. Op deze machine ${others.length === 1 ? "heeft een ander onderzoek" : `hebben ${others.length} andere onderzoeken`} nog sessies lopen, en ${others.length === 1 ? "dat kan" : "die kunnen"} VoiceOver nog nodig hebben.${runs} Het onderzoek dat als laatste klaar is, stopt de virtuele Mac. Is het je eigen run, geef die dan mee: loep audit voiceover stop --run <run>. Weet je zeker dat geen onderzoek hem nog gebruikt, stop hem dan met: loep audit voiceover stop --force`;
 }
 
+/** Why a run that is not entered as a user does not shut the virtual Mac down. */
+const NOT_ENTERED_NL = "geweigerd: de virtuele Mac blijft aan, want dit onderzoek is niet aangemeld als gebruiker en heeft hem dus niet gestart. De virtuele Mac kan nog ergens anders voor in gebruik zijn. Voor dit onderzoek hoef je niets meer te doen. Weet je zeker dat niemand hem nog gebruikt, stop hem dan met: loep audit voiceover stop --force";
+
 /** Who uses the virtual Mac, after "want"; empty when nobody does. */
 function usersNl({ users, starting }: InUse): string {
   const runs = users.length === 0 ? "" : `${users.length === 1 ? "een ander onderzoek gebruikt" : `${users.length} andere onderzoeken gebruiken`} hem nog (${users.map((user) => user.run).join(" en ")})`;
@@ -153,14 +156,19 @@ export function inUseNl(found: InUse): string {
  * it down while another run is entered as a user, a start runs, or the session process of another
  * run still holds sessions. The entries are looked at first: they also cover a run that holds no
  * session now, as during the sweep. With --run the own run is taken out first, also when the
- * virtual Mac stays up.
+ * virtual Mac stays up. A run that was never entered did not start the virtual Mac, so it does not
+ * shut it down: whoever did, by hand or for a measurement, need not be entered.
  */
 export async function voiceoverStop(flags: StopFlags = {}, guest: Guest = lumeGuest(), others: () => Promise<SessionProcess[]> = () => otherSessionProcesses(flags.run), check: () => InUse = () => inUse(flags.run)): Promise<number> {
-  if (flags.run) leaveUser(flags.run);
+  const entered = flags.run ? leaveUser(flags.run) : true;
   // Word of this stop first, the entries after: a start at the same moment then waits for it (see markStopping).
   const done = markStopping();
   try {
     if (!flags.force && (await guest.state()) === "running") {
+      if (!entered) {
+        process.stdout.write(`${JSON.stringify({ ok: false, stopped: "niet gestopt", error: NOT_ENTERED_NL })}\n`);
+        return 1;
+      }
       const found = check();
       const sessions = found.users.length > 0 || found.starting ? [] : await others();
       if (found.users.length > 0 || found.starting || sessions.length > 0) {
