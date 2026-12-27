@@ -1,1 +1,0 @@
-Een onderdeel dat lager in een ingesloten venster staat, zoals een knop van een videospeler, ontbreekt niet als een bezoeker er met scrollen in dat venster bij kan (1.4.10). `loep look` zegt per venster hoeveel er buiten beeld staat, en of een bezoeker erheen kan scrollen.

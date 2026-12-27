@@ -1,1 +1,0 @@
-Contrast (1.4.3 en 1.4.11): tekst waar een zwevend onderdeel overheen ligt, zoals een chatknop, wordt gemeten tegen haar eigen achtergrond en niet tegen de kleur van dat onderdeel. Tekst die op het zwevende onderdeel zelf staat, wordt daarop gemeten.
