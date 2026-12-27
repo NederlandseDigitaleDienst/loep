@@ -1453,6 +1453,7 @@ test("explore, check-site, the sweep and the gate work together on a site with a
   const third = await gate(run);
   assert.ok(third.review.sheets.some((entry) => reviewedAs(entry) !== reviewedAs(second.review.sheets.find((before) => before.pageType === entry.pageType)!)), "a sheet changed");
   assert.equal(third.review.answered, false, "answers for the sheets of before do not count");
+  assert.ok(third.gaps.some((gap) => gap.check === "site-model-checked"), "and the changed model has to pass check-site again");
   assert.equal(existsSync(third.review.answers), false, "they are moved away");
   assert.ok(readdirSync(join(run, "gate", "vorige")).some((name) => /^answers-.*\.json$/.test(name)), "to gate/vorige/, not deleted");
   // Every round of the gate is kept beside gate.json (#318).

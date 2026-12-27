@@ -11,6 +11,7 @@ import type { Vendor } from "../lib/evaluation.ts";
 import { isLocalHost, trialFetch } from "../lib/writes.ts";
 import { ignoreSecrets, isLogout, loginCookieHeader, LoginExpired, noteLogoutUrl, runLoginMark } from "../lib/login.ts";
 import { stepStart, writeManifest } from "../lib/manifest.ts";
+import { gaveNoAnswer, NO_ANSWER } from "../lib/no-answer.ts";
 import { loginScreenReason, notHtmlReason } from "../lib/left-out.ts";
 import { excludedBy, excludedPathsOfRun, isInScope, isOwnAddress, notFoundProbes, originsOfRun, privateFromPublicSite, scopePrefix, siteOrigins } from "../lib/origins.ts";
 import { rankSearchTerms, type SearchTermPage } from "../lib/searchterm.ts";
@@ -99,6 +100,12 @@ export interface Inventory {
    * found and did not open. No later step opens a page below one. Absent when none was given, as in every older run.
    */
   excludedPaths?: ExcludedPath[];
+  /**
+   * Pages of the site that gave no answer, also not after waiting, and that a second call with the same options
+   * asks for again. They are in `skipped` as well. Absent when there are none, when a page stayed silent in two
+   * calls while the rest of the site answered, and in older runs.
+   */
+  unanswered?: string[];
 }
 
 export interface ExcludedPath {
@@ -135,8 +142,24 @@ export interface InventoryOptions {
   chosenUrls?: string[] | undefined;
   /** Whole milliseconds between two navigations to the same host, as the run was given it (`--navigation-delay`): part of what makes a second call the same inventory (#775). */
   navigationDelayMs?: number | null | undefined;
+  /** How long the walk waits before it asks again for the pages that gave no answer; a test shortens it. */
+  noAnswer?: NoAnswerPace | undefined;
   vendor?: Vendor | undefined;
 }
+
+/** The waits before each round of pages that gave no answer, and the time between two pages in such a round. */
+export interface NoAnswerPace {
+  waitsMs: readonly number[];
+  spacingMs: number;
+}
+
+/**
+ * A site that closes the door after a burst of pages opens it again within seconds to a minute; the rounds after
+ * that go slower, so that they do not close it again.
+ */
+const NO_ANSWER_PACE: NoAnswerPace = { waitsMs: [5_000, 15_000, 30_000, 60_000], spacingMs: 3_000 };
+/** How long the site gets to show that it answers at all before a round starts. */
+const ANSWERS_AGAIN_MS = 10_000;
 
 /**
  * What decides which pages an inventory visits. A second call with the same `--out` goes on where an
@@ -199,6 +222,16 @@ interface InventoryProgress {
    * trusts an inventory.json that a finished run wrote next to this file (#775).
    */
   finished: boolean;
+  /** The addresses that gave no answer, each with the number of calls in which it stayed silent. Absent in the progress of an older inventory. */
+  unanswered?: [string, number][];
+}
+
+const FAILED_TO_LOAD = "failed to load: ";
+
+/** The pages of an earlier call that gave no answer, with the calls that took: a second call asks for them again. */
+function unansweredBefore(progress: InventoryProgress | null): Map<string, number> {
+  if (progress === null) return new Map();
+  return new Map(progress.unanswered ?? progress.skipped.filter((entry) => entry.reason.startsWith(FAILED_TO_LOAD) && gaveNoAnswer(entry.reason)).map((entry) => [entry.url, 1]));
 }
 
 /** The part of the delineation that two inventories differ in, as the option that names it; null when they are the same inventory. */
@@ -590,6 +623,20 @@ export function refusedPagesNl(found: Pick<Inventory, "origin" | "notFoundProbe"
   return `de site weigert de bezoeken: ${refused.length} van de ${answered.length} bezochte pagina's gaven een weigering (${perStatus}). Waarschijnlijk houdt een firewall of botfilter loep tegen, of is inloggen nodig. Zo is er niets te onderzoeken, dus de run stopt hier. Wat er gebeurde staat in inventory.json. Vraag de beheerder van de site om loep toe te laten, of meld je aan met login, en begin dan opnieuw met inventory in een nieuwe map.`;
 }
 
+/**
+ * Said, and the command ended with an error, when pages of the site gave no answer: whoever goes on without them
+ * evaluates another site than was asked for. A second call takes over what is there and asks for the rest. Null when
+ * nothing is missing, or when only pages are that stayed silent in two calls while the rest of the site answered:
+ * those are in the inventory as not loaded, and the gate and the report name them.
+ */
+export function unansweredPagesNl(found: Pick<Inventory, "pages" | "unanswered">): string | null {
+  const missing = found.unanswered ?? [];
+  if (missing.length === 0) return null;
+  const named = `${missing.slice(0, 5).join(", ")}${missing.length > 5 ? ` en ${missing.length - 5} andere` : ""}`;
+  const there = found.pages.length === 0 ? "Er is nog geen enkele pagina geladen" : `De ${found.pages.length} pagina's die wel laadden, staan in inventory.json`;
+  return `de inventaris is niet compleet: ${missing.length === 1 ? "één pagina gaf" : `${missing.length} pagina's gaven`} geen antwoord, ook niet na wachten (${named}). ${there}. Draai hetzelfde commando nog een keer met dezelfde --out: dan vraagt loep alleen op wat ontbreekt. Blijft de site verbindingen weigeren, begin dan in een nieuwe map met een rustiger tempo, bijvoorbeeld --navigation-delay 5. Zwijgen alleen deze pagina's en antwoordt de rest van de site wel, dan komen ze na de tweede keer als niet geladen in het onderzoek.`;
+}
+
 export function parseSitemap(xml: string): string[] {
   return [...xml.matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/g)].map((match) => match[1]!.replaceAll("&amp;", "&"));
 }
@@ -864,7 +911,10 @@ async function crawl(options: InventoryOptions): Promise<Inventory> {
     process.stderr.write(`inventory: de afbakening van deze map is anders dan bij de vorige aanroep (${differs}); de pagina's die er al staan tellen niet mee, en dit begint als een nieuwe inventaris\n`);
     rmSync(progressPath, { force: true });
   }
-  const resume = differs === null ? earlier : null;
+  // A call in which nothing loaded left nothing to go on from, and could not read the sitemap either: that one starts again.
+  const resume = differs === null && (earlier === null || earlier.pages.length > 0 || !earlier.finished) ? earlier : null;
+  const silentBefore = unansweredBefore(differs === null ? earlier : null);
+  const skippedBefore = (resume?.skipped ?? []).filter((entry) => !silentBefore.has(entry.url));
   for (const [path, urls] of resume?.excludedFound ?? []) if (excludedFound.has(path)) for (const url of urls) excludedFound.get(path)!.add(url);
   // Behind a login there is no sitemap to go by: the pages are found by following links with the session.
   const sitemap: string[] = [];
@@ -895,13 +945,21 @@ async function crawl(options: InventoryOptions): Promise<Inventory> {
   // An earlier call that came to the end left its inventory: a second call answers with it and asks the site nothing.
   // An address below an excluded path was counted and never opened, so it counts as done here as well.
   const excludedSoFar = [...excludedFound.values()].flatMap((urls) => [...urls]);
-  const visitedAlready = new Set<string>([...(resume?.pages ?? []).map((entry) => entry.url), ...(resume?.skipped ?? []).map((entry) => entry.url), ...(resume?.documents ?? []).map(([url]) => url), ...excludedSoFar]);
+  const visitedAlready = new Set<string>([...(resume?.pages ?? []).map((entry) => entry.url), ...skippedBefore.map((entry) => entry.url), ...(resume?.documents ?? []).map(([url]) => url), ...excludedSoFar]);
   if (resume !== null && resume.finished && [...foundVia.keys()].every((url) => visitedAlready.has(url)) && existsSync(join(options.out, "inventory.json"))) {
     process.stderr.write("inventory: alle pagina's van deze inventaris stonden er al; er is niets opnieuw opgevraagd. Een nieuwe inventaris begint in een nieuwe map\n");
     return readJson<Inventory>(join(options.out, "inventory.json"));
   }
   // A walk that goes on says what it took over; a complete inventory returns above and says that instead.
   if (resume !== null && resume.pages.length > 0) process.stderr.write(`inventory: ${resume.pages.length} pagina's uit de vorige aanroep overgenomen; het gaat verder met de wachtrij\n`);
+  if (resume !== null && silentBefore.size > 0) process.stderr.write(`inventory: ${silentBefore.size} ${silentBefore.size === 1 ? "pagina gaf" : "pagina's gaven"} toen geen antwoord en ${silentBefore.size === 1 ? "wordt" : "worden"} opnieuw opgevraagd\n`);
+
+  /** Whether the site answers at all, whatever it says: only then does asking again for its pages make sense. */
+  const answers = (url: string): Promise<boolean> =>
+    trialFetch(url, { method: "HEAD", redirect: "manual", signal: AbortSignal.timeout(ANSWERS_AGAIN_MS) }).then(
+      () => true,
+      () => false,
+    );
 
   const browser = await launchBrowser();
   const browserVersion = browser.version();
@@ -931,7 +989,7 @@ async function crawl(options: InventoryOptions): Promise<Inventory> {
   const searchTexts: SearchTermPage[] = [...(resume?.searchTexts ?? [])];
 
   const pages: InventoryPage[] = [...(resume?.pages ?? [])];
-  const skipped: Inventory["skipped"] = [...(resume?.skipped ?? [])];
+  const skipped: Inventory["skipped"] = [...skippedBefore];
   // A page an earlier call already visited or ruled out is no candidate again; a document it found is no page.
   const done = new Set<string>([...pages.map((entry) => entry.url), ...skipped.map((entry) => entry.url), ...(resume?.documents ?? []).map(([url]) => url), ...excludedSoFar]);
   // A site on the internet that embeds a window on this machine or a local network points into the network of whoever runs loep: that window is not visited and not in the scope.
@@ -964,6 +1022,11 @@ async function crawl(options: InventoryOptions): Promise<Inventory> {
   // The counts of an earlier call are taken over as they were: a candidate marks the places where a number is no
   // year, and rebuilding them from the pages alone gives another order (#775).
   const visited = new Map<string, number>(resume?.visited ?? []);
+  // What gave no answer in this call, and what the earlier calls say about it.
+  const silent = new Set<string>();
+  const callsSilent = (url: string): number => (silentBefore.get(url) ?? 0) + 1;
+  /** Asked for before, in this call or an earlier one: such an address is counted once in the order of the walk. */
+  const askedBefore = new Set<string>(silentBefore.keys());
   // Only a finished inventory may answer a second call: until inventory.json is written, the one in the map may be of an earlier run.
   let finished = false;
   /** What the walk holds, as the file a second call reads when this one is interrupted before its end (#775). */
@@ -989,11 +1052,47 @@ async function crawl(options: InventoryOptions): Promise<Inventory> {
       failedLoadsProbed,
       visited: [...visited],
       finished,
+      unanswered: [...silent].map((url) => [url, callsSilent(url)]),
     } satisfies InventoryProgress);
   };
+  let siteAnswers = false;
   try {
     await confirmLogin(browser);
     let limitReached = false;
+    const pace = options.noAnswer ?? NO_ANSWER_PACE;
+    /** The round of asking again the walk is in, and whether a page loaded in it: a round that brought pages is followed by another. */
+    let round = 0;
+    let loadedInRound = false;
+    /** Once a page gave no answer and was asked for again, the walk keeps this much time between two pages. */
+    let slower = false;
+    /**
+     * Put the pages that gave no answer back in the queue, once the site answers again. False when there are none, when
+     * the site stays silent, or when it answered and none of them loaded: more of the same would bring nothing.
+     */
+    const askAgain = async (): Promise<boolean> => {
+      if (loadedInRound) round = 0;
+      else if (slower) return false;
+      loadedInRound = false;
+      // A window of another party gets one more chance; whether that party answers says nothing about the site.
+      const again = [...silent].filter((url) => ownOrigin(url) || !askedBefore.has(url));
+      for (const url of silent) askedBefore.add(url);
+      if (again.length === 0) return false;
+      // A site of which no page loaded at all is most likely down or mistyped: one more try, and whoever started this hears it soon.
+      while (round < (pages.length === 0 ? 1 : pace.waitsMs.length)) {
+        const waitMs = pace.waitsMs[round++]!;
+        process.stderr.write(`inventory: ${again.length} ${again.length === 1 ? "pagina gaf" : "pagina's gaven"} geen antwoord; over ${Math.ceil(waitMs / 1000)} s nog een keer, in een rustiger tempo\n`);
+        await new Promise((done) => setTimeout(done, waitMs));
+        if (!(await answers(start))) continue;
+        slower = true;
+        for (const url of again) {
+          done.delete(url);
+          silent.delete(url);
+          skipped.splice(skipped.findIndex((entry) => entry.url === url), 1);
+        }
+        return true;
+      }
+      return false;
+    };
     for (;;) {
       // Before the next page: an interruption costs the page it was on, not the ones before it.
       await save();
@@ -1003,7 +1102,10 @@ async function crawl(options: InventoryOptions): Promise<Inventory> {
       else if (fixed && open.some((url) => fixed.includes(url))) open = open.filter((url) => fixed.includes(url));
       // Once the limit is reached, what is left is only sorted out (documents, skipped), and the order no longer matters.
       const next = pages.length >= options.maxPages ? open.sort()[0] : nextAddress(open, visited, origins);
-      if (next === undefined) break;
+      if (next === undefined) {
+        if (await askAgain()) continue;
+        break;
+      }
       done.add(next);
       // Below an excluded path: counted, never asked for. The page for a missing address is asked for wherever it falls.
       const excluded = missingPages.includes(next) ? null : excludedBy(next, excludedPaths);
@@ -1043,7 +1145,8 @@ async function crawl(options: InventoryOptions): Promise<Inventory> {
         skipped.push({ url: next, reason: pageLimitReason(options.maxPages) });
         continue;
       }
-      noteVisited(visited, next, origins);
+      if (slower) await new Promise((wait) => setTimeout(wait, pace.spacingMs));
+      if (!askedBefore.has(next)) noteVisited(visited, next, origins);
       const reads = new Map<string, number>();
       try {
         const tab = page;
@@ -1098,6 +1201,7 @@ async function crawl(options: InventoryOptions): Promise<Inventory> {
         }
         const via = [...foundVia.get(next)!].sort();
         pages.push({ ...record, slug, foundVia: via });
+        loadedInRound ||= slower;
         // An embedded frame is evaluated as a page of its own, but its own links are not followed.
         const embedded = via.every((entry) => entry.startsWith("iframe:"));
         // A frame opened on its own is no page of the site: what it reads elsewhere it may read in a session too.
@@ -1120,7 +1224,9 @@ async function crawl(options: InventoryOptions): Promise<Inventory> {
         await page.close().catch(() => undefined);
         page = await newTab();
         // A download behind an address without an extension: the browser cannot show it, the server says what it is.
-        const probe = ownOrigin(next) && failedLoadsProbed++ < MAX_DOCUMENT_PROBES ? await probeDocument(next, origins) : null;
+        // A connection that was refused says nothing about what is there: asking the server for a type would only use up the probes.
+        const reason = (error as Error).message.split("\n")[0]!;
+        const probe = ownOrigin(next) && !NO_ANSWER.test(reason) && failedLoadsProbed++ < MAX_DOCUMENT_PROBES ? await probeDocument(next, origins) : null;
         const probedKind = kindOfContentType(probe?.contentType ?? null);
         if (probe && (probedKind || (downloads.has(next) && !isHtml(probe.contentType)))) {
           noteDocument(next, probedKind);
@@ -1129,10 +1235,14 @@ async function crawl(options: InventoryOptions): Promise<Inventory> {
           // The browser saved it as a file: a document whatever type the server names, also without a link that offers it for download.
           noteDocument(next, probedKind);
           if (probe) probedAsDocument.set(next, probe);
-        } else skipped.push({ url: next, reason: `failed to load: ${(error as Error).message.split("\n")[0]}` });
+        } else {
+          skipped.push({ url: next, reason: `${FAILED_TO_LOAD}${reason}` });
+          if (gaveNoAnswer(reason)) silent.add(next);
+        }
       }
     }
     await confirmLogin(browser);
+    siteAnswers = silent.size > 0 && (await answers(start));
   } finally {
     await browser.close();
   }
@@ -1179,6 +1289,8 @@ async function crawl(options: InventoryOptions): Promise<Inventory> {
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([elsewhere, known]) => ({ origin: elsewhere, pages: [...known.pages].sort(), requests: known.requests }));
 
+  // A page that stayed silent twice while the site answers is a page the site does not serve; the gate names it as not loaded.
+  const unanswered = [...silent].filter((url) => ownOrigin(url) && !missingPages.includes(url) && (!siteAnswers || callsSilent(url) < 2)).sort();
   const result: Inventory = {
     baseUrl: start,
     origin,
@@ -1195,6 +1307,7 @@ async function crawl(options: InventoryOptions): Promise<Inventory> {
     ...(login ? { logoutLinks: [...logoutLinks].sort() } : {}),
     readsOutsideRun,
     ...(excludedPaths.length > 0 ? { excludedPaths: excludedPaths.map((path) => ({ path, found: excludedFound.get(path)!.size })) } : {}),
+    ...(unanswered.length > 0 ? { unanswered } : {}),
   };
   for (const each of result.excludedPaths ?? []) process.stderr.write(`inventory: ${each.found} ${each.found === 1 ? "adres" : "adressen"} onder ${each.path} (--exclude-path) niet geopend\n`);
   const [searchTerm, ...alternatives] = rankSearchTerms(searchTexts, origins.map((each) => new URL(each).hostname));

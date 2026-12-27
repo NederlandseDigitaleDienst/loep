@@ -1,0 +1,1 @@
+De bewijspoort zegt niet meer "bewijs voldoende" als `check-site` het sitemodel afkeurde, als het daarna is gewijzigd of als het nooit is gecontroleerd. De run gaat dan terug naar de verkenner. De metingen hoorden in dat geval bij een eerdere versie van het model.
