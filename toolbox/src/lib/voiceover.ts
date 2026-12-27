@@ -57,8 +57,8 @@ export const hostRefuses = (reach: Reach | undefined): reach is Reach => reach?.
 /**
  * macOS keeps this process from the guest, and the guest is fine: the nc of macOS, started by this
  * same process, does get through. macOS lets its own programs onto the local network, and decides for
- * every other program by the app it was started under (Apple, TN3179). A process that outlives that
- * app was seen to lose its access while it ran. `lume ssh` is kept out in the same way.
+ * every other program by the app it was started under (Apple, TN3179). Why it refuses is not known in
+ * every case: it was seen with that app stopped and with it running, and with the permission given.
  */
 export const keptOut = (reach: Reach | undefined): boolean => hostRefuses(reach) && reach.byNc === "open";
 
@@ -391,7 +391,7 @@ const refusedNl = (reach: Reach): string => `een verbinding naar poort 22 van ${
 /** Where to look when another boot did not help, after "kijk ". */
 const LOCAL_NETWORK_NL = "onder Systeeminstellingen > Privacy en beveiliging > Lokaal netwerk of het programma waarin loep draait daar aan staat";
 /** What to do when macOS keeps this process out, after what shows it. */
-const KEPT_OUT_NL = `Het programma nc van macOS komt er vanuit ditzelfde proces wel bij. De virtuele Mac is dus in orde, maar macOS laat dit proces niet toe tot het lokale netwerk. Dat kan gebeuren als het programma waaruit loep is gestart, intussen is gestopt. De virtuele Mac opnieuw starten helpt niet. Start loep opnieuw vanuit Terminal of een ander programma dat toegang heeft, of kijk ${LOCAL_NETWORK_NL}`;
+const KEPT_OUT_NL = `Het programma nc van macOS komt er vanuit ditzelfde proces wel bij. De virtuele Mac is dus in orde, maar macOS laat dit proces niet toe tot het lokale netwerk. Dat kan ook gebeuren als de toestemming is gegeven. De virtuele Mac opnieuw starten helpt niet. Start loep opnieuw vanuit Terminal of een ander programma dat toegang heeft, of kijk ${LOCAL_NETWORK_NL}`;
 /** What the port of ssh said for a guest that gave no answer, after "geen antwoord over ssh binnen ... seconden". */
 const reachNl = (reach: Reach | undefined): string =>
   !reach ? "" : reach.address === null ? "; lume geeft geen adres voor de virtuele Mac" : reach.port22 === "open" ? `; poort 22 van ${reach.address} neemt wel een verbinding aan` : reach.port22 === "timeout" ? `; poort 22 van ${reach.address} neemt binnen 5 seconden geen verbinding aan` : `; een verbinding naar poort 22 van ${reach.address} geeft ${reach.port22}`;
@@ -446,7 +446,8 @@ export function voiceoverWarningNl(status: VoiceoverStatus, warming = false): st
  * for `refusedSeconds` on end, the wait ends there; one failed connection is not enough, because the
  * guest may be stopped for it. A guest that stands still at its first speech answers by turns with a
  * timeout, EHOSTDOWN and EHOSTUNREACH and comes back by itself: so any other answer starts the count
- * again, and such a guest gets `standstillSeconds`. A guest booted here has no network at first,
+ * again, and such a guest gets `standstillSeconds`. The nc of macOS can fail for some seconds as well:
+ * one connection of it in that time is enough to know that the guest is there. A guest booted here has no network at first,
  * and a connection to the address of its last boot then fails the same way: it gets the whole wait
  * a boot may take before that is concluded.
  */
@@ -454,6 +455,7 @@ async function awaitDesktop(guest: Guest, clock: Clock, bootedHere: boolean): Pr
   const deadline = clock.now() + (bootedHere ? LIMITS.desktopSeconds : LIMITS.standstillSeconds) * 1000;
   let answered = false;
   let refusedSince: number | null = null;
+  let past: Reach | null = null;
   for (;;) {
     const answer = await guest.exec("pgrep -x Dock >/dev/null && echo desktop", 10);
     if (answer?.trim() === "desktop") return { found: "desktop" };
@@ -464,8 +466,12 @@ async function awaitDesktop(guest: Guest, clock: Clock, bootedHere: boolean): Pr
       const reach = await guest.reach?.();
       if (hostRefuses(reach)) {
         refusedSince ??= clock.now();
-        if (late || clock.now() - refusedSince >= LIMITS.refusedSeconds * 1000) return { found: "refused", reach };
-      } else refusedSince = null;
+        if (keptOut(reach)) past = reach;
+        if (late || clock.now() - refusedSince >= LIMITS.refusedSeconds * 1000) return { found: "refused", reach: past ?? reach };
+      } else {
+        refusedSince = null;
+        past = null;
+      }
       if (late) return { found: "no-answer", ...(reach ? { reach } : {}) };
     }
     await clock.sleep(3000);

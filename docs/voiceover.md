@@ -133,13 +133,13 @@ Wat niet is uitgezocht: of het aan het virtuele geluidsapparaat ligt of aan de s
 
 Soms meldt lume dat de virtuele Mac draait, terwijl elke verbinding vanuit loep "No route to host" geeft. Dat kan twee dingen betekenen:
 
-- **macOS laat dit proces niet toe tot het lokale netwerk.** De virtuele Mac is dan in orde. macOS staat zijn eigen programma's toe, en opdrachten die uit Terminal of via ssh zijn gestart. Bij andere programma's telt de toestemming van de app waaronder ze zijn gestart (zie [TN3179](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy) van Apple). Een los proces dat doorliep nadat die app was gestopt, raakte zijn toegang tijdens het draaien kwijt. Dat is op één machine gezien; Apple beschrijft het niet. `lume ssh` wordt net zo geweigerd. Opnieuw starten van de virtuele Mac helpt niet.
+- **macOS laat dit proces niet toe tot het lokale netwerk.** De virtuele Mac is dan in orde. macOS staat zijn eigen programma's toe, en opdrachten die uit Terminal of via ssh zijn gestart. Bij andere programma's telt de toestemming van de app waaronder ze zijn gestart (zie [TN3179](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy) van Apple). Waardoor macOS weigert, is niet altijd bekend. Op één machine is het gezien nadat die app was gestopt, maar ook terwijl hij nog draaide, en ook met de toestemming aan. Opnieuw starten van de virtuele Mac helpt niet.
 - **Het netwerk van de virtuele Mac is weg.** Dan komt geen enkel programma er nog bij, en kan stoppen en opnieuw starten helpen.
 
-loep houdt ze uit elkaar door dezelfde verbinding ook te proberen met `/usr/bin/nc`, het programma van macOS zelf. Een `nc` van Homebrew telt niet: die wordt net zo geweigerd als loep.
+loep houdt ze uit elkaar door dezelfde verbinding ook te proberen met `/usr/bin/nc`, het programma van macOS zelf. Een `nc` van Homebrew telt niet: daarvoor geldt dezelfde toestemming als voor loep. Ook `nc` kan een paar seconden haperen. Daarom is één gelukte verbinding in die minuut genoeg om te weten dat de virtuele Mac er is.
 
 - Komt `nc` er wel bij, dan laat `start` de virtuele Mac draaien. Start loep opnieuw vanuit Terminal of een ander programma dat toegang heeft, of kijk onder Systeeminstellingen > Privacy en beveiliging > Lokaal netwerk.
-- Komt `nc` er ook niet bij en blijft de fout een minuut staan, dan stopt `start` de virtuele Mac en start hem één keer opnieuw. Afsluiten van binnenuit kan niet, want het commando daarvoor komt niet aan, dus dat gaat met `lume stop`. Geeft de virtuele Mac na de nieuwe start weer 4 minuten lang dezelfde fout, dan stopt `start` met proberen.
+- Komt ook `nc` er een minuut lang geen enkele keer bij, dan stopt `start` de virtuele Mac en start hem één keer opnieuw. Afsluiten van binnenuit kan niet, want het commando daarvoor komt niet aan, dus dat gaat met `lume stop`. Geeft de virtuele Mac na de nieuwe start weer 4 minuten lang dezelfde fout, dan stopt `start` met proberen.
 
 `voiceover stop` gebruikt in beide gevallen meteen `lume stop`.
 

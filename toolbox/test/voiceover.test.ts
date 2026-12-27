@@ -779,6 +779,17 @@ test("start: a guest that only this process is kept from is never stopped, and t
   assert.doesNotMatch(gaveUp.error!, /Privacy en beveiliging/);
 });
 
+test("start: an nc that fails for a moment does not get a guest stopped that it reached in the same minute", async () => {
+  const { guest, api } = silentGuest({ address: "192.0.2.7", port22: "EHOSTUNREACH", byNc: "open" });
+  let asked = 0;
+  // It gets through at the first look only; at the last one, which ends the minute, it does not.
+  const flaky: Guest = { ...api, reach: async () => ({ ...(await api.reach!()), byNc: asked++ === 0 ? "open" : "closed" }) };
+  const started = await start(flaky, () => undefined, fakeClock(), files, { take: async () => assert.fail("no stop is considered"), release: () => undefined });
+  assert.ok(asked > 1);
+  assert.deepEqual([guest.halts, guest.boots], [0, 0]);
+  assert.match(started.error!, /nc van macOS komt er vanuit ditzelfde proces wel bij/);
+});
+
 test("status: a process that macOS keeps from the guest is not told to boot it again", async () => {
   const dir = tempDir("loep-voiceover-");
   try {
