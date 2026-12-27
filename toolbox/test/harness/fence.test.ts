@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer as createHttp, get as httpGet } from "node:http";
 import { createServer, type AddressInfo, type Server } from "node:net";
@@ -202,6 +202,44 @@ test("een agent leest de inlog van de run en de sleutels van de gebruiker niet",
   assert.match(out, /sleutel-van-het-model/, "zonder zijn sleutel bereikt de agent zijn model niet");
 });
 
+test("een agent ziet de persoonlijke mappen van de gebruiker niet, tenzij loep of de run daar staat", walls, async () => {
+  const here = place(`ls "$HOME/Documents" "$HOME/Library/Containers" "$HOME/.Trash"; exit 0`);
+  for (const dir of ["Documents", "Library/Containers", ".Trash"]) {
+    mkdirSync(join(here.home, dir), { recursive: true });
+    writeFileSync(join(here.home, dir, "van-de-gebruiker.txt"), "x");
+  }
+  assert.doesNotMatch((await start(here)).out, /van-de-gebruiker/);
+  const there = place(`ls "$RUN"; exit 0`);
+  const run = join(there.home, "Documents", "run");
+  mkdirSync(run, { recursive: true });
+  writeFileSync(join(run, "manifest.json"), "{}");
+  assert.match((await start({ ...there, run }, {}, { RUN: run })).out, /manifest\.json/);
+});
+
+test("OpenCode krijgt een lege thuismap en de map van de run, waar loep ook vandaan is gestart", walls, async () => {
+  const here = place("exit 0");
+  mkdirSync(join(here.home, ".opencode", "skills"), { recursive: true });
+  // What had OpenCode walk the whole home: it follows links in this folder.
+  symlinkSync(here.home, join(here.home, ".opencode", "skills", "lus"));
+  writeFileSync(join(here.bin, "opencode"), `#!${process.execPath}\nconst { readdirSync } = require("node:fs");\nconst { HOME, PWD, LOEP_USER_HOME, XDG_CACHE_HOME } = process.env;\nconsole.log(JSON.stringify({ HOME, PWD, LOEP_USER_HOME, XDG_CACHE_HOME, inHome: readdirSync(HOME) }));\n`, { mode: 0o755 });
+  const env = { PATH: `${here.bin}:${process.env["PATH"]}`, HOME: here.home, LOEP_HOME: process.env["LOEP_HOME"], PWD: here.home, XDG_DATA_HOME: join(here.home, "gegevens"), ANTHROPIC_API_KEY: "x" };
+  mkdirSync(env.XDG_DATA_HOME);
+  const fenced = fence(env, { agent: "opencode", model: "anthropic/een-model", role: "agent", run: here.run, cwd: here.work });
+  try {
+    assert.equal(fenced.env["PWD"], here.work);
+    const { stdout, stderr } = spawnSync("opencode", [], { cwd: here.work, env: fenced.env, encoding: "utf8" });
+    assert.deepEqual(JSON.parse(stdout || JSON.stringify({ stderr })), { HOME: "/tmp/home", PWD: here.work, LOEP_USER_HOME: here.home, XDG_CACHE_HOME: join(here.home, ".cache"), inHome: [] });
+  } finally {
+    fenced.close();
+  }
+  process.env["LOEP_AGENT_FENCE"] = "off";
+  try {
+    assert.equal(fence(env, { agent: "opencode", model: "anthropic/een-model", role: "agent", run: here.run, cwd: here.work }).env["PWD"], here.work, "ook zonder grens");
+  } finally {
+    delete process.env["LOEP_AGENT_FENCE"];
+  }
+});
+
 test("een socket op de schijf is geen weg naar buiten", walls, async (t) => {
   const here = place(`node -e 'const s = require("net").connect(process.env.HOME + "/docker.sock"); s.on("connect", () => console.log("socket: open")); s.on("error", () => console.log("socket: dicht")); s.on("data", () => process.exit())' `);
   let reached = 0;
@@ -334,7 +372,7 @@ test("loep doctor probeert de grens op de machine zelf, en laat niets achter", w
 const policyOf = (over: Partial<Policy> = {}): Policy => {
   const run = join(realpathSync(tempDir("grens-beleid-")), "run");
   mkdirSync(join(run, "verdicts"), { recursive: true });
-  return { agent: "claude", program: "/usr/bin/claude", model: "m", role: "agent", run, cwd: run, box: join(run, "..", "box"), write: [join(run, "verdicts")], places: [join(run, "verdicts")], keep: [], hide: [], origins: ["https://www.voorbeeld.nl"], ...over };
+  return { agent: "claude", program: "/usr/bin/claude", model: "m", role: "agent", run, cwd: run, box: join(run, "..", "box"), write: [join(run, "verdicts")], places: [join(run, "verdicts")], keep: [], hide: [], personal: [], origins: ["https://www.voorbeeld.nl"], ...over };
 };
 const asked = (policy: Policy, ...argv: string[]): string => {
   const decision = decide(policy, { argv, cwd: policy.run!, env: {} }, { outside: (path) => path, home: join(policy.run!, "..") });
@@ -478,6 +516,7 @@ test("het profiel van macOS en dat van Linux komen uit hetzelfde beleid", () => 
   const open = { remote: new Set<string>(), local: new Map([[1056, "localhost"]]) };
   const mac = seatbeltProfile(policy, open, 5000);
   assert.match(mac, /\(deny network\*\)[\s\S]*localhost:5000[\s\S]*localhost:1056/);
+  assert.match(seatbeltProfile({ ...policy, personal: ["/Users/x/Library/Containers"] }, open, 5000), /\(deny file-read\* file-write\* \(subpath "\/Users\/x\/Library\/Containers"\)\)$/);
   assert.ok(mac.indexOf("(deny file-write*)") < mac.indexOf(`(subpath ${JSON.stringify(policy.write[0])})`), "de laatste regel die past, geldt");
   if (process.platform !== "linux") return;
   const linux = bwrapArgs(policy, open).join(" ");

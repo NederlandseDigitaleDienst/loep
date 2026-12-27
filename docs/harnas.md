@@ -132,9 +132,11 @@ Wat wel van jou komt:
 
 Bij de eerste start van een run legt loep de provider vast in de stand, zonder sleutel. Een hervatting gebruikt die, ook als je je configuratie intussen verandert. Een run die begon voor deze versie, legt de provider vast bij de eerste hervatting. Een nieuwe run met `--new` neemt de provider zoals hij dan is.
 
+OpenCode krijgt van loep ook een lege thuismap. Het leest anders bij elke start `~/.opencode` en volgt daar elke link. Eén link naar je thuismap was genoeg om OpenCode bij elke start door al je mappen te laten lopen. De commando's die een agent draait, krijgen je eigen thuismap terug.
+
 Drie dingen kan loep niet buiten houden:
 
-- `~/.opencode`. OpenCode leest die map altijd. De installatie van OpenCode zet er alleen `bin` neer, en dat is geen probleem. Staat er configuratie, een plugin of een agent, dan noemt `loep setup` die.
+- `~/.opencode`, als je de [grens om een agent](#de-grens-om-een-agent) uitzet. `loep setup` noemt dan wat daar staat.
 - De configuratie die een organisatie centraal voor OpenCode beheert.
 - Een startscript dat zelf `OPENCODE_CONFIG`, `XDG_CONFIG_HOME` of `XDG_DATA_HOME` zet. Laat dat in een script voor loep weg.
 
@@ -207,7 +209,7 @@ Elke agent die loep start, zit achter een grens: de regie, de agents van de golv
 | Netwerk | Alleen naar de aanbieder van het model, via een proxy van loep. Bij de site komt hij alleen met de commando's van loep |
 | Schrijven in de run | Een agent met één taak: `rondgang/`, `verdicts/`, `gate/` en `werk/`. Een nameting en een vergelijking van twee rondes: alleen hun eigen map. De regie: dezelfde vier mappen. De rest van de run schrijft loep zelf |
 | Schrijven daarbuiten | Een eigen tijdelijke map, die na afloop verdwijnt, en de eigen gegevens van Claude Code of OpenCode. De regie ook in haar werkmap, behalve in het transcript en het log |
-| Lezen | De schijf, behalve plekken waar vaak geheimen staan en de sessiebestanden van de run |
+| Lezen | De schijf, behalve plekken waar vaak geheimen staan, je persoonlijke mappen en de sessiebestanden van de run |
 | Processen | Alleen die van hemzelf |
 
 Een commando van loep dat een agent geeft, draait buiten de grens, want dat heeft de site en de browser nodig. loep kijkt eerst of een agent het mag geven. Het moet over deze run gaan en mag geen ander programma, model of adres kiezen. Een stap van jou, zoals `sign` of `publish`, weigert loep, en ook een uitspraak van jou met `--recorded-via`. De agent leest dan waarom.
@@ -234,11 +236,17 @@ profile bwrap /usr/bin/bwrap flags=(unconfined) {
 
 Laad het met `sudo apparmor_parser -r /etc/apparmor.d/bwrap`. Op die computer kan dan elk programma via bubblewrap een eigen omgeving maken, zoals op Debian en Fedora.
 
-Op macOS gebruikt loep `sandbox-exec`, dat al op je computer staat. **Dat profiel is nog op geen enkele Mac gedraaid.** Draai daarom eerst `loep doctor`.
+Op macOS gebruikt loep `sandbox-exec`, dat al op je computer staat. Draai eerst `loep doctor`. **Dat de grens ook persoonlijke mappen afsluit, is nog op geen enkele Mac gedraaid.**
+
+### Je persoonlijke mappen
+
+Een agent ziet je bureaublad, documenten, downloads, foto's, films, muziek en prullenmand niet. Op macOS ook niet de gegevens van andere apps, zoals je agenda, contacten en herinneringen. macOS vraagt jou anders tijdens een onderzoek of een programma daarbij mag. Vraagt macOS dat toch, kies dan voor niet toestaan. Een onderzoek heeft die toegang niet nodig.
+
+Staat loep zelf, een onderzoek of het programma van de agent in zo'n map, bijvoorbeeld in `~/Documents`, dan blijft die hele map leesbaar. Bewaar de sleutel van je provider niet in een van deze mappen, want OpenCode kan hem daar niet lezen.
 
 ### Nagaan of de grens staat
 
-`loep doctor` start een programma op de plek van een agent. Dat probeert een poort en een socket te bereiken, buiten zijn mappen te schrijven, een waarneming te vervalsen, een inlog te lezen en een ander proces te stoppen. Ook kijkt het of een agent nog wel kan werken. Achter `grens` staat daarna `houdt`, of wat er misging.
+`loep doctor` start een programma op de plek van een agent. Dat probeert een poort en een socket te bereiken, buiten zijn mappen te schrijven, een waarneming te vervalsen, een inlog te lezen, in een persoonlijke map te kijken en een ander proces te stoppen. Ook kijkt het of een agent nog wel kan werken. Achter `grens` staat daarna `houdt`, of wat er misging.
 
 Staat de grens niet, dan start er geen agent. Wil je toch zonder, zet dan `LOEP_AGENT_FENCE=off` in je omgeving. Een agent kan dan overal bij waar jij bij kunt. Het log van de run, het logboek van elke agent en `loep doctor` zeggen dat de grens uit staat.
 
