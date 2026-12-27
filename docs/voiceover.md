@@ -94,7 +94,7 @@ De waarneming bewaart de proefpagina naast zich (`<nr>-proefpagina.html`, met ha
 
 **Niet beschikbaar.** Draait de virtuele Mac niet, dan antwoordt het commando meteen dat VoiceOver niet beschikbaar is en dat de agent verder werkt zoals zonder. Het kost dan niets, net als een toestand die Safari niet kan naspelen. De opdrachten aan de agents (`templates/gereedschap.md`, `beoordeel.md`, `verifieer.md`, `afmaak.md`) zeggen wanneer ze het gebruiken: waar de nagebootste lezer zegt "probeer het met een echte schermlezer", en waar het oordeel afhangt van wat een schermlezer werkelijk voorleest, voordat ze `mens nodig` schrijven.
 
-**Opstarten in een onderzoek.** De skill start de virtuele Mac tegelijk met de veegronde, als `just doctor` zegt dat hij er is, en stopt hem na de laatste fase met agents, als er geen ander onderzoek op deze machine loopt. Het commando `estimate` zegt hetzelfde als de virtuele Mac is ingericht.
+**Opstarten in een onderzoek.** De skill start de virtuele Mac tegelijk met de veegronde, als `just doctor` zegt dat hij er is, en stopt hem na de laatste fase met agents, als dit onderzoek hem startte en er geen ander onderzoek op deze machine loopt. Het commando `estimate` zegt hetzelfde als de virtuele Mac is ingericht.
 
 ## Wat het kost
 
