@@ -1057,6 +1057,13 @@ test("procedure 1.2.3 does not take another video for a second version of this o
   assert.match(text, /Een andere video is geen tweede versie, ook niet als die op dezelfde pagina staat/);
 });
 
+test("procedure 2.4.3 fails a dialog on opening only as W3C does: not entered, and not the next stop either (F85)", () => {
+  const rule = read("procedures/2.4.3.md").split("\n").find((line) => line.startsWith("- R2."))!;
+  assert.match(rule, /modale dialoog gaat de focus niet naar binnen: `failed`/);
+  assert.match(rule, /niet naar binnen en de eerstvolgende Tab brengt hem er ook niet in/);
+  assert.match(rule, /niet op een andere plek die logisch volgt/);
+});
+
 test("procedure 4.1.2 lets a layer for the mouse pass only when another control was seen doing the same", () => {
   const layer = read("procedures/4.1.2.md").split("\n").find((line) => line.includes("Het element is een laag zonder eigen tekst"))!;
   assert.match(layer, /Bedien het ook, in dezelfde toestand/);

@@ -508,3 +508,13 @@ Commit `9248eb4a`: 43 van de 45 gebreken gevonden, 0 van 54 bevindingen onterech
 - **Een muisklik had hier misleid.** De laag ligt over de knop. Op Hollerwoude sluit een klik op de plek van de knop het paneel wel, want de klik raakt de laag. Met focus op de knop en Enter blijft het paneel open. Op Vennewaard sluit het paneel met Enter wel, dus daar blijft de laag goed.
 - **Aan de procedure van 2.1.1 is niets veranderd**, want dat criterium is apart gehouden. Of het gebrek daar terugkomt, hangt af van 4.1.2 die het doorgeeft.
 - De nieuwe regels zijn niet met agents gemeten.
+
+## Vierde meting, Vennewaard, 27 december 2026
+
+Commit `3164b4a4`: 46 voldoet, 7 niet van toepassing, 1 afgekeurd en 2 open. De vijf criteria met een bevinding uit de derde meting voldoen nu. De ene afkeuring is onterecht: 2.4.3 bij het filterpaneel. De focus blijft na het openen op de knop en de eerste Tab gaat het paneel in.
+
+- **R2 van 2.4.3 was strenger dan de norm.** De regel eiste bij elk venster dat de focus bij het openen naar binnen gaat en bij het sluiten terugkomt op de knop. Faaltechniek [F85](https://www.w3.org/WAI/WCAG22/Techniques/failures/F85) keurt pas af als de focus niet naar binnen gaat én het venster ook niet de volgende stop is, en laat na het sluiten ook een andere logische plek toe. [Understanding 2.4.3](https://www.w3.org/WAI/WCAG22/Understanding/focus-order.html) geeft een niet-modale dialoog direct na de knop als goed voorbeeld. De regel sprak ook stap 7 van dezelfde procedure tegen. Versie 18 volgt W3C; een modale dialoog houdt de strenge eis.
+- **Dit criterium is apart gehouden.** De regel is veranderd omdat hij niet klopte met de norm, niet om deze testsite goed te laten uitkomen. Toch telt een volgende uitkomst van 2.4.3 bij vensters en panelen niet meer als onafhankelijke controle.
+- **Of deze bevinding wegblijft, is niet zeker.** Beoordelaar en verifieerder noemden R1, over focus op verborgen content, en niet R2. De knop en de link onder de doorschijnende laag waren met hun focusrand te zien. R1 is niet veranderd.
+- Hetzelfde paneel op Hollerwoude blijft fout: daar komen na de knop eerst twee links buiten het paneel.
+- Niet met agents gemeten, en niet in 0.50.0.
