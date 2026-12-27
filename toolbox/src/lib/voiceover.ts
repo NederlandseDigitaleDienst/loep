@@ -1,5 +1,5 @@
 import { execFile, spawn } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { createConnection } from "node:net";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -69,6 +69,32 @@ export interface LumeTools {
   connect(address: string, port: number, seconds: number): Promise<string>;
   /** Try the same with the nc of macOS; null when it could not run. */
   nc(address: string, port: number, seconds: number): Promise<"open" | "closed" | null>;
+  /** Run a command in the guest at this address and give what it printed, also when it ended with an error. */
+  ssh(address: string, command: string, seconds: number): Promise<string>;
+}
+
+/** Nothing of the person's own ssh: no config, no keys, no agent, and no known hosts, because every new virtual Mac has another key at the same address. */
+const SSH_OPTIONS = ["-n", "-F", "/dev/null", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR", "-o", "PubkeyAuthentication=no", "-o", "IdentityAgent=none", "-o", "NumberOfPasswordPrompts=1"];
+
+/**
+ * A command in the guest, by the ssh of macOS and not by `lume ssh`: macOS lets its own programs onto
+ * the local network, and can keep lume from it as it can keep this process from it (#657). ssh takes a
+ * password from a program only; it is the public one of the public image.
+ */
+export async function runBySsh(address: string, command: string, seconds: number, program = "/usr/bin/ssh", dir = stateDir()): Promise<string> {
+  mkdirSync(dir, { recursive: true });
+  const askpass = join(dir, "askpass.sh");
+  // Moved into place whole: another process of loep can be starting it at this moment.
+  const fresh = `${askpass}.${String(process.pid)}`;
+  writeFileSync(fresh, "#!/bin/sh\necho lume\n", { mode: 0o700 });
+  renameSync(fresh, askpass);
+  try {
+    const { stdout } = await run(program, [...SSH_OPTIONS, `lume@${address}`, command], { timeout: (seconds + 10) * 1000, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, SSH_ASKPASS: askpass, SSH_ASKPASS_REQUIRE: "force" } });
+    return stdout;
+  } catch (error) {
+    // A command in the guest that ends with an error still printed its answer.
+    return String((error as { stdout?: string }).stdout ?? "");
+  }
 }
 
 /** Whether a program of macOS itself gets a connection. By its full path: an nc of Homebrew is kept out as this process is. */
@@ -96,7 +122,7 @@ export function connectTo(address: string, port: number, seconds: number): Promi
   });
 }
 
-const LUME_TOOLS: LumeTools = { lume: (args, options) => run("lume", args, options), connect: connectTo, nc: connectWithNc };
+const LUME_TOOLS: LumeTools = { lume: (args, options) => run("lume", args, options), connect: connectTo, nc: connectWithNc, ssh: runBySsh };
 
 export const VM_NAME = (): string => process.env.LOEP_VOICEOVER_VM ?? "loep-voiceover";
 export const GUEST_DIR = "loep-voiceover";
@@ -107,7 +133,7 @@ const guestFile = (name: string): Buffer => readFileSync(join(GUEST_FILES, name)
 const BEGIN = "@@LOEP-BEGIN@@";
 const END = "@@LOEP-END@@";
 
-/** The text between the two marks. `lume ssh` drops the first lines of what a command prints now and then, so every answer is framed. */
+/** The text between the two marks. The shell of the guest can print lines of its own, so every answer is framed. */
 export function framed(output: string): string | null {
   const start = output.lastIndexOf(BEGIN);
   const end = output.lastIndexOf(END);
@@ -146,13 +172,8 @@ export function lumeGuest(name = VM_NAME(), tools: LumeTools = LUME_TOOLS): Gues
     async exec(command, seconds) {
       // The output goes through a file in the guest and comes back between two marks; a hard limit on our side as well.
       const wrapped = `( ${command} ) > /tmp/loep-voiceover-out.txt 2>&1; echo; echo; echo '${BEGIN}'; cat /tmp/loep-voiceover-out.txt; echo '${END}'`;
-      try {
-        const { stdout } = await run("lume", ["ssh", name, "-t", String(seconds), wrapped], { timeout: (seconds + 10) * 1000, maxBuffer: 16 * 1024 * 1024 });
-        return framed(stdout);
-      } catch (error) {
-        // A command in the guest that ends with an error still printed its answer.
-        return framed(String((error as { stdout?: string }).stdout ?? ""));
-      }
+      const { address } = await get();
+      return address === null ? null : framed(await tools.ssh(address, wrapped, seconds));
     },
     async halt() {
       await run("lume", ["stop", name], { timeout: 60_000 }).catch(() => undefined);
@@ -213,7 +234,7 @@ async function until<T>(clock: Clock, seconds: number, everySeconds: number, che
   }
 }
 
-/** Put a small file in the directory of loep in the guest. It travels inside the command: `lume ssh` passes no input on. */
+/** Put a small file in the directory of loep in the guest. It travels inside the command: ssh gets no input. */
 export async function putFile(guest: Guest, path: string, content: Buffer): Promise<boolean> {
   const target = `"$HOME/${GUEST_DIR}/${path}"`;
   return (await guest.exec(`mkdir -p "$(dirname ${target})" && echo ${content.toString("base64")} | base64 -D > ${target} && echo copied`, 30))?.trim() === "copied";

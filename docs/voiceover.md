@@ -15,7 +15,7 @@ In het register van methoden (`toolbox/src/instruments/methods/registry.ts`) sta
 
 VoiceOver geeft via AppleScript terug wat het als laatste zei. Op een machine die vergrendeld is of waarvan het scherm slaapt, weigert het dat. Een virtuele Mac heeft een eigen scherm dat niet vergrendelt, en de instellingen die VoiceOver bedienbaar maken blijven daarbinnen. Op de machine zelf verandert niets.
 
-De virtuele Mac draait met lume (MIT, `trycua/cua` op GitHub), alleen op een Mac met Apple-chip. In de virtuele Mac stuurt een script van de toolbox VoiceOver aan zoals een gebruiker dat doet: met de eigen commando's en toetsen van VoiceOver, via AppleScript. loep start dat script over ssh. lume zit niet in de toolbox: dat installeer je zelf, zie "lume installeren" hieronder.
+De virtuele Mac draait met lume (MIT, `trycua/cua` op GitHub), alleen op een Mac met Apple-chip. In de virtuele Mac stuurt een script van de toolbox VoiceOver aan zoals een gebruiker dat doet: met de eigen commando's en toetsen van VoiceOver, via AppleScript. loep start dat script over ssh, met `/usr/bin/ssh` van macOS. lume zit niet in de toolbox: dat installeer je zelf, zie "lume installeren" hieronder.
 
 ## lume installeren
 
@@ -30,7 +30,7 @@ lume --version
 
 - Lees het script voordat je het draait. Het is van de maker van lume, niet van loep.
 - `LUME_VERSION=0.6.1` zet de versie vast waarmee de toolbox is gemeten. Zonder die regel komt de nieuwste stabiele versie.
-- `--no-background-service` laat de achtergronddienst weg die het script anders bij elke login start (`lume serve` op poort 7777, als LaunchAgent). loep roept alleen de commando's van lume aan (`pull`, `run`, `ssh`, `get`, `stop`) en heeft die dienst niet nodig.
+- `--no-background-service` laat de achtergronddienst weg die het script anders bij elke login start (`lume serve` op poort 7777, als LaunchAgent). loep roept alleen de commando's van lume aan (`pull`, `run`, `get`, `stop`) en heeft die dienst niet nodig.
 - Telemetrie staat bij een nieuwe installatie aan, en het script start lume één keer aan het eind. `LUME_TELEMETRY_ENABLED=false` zet het uit voor dat ene proces; `lume config telemetry disable` zet het daarna blijvend uit.
 - Staat `~/.local/bin` niet in je `PATH`, dan zegt het script hoe je het toevoegt.
 
@@ -130,6 +130,8 @@ Wat is uitgesloten als oorzaak:
 Wat niet is uitgezocht: of het aan het virtuele geluidsapparaat ligt of aan de spraaksynthese, en of het wegblijft met een venster aan de virtuele Mac. lume heeft geen optie om het geluidsapparaat weg te laten.
 
 ## Geen route naar de virtuele Mac
+
+loep werkt in de virtuele Mac via `/usr/bin/ssh`, het programma van macOS zelf, en niet via `lume ssh`. macOS kan loep en lume van het lokale netwerk houden, maar laat zijn eigen programma's toe. Dat ssh ook echt doorgaat terwijl loep wordt geweigerd, is nog niet op een Mac gezien; voor `/usr/bin/nc` wel.
 
 Soms meldt lume dat de virtuele Mac draait, terwijl elke verbinding vanuit loep "No route to host" geeft. Dat kan twee dingen betekenen:
 

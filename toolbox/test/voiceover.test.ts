@@ -10,7 +10,7 @@ import { setupLines } from "../src/commands/voiceover.ts";
 import { speechDifferences } from "../src/instruments/methods/speech.ts";
 import { GUEST_VERSION, METHODS, toolStatus } from "../src/instruments/methods/registry.ts";
 import { MEASURE_COMMANDS } from "../src/lib/verdict.ts";
-import { addressFor, connectTo, connectWithNc, COPIED_FILES, FIRST_NUMBER, framed, GuestQueue, hostRefuses, isReady, job, keptOut, LIMITS, lumeGuest, read, readingOf, markStarting, recordedStart, shutdown, SILENT_NOTE, start, statusNl, VOICEOVER, VOICEOVER_NOTE, voiceoverStatus, warmUpDue, voiceoverWarningNl, type Clock, type Guest, type GuestAnswer, type GuestState, type Reach, type Versions } from "../src/lib/voiceover.ts";
+import { addressFor, connectTo, connectWithNc, COPIED_FILES, FIRST_NUMBER, framed, GuestQueue, hostRefuses, isReady, job, keptOut, LIMITS, lumeGuest, read, readingOf, markStarting, recordedStart, runBySsh, shutdown, SILENT_NOTE, start, statusNl, VOICEOVER, VOICEOVER_NOTE, voiceoverStatus, warmUpDue, voiceoverWarningNl, type Clock, type Guest, type GuestAnswer, type GuestState, type Reach, type Versions } from "../src/lib/voiceover.ts";
 import { guardLines, loadedLine, planSteps, playedOf, policyOf, testPage } from "../src/lib/voiceover-page.ts";
 import type { Step } from "../src/session/observations.ts";
 import { tempDir } from "./temp-dir.ts";
@@ -88,7 +88,7 @@ function fakeGuest(plan: Plan = {}) {
 
 const files = (name: string): Buffer => Buffer.from(`content of ${name}`);
 
-test("what the guest printed is read between the two marks, also when lume ssh dropped the first lines", () => {
+test("what the guest printed is read between the two marks, also when there is something before it", () => {
   assert.equal(framed("\n\n@@LOEP-BEGIN@@\n{\"ok\":true}\n@@LOEP-END@@\n"), '{"ok":true}');
   // The first lines, with the opening mark in them, are gone: there is no answer, and the caller asks again.
   assert.equal(framed('{"ok":true}\n@@LOEP-END@@\n'), null);
@@ -713,6 +713,7 @@ test("the guest of lume tries port 22 of the address lume get gives, and passes 
     lume: async () => ({ stdout: get }),
     connect: async (address: string, port: number) => (asked.push(`${address}:${port}`), connect),
     nc: async () => nc,
+    ssh: async () => "",
   });
   const running = JSON.stringify([{ name: "vm", status: "running", ipAddress: "192.0.2.7" }]);
   const reach = await lumeGuest("vm", tools(running, "EHOSTUNREACH")).reach!();
@@ -729,6 +730,35 @@ test("the guest of lume tries port 22 of the address lume get gives, and passes 
   // A guest without an address: nothing to connect to.
   assert.deepEqual(await lumeGuest("vm", tools(JSON.stringify([{ name: "vm", status: "stopped", ipAddress: null }]), "open")).reach!(), { state: "stopped", address: null, port22: null });
   assert.equal(asked.length, 1);
+});
+
+test("a command in the guest goes by the ssh of macOS to the address lume gives, with the public password and nothing of the person's own", async () => {
+  const dir = tempDir("loep-voiceover-");
+  try {
+    const seen: [string, string, number][] = [];
+    const tools = (ipAddress: string | null) => ({
+      lume: async (args: string[]) => (assert.equal(args[0], "get", "lume ssh is not used"), { stdout: JSON.stringify([{ name: "vm", status: "running", ipAddress }]) }),
+      connect: async () => "open",
+      nc: async () => null,
+      ssh: async (address: string, command: string, seconds: number) => (seen.push([address, command, seconds]), "motd\n@@LOEP-BEGIN@@\nhallo\n@@LOEP-END@@\n"),
+    });
+    assert.equal(await lumeGuest("vm", tools("192.0.2.7")).exec("echo hallo", 10), "hallo");
+    assert.deepEqual([seen[0]![0], seen[0]![2]], ["192.0.2.7", 10]);
+    assert.equal(await lumeGuest("vm", tools(null)).exec("echo hallo", 10), null);
+    assert.equal(seen.length, 1);
+
+    // A stand-in for ssh that says how it was started and ends with an error, as a command in the guest can.
+    const program = join(dir, "ssh");
+    writeFileSync(program, '#!/bin/sh\necho "$SSH_ASKPASS_REQUIRE $("$SSH_ASKPASS")"\nfor word in "$@"; do echo "$word"; done\nexit 3\n', { mode: 0o755 });
+    const lines = (await runBySsh("192.0.2.7", "echo 'a b'", 5, program, join(dir, "state"))).trim().split("\n");
+    assert.equal(lines[0], "force lume");
+    assert.deepEqual(lines.slice(-2), ["lume@192.0.2.7", "echo 'a b'"]);
+    for (const option of ["UserKnownHostsFile=/dev/null", "PubkeyAuthentication=no", "IdentityAgent=none"]) assert.ok(lines.includes(option), option);
+    // No answer at all: ssh is not there.
+    assert.equal(await runBySsh("192.0.2.7", "true", 5, join(dir, "none"), join(dir, "state")), "");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("a connection says open for a port that listens and gives the code of the error for one that does not", async () => {
