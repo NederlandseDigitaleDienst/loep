@@ -1057,6 +1057,12 @@ test("procedure 1.2.3 does not take another video for a second version of this o
   assert.match(text, /Een andere video is geen tweede versie, ook niet als die op dezelfde pagina staat/);
 });
 
+test("procedure 1.4.10 accepts another place for lost content only when the way there is not cut off itself", () => {
+  const rule = read("procedures/1.4.10.md").split("\n").find((line) => line.startsWith("- R2."))!;
+  assert.match(rule, /de knop of link ernaartoe staat helemaal in beeld/);
+  assert.match(rule, /Is de knop ernaartoe ook afgekapt of bedekt, dan is het geen gelijkwaardige plek/);
+});
+
 test("procedure 1.2.2 asks who speaks only where that is needed to follow the video, as the definition of captions does", () => {
   const text = read("procedures/1.2.2.md");
   assert.match(text, /één stem zonder wisseling .*: dat de naam ontbreekt is dan een waarneming/);
