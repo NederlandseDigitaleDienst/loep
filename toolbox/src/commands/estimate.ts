@@ -125,7 +125,7 @@ function runningSteps(runDir: string, steps: ManifestStep[]): Partial<Record<Swe
 
 /** What the estimate says about the virtual Mac for VoiceOver, when there is one. */
 export function voiceoverNoteNl(state: EstimateOptions["voiceover"]): string | null {
-  const reading = "elke voorlezing door VoiceOver duurt ongeveer een minuut en ze gaan één voor één; die tijd valt binnen het budget van de agents en is niet apart meegeteld. Stop de virtuele Mac na de laatste fase met agents (loep audit voiceover stop --run <run>)";
+  const reading = "elke voorlezing door VoiceOver duurt ongeveer een minuut en ze gaan één voor één; die tijd valt binnen het budget van de agents en is niet apart meegeteld. Heeft dit onderzoek de virtuele Mac gestart (loep audit voiceover start --run <run>), stop hem dan na de laatste fase met agents (loep audit voiceover stop --run <run>). Draaide hij al, laat hem dan aan";
   if (!state || !isSetUp(state)) return null;
   if (isReady(state)) return `de virtuele Mac met VoiceOver draait en is opgewarmd: beoordelaars, verifieerders en de afmaakronde lezen er zelf mee voor; ${reading}`;
   const failed = state.lastStart && !state.lastStart.ok ? ` De laatste start mislukte: ${state.lastStart.error ?? "onbekende reden"}.` : "";

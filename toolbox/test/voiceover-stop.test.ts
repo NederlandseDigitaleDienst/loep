@@ -6,6 +6,7 @@ import { after, test } from "node:test";
 import { stopRefusedNl, voiceoverStop } from "../src/commands/voiceover.ts";
 import { sha256 } from "../src/lib/canonical.ts";
 import type { Guest, GuestState } from "../src/lib/voiceover.ts";
+import { enterUser } from "../src/lib/voiceover-users.ts";
 import { otherSessionProcesses, type SessionProcess } from "../src/session/client.ts";
 import { tempDir } from "./temp-dir.ts";
 
@@ -83,6 +84,31 @@ test("voiceover stop leaves the virtual Mac up while another run on this machine
   // A virtual Mac that does not run has nothing to refuse.
   const down = await stop({}, fakeGuest("stopped").api, async () => assert.fail("a stopped guest is not looked into"));
   assert.deepEqual([down.code, down.printed.stopped], [0, "de virtuele Mac draaide niet"]);
+});
+
+test("a run that is not entered as a user does not shut the virtual Mac down, and one that is does", async () => {
+  const run = join(home, "own-run");
+  mkdirSync(run);
+  const { guest, api } = fakeGuest("running");
+  const refused = await stop({ run }, api, async () => assert.fail("no reason to look at other runs"), nobody);
+  assert.deepEqual([refused.code, guest.state, guest.commands.length], [1, "running", 0]);
+  assert.match(refused.printed.error!, /niet aangemeld en heeft de virtuele Mac dus niet gestart.*--force/);
+  enterUser(run);
+  assert.equal((await stop({ run }, api, async () => [], nobody)).code, 0);
+  assert.equal(guest.state, "stopped");
+  // Already down: nothing to refuse. And --force goes past it.
+  assert.equal((await stop({ run }, api, async () => [], nobody)).code, 0);
+  const forced = fakeGuest("running");
+  assert.equal((await stop({ run, force: true }, forced.api, async () => [], nobody)).code, 0);
+  assert.equal(forced.guest.state, "stopped");
+});
+
+test("voiceover stop pulls the plug at once when there is no route to the guest", async () => {
+  const cut = fakeGuest("running");
+  const api: Guest = { ...cut.api, reach: async () => ({ state: cut.guest.state, address: "192.0.2.7", port22: "EHOSTUNREACH" }) };
+  const forced = await stop({}, api, async () => [], nobody);
+  assert.deepEqual([forced.code, forced.printed.stopped, cut.guest.state], [0, "afsluiten in de gast lukte niet: hard gestopt", "stopped"]);
+  assert.deepEqual(cut.guest.commands, []);
 });
 
 test("the refusal counts the runs and names the ones that said who they are", () => {

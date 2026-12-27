@@ -67,7 +67,7 @@ export const SESSION_USAGE = `  session start --run <run> [--session <name>] [--
       speak:   what a screen reader says, by a reader simulated in the page that follows the standard (not a real one):
                speak <ref> (at the element), speak [<ref>] --steps n (the first n items from the top or from the element),
                speak <ref> --click | --type <kind> [--submit] [--seconds n] (act, then what is said by itself: status, error, focus)
-      voiceover [<url|label>] [--state <name>] [--steps n] [--press "<name> <role>"] [--no-popup] [--no-mailto]
+      voiceover [<url|label>] [--state <name>] [--from "<text>"] [--steps n] [--press "<name> <role>"] [--no-popup] [--no-mailto]
                what a real screen reader says: VoiceOver with Safari in the virtual Mac reads the state the session is in
                (or a saved state, or a page) from the top; with --press it presses that control and keeps what it says by
                itself. The page is fetched once with GET and the steps are played in Safari; nothing is sent. One virtual Mac:
@@ -358,7 +358,7 @@ export async function sessionCli(argv: string[]): Promise<number> {
       tags: { type: "boolean" },
       // speak: --steps n, --click, --type <kind> [--submit]
       steps: { type: "string" },
-      // voiceover: --press "<name> <role>", --no-popup, --no-mailto
+      // voiceover: --from "<text>" (above), --press "<name> <role>", --no-popup, --no-mailto
       press: { type: "string" },
       "no-popup": { type: "boolean" },
       "no-mailto": { type: "boolean" },

@@ -7,7 +7,8 @@ import { chromium, type Browser } from "playwright";
 import { GuestQueue, type Guest, type GuestAnswer, type Versions } from "../src/lib/voiceover.ts";
 import { Daemon, type Response } from "../src/session/daemon.ts";
 import type { Observation } from "../src/session/observations.ts";
-import { UNAVAILABLE_NL, VOICEOVER_FOR_TESTS } from "../src/session/voiceover-command.ts";
+import type { Env } from "../src/session/surface.ts";
+import { UNAVAILABLE_NL, VOICEOVER_FOR_TESTS, voiceoverOutcome } from "../src/session/voiceover-command.ts";
 import { startServer, type FixtureServer } from "./fixtures/session-site/server.ts";
 import { tempDir } from "./temp-dir.ts";
 
@@ -23,7 +24,7 @@ let run: string;
 let pages: string;
 let daemon: Daemon;
 let browser: Browser;
-const guest = { running: true, seen: [] as { dialogOpen: boolean; kind: string; message: string; ownScript: string | null }[], keys: [] as { focus: string; skipShown: boolean; menuOpen: boolean; onTestPage: boolean }[] };
+const guest = { running: true, forwarded: [] as string[][], closed: 0, seen: [] as { dialogOpen: boolean; kind: string; message: string; ownScript: string | null }[], keys: [] as { focus: string; skipShown: boolean; menuOpen: boolean; onTestPage: boolean }[] };
 
 /** What the reader in the guest answers for a test page: played in Chromium, with the control pressed by its name. */
 async function playInBrowser(files: Map<string, Buffer>, url: string, steps: number, press: string | null): Promise<GuestAnswer> {
@@ -50,7 +51,7 @@ async function playInBrowser(files: Map<string, Buffer>, url: string, steps: num
         pressed = { asked: press, step: index + 1, control: spoken[index]!, spokenByItself: byItself };
       }
     }
-    return { ok: true, url: start, title: await page.title(), spoken: spoken.slice(0, steps), ended: false, preferences: "de voorkeuren waarmee VoiceOver wordt geleverd", ...(pressed ? { press: pressed } : {}), marks: { start, end: page.url() }, versions: VERSIONS };
+    return { ok: true, url: start, title: await page.title(), spoken: spoken.slice(0, steps), ended: false, ...(await page.evaluate(() => { const modal = (JSON.parse(decodeURIComponent(location.hash.slice("#loep-played=".length))) as { page: { modal: string | null } }).page.modal; return modal === null ? {} : { dialog: modal }; })), preferences: "de voorkeuren waarmee VoiceOver wordt geleverd", ...(pressed ? { press: pressed } : {}), marks: { start, end: page.url() }, versions: VERSIONS };
   } finally {
     await page.close();
   }
@@ -63,6 +64,10 @@ function fakeGuest(): Guest {
     state: async () => (guest.running ? "running" : "stopped"),
     boot: async () => undefined,
     halt: async () => undefined,
+    forward: async (origins) => {
+      guest.forwarded.push(origins);
+      return () => void (guest.closed += 1);
+    },
     exec: async (command) => {
       if (command.includes("base64 -D")) {
         const [, content, path] = /echo (\S+) \| base64 -D > "\$HOME\/loep-voiceover\/([^"]+)"/.exec(command)!;
@@ -141,16 +146,19 @@ test("without the virtual Mac the agent hears so, and the command costs nothing"
   } finally {
     guest.running = true;
   }
-  // The real virtual Mac cannot reach a site on this machine: refused before it is asked, for free.
-  const stand = VOICEOVER_FOR_TESTS.guest;
-  VOICEOVER_FOR_TESTS.guest = null;
-  try {
-    const spent = await used();
-    assert.match(String((await loep("voiceover")).error), /draait op deze machine; de virtuele Mac kan haar niet bereiken/);
-    assert.equal(await used(), spent);
-  } finally {
-    VOICEOVER_FOR_TESTS.guest = stand;
-  }
+  // The guest gets a site on this machine only under a name that means the machine itself there too: refused before it is asked, for free.
+  const start = { url: "http://site.test/", width: 1280, height: 800, scheme: "light" as const };
+  await assert.rejects(voiceoverOutcome({ env: { runDir: run } as Env, current: { id: "x", start, steps: [] }, args: [], options: {}, images: null as never, blocked: [], resolveUrl: async (url) => url, loadRecipe: async () => assert.fail("no state was named") }), /onder een naam die de virtuele Mac niet kent; .*kostte niets/);
+});
+
+test("a window over the page is named in the answer, and closed in the session it is closed in Safari as well", async () => {
+  await loep("open", ["/voiceover-notice.html"]);
+  const covered = await loep("voiceover");
+  assert.match(String(covered.dialog), /^er stond een venster open \("Cookies op deze website"\) en VoiceOver blijft daarin: de pagina erachter is niet voorgelezen\..*loep click/);
+  await loep("click", [await ref("#refuse")]);
+  const page = await loep("voiceover");
+  assert.equal(page.state, "de toestand van je sessie: 1 van 1 stappen in Safari gespeeld");
+  assert.equal(page.dialog, undefined);
 });
 
 test("VoiceOver reads the state of the session: the page is fetched once, the steps are played with the site's own script, and the mail program does not open", async () => {
@@ -166,6 +174,9 @@ test("VoiceOver reads the state of the session: the page is fetched once, the st
   assert.deepEqual(answer.heldBack, ["e-mailprogramma niet geopend: GET mailto:test@example.com?subject=Feedback"]);
   assert.deepEqual(answer.changed, ["een mailto-adres opent het e-mailprogramma niet"]);
   assert.equal(answer.waited, "niet gewacht op de virtuele Mac");
+  // The site is on this machine: the guest got a way back to it, and it was closed after the reading.
+  assert.deepEqual(guest.forwarded.at(-1), [site.origin]);
+  assert.equal(guest.closed, guest.forwarded.length);
   assert.match(String(answer.note), /VoiceOver met Safari.*NVDA en JAWS/);
   // The page itself was asked for once, with GET; the site's own script and style came from the site.
   const since = site.requests.slice(before);
