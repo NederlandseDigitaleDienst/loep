@@ -219,10 +219,12 @@ test("the answer of read has the shape of speak: every reader in methods, with V
   // The record says which preferences VoiceOver ran with.
   assert.deepEqual(result.source, { reader: "VoiceOver", virtualMachine: "loep-voiceover", preferences: "de voorkeuren waarmee VoiceOver wordt geleverd", ...VERSIONS });
   assert.equal(readingOf({ ...READ, press: undefined, preferences: undefined }, 1).result.source.preferences, "onbekend");
-  // The print has the keys of speak --steps: steps, reader, readerNote.
-  assert.deepEqual(Object.keys(print), ["steps", "reader", "readerNote"]);
+  // The print has the keys of speak --steps: steps, reader, readerNote; with an empty step also what that does not prove.
+  assert.deepEqual(Object.keys(print), ["steps", "emptyNote", "reader", "readerNote"]);
   assert.deepEqual((print.steps as string[]).slice(0, 2), ["1 heading level 1 Proef VoiceOver", "2 Verstuur button"]);
-  assert.equal((print.steps as string[])[6], "7 (niets uitgesproken)");
+  assert.equal((print.steps as string[])[6], "7 (geen zin ontvangen)");
+  assert.match(String(print.emptyNote), /geen bewijs dat het onderdeel geen naam heeft/);
+  assert.equal(readingOf({ ...READ, press: undefined, spoken: ["Verstuur button"] }, 1).print.emptyNote, undefined);
   assert.equal(print.reader, "VoiceOver, macOS 26.4 (25E246), Safari 26.4, node v24.21.0");
   assert.equal(print.readerNote, VOICEOVER_NOTE);
   assert.match(VOICEOVER_NOTE, /Engels/);
@@ -831,7 +833,7 @@ test("in the guest VoiceOver steps into an open window at once, and the title an
     const copy = join(dir, "reader.cjs");
     writeFileSync(copy, readFileSync(new URL("../voiceover/guest/reader.js", import.meta.url)));
     type Walk = { spoken: string[]; steps: number; dialog: string | null; notes: string[]; next: () => Promise<string>; stepIn: () => Promise<string>; onItem: (index: number) => Promise<void> };
-    const { walk, seek, pageNow, modalOf } = createRequire(import.meta.url)(copy) as { walk(options: Walk): Promise<boolean>; seek(moves: Omit<Walk, "steps" | "onItem">, from: string, limit?: number): Promise<{ ok: boolean; before?: number; ended?: boolean }>; pageNow(ask: (line: string) => string | null): { url: string | null; title: string | null }; modalOf(address: string | null): string | null | undefined };
+    const { walk, seek, saidAfter, pageNow, modalOf } = createRequire(import.meta.url)(copy) as { walk(options: Walk): Promise<boolean>; saidAfter(act: () => void, ask: () => string, ms?: number): Promise<string>; seek(moves: Omit<Walk, "steps" | "onItem">, from: string, limit?: number): Promise<{ ok: boolean; before?: number; ended?: boolean }>; pageNow(ask: (line: string) => string | null): { url: string | null; title: string | null }; modalOf(address: string | null): string | null | undefined };
     // As measured on 27 December: "next" from the window got to the text of the logos behind it.
     const heard = async (first: string, dialog: string | null, steps = 10) => {
       const inside = ["heading level 2 Cookies", "Weigeren button"];
@@ -862,6 +864,11 @@ test("in the guest VoiceOver steps into an open window at once, and the title an
     assert.deepEqual(await looking("stuur een"), { ok: true, before: 3, spoken: page.slice(3) });
     assert.deepEqual(await looking("staat er niet"), { ok: false, ended: true, spoken: page });
     assert.deepEqual(await looking("stuur een", 2), { ok: false, ended: false, spoken: page.slice(0, 2) });
+
+    // VoiceOver can give no sentence for a moment: that is not what it said of the item.
+    const answers = ["Bel", "", "link 14 0345"];
+    assert.equal(await saidAfter(() => undefined, () => answers.shift() ?? "link 14 0345"), "link 14 0345");
+    assert.equal(await saidAfter(() => undefined, () => "", 200), "");
 
     const safari = (url: string | null, name: string | null) => (line: string) => (line.includes("URL") ? url : name);
     assert.deepEqual(pageNow(safari("missing value", "Untitled")), { url: null, title: null });

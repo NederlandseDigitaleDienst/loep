@@ -27,7 +27,7 @@ const HINT_MS = 3_000;
 const PLAYED_MS = 30_000;
 const FOCUS_AGAIN_MS = 5_000;
 const ADDRESS_MS = 10_000;
-/** How far the reader walks to the item it has to start at: this many items, or this long. */
+/** How far the reader walks to the item it has to start at: this many items, or this long. An item takes about a second, so the time ends it first on a long page. */
 const MAX_SEEK = 300;
 const SEEK_MS = 110_000;
 const PLAYED_MARK = "#loep-played=";
@@ -92,13 +92,14 @@ const MAX_STEPS_IN = 6;
 const isHint = (phrase) => /^You are currently (on|in) /.test(phrase);
 
 /** Do something that moves VoiceOver, and give the first thing it says after it: asked a few times a second, before the hint replaces it. */
-async function saidAfter(act) {
-  const before = lastPhrase();
+async function saidAfter(act, ask = lastPhrase, ms = 2_500) {
+  const before = ask();
   act();
   let phrase = before;
-  for (const until = Date.now() + 2_500; Date.now() < until; await sleep(150)) {
-    phrase = lastPhrase();
-    if (phrase !== before && !isHint(phrase)) return phrase;
+  for (const until = Date.now() + ms; Date.now() < until; await sleep(150)) {
+    phrase = ask();
+    // An empty answer is no sentence: VoiceOver can give none for a moment between two, so it is asked on.
+    if (phrase !== "" && phrase !== before && !isHint(phrase)) return phrase;
   }
   // Nothing new was said: VoiceOver stayed where it was, or the next item reads the same.
   return isHint(phrase) ? "" : phrase;
@@ -328,7 +329,7 @@ async function read(url, steps, press, played, from) {
     let before = 0;
     if (from) {
       const found = await seek(moves, from);
-      if (!found.ok) return { ok: false, notFound: true, error: `geen onderdeel met "${from}" gevonden: VoiceOver las ${spoken.length} onderdelen ${found.ended ? (dialog !== null ? "en was toen aan het eind van het open venster" : "en was toen aan het eind van de pagina") : "en stopte daar om de tijd"}. Het laatste was "${spoken.findLast((phrase) => phrase !== "") ?? ""}"` };
+      if (!found.ok) return { ok: false, notFound: true, error: `geen onderdeel met "${from}" gevonden: VoiceOver las ${spoken.length} onderdelen ${found.ended ? (dialog !== null ? "en was toen aan het eind van het open venster" : "en was toen aan het eind van de pagina") : `en stopte omdat de tijd om was (${SEEK_MS / 1000} seconden); het onderdeel kan verderop staan`}. Het laatste was "${spoken.findLast((phrase) => phrase !== "") ?? ""}"` };
       before = found.before;
     }
     await pressIfNamed(0);
@@ -373,4 +374,4 @@ async function main() {
 }
 
 if (require.main === module) main();
-else module.exports = { focusWeb, modalOf, pageNow, seek, walk };
+else module.exports = { focusWeb, modalOf, pageNow, saidAfter, seek, walk };

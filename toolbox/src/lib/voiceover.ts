@@ -676,6 +676,8 @@ export async function start(guest: Guest, progress: (line: string) => void, cloc
 export const VOICEOVER = "voiceover";
 /** What silence after a press covers. The press is the keys VO-Space, and VoiceOver is asked what it said for six seconds. */
 export const SILENT_NOTE = "VoiceOver zei 6 seconden lang na VO-spatie niets uit zichzelf, met de voorkeuren waarmee het wordt geleverd. De aanwijzing die VoiceOver bij een onderdeel geeft (\"You are currently on ...\") telt niet mee; een bericht dat later komt is niet gehoord";
+/** Said with a step without a sentence: that is no proof of a missing name. */
+export const EMPTY_NOTE = "bij een stap met \"(geen zin ontvangen)\" gaf VoiceOver loep geen zin terug. Dat kan aan het uitlezen liggen en is geen bewijs dat het onderdeel geen naam heeft of dat VoiceOver het overslaat: meet de naam met loep name of loep ax";
 export const VOICEOVER_NOTE = "echte schermlezer (VoiceOver) in een virtuele Mac met Safari, met de voorkeuren waarmee VoiceOver wordt geleverd; rollen en toestanden worden in het Engels uitgesproken, ook op een Nederlandse pagina. NVDA en JAWS zeggen het anders";
 const PRINCIPLE = "een echte schermlezer: VoiceOver in Safari in een virtuele Mac, bediend met zijn eigen commando's en toetsen (AppleScript); de zin is wat VoiceOver zelf als laatst uitgesproken opgeeft";
 
@@ -728,7 +730,8 @@ export function readingOf(answer: GuestAnswer, ms: number): Reading {
     ...(answer.marks ? { marks: answer.marks } : {}),
     result: { ...measuredBy([method]), probe: pressed ? "after-action" : "walk", url: (answer.url ?? "").split("#loep-played=")[0]!, title: answer.title ?? "", source: { reader: "VoiceOver", virtualMachine: VM_NAME(), preferences: answer.preferences ?? "onbekend", ...versions } },
     print: {
-      steps: answer.spoken.map((phrase, index) => `${index + 1} ${phrase === "" ? "(niets uitgesproken)" : short(phrase, 160)}`),
+      steps: answer.spoken.map((phrase, index) => `${index + 1} ${phrase === "" ? "(geen zin ontvangen)" : short(phrase, 160)}`),
+      ...(answer.spoken.includes("") ? { emptyNote: EMPTY_NOTE } : {}),
       ...(answer.from ? { from: `begonnen bij onderdeel ${answer.from.before + 1} van VoiceOver, het eerste met "${short(answer.from.asked, 80)}"; wat ervoor staat, is niet in dit antwoord` } : {}),
       ...(answer.dialog !== undefined ? { dialog: dialogNl(answer.dialog, answer.marks !== undefined, inPress) } : {}),
       ...(answer.ended ? { ended: answer.dialog !== undefined && !inPress ? "VoiceOver was aan het eind van het open venster voordat de stappen op waren, niet aan het eind van de pagina" : "VoiceOver was aan het eind van de pagina voordat de stappen op waren" } : {}),
