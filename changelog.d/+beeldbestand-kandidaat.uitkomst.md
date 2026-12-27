@@ -1,0 +1,1 @@
+Een beeldbestand waar een pagina naartoe linkt, zoals een plattegrond of een tekening, krijgt bij 1.1.1 nu altijd een eigen oordeel. Op een testsite vond de beoordelaar het genoeg dat de maten in een tabel stonden, terwijl nergens stond wat er verder op de tekening te zien is.

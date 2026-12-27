@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Toelichting - Testsite sessie</title>
+<style>
+  body { margin: 0; }
+  main { padding: 400px 20px 0; }
+  .term { position: relative; margin-left: 150px; }
+  .note { position: absolute; left: 0; top: 100%; width: 260px; }
+  @media (max-width: 400px) { .wide { display: none; } }
+</style>
+</head>
+<body>
+<main>
+<h1>Tijden</h1>
+<p class="wide">Deze regel staat er alleen op een breed scherm.</p>
+<p>Er geldt een <span class="term"><button type="button" id="word" aria-describedby="note">bloktijd</button><span class="note" role="tooltip" id="note" hidden>Een bloktijd is een vast deel van de dag.</span></span></p>
+<p><button type="button" id="once" aria-expanded="false">Toon het paneel</button></p>
+<p id="panel" hidden>Dit paneel sluit als het venster verandert.</p>
+</main>
+<script>
+  // Opens with the pointer or focus and closes when the pointer leaves, as many of these do.
+  const term = document.querySelector(".term");
+  const note = document.querySelector("#note");
+  const show = (open) => () => { note.hidden = !open; };
+  term.addEventListener("mouseenter", show(true));
+  term.addEventListener("mouseleave", show(false));
+  document.querySelector("#word").addEventListener("focus", show(true));
+  document.querySelector("#once").addEventListener("click", () => { document.querySelector("#panel").hidden = false; });
+  addEventListener("resize", () => { document.querySelector("#panel").hidden = true; });
+</script>
+</body>
+</html>

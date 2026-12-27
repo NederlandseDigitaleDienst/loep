@@ -1,0 +1,1 @@
+Twee gebreken in de testsite die er niet hoorden te zijn, zijn hersteld op beide varianten: de kop van de vergunningpagina past nu op 320 pixels, en onder het nieuws is het paginanummer uit het adres gemarkeerd als de huidige pagina.

@@ -51,7 +51,7 @@ export async function contrast(runDir: string, options: { fresh?: Fresh; atOnce?
 async function contrastRecorded(runDir: string, options: { fresh?: Fresh; atOnce?: number }): Promise<PageContrast[]> {
   const startedAt = stepStart();
   const sample = await readJson<Sample>(join(runDir, "sample.json"));
-  const settings = sweepAtOnce(runDir, options.atOnce ?? 1);
+  const settings = sweepAtOnce(runDir, options.atOnce);
   if (settings.noteNl) process.stderr.write(`contrast: ${settings.noteNl}\n`);
   const browser = await launchBrowser();
   const passes = [null, SMALLEST].flatMap((viewport) => (["light", "dark"] as ColorScheme[]).map((scheme) => ({ viewport, scheme })));
@@ -161,7 +161,7 @@ async function contrastRecorded(runDir: string, options: { fresh?: Fresh; atOnce
     if (reused > 0) process.stderr.write(`contrast: ${reused} van ${all.length} metingen overgenomen van pagina's die niet zijn veranderd\n`);
     if (notMeasured.length > 0) process.stderr.write(`contrast: ${notMeasured.length} van ${total} metingen niet gedaan, ook niet bij de tweede poging (${[...new Set(notMeasured.map((entry) => entry.url))].join(", ")}). De bewijspoort telt ze als gat. Draai contrast opnieuw: wat wel is gemeten, wordt overgenomen.\n`);
     const dismissals = { blockersClosedOnPage: sweep.dismissals.filter((entry) => entry.dismissed).length, blockersNotClosed: sweep.dismissals.filter((entry) => !entry.dismissed).length };
-    await writeManifest(runDir, { command: "contrast", startedAt, pages: sample.items.length, measurements: all.reduce((sum, page) => sum + page.measurements.length, 0), ...dismissals, ...(atOnce > 1 ? { atOnce } : {}), laneSeconds: progress.finish(), ...(reused > 0 ? { reused } : {}), ...(notMeasured.length > 0 ? { notMeasured } : {}) }, browser.version());
+    await writeManifest(runDir, { command: "contrast", startedAt, pages: sample.items.length, measurements: all.reduce((sum, page) => sum + page.measurements.length, 0), ...dismissals, atOnce, laneSeconds: progress.finish(), ...(reused > 0 ? { reused } : {}), ...(notMeasured.length > 0 ? { notMeasured } : {}) }, browser.version());
     return all;
   } finally {
     await browser.close();

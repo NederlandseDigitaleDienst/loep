@@ -1,0 +1,1 @@
+In een onderzoek met een inlog blijft een criterium niet meer open omdat een ander account of een andere rol iets anders kan zien. Dat staat bij de beperkingen in het rapport. Bij 3.3.4 zei de procedure nog dat er nooit wordt ingelogd, en daardoor kon een site met een inlog daar niet voldoen.

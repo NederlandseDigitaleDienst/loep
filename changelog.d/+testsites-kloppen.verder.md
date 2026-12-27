@@ -1,0 +1,1 @@
+Op de testsites is weg wat niet in de sleutel stond en toch fout was: acht gebreken op Vennewaard en een sessie op Berkenveen die na een half uur zonder waarschuwing verliep. `just testsite --session-seconds` geldt voortaan alleen voor Lindewaard.

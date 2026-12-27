@@ -1,0 +1,1 @@
+Tekst die bij aanwijzen of focus verschijnt en meer dan één eis van 1.4.13 niet haalt, krijgt per eis een kandidaat. De bevinding noemt dan ook dat de tekst verdwijnt als de muis ernaartoe gaat, en niet alleen dat Escape niet werkt.

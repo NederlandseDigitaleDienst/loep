@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { extname, join, relative } from "node:path";
-import { after, before, describe, test } from "node:test";
+import { after, before, describe, mock, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { chromium, type Browser } from "playwright";
 import { ACCOUNT, SESSION_COOKIE } from "../fixtures/account.ts";
@@ -113,7 +113,7 @@ describe("fixture site", () => {
     for (const served of DOCUMENTS.filter((each) => each.path.endsWith(".pdf"))) {
       for (const file of new Set([served.defect, served.clean])) assert.match(readFileSync(join(FIXTURES, "src", "documenten", file), "latin1"), /\/DisplayDocTitle true/, file);
     }
-    for (const size of Object.values(LARGE_DOCUMENTS)) assert.ok(size > MAX_DOCUMENT_BYTES, "a large document stays above the limit of the toolbox");
+    for (const size of Object.values(LARGE_DOCUMENTS)) assert.ok(size > 250 * 1024 * 1024 && size < MAX_DOCUMENT_BYTES, "a large document stays within what the toolbox fetches, and too large to take into memory");
   });
 
   test("a padded PDF has the size asked for and a cross-reference section that points at the object and back at the original", () => {
@@ -276,6 +276,32 @@ describe("fixture server", () => {
     assert.deepEqual(problems, []);
   });
 
+  test("no heading of the twin is cut off or moves the page sideways at 320 pixels", async (context) => {
+    if (!browser) return context.skip("no browser available");
+    const page = await browser.newPage({ viewport: { width: 320, height: 640 } });
+    await page.route("**/vragenlijst/bezoek", (route) => route.abort());
+    const past: string[] = [];
+    for (const entry of PAGES.filter((one) => !one.path.startsWith("/mijn/"))) {
+      await page.goto(`${fixture.origins.clean}${entry.path}`);
+      const cut = await page.evaluate(() => [...document.querySelectorAll("h1")].filter((heading) => heading.scrollWidth > heading.clientWidth || heading.getBoundingClientRect().right > innerWidth).length);
+      if (cut > 0) past.push(entry.path);
+    }
+    await page.close();
+    assert.deepEqual(past, []);
+  });
+
+  test("the page numbers under the news mark the page in the address as the current one, on both twins", async (context) => {
+    if (!browser) return context.skip("no browser available");
+    const page = await browser.newPage();
+    for (const origin of [fixture.origins.defect, fixture.origins.clean]) {
+      for (const [address, number] of [["/nieuws/", "1"], ["/nieuws/?pagina=2", "2"], ["/nieuws/?pagina=3", "3"]] as const) {
+        await page.goto(`${origin}${address}`);
+        assert.deepEqual(await page.locator('.paginering a[aria-current="page"]').allTextContents(), [`Pagina ${number}`], `${origin}${address}`);
+      }
+    }
+    await page.close();
+  });
+
   test("the chat on the twin keeps Tab inside, so it is a modal dialog with a name, takes the focus and gives it back", async (context) => {
     if (!browser) return context.skip("no browser available");
     const browserContext = await browser.newContext();
@@ -316,7 +342,7 @@ describe("fixture server", () => {
   });
 
   test("the part behind the login is there only with a session, which a link ends and time ends", async () => {
-    const own = await startFixture({ ports: { defect: 0, clean: 0, thirdParty: 0 }, logFile: join(tempDir("fixture-"), "server.log"), sessionSeconds: 1 });
+    const own = await startFixture({ ports: { defect: 0, clean: 0, thirdParty: 0 }, logFile: join(tempDir("fixture-"), "server.log"), sessionSeconds: { clean: 1 } });
     try {
       const origin = own.origins.clean;
       const logIn = async (password: string): Promise<Response> => fetch(`${origin}/inloggen`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ gebruikersnaam: ACCOUNT.username, wachtwoord: password }).toString() });
@@ -359,6 +385,25 @@ describe("fixture server", () => {
       own.expireSessions();
       assert.equal((await get("/mijn/", forced)).status, 302);
     } finally {
+      await own.close();
+    }
+  });
+
+  test("a session on Berkenveen outlasts the twenty hours of 2.2.1, and on Lindewaard it runs out after half an hour", async () => {
+    const own = await startFixture({ ports: { defect: 0, clean: 0, thirdParty: 0 }, logFile: join(tempDir("fixture-"), "server.log") });
+    const start = Date.now();
+    try {
+      const logIn = async (origin: string): Promise<string> => (await fetch(`${origin}/inloggen`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ gebruikersnaam: ACCOUNT.username, wachtwoord: ACCOUNT.password }).toString() })).headers.get("set-cookie")!.split(";")[0]!;
+      const status = async (origin: string, cookie: string): Promise<number> => (await fetch(`${origin}/mijn/`, { redirect: "manual", headers: { cookie } })).status;
+      const [clean, defect] = [await logIn(own.origins.clean), await logIn(own.origins.defect)];
+      mock.timers.enable({ apis: ["Date"], now: start + 29 * 60_000 });
+      assert.deepEqual([await status(own.origins.clean, clean), await status(own.origins.defect, defect)], [200, 200]);
+      mock.timers.setTime(start + 31 * 60_000);
+      assert.deepEqual([await status(own.origins.clean, clean), await status(own.origins.defect, defect)], [200, 302]);
+      mock.timers.setTime(start + 21 * 3600_000);
+      assert.equal(await status(own.origins.clean, clean), 200);
+    } finally {
+      mock.timers.reset();
       await own.close();
     }
   });

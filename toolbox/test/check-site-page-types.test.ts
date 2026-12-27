@@ -279,6 +279,47 @@ test("a component whose postcondition holds before its steps is told in the same
   }
 });
 
+test("a check replays only what changed or did not pass, and goes on where an earlier one was cut off (#460)", { timeout: 300_000 }, async () => {
+  const listed = model.components;
+  const accepted = model.acceptedGaps;
+  delete model.acceptedGaps;
+  const toolbox = { commit: "abc", dirty: false };
+  const vraag = { ...listed.find((component) => component.id === "vraag")!, pageTypes: [typeWithQuestions] };
+  const withVraag = (changed: Partial<typeof vraag>): void => {
+    model.components = listed.map((component) => (component.id === "vraag" ? { ...vraag, ...changed } : component));
+    write();
+  };
+  const kept = (check: Awaited<ReturnType<typeof checkSite>>): [string, boolean][] => check.replays.map((replay) => [replay.id, replay.replayedAt !== undefined]);
+  try {
+    // Cut off after the first recipe: the check wrote what it had found.
+    withVraag({});
+    await assert.rejects(checkSite(run, { navigationDelayMs: 20, toolbox, progress: (line) => { if (line.includes("component vraag")) throw new Error("afgekapt"); } }), /afgekapt/);
+    const first = await checkSite(run, { navigationDelayMs: 20, toolbox });
+    assert.deepEqual([first.problems, kept(first)], [[], [["cookies", true], ["vraag", false]]]);
+    // Words for the reader change nothing a recipe does: nothing is replayed, and the outcome is the same.
+    withVraag({ descriptionNl: "Uitklapper met een vraag van een inwoner en het antwoord" });
+    const lines: string[] = [];
+    const same = await checkSite(run, { navigationDelayMs: 20, toolbox, progress: (line) => lines.push(line) });
+    assert.match(lines[0]!, /0 recepten afspelen; 2 niet veranderd sinds een eerdere controle en overgenomen/);
+    assert.deepEqual([same.ok, same.reused, kept(same)], [true, 2, [["cookies", true], ["vraag", true]]]);
+    assert.deepEqual(same.operables, first.operables);
+    const plain = (check: typeof same) => check.replays.map(({ replayedAt: _at, ...replay }) => replay);
+    assert.deepEqual(plain(same), plain(first));
+    // Another postcondition is another question: only that recipe is replayed, and what fails is not taken over next time.
+    withVraag({ postcondition: { kind: "visible", selector: "#bestaat-niet" } });
+    for (let round = 0; round < 2; round++) {
+      const refused = await checkSite(run, { navigationDelayMs: 20, toolbox });
+      assert.deepEqual([refused.ok, kept(refused)], [false, [["cookies", true], ["vraag", false]]]);
+    }
+    withVraag({});
+    assert.deepEqual(kept(await checkSite(run, { navigationDelayMs: 20, toolbox, fresh: true })), [["cookies", false], ["vraag", false]]);
+  } finally {
+    model.components = listed;
+    if (accepted) model.acceptedGaps = accepted;
+    write();
+  }
+});
+
 test("redirectLeftScope: alleen een doorverwijzing naar buiten de run", () => {
   assert.equal(redirectLeftScope("page.goto: net::ERR_BLOCKED_BY_CLIENT at https://site.example/a (geweigerd: GET https://other.example/a (doorverwijzing vanaf https://site.example/a))"), true);
   assert.equal(redirectLeftScope("page.goto: net::ERR_CONNECTION_REFUSED at https://site.example/a"), false);
@@ -287,4 +328,5 @@ test("redirectLeftScope: alleen een doorverwijzing naar buiten de run", () => {
 test("the next task names how long the last check took, and from five minutes on says to run it in the background (#460)", () => {
   assert.equal(lastCheckDurationNl(70, 1), "De vorige controle van stap 7 duurde 1 minuut voor 1 recept.");
   assert.match(lastCheckDurationNl(1800, 24), /^De vorige controle van stap 7 duurde 30 minuten voor 24 recepten\. .*op de achtergrond/);
+  assert.equal(lastCheckDurationNl(70, 24, 23), "De vorige controle van stap 7 duurde 1 minuut voor 1 recept (23 overgenomen van een eerdere controle).");
 });

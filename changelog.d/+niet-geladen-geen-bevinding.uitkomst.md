@@ -1,0 +1,1 @@
+Wat alleen op een pagina staat omdat een onderdeel van een andere partij in het onderzoek niet laadde, kan bij geen enkel criterium meer een bevinding worden. `audit check-verdict` weigert zo'n bevinding. Het dossier vroeg dit al aan de beoordelaar, maar niets hield het tegen.

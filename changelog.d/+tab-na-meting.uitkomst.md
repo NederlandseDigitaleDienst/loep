@@ -1,0 +1,1 @@
+Na `rules`, `contrast`, `target` en `forced` begint Tab weer waar hij was. Een engine geeft elk bedieningselement even focus; de eerstvolgende Tab sprong daarna van een pagina zonder focus af, alsof er niets te bereiken was.

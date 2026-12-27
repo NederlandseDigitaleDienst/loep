@@ -1,0 +1,1 @@
+Losse links in gewone alinea's hoeven geen lijst te zijn; 1.3.1 zegt nu wanneer een rij links er wel als lijst uitziet. Bij 2.4.11 is een geopend menu dat over de focus ligt alleen uitgezonderd als de bezoeker het gefocuste element weer in beeld krijgt zonder de focus te verplaatsen.

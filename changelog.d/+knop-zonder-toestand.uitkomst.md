@@ -1,0 +1,1 @@
+Een knop die iets toont en verbergt zonder dat aan hulpsoftware te melden (4.1.2), krijgt de beoordelaar nu als kandidaat waarover hij moet beslissen. De veegronde mat dat al, maar in de lange lijst met knoppen werd het overgeslagen.
