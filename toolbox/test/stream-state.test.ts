@@ -6,12 +6,14 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser } from "playwright";
 import { launchBrowser } from "../src/browser/session.ts";
-import { mediaOfRun, type MediaPlace } from "../src/commands/listen-media.ts";
+import { listenToRunMedia, mediaOfRun, type MediaPlace } from "../src/commands/listen-media.ts";
 import { inventory } from "../src/commands/inventory.ts";
 import { ModelSweep } from "../src/commands/modelsweep.ts";
 import { StreamRecorder } from "../src/commands/stream-recorder.ts";
 import { collectFacts } from "../src/instruments/facts.ts";
 import { sha256File, writeJson } from "../src/lib/canonical.ts";
+import { listening } from "../src/lib/listening-evidence.ts";
+import type { RunData } from "../src/lib/rundata.ts";
 import { tempDir } from "./temp-dir.ts";
 
 /**
@@ -123,4 +125,27 @@ test("a hidden player with nothing to play keeps one row for the whole site", as
   // Hidden and already fed: it can be recorded, so it is.
   writeFileSync(join(own, "pages", "een", "facts.json"), JSON.stringify({ media: { elements: [element(false, `blob:${origin}/1`)] } }));
   assert.deepEqual((await mediaOfRun(own)).map((entry) => [entry.waiting, entry.stream]), [[false, true], [true, true]]);
+});
+
+test("a window of a video service without a player gives a row that asks for a person (#505)", async () => {
+  const own = join(run, "geen-speler");
+  mkdirSync(join(own, "pages", "een"), { recursive: true });
+  const vimeo = "https://player.vimeo.com/video/1?dnt=1";
+  const youtube = "https://www.youtube.com/embed/voorbeeld?rel=0";
+  const window = (src: string | null, visible = true) => ({ src, visible, path: ["main > iframe"] });
+  const facts = (elements: unknown[]) => ({ iframes: [window(vimeo), window(youtube), window("https://player.vimeo.com/video/2", false), window("https://kaart.example/"), window(null)], media: { note: "", elements, framesNotInspected: [] } });
+  const played = { tag: "video", src: null, visible: true, path: ["video"], frame: "https://www.youtube.com/embed/voorbeeld?rel=0&enablejsapi=1", attributes: {} };
+  writeFileSync(join(own, "sample.json"), JSON.stringify({ items: [{ url: `${origin}/een`, slug: "een" }] }));
+  writeFileSync(join(own, "pages", "een", "facts.json"), JSON.stringify(facts([played])));
+  // YouTube's window has its player, a hidden window shows no video and a map is no player: only Vimeo's is without.
+  assert.deepEqual((await mediaOfRun(own)).map((entry) => [entry.src, entry.absent ?? null]), [[played.frame, null], [vimeo, "Vimeo"]]);
+  writeFileSync(join(own, "inventory.json"), JSON.stringify({ origin, baseUrl: `${origin}/`, pages: [{ url: `${origin}/een` }] }));
+  writeFileSync(join(own, "pages", "een", "facts.json"), JSON.stringify({ ...facts([]), iframes: [window(vimeo)] }));
+  const listened = await listenToRunMedia(own);
+  assert.deepEqual(listened.files.map((row) => row.status), ["notRead"]);
+  for (const criterion of ["1.2.2", "1.2.3", "1.2.5"]) {
+    const [row] = listening({ listened } as unknown as RunData, criterion).files as { file: string; reasonNl: string }[];
+    assert.equal(row!.file, vimeo);
+    assert.match(row!.reasonNl, /^in het venster van Vimeo stond bij het meten geen speler, .* een mens moet hem bekijken$/);
+  }
 });

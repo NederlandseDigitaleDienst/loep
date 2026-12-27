@@ -1,8 +1,7 @@
-import { charsetOf, decodeText } from "../lib/documents.ts";
-import { elementFactsIn, FETCHED_SUBTITLES, type ElementFacts, type PageTrack } from "./listen-media.ts";
+import { SubtitleWatch } from "./fetched-subtitles.ts";
+import { elementFactsIn, type ElementFacts, type PageTrack } from "./listen-media.ts";
 import { withinTime } from "./limit.ts";
-import { parseWebVtt } from "./methods/listen.ts";
-import type { Frame, Page, Response } from "playwright";
+import type { Frame, Page } from "playwright";
 import { isNotMeasured, measuredOr, orNotMeasured, type NotMeasured } from "../lib/not-measured.ts";
 
 export interface MediaControl {
@@ -252,16 +251,12 @@ const START_CONTROL = /^\s*(?:(?:de\s+)?(?:video|film|filmpje|movie)\s+(?:afspel
 /** In a menu that a button for subtitles opens: the choice that turns them on. A short word only counts as the whole name. */
 const CAPTION_CHOICE = /nederlands|dutch|engels|english|^\s*(nl|en|aan|on)\s*$/i;
 const TURNS_OFF = /\b(uit|off|geen|none|disable|verberg|hide)\b/i;
-const SUBTITLE_FILE = /\.(srt|vtt)$/i;
-const SUBTITLE_TYPE = /text\/vtt|subrip/i;
 /** How long all videos of a page together may take: the rest of the measurement of media has to fit as well. */
 const PLAYING_BUDGET_MS = 25_000;
 /** How long a video that ran out of time gets to end its last step and to be put back as it was. */
 const PLAYING_CLEANUP_MS = 5_000;
 /** What playing the videos adds to the time the media of a page may take. */
 export const PLAYING_LIMIT_MS = PLAYING_BUDGET_MS + PLAYING_CLEANUP_MS;
-/** How long a file that the player fetched gets to arrive in full. */
-const BODY_LIMIT_MS = 2000;
 const START_LIMIT_MS = 4000;
 
 interface ShownControl {
@@ -329,31 +324,9 @@ async function playForCaptions(frame: Frame, path: string[], stop: { now: boolea
     if (stop.now) throw new Error("gestopt");
     if (addressOf(frame) !== address) throw new Error(MOVED_NL);
   };
-  const fetched = new Map<string, { afterButton: boolean; cues: Promise<PageTrack["cues"]> }>();
-  let buttonUsed = false;
-  const onResponse = (response: Response): void => {
-    let pathname = "";
-    try {
-      // A player in another window fetches its own files.
-      if (response.frame() !== frame) return;
-      pathname = new URL(response.url()).pathname;
-    } catch {
-      return;
-    }
-    const type = response.headers()["content-type"] ?? null;
-    if (!response.ok() || (!SUBTITLE_FILE.test(pathname) && !SUBTITLE_TYPE.test(type ?? ""))) return;
-    const cues = response.body().then((body) => parseWebVtt(decodeText(body, charsetOf(type)).text), () => null); // empty: a track without cues says that they were not read
-    fetched.set(response.url(), { afterButton: fetched.get(response.url())?.afterButton || buttonUsed, cues: Promise.race([cues, page.waitForTimeout(BODY_LIMIT_MS).then(() => null, () => null)]) }); // empty: as above, the file did not arrive in time
-  };
   // Files that a track of the page names: those of another video are not of this one, and those of this one are read from the element.
   const named = new Set(await frame.evaluate(() => (window as unknown as { __loep: { deepQueryAll: (selector: string) => HTMLElement[] } }).__loep.deepQueryAll("track[src]").map((track) => (track as HTMLTrackElement).src)));
-  /** The fetched files that may be subtitles of this video. */
-  const subtitleFiles = async (): Promise<{ url: string; afterButton: boolean; cues: PageTrack["cues"] }[]> => {
-    const files = await Promise.all([...fetched].map(async ([url, file]) => ({ url, afterButton: file.afterButton, cues: await file.cues })));
-    // Thumbnails of the time line come as WebVTT too: a file whose cues are addresses of pictures is no subtitle.
-    return files.filter((file) => !named.has(file.url) && !(file.cues?.length && file.cues.every((cue) => /\.(jpe?g|png|webp)(#|\?|$)/i.test(cue.text))));
-  };
-  page.on("response", onResponse);
+  const fetched = new SubtitleWatch(page.context(), frame);
   let was: Quick | null = null;
   try {
     const captionsOf = async (): Promise<ShownControl[]> => (await shownControls(frame, path)).filter((control) => CAPTION_CONTROL.test(control.text));
@@ -399,15 +372,16 @@ async function playForCaptions(frame: Frame, path: string[], stop: { now: boolea
     const known = async (): Promise<PageTrack[]> => ((await elementFactsIn(frame, path))?.tracks ?? []).filter((track) => (track.kind === "captions" || track.kind === "subtitles") && (track.src !== null || (track.cues ?? []).length > 0));
     let tracks = await known();
     const button = controls.find((control) => !TURNS_OFF.test(control.text));
-    if (tracks.length === 0 && button) {
+    // Subtitles that are already there would go off with the button.
+    if (tracks.length === 0 && button && !(await fetched.certain())) {
       const seen = new Set((await shownControls(frame, path)).map(key));
       goOn();
-      buttonUsed = true;
+      fetched.buttonUsed = true;
       button.used = await press(frame, button.path);
       await page.waitForTimeout(800);
       goOn();
       tracks = await known();
-      if (button.used && tracks.length === 0 && !(await subtitleFiles()).some((file) => file.afterButton)) {
+      if (button.used && tracks.length === 0 && !(await fetched.tracks("", named)).some((track) => track.kind === "captions")) {
         // The button opened a menu: take the first language in it.
         const choice = (await shownControls(frame, path)).find((control) => !seen.has(key(control)) && CAPTION_CHOICE.test(control.text) && !TURNS_OFF.test(control.text));
         goOn();
@@ -416,11 +390,7 @@ async function playForCaptions(frame: Frame, path: string[], stop: { now: boolea
         tracks = await known();
       }
     }
-    for (const { url, afterButton, cues } of await subtitleFiles()) {
-      if (tracks.some((track) => track.src === url)) continue;
-      // Only what came after the button for subtitles was used is known to be subtitles; the rest may be chapters or of another video.
-      tracks.push({ kind: afterButton ? "captions" : FETCHED_SUBTITLES, language: "", label: afterButton ? button!.text : "", src: url, cues });
-    }
+    for (const file of await fetched.tracks(button?.text ?? "", named)) if (!tracks.some((track) => track.src === file.src)) tracks.push(file);
     const src = (await elementFactsIn(frame, path))?.src ?? null;
     return { played, captionControls: controls, tracks, src, ...(played ? {} : { reasonNl: "de video ging in de testbrowser niet spelen" }) };
   } catch (error) {
@@ -440,7 +410,7 @@ async function playForCaptions(frame: Frame, path: string[], stop: { now: boolea
         [path, was] as const,
       )
       .catch(() => undefined);
-    page.off("response", onResponse);
+    fetched.stop();
   }
 }
 
