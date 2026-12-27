@@ -1,0 +1,1 @@
+Een loop met Tab vanaf het begin van de pagina volgt nu ook een positieve tabindex, zoals een browser dat doet. Eerder leek zo'n element pas op zijn plek in de code aan de beurt te komen, of niet bereikt.

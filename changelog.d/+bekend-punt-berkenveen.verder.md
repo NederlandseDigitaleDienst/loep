@@ -1,0 +1,1 @@
+Bekend punt, nog niet hersteld: deze versie keurt op de testsite zonder gebreken meer onterecht af dan 0.48.0, 4 criteria tegen 1. Het gaat om 1.4.10, 2.4.1, 2.5.3 en 4.1.2. Kijk een bevinding op die criteria zelf na voordat je haar overneemt.

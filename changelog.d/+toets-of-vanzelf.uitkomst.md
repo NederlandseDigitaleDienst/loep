@@ -1,0 +1,1 @@
+2.1.4 schrijft een blok dat vanzelf doorschuift, of een melding die na een tijd verschijnt, niet meer toe aan de toets die op dat moment werd ingedrukt. Een reactie telt pas als ze bij herhaling terugkomt; wat niet terugkwam staat apart in het dossier. Een sneltoets die pas na een halve seconde iets toont, staat nu bij zijn eigen toets.
