@@ -152,6 +152,25 @@ done 2>/dev/null; exit 0`);
   assert.deepEqual(out.split("\n").filter((line) => line.startsWith("wel ")), [`wel ${here.run}/werk/site.json`, `wel ${here.work}/vraag.md`]);
 });
 
+test("git status van een agent zelf noemt niets uit een thuismap die een repository is, ook niet in de map van de run", walls, async () => {
+  const here = place(`git rev-parse --show-toplevel; git status --short; cd "$RUN"; git rev-parse --show-toplevel; git status --short; cd ..; git status --short; cd ..; git status --short; true`);
+  assert.equal(spawnSync("git", ["init", "-q", here.home]).status, 0);
+  writeFileSync(join(here.home, "prive.txt"), "");
+  assert.match(spawnSync("git", ["status", "--short"], { cwd: here.run, encoding: "utf8" }).stdout, /prive\.txt/, "zonder loep noemt git de thuismap");
+  const seen = async (): Promise<string> => {
+    const { out } = await start(here, {}, { RUN: here.run });
+    return out;
+  };
+  const names = (out: string): string[] => out.split("\n").filter((line) => line !== "" && !line.startsWith("fatal:"));
+  assert.deepEqual(names(await seen()), [here.work, "?? transcript.jsonl"]);
+  process.env["LOEP_AGENT_FENCE"] = "off";
+  try {
+    assert.deepEqual(names(await seen()), [here.work, "?? transcript.jsonl"], "ook zonder grens");
+  } finally {
+    delete process.env["LOEP_AGENT_FENCE"];
+  }
+});
+
 test("een nameting schrijft haar uitkomst, en geen waarneming en geen inventaris", walls, async () => {
   const here = place(`for path in "$RECHECK/werk/uitkomst.json" "$RECHECK/observations/n-111/001.json" "$RECHECK/inventory.json" "$RUN/verdicts/x"; do
   mkdir -p "$(dirname "$path")" 2>/dev/null

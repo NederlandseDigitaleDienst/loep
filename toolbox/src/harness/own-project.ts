@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { realPathOf, within } from "./fence/policy.ts";
-import { stateDir } from "./paths.ts";
+import { homeDir, repoRoot, stateDir } from "./paths.ts";
 
 /*
  * An agent takes the nearest git repository at or above the folder it works in for its project. OpenCode then
@@ -31,6 +31,22 @@ export function ownProject(dir: string): string {
     if (!existsSync(path) || readFileSync(path, "utf8") !== text) writeFileSync(path, text, { mode: 0o600 });
   }
   return git;
+}
+
+/**
+ * What keeps the git of an agent, wherever it runs it, out of a repository above the runs: its work folder is a
+ * project of its own, but the folder of the run is not, because loep seals what is in there. Git does not look
+ * in a folder of this list on its way up. The checkout of loep is no secret, and its own commands may need it.
+ */
+export function gitCeilings(env: NodeJS.ProcessEnv, run: string | null): NodeJS.ProcessEnv {
+  const ceilings = new Set((env["GIT_CEILING_DIRECTORIES"] ?? "").split(delimiter).filter((path) => path !== ""));
+  for (const start of [homeDir(), ...(run === null ? [] : [dirname(run)])]) {
+    for (let at = realPathOf(start); ; at = dirname(at)) {
+      if (at !== realPathOf(repoRoot)) ceilings.add(at);
+      if (at === dirname(at)) break;
+    }
+  }
+  return { GIT_CEILING_DIRECTORIES: [...ceilings].join(delimiter) };
 }
 
 /** The folder above `dir` that is a git repository, or null. A repository of `dir` itself is the choice of whoever made it. */

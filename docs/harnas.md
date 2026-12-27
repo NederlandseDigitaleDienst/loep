@@ -248,7 +248,7 @@ Staat loep zelf, een onderzoek of het programma van de agent in zo'n map, bijvoo
 
 Een agent neemt de dichtstbijzijnde git-repository boven zijn werkmap als zijn project. Is je thuismap zelf een repository, ook een lege, dan is dat dus je hele thuismap. OpenCode loopt daar bij de start doorheen en bekijkt de namen van alle mappen en bestanden. Claude Code zet de uitvoer van `git status` in de vraag aan het model, met de namen van je mappen.
 
-Daarom maakt loep van elke werkmap een eigen, lege repository (`.git` in `.loep/<site>/`). Dat gebeurt ook als de grens uit staat. Een agent kan er niets in schrijven. Een onderzoek dat buiten de map van loep staat, krijgt zijn werkmap in `.loep/.elders/`.
+Daarom maakt loep van elke werkmap een eigen, lege repository (`.git` in `.loep/<site>/`). Dat gebeurt ook als de grens uit staat. Een agent kan er niets in schrijven. Draait een agent zelf `git` in de map van een onderzoek, dan zoekt git ook niet verder omhoog (`GIT_CEILING_DIRECTORIES`). Een onderzoek dat buiten de map van loep staat, krijgt zijn werkmap in `.loep/.elders/`.
 
 Valt de map van loep zelf onder een andere repository, dan meldt `loep doctor` dat achter `git`. Loep heeft daar geen last van, maar andere programma's nemen dan wel die hele map als project.
 

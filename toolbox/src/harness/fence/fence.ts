@@ -8,7 +8,7 @@ import { WORK_DIR } from "../../lib/workdir.ts";
 import { gateDir } from "../model-gate.ts";
 import { ownConfigHome } from "../opencode-config.ts";
 import { userAuthFile } from "../opencode-data.ts";
-import { ownProject } from "../own-project.ts";
+import { gitCeilings, ownProject } from "../own-project.ts";
 import { homeDir, repoRoot, stateDir } from "../paths.ts";
 import { AGENT_DIRS, realPathOf, within, type Policy, type Role } from "./policy.ts";
 
@@ -140,7 +140,7 @@ function claudeHome(dir: string): string[] {
 export function fence(env: NodeJS.ProcessEnv, options: FenceOptions): Fence {
   // Here, because every agent passes here, also with the fence off.
   const project = ownProject(options.cwd);
-  if (fenceIsOff(process.env)) return { env: { ...env, PWD: options.cwd, [FENCE_ENV]: "off" }, entered: () => true, close: () => {} };
+  if (fenceIsOff(process.env)) return { env: { ...env, ...gitCeilings(env, options.run), PWD: options.cwd, [FENCE_ENV]: "off" }, entered: () => true, close: () => {} };
   const program = programOnPath(options.agent, env);
   const home = env["HOME"] || homedir();
   const run = options.run === null ? null : realPathOf(options.run);
@@ -211,7 +211,7 @@ export function fence(env: NodeJS.ProcessEnv, options: FenceOptions): Fence {
   };
   return {
     // OpenCode takes PWD for the folder it works in, and indexes it. Without this it is the folder loep was started from.
-    env: { ...env, PWD: options.cwd, PATH: `${SHIMS}${delimiter}${env["PATH"] ?? ""}`, [POLICY_ENV]: JSON.stringify(policy) },
+    env: { ...env, ...gitCeilings(env, options.run), PWD: options.cwd, PATH: `${SHIMS}${delimiter}${env["PATH"] ?? ""}`, [POLICY_ENV]: JSON.stringify(policy) },
     entered: () => existsSync(join(box, MARK)),
     close: () => rmSync(box, { recursive: true, force: true }),
   };
