@@ -66,6 +66,7 @@ export async function voiceoverOutcome(request: VoiceOverRequest): Promise<Outco
   const steps = Number(options.steps ?? DEFAULT_STEPS);
   if (!Number.isInteger(steps) || steps < 1) throw new UsageError("--steps moet een heel getal van 1 of meer zijn");
   if (options.press !== undefined && (typeof options.press !== "string" || options.press.trim() === "")) throw new UsageError('--press verwacht de naam met de rol erbij, zoals --press "Verstuur button"');
+  if (options.from !== undefined && (typeof options.from !== "string" || options.from.trim() === "")) throw new UsageError('--from verwacht tekst uit het onderdeel waar VoiceOver begint, zoals --from "Stuur een bericht"');
   if (runLoginMark()) throw new UsageError("VoiceOver werkt niet achter een inlog: de virtuele Mac heeft de sessie van het testaccount niet. Dit commando kostte niets");
 
   // Which state: a saved one, a page with nothing done on it, or where the session is now.
@@ -119,7 +120,7 @@ export async function voiceoverOutcome(request: VoiceOverRequest): Promise<Outco
   // Every origin of the run on this machine, also that of a window of another party on a port of its own.
   const local = [...new Set([new URL(fetched).origin, ...env.scope.hosts.map((host) => `http://${host}`)])].filter(canForward);
   const press = typeof options.press === "string" ? options.press.trim() : undefined;
-  const { value: reading, waited } = await (request.queue ?? VOICEOVER_FOR_TESTS.queue ?? queue()).turn(() => read(guest, { url: file, steps: Math.min(MAX_STEPS, steps), ...(press ? { press } : {}), played: true, local }, request.clock ?? VOICEOVER_FOR_TESTS.clock ?? realClock));
+  const { value: reading, waited } = await (request.queue ?? VOICEOVER_FOR_TESTS.queue ?? queue()).turn(() => read(guest, { url: file, steps: Math.min(MAX_STEPS, steps), ...(press ? { press } : {}), ...(typeof options.from === "string" ? { from: options.from.trim() } : {}), played: true, local }, request.clock ?? VOICEOVER_FOR_TESTS.clock ?? realClock));
   const before = playedOf(reading.marks?.start);
   const after = playedOf(reading.marks?.end) ?? before;
   const reached = before !== null && before.done && before.steps.length === planned.length && before.steps.every((step) => step.ok);

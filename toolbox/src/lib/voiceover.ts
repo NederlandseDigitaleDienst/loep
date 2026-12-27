@@ -278,6 +278,10 @@ export interface GuestAnswer {
   dialog?: string;
   way?: string[];
   press?: { asked: string; step: number | null; control?: string; spokenByItself?: string[] };
+  /** With a text to start at: how many items came before it. */
+  from?: { asked: string; before: number };
+  /** No item with that text: a finding of the reading, not a failure of VoiceOver. */
+  notFound?: boolean;
   /** For a test page: the address of the page in Safari before VoiceOver started and at the end; the page writes what it played into it. */
   marks?: { start: string | null; end: string | null };
 }
@@ -683,6 +687,8 @@ export interface VoiceOverAnswer extends SpokenBy {
   ended: boolean;
   /** The modal window that was open: VoiceOver read that, and not the page behind it. */
   dialog?: string;
+  /** With --from: the text asked for, and how many items before it were passed over. */
+  from?: { asked: string; before: number };
   /** With --press: the step where the control was, and what VoiceOver said by itself after the press. */
   pressed?: { step: number | null; asked: string; control?: string; spokenByItself?: string[] };
 }
@@ -704,6 +710,7 @@ const dialogNl = (name: string, session: boolean, pressed: boolean): string =>
 
 /** The answer of the guest in the shape `speak` gives: every reader side by side in `methods`, and a short print. */
 export function readingOf(answer: GuestAnswer, ms: number): Reading {
+  if (answer.notFound) throw new Error(answer.error);
   if (!answer.ok || !answer.spoken || !answer.versions) throw new Error(`VoiceOver gaf geen antwoord: ${[answer.error ?? "onbekende reden", ...(answer.notes ?? [])].join("; ")}`);
   const { versions } = answer;
   const pressed = answer.press ? { step: answer.press.step, asked: answer.press.asked, ...(answer.press.control !== undefined ? { control: answer.press.control } : {}), ...(answer.press.spokenByItself ? { spokenByItself: answer.press.spokenByItself } : {}) } : undefined;
@@ -713,7 +720,7 @@ export function readingOf(answer: GuestAnswer, ms: number): Reading {
     version: versionLine(versions),
     principle: PRINCIPLE,
     ms,
-    result: { spoken: answer.spoken, simulated: false, language: versions.language.startsWith("en") ? "en" : versions.language, ended: answer.ended === true, ...(answer.dialog !== undefined ? { dialog: answer.dialog } : {}), ...(pressed ? { pressed } : {}) },
+    result: { spoken: answer.spoken, simulated: false, language: versions.language.startsWith("en") ? "en" : versions.language, ended: answer.ended === true, ...(answer.dialog !== undefined ? { dialog: answer.dialog } : {}), ...(answer.from ? { from: answer.from } : {}), ...(pressed ? { pressed } : {}) },
   };
   const after = pressed?.spokenByItself ?? [];
   const inPress = pressed !== undefined && pressed.step !== null;
@@ -722,6 +729,7 @@ export function readingOf(answer: GuestAnswer, ms: number): Reading {
     result: { ...measuredBy([method]), probe: pressed ? "after-action" : "walk", url: (answer.url ?? "").split("#loep-played=")[0]!, title: answer.title ?? "", source: { reader: "VoiceOver", virtualMachine: VM_NAME(), preferences: answer.preferences ?? "onbekend", ...versions } },
     print: {
       steps: answer.spoken.map((phrase, index) => `${index + 1} ${phrase === "" ? "(niets uitgesproken)" : short(phrase, 160)}`),
+      ...(answer.from ? { from: `begonnen bij onderdeel ${answer.from.before + 1} van VoiceOver, het eerste met "${short(answer.from.asked, 80)}"; wat ervoor staat, is niet in dit antwoord` } : {}),
       ...(answer.dialog !== undefined ? { dialog: dialogNl(answer.dialog, answer.marks !== undefined, inPress) } : {}),
       ...(answer.ended ? { ended: answer.dialog !== undefined && !inPress ? "VoiceOver was aan het eind van het open venster voordat de stappen op waren, niet aan het eind van de pagina" : "VoiceOver was aan het eind van de pagina voordat de stappen op waren" } : {}),
       ...(pressed ? (pressed.step === null ? { pressed: `geen onderdeel met "${pressed.asked}" in de naam gevonden binnen de stappen` } : { pressed: `stap ${pressed.step}: ${short(pressed.control ?? "", 120)}`, ...(after.length > 0 ? { spoken: after.map((phrase) => short(phrase, 200)) } : { silent: "er werd niets uit zichzelf uitgesproken", silentNote: SILENT_NOTE }) }) : {}),
@@ -737,6 +745,8 @@ export interface ReadOptions {
   steps: number;
   /** Part of the name of a control: when a step comes to it, VoiceOver presses it and what is said by itself is kept. */
   press?: string;
+  /** Part of what VoiceOver says of an item: the steps count from the first item with it. */
+  from?: string;
   /** A test page that plays steps: the reader waits until the page says it is done before VoiceOver starts, and reads its address again at the end. */
   played?: boolean;
   /** Origins on this machine that the page needs: the guest gets them under the same address while it reads. */
@@ -766,7 +776,7 @@ export async function read(guest: Guest, options: ReadOptions, clock: Clock = re
   const close = local.length > 0 ? await guest.forward!(local) : null;
   try {
     const began = clock.now();
-    const answer = await job(guest, clock, ["read", address, String(options.steps), ...(options.press || options.played ? [options.press ?? ""] : []), ...(options.played ? ["played"] : [])], LIMITS.readSeconds);
+    const answer = await job(guest, clock, ["read", address, String(options.steps), ...(options.press || options.played || options.from ? [options.press ?? ""] : []), ...(options.played ? ["played"] : options.from ? ["-"] : []), ...(options.from ? [options.from] : [])], LIMITS.readSeconds);
     return readingOf(answer, clock.now() - began);
   } finally {
     close?.();

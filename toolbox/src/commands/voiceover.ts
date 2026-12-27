@@ -22,10 +22,10 @@ export const VOICEOVER_USAGE = `loep audit voiceover <command>
                                          the run as a user of the virtual Mac until stop --run, or until it writes nothing for 6 hours
   status                                 Whether VoiceOver can read aloud now: the virtual Mac runs and was warmed up since it booted.
                                          Also a start that still runs, and the last start that failed. Exit 0 when it can read, 1 when not
-  read --url <address or file> [--steps <n>] [--press <name>] [--out <file>]
+  read --url <address or file> [--from <text>] [--steps <n>] [--press <name>] [--out <file>]
                                          Open the page in Safari in the virtual Mac, go into the web content, and give what
                                          VoiceOver says per step (default 15). A file on this machine is copied into the virtual
-                                         Mac. With --press: when a step comes to a control with that text in its name, VoiceOver
+                                         Mac. With --from the steps start at the first item with that text. With --press: when a step comes to a control with that text in its name, VoiceOver
                                          presses it, and what it says by itself afterwards is kept. Prints compact JSON in the
                                          shape of session speak; --out keeps the full answer, with every version. After a press
                                          VoiceOver is listened to for six seconds. Waits while another reading uses the virtual Mac.
@@ -93,6 +93,7 @@ export interface ReadFlags {
   url?: string;
   steps?: string;
   press?: string;
+  from?: string;
   out?: string;
 }
 
@@ -102,7 +103,7 @@ export async function voiceoverRead(flags: ReadFlags, guest: Guest = lumeGuest()
   const steps = Number(flags.steps ?? DEFAULT_STEPS);
   if (!Number.isInteger(steps) || steps < 1) throw new Error("--steps moet een heel getal van 1 of meer zijn");
   // The same lock as the readings of a session: one reading at a time on the one virtual Mac.
-  const { value: reading, waited } = await new GuestQueue().turn(() => read(guest, { url: flags.url!, steps: Math.min(MAX_STEPS, steps), ...(flags.press ? { press: flags.press } : {}) }));
+  const { value: reading, waited } = await new GuestQueue().turn(() => read(guest, { url: flags.url!, steps: Math.min(MAX_STEPS, steps), ...(flags.press ? { press: flags.press } : {}), ...(flags.from ? { from: flags.from } : {}) }));
   if (flags.out) writeFileSync(flags.out, `${JSON.stringify({ ...reading.result, waited }, null, 2)}\n`);
   process.stdout.write(`${JSON.stringify({ ...reading.print, ...(waited.seconds > 0 ? { waited: `${waited.seconds} s gewacht op de virtuele Mac` } : {}) })}\n`);
   return 0;

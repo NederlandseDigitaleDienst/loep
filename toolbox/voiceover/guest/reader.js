@@ -3,7 +3,7 @@
 //
 //   node reader.js versions <out.json>
 //   node reader.js warmup <out.json>
-//   node reader.js read <out.json> <url> <steps> [<name of a control to press> [played]]
+//   node reader.js read <out.json> <url> <steps> [<name of a control to press> [played|- [<text to start at>]]]
 //
 // With "played" the page is a test page of loep that plays the steps of a state when it has
 // loaded, and writes what it did into the fragment of its address (#loep-played=...). The reader
@@ -27,6 +27,9 @@ const HINT_MS = 3_000;
 const PLAYED_MS = 30_000;
 const FOCUS_AGAIN_MS = 5_000;
 const ADDRESS_MS = 10_000;
+/** How far the reader walks to the item it has to start at: this many items, or this long. */
+const MAX_SEEK = 300;
+const SEEK_MS = 110_000;
 const PLAYED_MARK = "#loep-played=";
 const PREFERENCES = "de voorkeuren waarmee VoiceOver wordt geleverd";
 
@@ -207,9 +210,9 @@ const DIALOG = /\bdialog with \d+ items?$/;
  * somewhere: VoiceOver then says the text of SVG images behind the window, and nothing of what is in it (measured).
  * So into such a window at once. Any other item that holds others is stepped into only where "next" gets no further.
  */
-async function walk({ spoken, steps, dialog, notes, next, stepIn, onItem }) {
+async function walk({ spoken, steps, dialog, notes, next, stepIn, onItem, until = () => false }) {
   let stepsIn = 0;
-  while (spoken.length < steps) {
+  while (spoken.length < steps && !until()) {
     // At the end of the web content VoiceOver stays on the last item: it says nothing, or the same again.
     const lastSaid = spoken.findLast((entry) => entry !== "");
     const atDialog = dialog !== null && stepsIn === 0 && DIALOG.test(spoken[spoken.length - 1]);
@@ -221,6 +224,16 @@ async function walk({ spoken, steps, dialog, notes, next, stepIn, onItem }) {
       const inside = await stepIn();
       phrase = inside !== "" && inside !== lastSaid ? inside : await next();
       if (phrase !== "" && phrase !== lastSaid) notes.push(`stap ${spoken.length + 1}: in het onderdeel gestapt (VO-Shift-pijl-omlaag)`);
+    }
+    // Two items in a row can read the same, such as two links "Lees meer". One more "next" tells that from the end.
+    if (stuck() && phrase !== "") {
+      const further = await next();
+      if (further !== "" && further !== phrase) {
+        spoken.push(phrase);
+        await onItem(spoken.length - 1);
+        if (spoken.length >= steps || until()) return false;
+        phrase = further;
+      }
     }
     if (stuck()) {
       while (spoken.length > 1 && spoken[spoken.length - 1] === "") spoken.pop();
@@ -259,7 +272,7 @@ async function focusWeb(notes, ask = () => run("/usr/bin/osascript", [FOCUS_WEB]
   return false;
 }
 
-async function read(url, steps, press, played) {
+async function read(url, steps, press, played, from) {
   if (!fs.existsSync(WARM_BOOT_MARKER) || fs.readFileSync(WARM_BOOT_MARKER, "utf8").trim() !== bootId()) return { ok: false, error: "de spraak van de virtuele Mac is sinds het opstarten niet opgewarmd: draai eerst loep voiceover start" };
   const notes = [];
   run("/usr/bin/killall", ["VoiceOver"]);
@@ -305,16 +318,23 @@ async function read(url, steps, press, played) {
       const after = [...new Set(heard)].filter((phrase) => phrase !== "" && phrase !== before && phrase !== spoken[index] && !isHint(phrase));
       pressed = { step: index + 1, control: spoken[index], spokenByItself: after };
     };
-    await pressIfNamed(0);
     // A page that loads after Safari made its window has its title and address by now.
     const { title, url: at } = pageNow();
     // An open window that holds VoiceOver. The test page knows whether one is modal; VoiceOver calls a banner that is not a dialog as well.
     // Without a test page the first thing VoiceOver came to has to tell.
     const modal = marks ? modalOf(marks.start) : undefined;
     const dialog = modal !== undefined ? modal : DIALOG.test(spoken[0]) ? spoken[0] : null;
-    const ended = await walk({ spoken, steps, dialog, notes, next: () => saidAfter(() => command("move right")), stepIn: () => saidAfter(() => voKey(KEY.down, ", shift down")), onItem: pressIfNamed });
+    const moves = { spoken, dialog, notes, next: () => saidAfter(() => command("move right")), stepIn: () => saidAfter(() => voKey(KEY.down, ", shift down")) };
+    let before = 0;
+    if (from) {
+      const found = await seek(moves, from);
+      if (!found.ok) return { ok: false, notFound: true, error: `geen onderdeel met "${from}" gevonden: VoiceOver las ${spoken.length} onderdelen ${found.ended ? (dialog !== null ? "en was toen aan het eind van het open venster" : "en was toen aan het eind van de pagina") : "en stopte daar om de tijd"}. Het laatste was "${spoken.findLast((phrase) => phrase !== "") ?? ""}"` };
+      before = found.before;
+    }
+    await pressIfNamed(0);
+    const ended = await walk({ ...moves, steps, onItem: pressIfNamed });
     if (marks) marks.end = addressNow();
-    return { ok: true, url: at ?? page.url ?? url, title: title ?? page.title ?? "", spoken, ended, ...(dialog !== null ? { dialog } : {}), way, startAttempts: attempts, preferences: PREFERENCES, ...(press ? { press: { asked: press, ...(pressed ?? { step: null }) } } : {}), ...(marks ? { marks } : {}), notes, versions: versions() };
+    return { ok: true, url: at ?? page.url ?? url, title: title ?? page.title ?? "", spoken, ended, ...(dialog !== null ? { dialog } : {}), ...(from ? { from: { asked: from, before } } : {}), way, startAttempts: attempts, preferences: PREFERENCES, ...(press ? { press: { asked: press, ...(pressed ?? { step: null }) } } : {}), ...(marks ? { marks } : {}), notes, versions: versions() };
   } catch (error) {
     return { ok: false, error: `VoiceOver gaf geen antwoord: ${causes(error)}`, notes };
   } finally {
@@ -323,13 +343,25 @@ async function read(url, steps, press, played) {
   }
 }
 
+/** Walk without keeping what is said, to the first item whose sentence holds the text; `spoken` then starts there. */
+async function seek(moves, from, limit = MAX_SEEK, ms = SEEK_MS) {
+  const { spoken } = moves;
+  const deadline = Date.now() + ms;
+  const here = () => spoken[spoken.length - 1].toLowerCase().includes(from.toLowerCase());
+  const ended = await walk({ ...moves, steps: limit, onItem: async () => undefined, until: () => here() || Date.now() >= deadline });
+  if (!here()) return { ok: false, ended };
+  const before = spoken.length - 1;
+  spoken.splice(0, before);
+  return { ok: true, before };
+}
+
 async function main() {
   const [command, out, ...rest] = process.argv.slice(2);
   let answer;
   try {
     if (command === "versions") answer = { ok: true, versions: versions() };
     else if (command === "warmup") answer = await warmup();
-    else if (command === "read") answer = await read(rest[0], Math.max(1, Number(rest[1]) || 1), rest[2] || null, rest[3] === "played");
+    else if (command === "read") answer = await read(rest[0], Math.max(1, Number(rest[1]) || 1), rest[2] || null, rest[3] === "played", rest[4] || null);
     else answer = { ok: false, error: `onbekend commando: ${command}` };
   } catch (error) {
     answer = { ok: false, error: causes(error) };
@@ -341,4 +373,4 @@ async function main() {
 }
 
 if (require.main === module) main();
-else module.exports = { focusWeb, modalOf, pageNow, walk };
+else module.exports = { focusWeb, modalOf, pageNow, seek, walk };

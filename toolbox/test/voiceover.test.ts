@@ -249,6 +249,8 @@ test("with a press the answer says where the control was and what was spoken by 
   const inDialog = readingOf({ ...READ, press: undefined, ended: true, dialog: "Cookies web dialog with 5 items" }, 1);
   assert.match(String(inDialog.print.ended), /eind van het open venster.*niet aan het eind van de pagina$/);
   assert.match(String(inDialog.print.dialog), /"Cookies web dialog with 5 items".*de pagina erachter is niet voorgelezen.*loep session voiceover/);
+  assert.match(String(readingOf({ ...READ, from: { asked: "Stuur", before: 37 } }, 1).print.from), /^begonnen bij onderdeel 38 van VoiceOver, het eerste met "Stuur"/);
+  assert.throws(() => readingOf({ ok: false, notFound: true, error: "geen onderdeel met x gevonden" }, 1), { message: "geen onderdeel met x gevonden" });
   // After a press the window can be gone: then the answer does not say that the page was not read.
   assert.match(String(readingOf({ ...READ, dialog: "" }, 1).print.dialog), /^er stond een venster open toen VoiceOver begon.*na de druk/);
   assert.equal(inDialog.result.methods[0]!.result.dialog, "Cookies web dialog with 5 items");
@@ -334,6 +336,18 @@ test("the procedures and the tasks of the agents name the command an agent may u
   for (const folder of ["procedures", "templates"]) {
     for (const name of readdirSync(join(root, folder)).filter((file) => file.endsWith(".md"))) assert.doesNotMatch(readFileSync(join(root, folder, name), "utf8"), /audit voiceover/, `${folder}/${name}`);
   }
+});
+
+test("the reader gets the text to start at after the control to press and the word for a test page", async () => {
+  const { guest, api } = fakeGuest({ state: "running", read: READ });
+  const words = async (options: { press?: string; from?: string; played?: boolean }): Promise<string> => {
+    guest.commands.length = 0;
+    await read(api, { url: "https://example.test/", steps: 3, ...options }, fakeClock(), undefined, files);
+    return /'3'[^>]*/.exec(guest.commands.find((command) => command.includes("'read'"))!)![0].trim();
+  };
+  assert.equal(await words({}), "'3'");
+  assert.equal(await words({ from: "Bericht" }), "'3' '' '-' 'Bericht'");
+  assert.equal(await words({ from: "Bericht", press: "Verstuur", played: true }), "'3' 'Verstuur' 'played' 'Bericht'");
 });
 
 test("read without a running virtual Mac says what to do first", async () => {
@@ -817,7 +831,7 @@ test("in the guest VoiceOver steps into an open window at once, and the title an
     const copy = join(dir, "reader.cjs");
     writeFileSync(copy, readFileSync(new URL("../voiceover/guest/reader.js", import.meta.url)));
     type Walk = { spoken: string[]; steps: number; dialog: string | null; notes: string[]; next: () => Promise<string>; stepIn: () => Promise<string>; onItem: (index: number) => Promise<void> };
-    const { walk, pageNow, modalOf } = createRequire(import.meta.url)(copy) as { walk(options: Walk): Promise<boolean>; pageNow(ask: (line: string) => string | null): { url: string | null; title: string | null }; modalOf(address: string | null): string | null | undefined };
+    const { walk, seek, pageNow, modalOf } = createRequire(import.meta.url)(copy) as { walk(options: Walk): Promise<boolean>; seek(moves: Omit<Walk, "steps" | "onItem">, from: string, limit?: number): Promise<{ ok: boolean; before?: number; ended?: boolean }>; pageNow(ask: (line: string) => string | null): { url: string | null; title: string | null }; modalOf(address: string | null): string | null | undefined };
     // As measured on 27 December: "next" from the window got to the text of the logos behind it.
     const heard = async (first: string, dialog: string | null, steps = 10) => {
       const inside = ["heading level 2 Cookies", "Weigeren button"];
@@ -833,6 +847,21 @@ test("in the guest VoiceOver steps into an open window at once, and the title an
     assert.deepEqual(await heard(cookies, cookies, 2), { spoken: [cookies, "heading level 2 Cookies"], ended: false });
     // A window that holds nobody is passed over, as any other item.
     assert.deepEqual((await heard(cookies, null)).spoken, [cookies, "Gemeente", "Berkenveen"]);
+
+    // To the item asked for without keeping what comes before; two items that read the same are not the end.
+    const page = ["banner", "Lees meer link", "Lees meer link", "heading level 2 Stuur een bericht", "Naam edit text"];
+    const looking = async (from: string, limit?: number) => {
+      const items = page.slice(1);
+      const spoken = [page[0]!];
+      let last = spoken[0]!;
+      const moves = { spoken, dialog: null, notes: [], next: async () => (last = items.shift() ?? last), stepIn: async () => "" };
+      const found = await seek(moves, from, limit);
+      if (found.ok) await walk({ ...moves, steps: 5, onItem: async () => undefined });
+      return { ...found, spoken };
+    };
+    assert.deepEqual(await looking("stuur een"), { ok: true, before: 3, spoken: page.slice(3) });
+    assert.deepEqual(await looking("staat er niet"), { ok: false, ended: true, spoken: page });
+    assert.deepEqual(await looking("stuur een", 2), { ok: false, ended: false, spoken: page.slice(0, 2) });
 
     const safari = (url: string | null, name: string | null) => (line: string) => (line.includes("URL") ? url : name);
     assert.deepEqual(pageNow(safari("missing value", "Untitled")), { url: null, title: null });
