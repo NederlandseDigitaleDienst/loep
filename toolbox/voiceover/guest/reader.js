@@ -25,6 +25,7 @@ const PAUSE_MS = 8_000;
 const AFTER_PRESS_MS = 6_000;
 const HINT_MS = 3_000;
 const PLAYED_MS = 30_000;
+const FOCUS_AGAIN_MS = 5_000;
 const PLAYED_MARK = "#loep-played=";
 const PREFERENCES = "de voorkeuren waarmee VoiceOver wordt geleverd";
 
@@ -176,6 +177,22 @@ async function waitPlayed() {
   return address;
 }
 
+/**
+ * Keyboard focus to the web content; whether that worked. Safari can say it has a page before it
+ * shows its web content to a script, as at the first reading in hours. So it is asked once more
+ * after a moment. Only the question is asked again: VoiceOver does not run yet, nothing was
+ * pressed, and the page is not loaded a second time.
+ */
+async function focusWeb(notes, ask = () => run("/usr/bin/osascript", [FOCUS_WEB], 60_000), wait = sleep) {
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    if (attempt > 1) await wait(FOCUS_AGAIN_MS);
+    const focused = ask();
+    if (focused !== null && !focused.startsWith("no web area")) return true;
+    notes.push(`webinhoud van Safari niet gevonden (poging ${attempt}): ${focused === null ? "het script gaf een fout of geen antwoord" : "Safari toonde geen webinhoud"}`);
+  }
+  return false;
+}
+
 async function read(url, steps, press, played) {
   if (!fs.existsSync(WARM_BOOT_MARKER) || fs.readFileSync(WARM_BOOT_MARKER, "utf8").trim() !== bootId()) return { ok: false, error: "de spraak van de virtuele Mac is sinds het opstarten niet opgewarmd: draai eerst loep voiceover start" };
   const notes = [];
@@ -187,8 +204,7 @@ async function read(url, steps, press, played) {
   const marks = played ? { start: await waitPlayed(), end: null } : null;
   // Keyboard focus to the web content before VoiceOver starts: its cursor follows keyboard
   // focus, so it starts in the page and not in the address bar.
-  const focused = run("/usr/bin/osascript", [FOCUS_WEB], 60_000);
-  if (focused === null || focused.startsWith("no web area")) return { ok: false, error: "de webinhoud van Safari is niet gevonden", notes };
+  if (!(await focusWeb(notes))) return { ok: false, error: "de webinhoud van Safari is niet gevonden", notes };
   const attempts = await startVoiceOver(notes);
   if (attempts === 0) {
     await stopVoiceOver();
@@ -275,4 +291,5 @@ async function main() {
   process.exit(answer.ok ? 0 : 1);
 }
 
-main();
+if (require.main === module) main();
+else module.exports = { focusWeb };

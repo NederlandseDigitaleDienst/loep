@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
+import { createRequire } from "node:module";
 import { createServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -250,6 +251,7 @@ test("with a press the answer says where the control was and what was spoken by 
 
 test("a failed answer of the guest is an error that says why, never an empty reading", () => {
   assert.throws(() => readingOf({ ok: false, error: "Safari in de virtuele Mac kon de pagina niet openen" }, 1), /VoiceOver gaf geen antwoord: Safari in de virtuele Mac kon de pagina niet openen/);
+  assert.throws(() => readingOf({ ok: false, error: "de webinhoud van Safari is niet gevonden", notes: ["poging 1", "poging 2"] }, 1), /niet gevonden; poging 1; poging 2$/);
   assert.throws(() => readingOf({ ok: true }, 1), /VoiceOver gaf geen antwoord/);
 });
 
@@ -730,6 +732,27 @@ test("the guest of lume tries port 22 of the address lume get gives, and passes 
   // A guest without an address: nothing to connect to.
   assert.deepEqual(await lumeGuest("vm", tools(JSON.stringify([{ name: "vm", status: "stopped", ipAddress: null }]), "open")).reach!(), { state: "stopped", address: null, port22: null });
   assert.equal(asked.length, 1);
+});
+
+test("in the guest the web content of Safari is looked for once more, and only when it was not found", async () => {
+  const dir = tempDir("loep-voiceover-");
+  try {
+    // The guest runs it as CommonJS; in this package a .js file is a module.
+    const copy = join(dir, "reader.cjs");
+    writeFileSync(copy, readFileSync(new URL("../voiceover/guest/reader.js", import.meta.url)));
+    const { focusWeb } = createRequire(import.meta.url)(copy) as { focusWeb(notes: string[], ask: () => string | null, wait: (ms: number) => Promise<void>): Promise<boolean> };
+    const look = async (...answers: (string | null)[]) => {
+      const notes: string[] = [];
+      let waits = 0;
+      const found = await focusWeb(notes, () => answers.shift()!, async () => void (waits += 1));
+      return { found, waits, notes: notes.length, left: answers.length };
+    };
+    assert.deepEqual(await look("focused web area: true", "unused"), { found: true, waits: 0, notes: 0, left: 1 });
+    assert.deepEqual(await look("no web area found", "focused web area: true"), { found: true, waits: 1, notes: 1, left: 0 });
+    assert.deepEqual(await look(null, "no web area found", "unused"), { found: false, waits: 1, notes: 2, left: 1 });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("a command in the guest goes by the ssh of macOS to the address lume gives, with the public password and nothing of the person's own", async () => {

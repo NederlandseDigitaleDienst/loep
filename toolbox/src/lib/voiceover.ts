@@ -633,7 +633,7 @@ const short = (text: string, length: number): string => (text.length > length ? 
 
 /** The answer of the guest in the shape `speak` gives: every reader side by side in `methods`, and a short print. */
 export function readingOf(answer: GuestAnswer, ms: number): Reading {
-  if (!answer.ok || !answer.spoken || !answer.versions) throw new Error(`VoiceOver gaf geen antwoord: ${answer.error ?? "onbekende reden"}`);
+  if (!answer.ok || !answer.spoken || !answer.versions) throw new Error(`VoiceOver gaf geen antwoord: ${[answer.error ?? "onbekende reden", ...(answer.notes ?? [])].join("; ")}`);
   const { versions } = answer;
   const pressed = answer.press ? { step: answer.press.step, asked: answer.press.asked, ...(answer.press.control !== undefined ? { control: answer.press.control } : {}), ...(answer.press.spokenByItself ? { spokenByItself: answer.press.spokenByItself } : {}) } : undefined;
   const method: MethodResult<VoiceOverAnswer> = {
