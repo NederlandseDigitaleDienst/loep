@@ -4,7 +4,7 @@ import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { Browser, BrowserContext, Page } from "playwright";
 import { call, readableFrame } from "../browser/call.ts";
-import { regionScreenshot, wholePageScreenshot } from "../browser/screenshot.ts";
+import { pictureFile, regionScreenshot, wholePageScreenshot } from "../browser/screenshot.ts";
 import { frameAsPage } from "../browser/frame.ts";
 import type { WriteGuard } from "../browser/session.ts";
 import { collectFacts } from "../instruments/facts.ts";
@@ -928,7 +928,7 @@ export class ModelSweep {
     // Pictures that arrived can push what changed down: framed once more, and whether the picture shows it is measured now.
     const framing = await frameState(outer, post);
     if (post && !post.frame && !framing.changeKnown) process.stderr.write(`sitemodel: ${id}: niet vastgelegd wat het recept veranderde; het beeld staat op wat de postconditie noemt\n`);
-    await page.screenshot({ path: file("screenshot"), animations: "disabled" });
+    await pictureFile(page, file("screenshot"));
     // Right after the picture of the window, before anything resizes it: whether the state is in what the gate sees.
     const stillHolds = async (): Promise<boolean | null> => (post ? (await holds(outer, post)).holds : null);
     const held = await stillHolds();
@@ -1121,7 +1121,7 @@ export class ModelSweep {
       await frameState(dark.surface.page, dark.post);
       await waitForPictures(dark.surface.page);
       const { view } = await this.viewOf(dark.surface.page, opener.frame);
-      await view.screenshot({ path: file("screenshotDark"), animations: "disabled" });
+      await pictureFile(view, file("screenshotDark"));
       const { contrast, counts } = await this.contrastOf(view);
       await write("contrastDark", contrast);
       contrastDark = counts;
@@ -1370,7 +1370,7 @@ export class ModelSweep {
         const post = this.model.components.find((component) => component.id === state.modelId)?.postcondition ?? null;
         await frameState(opened.surface.page, post);
         await waitForPictures(opened.surface.page);
-        await opened.surface.page.screenshot({ path: join(this.runDir, shot), animations: "disabled" });
+        await pictureFile(opened.surface.page, join(this.runDir, shot));
         const content = await call<ContentInventory>(opened.surface.page, "contentInventory");
         const missed = missedOn(opened.surface);
         return { ...base, reached: true, reasonNl: null, opened: opened.opened, screenshot: shot, rotatedQuarterTurn: content.rotatedQuarterTurn.length, ...retried, ...(missed.length > 0 ? { notLoaded: missed } : {}) };

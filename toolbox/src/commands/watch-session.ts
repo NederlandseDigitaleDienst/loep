@@ -36,6 +36,8 @@ export const DEFAULT_GAPS_MINUTES = [5, 10, 20, 40, 80];
 export const DEFAULT_MAX_HOURS = 8;
 /** How often the tab that is left alone is looked at: in the page only, nothing goes to the site. */
 const DEFAULT_LOOK_SECONDS = 30;
+/** Words that say outright that somebody is about to be logged out: a warning, wherever and whenever they stand. */
+const RUNS_OUT = /sessie (verloopt|is bijna|loopt af)|ingelogd blijven|uitgelogd|automatisch afgemeld|session (expires|is about|will)|stay signed in|logged out/i;
 /** Words a warning that the session runs out uses, Dutch and English. */
 const WARNING_WORDS = /sessie|verloop|verloopt|verlopen|verleng|ingelogd blijven|uitgelogd|automatisch afgemeld|session|expire|extend|stay signed in|logged out/i;
 
@@ -179,14 +181,23 @@ export function stopSessionWatch(runDir: string): SessionWatch | null {
 const sessionHolds = (browser: Browser, runDir: string, state: LoginSession["storageState"], mark: LoginMark): Promise<string | null> =>
   withPages(PAGE_LIMITS_MS.login, async () => landingFellBack(await openTab(await openContext(browser, { storageState: state, runDir, bare: true })), mark));
 
-/** What the tab that is left alone shows now that looks like a warning, or null. */
-async function warningIn(page: Page): Promise<string | null> {
+/** The windows and the lines the tab shows now, each on one line. */
+async function shownIn(page: Page): Promise<{ windows: string[]; lines: string[] }> {
   const windows = await call<{ text: string }[]>(page, "visibleDialogs");
-  const shown = windows.map((entry) => entry.text).filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
-  if (shown) return shown.slice(0, 300);
   const text = await call<string>(page, "bodyText");
-  const line = text.split("\n").find((entry) => WARNING_WORDS.test(entry) && entry.length < 300);
-  return line ? line.trim() : null;
+  const tidy = (entries: string[]): string[] => entries.map((entry) => entry.replace(/\s+/g, " ").trim()).filter(Boolean);
+  return { windows: tidy(windows.map((entry) => entry.text)), lines: tidy(text.split("\n")) };
+}
+
+/**
+ * What the tab that is left alone shows now that looks like a warning, or null. What stood there when the
+ * watch started (`before`) and a notice about cookies, which can also show a while after loading, are
+ * about something else, unless they say that a session runs out.
+ */
+export function warningOf({ windows, lines }: { windows: string[]; lines: string[] }, before: Set<string>): string | null {
+  const window = windows.find((entry) => RUNS_OUT.test(entry) || (!before.has(entry) && !/cookie/i.test(entry)));
+  if (window) return window.slice(0, 300);
+  return lines.find((entry) => entry.length < 300 && (RUNS_OUT.test(entry) || (WARNING_WORDS.test(entry) && !before.has(entry) && !/cookie/i.test(entry)))) ?? null;
 }
 
 /** Run the watch in this process until the session ran out, it is told to stop, or the limit passes. */
@@ -227,6 +238,8 @@ async function watching(runDir: string, options: WatchOptions): Promise<SessionW
       writeWatch(runDir, watch);
       return watch;
     }
+    const atStart = await withPages(PAGE_LIMITS_MS.look, () => shownIn(page), page);
+    const before = new Set([...atStart.windows, ...atStart.lines]);
     let shot = 0;
     const screenshot = async (name: string): Promise<string | null> => {
       const relative = join(SESSION_WATCH_DIR, name);
@@ -245,7 +258,7 @@ async function watching(runDir: string, options: WatchOptions): Promise<SessionW
       while (Date.now() < due && !told()) {
         await new Promise((resolve) => setTimeout(resolve, Math.min(lookMs, Math.max(0, due - Date.now()))));
         const looked = await tryPages(PAGE_LIMITS_MS.look, async () => {
-          const warning = watch.warning ? null : await warningIn(page);
+          const warning = watch.warning ? null : warningOf(await shownIn(page), before);
           const fellBack = loggedOutReasonNl(mark, { asked: mark.landingUrl, final: page.url(), passwordField: await passwordFieldShows(page).catch(() => false) }); // empty: a look in between; the check itself opens the page again
           return { warning, fellBack, look: await screenshot(`look-${String(shot++ % 1000).padStart(3, "0")}.png`) };
         });

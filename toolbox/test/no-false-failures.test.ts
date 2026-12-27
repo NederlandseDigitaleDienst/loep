@@ -246,3 +246,28 @@ test("1.4.10: scrolling to the left, to a glyph, a meter or a background picture
   assert.deepEqual(await report(`<div style="width: 700px; height: 20px; background: ${picture}"></div>`), [true, undefined], "a background picture");
   assert.deepEqual(await report(`<div style="width: 360px; height: 20px; background: #eee"></div><nav style="position: fixed; top: 0; right: -300px; width: 300px"><a href="#m">Menu</a></nav>`), [false, true], "a closed menu");
 });
+
+test("1.4.3: something that floats over text is not the background of that text, and text that stands on it still is measured against it", async () => {
+  const page = await open("/floating-over-text.html");
+  const { measurements, controls } = await pageContrast(page);
+  const row = (id: string): [string, string | null] => {
+    const found = measurements.find((entry) => entry.where.endsWith(`#${id}`))!;
+    return [found.outcome, found.background];
+  };
+  assert.deepEqual(row("under"), ["passed", "#ffffff"], "a button floats over the whole line");
+  assert.deepEqual(row("under-through"), ["passed", "#ffffff"], "what floats there lets the pointer through");
+  assert.deepEqual(row("pale"), ["failed", "#ffffff"], "text that is too pale of itself stays a failure");
+  assert.deepEqual(row("beside"), ["passed", "#ffffff"]);
+  assert.deepEqual(row("on-backdrop"), ["failed", "#2d4a3a"], "something fixed that lies behind the text is its background");
+  assert.deepEqual(row("on-bar"), ["failed", "#2d4a3a"], "text in a fixed bar is measured on that bar");
+  assert.equal(controls.find((entry) => entry.where.endsWith("#under-field"))!.outcome, "duidelijk", "and a field partly under it has its own boundary");
+  const style = await page.evaluate(() => [document.querySelector("#chat")!.getAttribute("style"), document.querySelector("#see-through")!.getAttribute("style"), document.querySelector("#under")!.getAttribute("style")]);
+  assert.deepEqual(style, [null, null, null], "the page is left as it was");
+  const one = async (id: string): Promise<[string, string | null]> => {
+    const { outcome, background } = (await elementContrast(page, [`#${id}`]))!.text[0]!;
+    return [outcome, background];
+  };
+  assert.deepEqual(await one("under"), ["passed", "#ffffff"], "the instrument for one element says the same");
+  assert.deepEqual(await one("on-backdrop"), ["failed", "#2d4a3a"]);
+  await page.context().close();
+});

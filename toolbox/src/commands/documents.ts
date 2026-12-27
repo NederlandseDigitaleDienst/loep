@@ -1,13 +1,14 @@
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sweepAtOnce, withSpacing } from "../lib/atonce.ts";
+import { Bounds, type Limits, freeMb, KEEP_FREE_MB, startOf } from "../instruments/documents/bounds.ts";
 import { measurePdf, PREVIEW_PAGES, renderPage } from "../instruments/documents/pdf.ts";
 import { canonicalJson, readJson, sha256, sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
 import { DOCUMENT_STAMP, DOCUMENTS_STAMP_VERSION, readStamp, standsUnder, type Fresh } from "../lib/sweepstamp.ts";
 import { DOCUMENT_FILES, RUN_FILES, writeEvidence } from "../lib/evidence-files.ts";
-import { BeyondLimit, BINARY_REASON_NL, charsetOf, documentDir, documentKind, emptyFacts, kindOfContent, NOT_READ_REASON_NL, originalPath, READ_KINDS, type DocumentFacts, type SampleDocument } from "../lib/documents.ts";
+import { BeyondLimit, BINARY_REASON_NL, charsetOf, documentDir, documentKind, emptyFacts, kindOfContent, MissingProgram, NOT_READ_REASON_NL, originalPath, READ_KINDS, SNIFF_BYTES, type DocumentFacts, type SampleDocument } from "../lib/documents.ts";
 import { stepStart, writeManifest } from "../lib/manifest.ts";
 import { refuseUnderSeal } from "../lib/seal.ts";
 import { runBlockade, throwIfSiteUnavailable } from "../session/blockade.ts";
@@ -15,17 +16,23 @@ import { guardedDownload, scopeForRun, type Guard, type Scope } from "../session
 import { listenToRunMedia } from "./listen-media.ts";
 import type { Sample } from "./sample.ts";
 
-/** A document larger than this is not fetched; the reason is recorded. A report of a government with many photos and maps can be 150 MB, and the file is streamed to disk. */
-export const MAX_DOCUMENT_BYTES = 250 * 1024 * 1024;
-const DOWNLOAD_MS = 300_000;
-const MAX_MB = MAX_DOCUMENT_BYTES / 1024 / 1024;
-/** Why a document that ran into a limit of loep was not read. The report puts it after "want", so it is a main clause. */
-const LIMIT_REASON_NL = { size: `het bestand is groter dan de ${MAX_MB} MB die loep inleest`, time: `het ophalen duurde langer dan de ${DOWNLOAD_MS / 60_000} minuten die loep wacht` } as const;
+const MB = 1024 * 1024;
+/** A document larger than this is not fetched; the reason is recorded. The file goes to disk and is read from there in parts, so its size says little about the memory it takes: this holds back a file nobody meant as a document. */
+export const MAX_DOCUMENT_BYTES = 1024 * MB;
+/** The time a download gets: five minutes, and for a larger file a second per MB. */
+const downloadMs = (bytes: number | null): number => Math.max(300_000, Math.ceil((bytes ?? 0) / MB) * 1000);
+
+/** How large a document may be here and now, and what sets that limit. */
+function roomFor(runDir: string): { bytes: number; limit: "size" | "space"; reasonNl: string } {
+  const free = Math.floor(Math.max(0, freeMb(runDir) - KEEP_FREE_MB)) * MB;
+  if (free < MAX_DOCUMENT_BYTES) return { bytes: free, limit: "space", reasonNl: `er is op deze computer te weinig schijfruimte voor: loep houdt ${KEEP_FREE_MB / 1024} GB vrij, en daarboven is er ${free / MB} MB` };
+  return { bytes: MAX_DOCUMENT_BYTES, limit: "size", reasonNl: `het bestand is groter dan de ${MAX_DOCUMENT_BYTES / MB} MB die loep inleest` };
+}
 /** Pause between two downloads from the same site. */
 const POLITE_MS = 500;
 
 /** Measure one file that is already on disk. `dir` is where its facts live, relative to the run. `contentType` is what the server said when it was fetched. */
-export async function measureDocument(runDir: string, document: SampleDocument, file: string, bytes: number, contentType: string | null = null): Promise<DocumentFacts> {
+export async function measureDocument(runDir: string, document: SampleDocument, file: string, bytes: number, contentType: string | null = null, limits: Partial<Limits> = {}): Promise<DocumentFacts> {
   const dir = documentDir(document);
   const facts = emptyFacts(document.label, document.url, document.kind, "read", null);
   facts.bytes = bytes;
@@ -33,7 +40,8 @@ export async function measureDocument(runDir: string, document: SampleDocument, 
   const scratch = await mkdtemp(join(tmpdir(), "loep-document-"));
   try {
     if (document.kind === "pdf") {
-      const measured = await measurePdf(file, scratch);
+      const bounds = new Bounds(scratch, limits);
+      const measured = await measurePdf(file, bounds);
       Object.assign(facts, measured.facts);
       await writeFileAtomic(join(runDir, dir, "text.txt"), measured.text);
       facts.files.text = join(dir, "text.txt");
@@ -42,9 +50,11 @@ export async function measureDocument(runDir: string, document: SampleDocument, 
         facts.files.tagTree = join(dir, "tags.txt");
       }
       for (let page = 1; page <= Math.min(PREVIEW_PAGES, facts.pages ?? 0); page++) {
-        const picture = await renderPage(file, page, join(runDir, dir, `page-${page}.png`));
+        const picture = await renderPage(file, page, join(runDir, dir, `page-${page}.png`), bounds);
         if (picture) facts.files.pageImages.push(join(dir, `page-${page}.png`));
       }
+      // Another attempt can read more where time or space ran out: these facts are not kept for the next sweep.
+      if (bounds.ranOut.has("time") || bounds.ranOut.has("space")) facts.readAgain = true;
       if (facts.files.pageImages.length === 0 && (facts.pages ?? 0) > 0) facts.notMeasuredNl.push("pdftoppm (poppler) is niet geïnstalleerd of kon de pagina's niet tekenen: er is geen beeld van de eerste pagina's.");
     } else if (document.kind === "text") {
       const { measureText } = await import("../instruments/documents/text.ts");
@@ -69,6 +79,7 @@ export async function measureDocument(runDir: string, document: SampleDocument, 
   } catch (error) {
     facts.status = "failed";
     if (error instanceof BeyondLimit) facts.limit = "size";
+    else if (error instanceof MissingProgram) facts.limit = "tools";
     facts.reasonNl = ((error as Error).message ?? String(error)).split("\n")[0]!.slice(0, 300);
   } finally {
     await rm(scratch, { recursive: true, force: true });
@@ -111,15 +122,16 @@ async function fetchAndMeasure(runDir: string, found: SampleDocument, scope: Sco
   // A file of a kind nobody could place is fetched and looked at: by its content it may be a known format or plain text after all.
   const unfetched = (facts: DocumentFacts) => ({ facts, stamp: null, kept: false });
   if (!READ_KINDS.includes(document.kind) && document.kind !== "other") return unfetched(emptyFacts(document.label, document.url, document.kind, "notRead", reason ?? "deze soort wordt niet ingelezen"));
-  if (document.bytes !== null && document.bytes > MAX_DOCUMENT_BYTES) return unfetched({ ...emptyFacts(document.label, document.url, document.kind, "failed", `het bestand is met ${Math.ceil(document.bytes / 1024 / 1024)} MB groter dan de ${MAX_MB} MB die loep inleest`), limit: "size" });
   await mkdir(join(runDir, documentDir(document)), { recursive: true });
+  const room = roomFor(runDir);
+  if (document.bytes !== null && document.bytes > room.bytes) return unfetched({ ...emptyFacts(document.label, document.url, document.kind, "failed", room.limit === "size" ? room.reasonNl.replace("is groter", `is met ${Math.ceil(document.bytes / MB)} MB groter`) : room.reasonNl), limit: room.limit });
   const file = join(runDir, originalPath(document));
   // A pause is waited out first; an origin that refused the evaluation is not asked.
   const blockade = runBlockade()?.blockade;
   await blockade?.pauseInSweep(document.url);
   // A document measured before is asked for on condition: a server that knows it did not change sends nothing.
   const validators = earlier && (earlier.stamp.etag || earlier.stamp.lastModified) ? { etag: earlier.stamp.etag, lastModified: earlier.stamp.lastModified } : undefined;
-  const fetched = await guardedDownload(scope, guard, document.url, file, { resourceType: "document", maxBytes: MAX_DOCUMENT_BYTES + 1, timeoutMs: DOWNLOAD_MS, blockade, ...(validators ? { ifUnchanged: validators } : {}) });
+  const fetched = await guardedDownload(scope, guard, document.url, file, { resourceType: "document", maxBytes: room.bytes + 1, timeoutMs: downloadMs(document.bytes), blockade, ...(validators ? { ifUnchanged: validators } : {}) });
   if (!fetched.ok && fetched.notModified && earlier && fetched.notModified.url === earlier.stamp.url) return { facts: earlier.facts, stamp: earlier.stamp, kept: true };
   // A 304 for another address than before says nothing about the file: ask again without condition.
   if (!fetched.ok && fetched.notModified) return fetchAndMeasure(runDir, found, scope, guard, null);
@@ -128,13 +140,13 @@ async function fetchAndMeasure(runDir: string, found: SampleDocument, scope: Sco
   if (!fetched.ok) return unfetched(emptyFacts(document.label, document.url, document.kind, "failed", `niet op te halen: ${fetched.reason}`));
   if (fetched.truncated) {
     await rm(file, { force: true });
-    return unfetched({ ...emptyFacts(document.label, document.url, document.kind, "failed", LIMIT_REASON_NL[fetched.truncated]), limit: fetched.truncated });
+    return unfetched({ ...emptyFacts(document.label, document.url, document.kind, "failed", fetched.truncated === "size" ? room.reasonNl : `het ophalen duurde langer dan de ${Math.ceil(downloadMs(document.bytes) / 60_000)} minuten die loep wacht`), limit: fetched.truncated === "size" ? room.limit : "time" });
   }
   const stamp = { url: fetched.url, sha256: await sha256File(file), etag: fetched.etag ?? null, lastModified: fetched.lastModified ?? null };
   // The same file at the same address as before: what was read from it stands.
   if (earlier && earlier.stamp.url === stamp.url && earlier.stamp.sha256 === stamp.sha256) return { facts: earlier.facts, stamp, kept: true };
   if (document.kind !== "other") return { facts: await measureDocument(runDir, document, file, fetched.bytes, fetched.contentType), stamp, kept: false };
-  const byContent = kindOfContent(await readFile(file), charsetOf(fetched.contentType));
+  const byContent = kindOfContent((await startOf(file, SNIFF_BYTES + 1)).bytes, charsetOf(fetched.contentType));
   if (!byContent || !READ_KINDS.includes(byContent)) return { facts: { ...emptyFacts(document.label, document.url, document.kind, "notRead", byContent ? (NOT_READ_REASON_NL[byContent] ?? "deze soort wordt niet ingelezen") : BINARY_REASON_NL), bytes: fetched.bytes }, stamp, kept: false };
   return { facts: await measureDocument(runDir, { ...document, kind: byContent }, file, fetched.bytes, fetched.contentType), stamp, kept: false };
 }
@@ -144,8 +156,10 @@ export interface DocumentsResult {
   read: number;
   notRead: number;
   failed: number;
-  /** How many of `failed` ran into a limit of loep, on size or time. Absent when none did. */
+  /** How many of `failed` ran into a limit of loep, on size, time or disk, or miss a program that reads them. Absent when none did. */
   limited?: number;
+  /** How many of `read` were read for a part. Absent when none was. */
+  partial?: number;
   /** How many documents were not measured again: the same file as before at the same address, or a 304 from the server. Absent when none was. */
   kept?: number;
   /** The audio and video files of the run, each listened to once (`listenToRunMedia`); absent when the run has none. */
@@ -188,16 +202,17 @@ export async function documents(runDir: string, options: { fresh?: Fresh } = {})
       const dir = join(runDir, documentDir(document));
       await writeEvidence(dir, DOCUMENT_FILES, "facts", facts);
       // Only a file that was read, or of a kind that is not read, is worth keeping: a failure is tried again.
-      if (stamp && (facts.status === "read" || facts.status === "notRead")) await writeJson(join(dir, DOCUMENT_STAMP), { key, ...stamp } satisfies DocumentStamp);
+      if (stamp && !facts.readAgain && (facts.status === "read" || facts.status === "notRead")) await writeJson(join(dir, DOCUMENT_STAMP), { key, ...stamp } satisfies DocumentStamp);
       else await rm(join(dir, DOCUMENT_STAMP), { force: true });
       if (kept) result.kept = (result.kept ?? 0) + 1;
       result[facts.status === "read" ? "read" : facts.status === "notRead" ? "notRead" : "failed"]++;
       if (facts.limit) result.limited = (result.limited ?? 0) + 1;
-      process.stderr.write(`documents ${document.label} ${facts.status}${facts.reasonNl ? ` (${facts.reasonNl})` : ""}${kept ? " (niet veranderd, overgenomen)" : ""} ${document.url}\n`);
+      if (facts.partialNl) result.partial = (result.partial ?? 0) + 1;
+      process.stderr.write(`documents ${document.label} ${facts.status}${facts.partialNl ? ` voor een deel (${facts.partialNl.join(" ")})` : ""}${facts.reasonNl ? ` (${facts.reasonNl})` : ""}${kept ? " (niet veranderd, overgenomen)" : ""} ${document.url}\n`);
     }
     if (guard.blocked.length > 0) await writeEvidence(runDir, RUN_FILES, "documentsBlocked", guard.blocked);
   }
-  const listened = await withSpacing(sweepAtOnce(runDir), () => listenToRunMedia(runDir, { fresh: options.fresh, say: (line) => process.stderr.write(`${line}\n`) }));
+  const listened = await withSpacing(sweepAtOnce(runDir, 1), () => listenToRunMedia(runDir, { fresh: options.fresh, say: (line) => process.stderr.write(`${line}\n`) }));
   if (listened.files.length > 0) result.media = { files: listened.files.length, listened: listened.files.filter((row) => row.status === "listened").length, notRead: listened.files.filter((row) => row.status === "notRead").length, notExamined: listened.files.filter((row) => row.status === "notExamined").length };
   // Which programs measured, with their versions: a report must be able to say what ran.
   await writeManifest(runDir, { command: "documents", startedAt, ...result, ...(chosen.length > 0 ? { tools } : {}) });

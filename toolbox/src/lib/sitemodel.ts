@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { readJson, sha256, sha256File } from "./canonical.ts";
+import { canonicalJson, readJson, sha256, sha256File } from "./canonical.ts";
 import { addressOf, readMatches, readRequestProblems, type ReadRequest } from "./reads.ts";
 import { TERM_SERVICES } from "./searchbody.ts";
 import { SEARCH_FALLBACK, SEARCH_NONE, SEARCH_TERM_FORM } from "./searchterm.ts";
@@ -857,9 +857,10 @@ export const withRunTerms = (runDir: string, rules: readonly ReadRequest[]): Rea
   rules.map((rule) => (TERM_SERVICES.includes(rule.service) ? { ...rule, terms: searchTermsForRun(runDir) } : rule));
 
 /**
- * The read requests of a model that passed `check-site` and has not changed since; empty
- * otherwise. Read at the moment a browser context is made, so a session that started before
- * the check gets them as soon as the check passed, and loses them as soon as the model changes.
+ * The read requests of the model that `check-site` found in order and that have not changed since; empty
+ * otherwise. Each rule stands on its own: what else is wrong with the model, or changed in it, does not
+ * close it (#460). Read at the moment a browser context is made, so a session that started before
+ * the check gets them as soon as the check passed them, and loses one as soon as that rule changes.
  * Every rule is tested again: what is let through never rests on a file alone.
  */
 export function approvedReads(runDir: string): ReadRequest[] {
@@ -869,9 +870,11 @@ export function approvedReads(runDir: string): ReadRequest[] {
   try {
     const raw = readFileSync(path);
     const check = JSON.parse(readFileSync(checkPath, "utf8")) as Partial<SiteCheck>;
-    if (check.ok !== true || check.siteSha256 !== sha256(raw)) return [];
     const rules = (JSON.parse(raw.toString("utf8")) as { readRequests?: unknown }).readRequests;
-    return Array.isArray(rules) ? withRunTerms(runDir, (rules as unknown[]).filter((rule): rule is ReadRequest => readRequestProblems(rule, "").length === 0)) : [];
+    if (!Array.isArray(rules)) return [];
+    // A check from before the rules were kept speaks for the whole model only.
+    const passed = new Set((check.reads ?? (check.ok === true && check.siteSha256 === sha256(raw) ? (rules as unknown[]) : [])).map((rule) => canonicalJson(rule)));
+    return withRunTerms(runDir, (rules as unknown[]).filter((rule): rule is ReadRequest => passed.has(canonicalJson(rule)) && readRequestProblems(rule, "").length === 0));
   } catch {
     return [];
   }
@@ -975,7 +978,13 @@ export interface SiteCheck {
     onPageTypes?: { pageType: string; url: string; viewport: { width: number; height: number }; reached: boolean; reasonNl: string | null; accepted: boolean }[];
     /** For a part with `sendsTo`: the pattern, and per replay of the recipe (two) the addresses on its origin that the page opened a socket to or sent a request to. */
     sendsTo?: { pattern: string; seen: string[][] };
+    /** For a recipe that was not replayed by this check, but taken over from an earlier one on the same inputs: when that one replayed it (#460). */
+    replayedAt?: string;
   }[];
+  /** How many of the replays were taken over from an earlier check; absent when none was. */
+  reused?: number;
+  /** The read requests the check found nothing against, also when something else in the model was wrong. Absent in an older check. */
+  reads?: ReadRequest[];
   /** Saved states of the explorer that the model does not use; moved to recipes/unused when the model passed. */
   unusedRecipes?: string[];
   /** How many forms and groups of controls were counted on the page types, and how many of them no recipe of the model touches. Absent when it was not counted. */

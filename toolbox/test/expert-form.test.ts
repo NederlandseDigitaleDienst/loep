@@ -80,10 +80,51 @@ test("an expert fills in the form, goes on from a saved file in another browser,
 
   // The answers survive a reload, and the judgements stay locked once the origin has been asked.
   await page.reload();
+  await page.getByText("2 van de 2 bevindingen hebben een oordeel.").waitFor();
   assert.equal(await page.getByRole("group", { name: "Uw oordeel over B02" }).getByRole("radio", { name: "Onterecht" }).isChecked(), true);
   assert.equal(await page.getByRole("group", { name: "Uw oordeel over B02" }).getByRole("radio", { name: "Terecht", exact: true }).isDisabled(), true);
   await page.getByLabel("Open een eerder bewaard bestand").setInputFiles(halfway.file);
   await page.getByText("Uw oordelen liggen al vast").waitFor();
+});
+
+test("answers are still there after every reload of the file, not after most of them", async () => {
+  // With localStorage Chromium lost them in one of twenty reloads of a file from disk, and in one of four on a busy machine.
+  for (let round = 0; round < 25; round++) {
+    const page = await open();
+    await page.getByRole("group", { name: "Uw oordeel over B01" }).getByRole("radio", { name: "Discutabel" }).check();
+    await page.getByLabel("Toelichting bij B01").fill(`Ronde ${round}`);
+    // Written, as another page of the same file would read it.
+    await page.waitForFunction(async (text) => {
+      const [{ name }] = (await indexedDB.databases()) as [{ name: string }];
+      return new Promise((resolve) => {
+        const request = indexedDB.open(name);
+        request.onsuccess = () => {
+          const saved = request.result.transaction("antwoorden").objectStore("antwoorden").get("laatste");
+          saved.onsuccess = () => {
+            request.result.close();
+            resolve(saved.result?.items[0].reasonNl === text);
+          };
+        };
+      });
+    }, `Ronde ${round}`);
+    await page.reload();
+    await page.getByText("1 van de 2 bevindingen hebben een oordeel.").waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByLabel("Toelichting bij B01").inputValue(), `Ronde ${round}`);
+    await page.context().close();
+  }
+});
+
+test("a browser that keeps nothing says so, and the form still works", async () => {
+  const page = await (await browser.newContext()).newPage();
+  await page.addInitScript(() => {
+    IDBFactory.prototype.open = () => {
+      throw new DOMException("geweigerd", "SecurityError");
+    };
+  });
+  await page.goto(pathToFileURL(path).href);
+  await page.getByRole("radio", { name: "Beoordelaar 1" }).check();
+  await page.getByText("Deze browser onthoudt uw antwoorden niet.").waitFor();
+  assert.equal((await save(page)).answers.judge, 1);
 });
 
 test("the form has no failures of axe in light and dark, and fits on 320 pixels", async () => {

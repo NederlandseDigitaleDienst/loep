@@ -1,3 +1,4 @@
+import { withdrawnFindings } from "./adjustment.ts";
 import type { Defect } from "./defects.ts";
 import { pageIndex } from "./defects.ts";
 import type { Evaluation, ReportFinding } from "./evaluation.ts";
@@ -378,11 +379,13 @@ const heaviest = (severities: Severity[]): Severity => [...severities].sort((a, 
 
 /** Put back what the judges gave, so grouping and weighing always start from their severities. */
 export function clearWeighing(evaluation: Evaluation): void {
-  for (const item of [...(evaluation.defects ?? []), ...findingsOf(evaluation)]) {
+  // A withdrawn finding too: the grouping still reads it (#339).
+  const items = [...(evaluation.defects ?? []), ...findingsOf(evaluation), ...withdrawnFindings(evaluation)];
+  for (const item of items) {
     if (item.judgedSeverity !== undefined) item.severity = item.judgedSeverity;
     delete item.judgedSeverity;
+    delete item.weighing;
   }
-  for (const item of [...(evaluation.defects ?? []), ...findingsOf(evaluation)]) delete item.weighing;
   evaluation.weighing = { status: "not-run" };
 }
 
@@ -396,7 +399,9 @@ export function applyWeighing(evaluation: Evaluation, proposal: WeighingProposal
   const findings = new Map(findingsOf(evaluation).map((finding) => [finding.id, finding]));
   const counts = { raised: 0, lowered: 0, same: 0, noEffect: 0, unsure: 0 };
   for (const entry of proposal.findings) {
-    const finding = findings.get(entry.finding)!;
+    const finding = findings.get(entry.finding);
+    // Weighed with the others and withdrawn by a person since (#339): it stands in no defect.
+    if (!finding) continue;
     const weighing: Weighing = {
       task: entry.task,
       affected: entry.affected.map((affected) => ({ group: affected.group, consequence: affected.consequence, textNl: affected.textNl.trim(), ...(affected.whyGroupNl ? { whyGroupNl: affected.whyGroupNl.trim() } : {}) })),

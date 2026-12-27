@@ -1,1 +1,0 @@
-Starten twee runs tegelijk en draait er nog een verzoekpoort met een oud token, dan komt er altijd één goede poort. Een poort die nog aan het starten was, kon eerst de vrijgekomen plaats pakken met het oude token; loep gaf het dan op.

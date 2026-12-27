@@ -7,7 +7,7 @@ import { writeAtomic } from "./atomic.ts";
 import { repoRoot, stateDir } from "./paths.ts";
 import { ensureGate, gateBaseUrl, gatePort, gateToken } from "./model-gate.ts";
 import { FENCE_ENV, fenceIsOff, fenceProblemNl } from "./fence/fence.ts";
-import { isolationEnv, readUserProvider } from "./opencode-config.ts";
+import { homeFiles, isolationEnv, readUserProvider } from "./opencode-config.ts";
 import { openDataHome } from "./opencode-data.ts";
 import { looksLikeKey } from "./redact.ts";
 
@@ -220,7 +220,7 @@ export function opencodeConfig(choice: Pick<Choice, "model" | "images" | "openco
   const { model, images } = choice;
   const slash = model.indexOf("/");
   const takesImages = { attachment: true, modalities: { input: ["text", "image"], output: ["text"] } };
-  const own = behindGate(choice, providerOf(choice, source), source);
+  const own = homeFiles(behindGate(choice, providerOf(choice, source), source), source);
   const name = model.slice(slash + 1);
   const models = (own?.["models"] ?? {}) as Record<string, Record<string, unknown>>;
   // With images: true the model takes text and images, on top of what the person set for it, such as its limit.

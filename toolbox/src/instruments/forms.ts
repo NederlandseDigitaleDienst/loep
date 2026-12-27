@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { Dialog, ElementHandle, Frame, Page, Request, Response } from "playwright";
 import { axInfo, call, handleFor } from "../browser/call.ts";
+import { pictureFile } from "../browser/screenshot.ts";
 import { loadPage } from "../browser/session.ts";
 import { bodyOf, wasRefused } from "../browser/session.ts";
 import { readDecision, runReads } from "../lib/reads.ts";
@@ -389,7 +390,7 @@ async function attemptSubmit(page: Page, input: Input, state: FormErrorState, re
   }
   const focus = await call<Described | null>(page, "focusState");
   const shot = join("states", `${slugForUrl(url)}-${formShotName(state)}-${SHOT_NAMES[input]}${openedVia ? `-${slugForUrl(`https://x/${openedVia}`)}` : ""}.png`);
-  await page.screenshot({ path: join(outDir, shot), animations: "disabled" });
+  await pictureFile(page, join(outDir, shot));
   const chunksAfter = await call<string[]>(page, "textChunks");
   const newVisibleMessages = chunksAfter.filter((chunk) => !chunksBefore.has(chunk)).slice(0, 20);
   const liveRegionMessages = (await call<string[]>(page, "liveRegionTexts")).filter((chunk) => !liveBefore.has(chunk)).slice(0, 20);

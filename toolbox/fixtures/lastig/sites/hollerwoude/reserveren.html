@@ -9,12 +9,12 @@
 <link rel="alternate" type="application/rss+xml" title="Nieuws" href="/nieuws.xml">
 </head>
 <body>
-
+<section class="melding" id="melding" aria-label="Cookies"><p>Deze site gebruikt alleen cookies die nodig zijn.</p><button type="button">Begrepen</button></section>
 <ul class="springen"><li><a href="#inhoud">Naar de inhoud gaan</a></li></ul>
 <header class="kop">
   <a class="merk" href="/">Recreatieschap Hollerwoude</a>
   <nav aria-label="Hoofdmenu">
-    <button type="button" class="menuknop" id="menuknop" aria-controls="menu">Op pad</button>
+    <button type="button" class="menuknop" id="menuknop" aria-controls="menu">Menu</button>
     <ul class="menu" id="menu" hidden>
       <li><a href="/routes.html">Routes</a></li>
       <li><a href="/kaart.html">Kaart van het gebied</a></li>
@@ -33,15 +33,15 @@
 <div class="overzicht" id="overzicht" role="group" aria-labelledby="overzicht-kop" tabindex="-1" hidden><h2 id="overzicht-kop">Er klopt nog iets niet</h2><ul></ul></div>
 <form id="reservering" novalidate>
   <div class="veld"><label for="naam">Naam (verplicht)</label><input type="text" id="naam" name="naam" autocomplete="name" required><p class="meldregel" id="naam-melding" hidden></p></div>
-  <div class="veld"><label for="email">E-mailadres (verplicht)</label><input type="email" id="email" name="email" autocomplete="email" required><p class="meldregel" id="email-melding" hidden></p></div>
-  <button type="button" id="voorbeeld">Toon een voorbeeld</button>
+  <div class="veld"><label for="email">E-mailadres (verplicht)</label><input type="email" id="email" name="email" autocomplete="email" required><div role="alert"><p class="meldregel" id="email-melding" hidden></p></div></div>
+  <button type="button" id="voorbeeld" aria-expanded="false" aria-controls="voorbeeldtekst">Toon een voorbeeld</button>
   <p id="voorbeeldtekst" hidden>Voorbeeld: 12 personen, picknickplek bij het zuiderstrand, met barbecue.</p>
   <div class="veld">
     <span class="veldnaam" id="plek-naam">Plek</span>
     <div class="keuze"><div class="keuze-vak" id="keuzevak"><span class="waarde">Kies een plek</span><input type="text" id="plek" role="combobox" aria-labelledby="plek-naam" aria-autocomplete="none" aria-expanded="false" aria-controls="plekken" aria-haspopup="listbox" autocomplete="off"></div>
       <ul id="plekken" role="listbox" aria-labelledby="plek-naam" hidden><li role="option" id="plek-1" aria-selected="false">Zuiderstrand</li><li role="option" id="plek-2" aria-selected="false">Noordbaai</li><li role="option" id="plek-3" aria-selected="false">Speelweide</li></ul></div>
   </div>
-  <div class="veld"><label for="personen" style="display:inline">Aantal personen</label><button type="button" class="uitlegknop" id="uitlegknop" aria-label="Uitleg bij het aantal personen" aria-expanded="false" aria-controls="groepsuitleg"><span aria-hidden="true">?</span></button>
+  <div class="veld"><label for="personen" class="met-uitleg">Aantal personen</label><button type="button" class="uitlegknop" id="uitlegknop" aria-label="Uitleg bij het aantal personen" aria-expanded="false" aria-controls="groepsuitleg"><span aria-hidden="true">?</span></button>
     <p id="groepsuitleg" hidden>Tel kinderen jonger dan 4 jaar niet mee.</p>
     <input type="number" id="personen" name="personen" min="1" max="40"></div>
   <div class="groepstitel">Extra wensen</div>
@@ -64,7 +64,6 @@
   </ul>
   <p>Vragen? Bel de receptie: <a href="tel:0000123456">0000 123 456</a>.</p>
 </footer>
-<section class="melding" id="melding" aria-label="Cookies"><p>Deze site gebruikt alleen cookies die nodig zijn.</p><button type="button">Begrepen</button></section>
 <script src="/site.js"></script>
 </body>
 </html>

@@ -36,10 +36,12 @@ export const SESSION_USAGE = `  session start --run <run> [--session <name>] [--
                drag <ref> <dx> <dy> | drag <ref> --to <ref> (press, move in steps, let go, with the mouse),
                swipe <ref> <left|right|up|down> (one finger on a touch screen: touch and pointer events of the kind touch);
                both keep a picture of the window before and after
+               click and key take --follow when they open a new window: the session goes on in that window, and so does a state
+               saved after it; without it a new window is noted and closed
       a <ref> is a number from look or find, or css:<selector> when that matches exactly one element;
       put a selector in single quotes ('css:main > div'), or the shell takes > for a redirection to a file
       look:    look [--full] [--max n] [--plain] [--vision deuteranopia|protanopia|tritanopia|achromatopsia|blurredVision|reducedContrast],
-               crop <ref> [--margin n], cutout <picture in the run> --at x,y,width,height (a piece of a screenshot that is
+               crop <ref> [--margin n | --at x,y,width,height] (--at draws that piece of the element enlarged), cutout <picture in the run> --at x,y,width,height (a piece of a screenshot that is
                in the run already, such as one of the sweep; needs no open page), ax <ref>, style <ref> [a,b,c], html <ref> [--max n],
                find <text | role:x | tag:x | css:selector> (searches the body; tag:html, tag:head, tag:title, tag:meta, tag:link and tag:base also the document head, and a css selector that matches nothing in the body is tried on html and head)
       dossier [<part> [<chunk>]] [--criterion x.y.z]   the dossier of the task of this session, in a compact form: without a
@@ -52,7 +54,7 @@ export const SESSION_USAGE = `  session start --run <run> [--session <name>] [--
                the contrast ratio as everybody sees it and with protanopia, deuteranopia, tritanopia and achromatopsia),
                forced [<ref>] [--more-contrast] [--max n] (the page again with forced colours or with more contrast: which boundary,
                focus indicator or drawing disappears; no requirement of WCAG, a lead),
-               reflow, spacing [--keep] (--keep leaves the wider spacing in force until the next open), zoom (also with the default font size doubled), order, media [<ref>] (every audio and video, or one: plays, muted, duration, tracks, controls),
+               reflow, spacing [--keep] (--keep leaves the wider spacing in force until the next open), zoom (also with the default font size doubled); these three also name text over text and text that runs under its neighbour; order, media [<ref>] (every audio and video, or one: plays, muted, duration, tracks, controls),
                media <ref> --listen (fetches the file: what is said next to the subtitles and the text around it, sound that is
                not speech, still pictures of a video with the text in them, flashes per second; needs ffmpeg and whisper.cpp)
       measure with every method that answers the question, side by side:
@@ -363,6 +365,8 @@ export async function sessionCli(argv: string[]): Promise<number> {
       click: { type: "boolean" },
       type: { type: "string" },
       submit: { type: "boolean" },
+      // click, key: go on in the window that opens
+      follow: { type: "boolean" },
     },
   });
   const [group, command, ...rest] = positionals.map((token) => (token.startsWith(SIGNED) ? token.slice(1) : token));

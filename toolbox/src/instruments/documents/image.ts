@@ -1,13 +1,22 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { decode } from "jpeg-js";
 import { PNG } from "pngjs";
 import { BeyondLimit, type DocumentFacts, type ImageFacts } from "../../lib/documents.ts";
+import { startOf } from "./bounds.ts";
 import { ocr } from "../methods/ocr.ts";
 
 /** A picture larger than this is not decoded: it would take more memory than a measurement may. */
 const MAX_PIXELS = 50_000_000;
 const MAX_JPEG_MEMORY_MB = 512;
+/** 50 million pixels of four bytes each fit in it without any compression. */
+const MAX_FILE_MB = 250;
+
+async function wholeFile(file: string): Promise<Buffer> {
+  const { bytes, cut } = await startOf(file, MAX_FILE_MB * 1024 * 1024);
+  if (cut) throw new BeyondLimit(`het beeldbestand is groter dan de ${MAX_FILE_MB} MB die loep van een afbeelding inleest`);
+  return bytes;
+}
 
 /** A jpg, with the two limits of the decoder told apart from a file that is broken. */
 function decodeJpeg(bytes: Buffer) {
@@ -44,7 +53,7 @@ function decodePicture(bytes: Buffer): { format: ImageFacts["format"]; picture: 
  * judges whether the text in it could have been text.
  */
 export async function measureImage(file: string, picturePath: string, scratch: string): Promise<{ facts: Partial<DocumentFacts>; text: string }> {
-  const { format, picture } = decodePicture(await readFile(file));
+  const { format, picture } = decodePicture(await wholeFile(file));
   const png = PNG.sync.write(picture);
   await writeFile(picturePath, png);
   const notMeasuredNl: string[] = [];

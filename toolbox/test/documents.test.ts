@@ -12,6 +12,7 @@ import { documents as measureDocuments, MAX_DOCUMENT_BYTES, measureDocument } fr
 import { sweepStep } from "../src/commands/sweep.ts";
 import { inventory, probeDocument, type Inventory } from "../src/commands/inventory.ts";
 import { buildSample, chooseDocuments, DOCUMENT_CENSUS_LIMIT, withDocuments } from "../src/commands/sample.ts";
+import { Bounds } from "../src/instruments/documents/bounds.ts";
 import { measureOffice } from "../src/instruments/documents/office.ts";
 import { flattenNestedMarkedContent, type MarkedStack } from "../src/instruments/documents/marked-content.ts";
 import { buildStructure, compareOrder, isScan, linksOf, measurePdf, parseStructText, type TagNode } from "../src/instruments/documents/pdf.ts";
@@ -432,10 +433,10 @@ test("the text of poppler is only laid on the tags of qpdf when the types agree"
     "obj:3 0 R": { value: { "/S": "/P" } },
   } as never;
   const catalog = { "/StructTreeRoot": "1 0 R" } as never;
-  const same = buildStructure(objects, catalog, new Map(), 'H1\n  "Kop"\nP\n  "Tekst"\n');
+  const same = buildStructure({ get: (reference) => objects[`obj:${reference}`] }, catalog, new Map(), 'H1\n  "Kop"\nP\n  "Tekst"\n');
   assert.equal(same.textRead, true);
   assert.deepEqual(same.roots[0]!.children, ["Kop"]);
-  const swapped = buildStructure(objects, catalog, new Map(), 'P\n  "Kop"\nH1\n  "Tekst"\n');
+  const swapped = buildStructure({ get: (reference) => objects[`obj:${reference}`] }, catalog, new Map(), 'P\n  "Kop"\nH1\n  "Tekst"\n');
   assert.equal(swapped.textRead, false);
 });
 
@@ -463,7 +464,7 @@ test("a line of a hostile PDF does not make the tag pattern backtrack", () => {
 });
 
 test("a tagged PDF: title, language, headings, figures, table headers, list, link, bookmarks and order", { skip: NEEDS_PDF_TOOLS }, async () => {
-  const { facts, text, tagTree } = await measurePdf(join(FIXTURES, "tagged.pdf"), scratch);
+  const { facts, text, tagTree } = await measurePdf(join(FIXTURES, "tagged.pdf"), new Bounds(scratch));
   assert.equal(facts.pdf.tagged, true);
   assert.equal(facts.title, "Jaarverslag 2025");
   assert.equal(facts.language, "nl");
@@ -510,13 +511,13 @@ test("nested marked content without an MCID is left out, and what it holds stays
 });
 
 test("the text of a link in a PDF is not cut off at a span with ActualText inside it (#325)", { skip: NEEDS_PDF_TOOLS }, async () => {
-  const { facts } = await measurePdf(join(FIXTURES, "link-span.pdf"), scratch);
+  const { facts } = await measurePdf(join(FIXTURES, "link-span.pdf"), new Bounds(scratch));
   assert.deepEqual(facts.links, [{ page: 1, text: "profiel van de gemeente", href: "https://example.nl/profiel" }]);
   assert.equal(facts.pdf.tagTextRead, true);
 });
 
 test("a PDF without tags: no structure, and every picture is without alternative", { skip: NEEDS_PDF_TOOLS }, async () => {
-  const { facts, tagTree } = await measurePdf(join(FIXTURES, "untagged.pdf"), scratch);
+  const { facts, tagTree } = await measurePdf(join(FIXTURES, "untagged.pdf"), new Bounds(scratch));
   assert.equal(facts.pdf.tagged, false);
   assert.equal(tagTree, null);
   assert.deepEqual(facts.headings, []);
@@ -529,7 +530,7 @@ test("a PDF without tags: no structure, and every picture is without alternative
 });
 
 test("a PDF that is only a picture of text is recognised as a scan", { skip: NEEDS_PDF_TOOLS || (TESSERACT ? false : "tesseract is not installed") }, async () => {
-  const { facts } = await measurePdf(join(FIXTURES, "scan.pdf"), scratch);
+  const { facts } = await measurePdf(join(FIXTURES, "scan.pdf"), new Bounds(scratch));
   assert.deepEqual(facts.pdf.scanPages, [1]);
   assert.equal(facts.pdf.pageText[0]!.characters, 0);
   assert.ok(facts.pdf.pageText[0]!.recognisedWords! >= 4);
@@ -565,7 +566,7 @@ test("a page with little text is a scan only when a picture on it holds words th
     { picture: { width: 380, height: 126, y: 300 } },
     { text: "12", picture: { width: 380, height: 420, y: 40 } },
   ]));
-  const { facts } = await measurePdf(pdf, scratch);
+  const { facts } = await measurePdf(pdf, new Bounds(scratch));
   assert.ok(facts.pdf.pageText[0]!.recognisedWords! >= 2, "recognition reads the title from the picture of the page");
   assert.deepEqual(facts.pdf.pageText[0]!.notInTextLayer, []);
   // In order: a title page, an empty page, a title page with a logo, a picture of text, and one with a page number in the text layer.
@@ -611,13 +612,13 @@ test("an empty line of pdfinfo stays empty and does not read the next line (#980
 test("a PDF with an empty title gets no title, and the name of its author is not in the facts (#980)", { skip: NEEDS_PDF_TOOLS }, async () => {
   const pdf = write(scratch, "zonder-titel.pdf", pdfWithInfo("<< /Title ( ) /Author (Voorbeeld Auteur) >>"));
   assert.match(execFileSync("pdfinfo", [pdf], { encoding: "utf8" }), /^Title: *\nAuthor: +Voorbeeld Auteur$/m, "the fixture prints an empty Title line right above the Author line");
-  const { facts, text, tagTree } = await measurePdf(pdf, scratch);
+  const { facts, text, tagTree } = await measurePdf(pdf, new Bounds(scratch));
   assert.equal(facts.title, null);
   assert.doesNotMatch(JSON.stringify({ facts, text, tagTree }), /Voorbeeld|Auteur|Author/);
 });
 
 test("a file that is no PDF gives a reason", { skip: NEEDS_PDF_TOOLS }, async () => {
-  await assert.rejects(measurePdf(write(scratch, "kapot.pdf", Buffer.from("dit is geen pdf")), scratch), /niet als pdf te lezen|wachtwoord/);
+  await assert.rejects(measurePdf(write(scratch, "kapot.pdf", Buffer.from("dit is geen pdf")), new Bounds(scratch)), /niet als pdf te lezen|wachtwoord/);
 });
 
 // ------------------------------------------------------------- the chain on a small site
@@ -1053,8 +1054,8 @@ test("a file nobody could place is read as text in another character set, and a 
   }
 });
 
-test("a report of 72 MB is within the limit, and a document above it is not fetched and names the limit of loep", async () => {
-  assert.ok(MAX_DOCUMENT_BYTES >= 150 * 1024 * 1024);
+test("a budget of 262 MB is within the limit, and a document above it is not fetched and names the limit of loep", async () => {
+  assert.ok(MAX_DOCUMENT_BYTES >= 262 * 1024 * 1024);
   const run = join(scratch, "run-too-large");
   mkdirSync(run, { recursive: true });
   await writeJson(join(run, "inventory.json"), { baseUrl: "https://site.example/", origin: "https://site.example", pages: [] });
@@ -1065,12 +1066,12 @@ test("a report of 72 MB is within the limit, and a document above it is not fetc
   const loaded = loadDocuments(run, chosen as never);
   const facts = loaded[0]!.facts!;
   assert.deepEqual([facts.status, facts.limit], ["failed", "size"]);
-  assert.equal(facts.reasonNl, "het bestand is met 251 MB groter dan de 250 MB die loep inleest");
+  assert.equal(facts.reasonNl, "het bestand is met 1025 MB groter dan de 1024 MB die loep inleest");
   // The limit travels to the evaluation, where the report reads it.
   const item = evaluationDocuments(loaded, { onSite: 1, byKind: { pdf: 1 }, elsewhere: 0, notChosen: 0, notChosenByKind: {} }, ["1.1.1"]).items[0]!;
   assert.deepEqual([item.status, item.limit, item.reasonNl], ["failed", "size", facts.reasonNl]);
   const [line] = await sweepStep("documents", { run });
-  assert.equal(line, "1 documenten: 0 ingelezen, 0 van een soort die niet wordt ingelezen, 0 niet op te halen of te openen, 1 niet ingelezen door een grens van loep");
+  assert.equal(line, "1 documenten: 0 ingelezen, 0 van een soort die niet wordt ingelezen, 0 niet op te halen of te openen, 1 niet ingelezen door een grens van loep of een programma dat ontbreekt");
 });
 
 /** A run whose sample is these files, served by a site of its own. */

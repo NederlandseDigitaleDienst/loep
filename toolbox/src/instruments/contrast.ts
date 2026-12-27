@@ -343,6 +343,30 @@ async function measureBelowTheLimit(page: Page, clip: ScreenshotClip, width: num
   return pieces;
 }
 
+/** Pictures without what floats over the page: one is enough unless something that is covered itself lies over something else. */
+const MAX_UNCOVERED_PICTURES = 4;
+
+/**
+ * Measures again what something fixed or sticky lies over, on a picture without it. On the first
+ * picture the colour of a chat button is what is seen around the text under it, but it is not the
+ * background of that text: it goes away when the user scrolls. Text on something fixed stays
+ * measured against that (`hideFloatingOver`).
+ */
+async function measureUncovered(page: Page, picture: () => Promise<Buffer>, items: { path: string[]; box: Positioned["box"]; measureOn: (image: PNG) => void }[]): Promise<void> {
+  let pending = items;
+  for (let round = 0; round < MAX_UNCOVERED_PICTURES && pending.length > 0; round++) {
+    try {
+      const { covered, later } = await call<{ covered: number[]; later: number[] }>(page, "hideFloatingOver", pending.map(({ path, box }) => ({ path, box })));
+      if (covered.length === 0) return;
+      const image = PNG.sync.read(await picture());
+      for (const index of covered) pending[index]!.measureOn(image);
+      pending = later.map((index) => pending[index]!);
+    } finally {
+      await call(page, "showFloating");
+    }
+  }
+}
+
 /** Measure the contrast of every piece of visible text, control and small graphic on the page as it is now. */
 /** Why a slider is not moved in an opened state: moving it gives it focus, and that can close what was opened. */
 export const STATE_NOT_MOVED = "In een geopende toestand doet loep dat niet, omdat de toestand kan sluiten als de schuif focus krijgt; op de pagina zelf is de schuif wel gemeten";
@@ -367,6 +391,11 @@ export async function pageContrast(page: Page, options: { moveSliders?: boolean 
   const measurements = runs.map((run) => measureHere(run, image));
   const controlResults = controls.map((control) => (below(control.box) ? { ...measureControl(control, image), outside: null, edge: null, fill: null, edgeRatio: null, fillRatio: null, outcome: "cantTell" as const } : measureControl(control, image)));
   const graphicResults = graphics.map((graphic) => (below(graphic.box) ? { ...measureGraphic(graphic, image), background: null, foreground: null, ratio: null, outcome: "cantTell" as const } : measureGraphic(graphic, image)));
+  await measureUncovered(page, async () => (await wholePageScreenshot(page)).image, [
+    ...runs.flatMap((run, index) => (below(run.box) || run.disabled ? [] : [{ path: run.path, box: run.box, measureOn: (picture: PNG) => void (measurements[index] = measure(run, picture)) }])),
+    ...controls.flatMap((control, index) => (below(control.box) ? [] : [{ path: control.path, box: control.box, measureOn: (picture: PNG) => void (controlResults[index] = measureControl(control, picture)) }])),
+    ...graphics.flatMap((graphic, index) => (below(graphic.box) ? [] : [{ path: graphic.path, box: graphic.box, measureOn: (picture: PNG) => void (graphicResults[index] = measureGraphic(graphic, picture)) }])),
+  ]);
   if (clip) {
     // What stands below the limit is measured in pictures further down the page, in the same state.
     const up = <T extends Boxed>(item: T, top: number): T => moved(item, 0, -top);
@@ -448,17 +477,28 @@ export async function elementContrast(page: Page, target: string[], options: { t
     };
   }, [target, options.textOnly === true] as const);
   if (!found) return null;
-  const image = PNG.sync.read(await page.screenshot({ animations: "disabled" }));
+  const picture = (): Promise<Buffer> => page.screenshot({ animations: "disabled" });
+  const image = PNG.sync.read(await picture());
   const [left, top] = found.scroll;
-  if (left !== found.original[0] || top !== found.original[1]) await page.evaluate(([x, y]) => window.scrollTo({ left: x!, top: y!, behavior: "instant" }), found.original);
   // Positions are relative to the page; the picture shows the window.
   const inWindow = <T extends Boxed>(item: T): T => moved(item, -left, -top);
   const onPage = <T extends Boxed>(item: T): T => moved(item, left, top);
-  const control = found.control ? onPage(measureControl(inWindow(found.control as unknown as Positioned), image)) : null;
+  const runs = found.runs as unknown as TextRun[];
+  const boundary = found.control as unknown as Positioned | null;
+  const drawing = found.graphic as unknown as Graphic | null;
+  const text = runs.map((run) => onPage(measure(inWindow(run), image)));
+  let control = boundary ? onPage(measureControl(inWindow(boundary), image)) : null;
+  let graphic = drawing ? onPage(measureGraphic(inWindow(drawing), image)) : null;
+  await measureUncovered(page, picture, [
+    ...runs.map((run, index) => ({ path: run.path, box: run.box, measureOn: (uncovered: PNG) => void (text[index] = onPage(measure(inWindow(run), uncovered))) })),
+    ...(boundary ? [{ path: boundary.path, box: boundary.box, measureOn: (uncovered: PNG) => void (control = onPage(measureControl(inWindow(boundary), uncovered))) }] : []),
+    ...(drawing ? [{ path: drawing.path, box: drawing.box, measureOn: (uncovered: PNG) => void (graphic = onPage(measureGraphic(inWindow(drawing), uncovered))) }] : []),
+  ]);
+  if (left !== found.original[0] || top !== found.original[1]) await page.evaluate(([x, y]) => window.scrollTo({ left: x!, top: y!, behavior: "instant" }), found.original);
   return {
-    text: (found.runs as unknown as TextRun[]).map((run) => onPage(measure(inWindow(run), image))),
-    control: control && (found.control as unknown as Positioned).customSlider ? await measureSlider(page, found.control as unknown as Positioned, control, options.notMoved ?? null) : control,
-    graphic: found.graphic ? onPage(measureGraphic(inWindow(found.graphic as unknown as Graphic), image)) : null,
+    text,
+    control: control && boundary?.customSlider ? await measureSlider(page, boundary, control, options.notMoved ?? null) : control,
+    graphic,
     shapes: (found.shapes as unknown as Shape[]).flatMap((shape) => measureShape(inWindow(shape), image).map(onPage)),
   };
 }
@@ -492,8 +532,12 @@ async function textContrastNow(page: Page, target: string[]): Promise<{ text: Co
   const right = Math.min(found.window[0], Math.ceil(Math.max(found.rect.x + found.rect.width, ...boxes.map((box) => box.right)) + CLIP_MARGIN));
   const bottom = Math.min(found.window[1], Math.ceil(Math.max(found.rect.y + found.rect.height, ...boxes.map((box) => box.bottom)) + CLIP_MARGIN));
   if (right - x < 1 || bottom - y < 1) return { text: [] };
-  const image = PNG.sync.read(await page.screenshot({ clip: { x, y, width: right - x, height: bottom - y }, animations: "disabled" }));
-  return { text: found.runs.map((run) => ({ ...measure({ ...run, box: { ...run.box, x: run.box.x - left - x, y: run.box.y - top - y } }, image), box: run.box })) };
+  const picture = (): Promise<Buffer> => page.screenshot({ clip: { x, y, width: right - x, height: bottom - y }, animations: "disabled" });
+  const measureOn = (run: TextRun, image: PNG): ContrastMeasurement => ({ ...measure({ ...run, box: { ...run.box, x: run.box.x - left - x, y: run.box.y - top - y } }, image), box: run.box });
+  const image = PNG.sync.read(await picture());
+  const text = found.runs.map((run) => measureOn(run, image));
+  await measureUncovered(page, picture, found.runs.map((run, index) => ({ path: run.path, box: run.box, measureOn: (uncovered: PNG) => void (text[index] = measureOn(run, uncovered)) })));
+  return { text };
 }
 
 /** The controls whose text usually changes colour under the pointer or with focus. */

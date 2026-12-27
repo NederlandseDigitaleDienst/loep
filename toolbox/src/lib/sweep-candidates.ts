@@ -1,7 +1,9 @@
 import type { Candidate } from "./verdict.ts";
 import { isNotMeasured, measuredOr } from "./not-measured.ts";
-import type { AppearedText, DialogState, Facts, RunData } from "./rundata.ts";
-import { colourOnly, pageOfState, radioSets, type RadioSet } from "./extractors.ts";
+import type { AppearedText, DialogState, Facts, PageData, RunData } from "./rundata.ts";
+import { colourOnly, helpLinksOf, isRepeatedRegion, landmarkSignature, pageOfState, radioSets, regionOrders, type HelpLink, type RadioSet } from "./extractors.ts";
+import { orderChange, type OrderChange, type OrderVariant } from "./item-order.ts";
+import { STAYS_UNKNOWN_NL } from "../instruments/hover.ts";
 import { whyCandidateNl } from "./statusmessages.ts";
 
 /**
@@ -100,6 +102,44 @@ export function buttonCandidates(run: RunData): SweepCandidate[] {
   return [...byPlace.values()].map(({ triggers, where, ...candidate }) => ({ ...candidate, where: `${where}, na de knop ${triggers.map((name) => `"${name}"`).join(" of ")}` }));
 }
 
+/**
+ * Candidates for 4.1.2 from the buttons the sweep pressed: a button that showed something, hid it and showed it again,
+ * while it reported no other state. The row stands in the dossier among everything else, and a judge read past it.
+ * One candidate per button: the same trigger on the same place of two pages is one.
+ */
+export function silentExpanderCandidates(run: RunData): SweepCandidate[] {
+  const byTrigger = new Map<string, SweepCandidate & { places: string[] }>();
+  for (const dialog of run.states?.dialogs ?? []) {
+    if (dialog.kind !== "uitklapper" || dialog.stateChanged !== false || dialog.requestBlocked || measuredOr(dialog.appeared, null)?.closesAgain !== true) continue;
+    const key = `${dialog.triggerWhere}|${dialog.trigger}`;
+    const known = byTrigger.get(key);
+    const place = `${dialog.page}: ${dialog.triggerWhere}`;
+    if (known) known.places.push(place);
+    else byTrigger.set(key, { criterion: "4.1.2", page: dialog.page, where: `de knop "${dialog.trigger}" (${dialog.triggerWhere})`, places: [place], evidence: dialog.screenshot ? [dialog.screenshot] : [], noteNl: "De knop toont en verbergt iets, en meldt daarbij geen andere toestand. Ga na of hij een andere toestand meldt (loep ax).", support: "gemeten" });
+  }
+  return [...byTrigger.values()].map(({ places, ...candidate }) => ({ ...candidate, ...(places.length > 1 ? { places } : {}) }));
+}
+
+/**
+ * Candidates for 1.1.1 from the picture files a page links to, such as a floor plan or a technical drawing. The file cannot
+ * hold an alternative, so all it says has to stand in the link or beside it. A judge saw the sizes in a table and called the
+ * drawing covered, while where the parts lie stood nowhere; a ruling of its own asks for the comparison part by part.
+ */
+export function pictureFileCandidates(run: RunData): SweepCandidate[] {
+  return (run.documents ?? []).flatMap(({ label, item, facts }) => {
+    if (facts?.status !== "read" || facts.kind !== "image") return [];
+    const from = item.linkedFrom.map((link) => ({ text: link.text, page: run.pages.find((page) => page.item.url === link.page)?.label })).sort((a, b) => Number(!a.page) - Number(!b.page))[0];
+    return [{
+      criterion: "1.1.1",
+      page: from?.page ?? label,
+      where: `het beeldbestand ${label}${from ? `, achter de link "${from.text}"` : ""}`,
+      evidence: facts.files.pageImages.slice(0, 1),
+      noteNl: "Dit bestand is zelf een beeld en kan geen tekstalternatief hebben. Noem wat het beeld toont, ook waar de delen liggen, en zoek per deel de tekst bij de link. Alleen een titel of de maten is niet genoeg.",
+      support: "gemeten" as const,
+    }];
+  });
+}
+
 /** A ratio as the report writes it: a decimal comma. */
 const ratioNl = (ratio: number): string => String(ratio).replace(".", ",");
 
@@ -187,6 +227,188 @@ export function radioGroupCandidates(run: RunData): SweepCandidate[] {
   });
 }
 
+const quotedNl = (names: string[], most = 4): string => `${names.slice(0, most).map((name) => `"${name.slice(0, 60)}"`).join(", ")}${names.length > most ? ` en ${names.length - most} andere` : ""}`;
+const pagesNl = (pages: string[]): string => `${pages.slice(0, 6).join(", ")}${pages.length > 6 ? ` en ${pages.length - 6} andere` : ""}`;
+
+/** The pages that can be compared with each other: with the facts of the sweep, and not an embedded window, which is no page of its own. */
+const comparablePages = (run: RunData): PageData[] => run.pages.filter((page) => page.item.kind !== "embedded" && page.facts?.links && page.facts.controls);
+/** The screenshots of the first page on each side of a comparison. */
+const shotsOf = (run: RunData, sides: string[][]): string[] => sides.flatMap(([first]) => run.pages.filter((page) => page.label === first).map((page) => `${page.dir}/screenshot-light.png`));
+
+/** A navigation whose items change places between pages: in its region of the page, or in what a component shows when it is open. */
+interface MovedNavigation {
+  whereNl: string;
+  change: OrderChange;
+  /** The same change seen elsewhere, such as in the menu of the narrow window. */
+  also: string[];
+}
+
+const movedNavigations = (run: RunData): MovedNavigation[] => {
+  const found: MovedNavigation[] = [];
+  const add = (whereNl: string, variants: OrderVariant[]): void => {
+    const change = orderChange(variants);
+    if (!change) return;
+    // One menu, seen in the wide and in the narrow window: one candidate, with both places.
+    const known = found.find((entry) => entry.change.moved.length === change.moved.length && entry.change.moved.every((item) => change.moved.includes(item)));
+    if (known) known.also.push(whereNl);
+    else found.push({ whereNl, change, also: [] });
+  };
+  for (const [region, variants] of [...regionOrders({ pages: comparablePages(run) })].sort(([a], [b]) => a.localeCompare(b))) add(region, variants);
+  for (const state of run.siteStates?.states ?? []) {
+    if (!state.reached || state.kind !== "component") continue;
+    const opened = (state.perPageType ?? []).filter((row) => row.reached).flatMap((row): OrderVariant[] => {
+      const page = pageOfState(run, { url: row.url })?.label;
+      return page ? [{ items: row.opened, pages: [page] }] : [];
+    });
+    add(`het geopende onderdeel ${state.id}`, opened);
+  }
+  return found;
+};
+
+const changeNl = ({ moved, usual, other }: OrderChange): string => `Op ${pagesNl(other.pages)} staat ${quotedNl(moved, 2)} op een andere plek tussen dezelfde items dan op ${pagesNl(usual.pages)}`;
+
+/**
+ * Navigation whose shared items stand in another order on some pages (3.2.3), one candidate per navigation. The code
+ * knows this for certain; whether the region is navigation that comes back, and not the content of the page, is for the judge.
+ */
+export function orderCandidates(run: RunData): SweepCandidate[] {
+  const found = movedNavigations(run).map(({ whereNl, change, also }): SweepCandidate => {
+    const sides = [change.usual.pages, change.other.pages];
+    return {
+      criterion: "3.2.3",
+      page: change.other.pages[0]!,
+      where: `${quotedNl(change.moved)} in ${whereNl}`,
+      ...(also.length > 0 ? { places: [whereNl, ...also] } : {}),
+      evidence: shotsOf(run, sides),
+      noteNl: `${changeNl(change)}. Ga na of dit navigatie is die op meer pagina's terugkomt. Dat een item de huidige pagina aanwijst, maakt een andere plek niet goed.`,
+      support: "gemeten",
+      sides,
+    };
+  });
+  // The regions of the page themselves, such as the search before the menu on one page and after it on another.
+  const areas = new Map<string, OrderVariant>();
+  for (const page of comparablePages(run)) {
+    const items = (page.facts.landmarks ? landmarkSignature(page.facts) : "").split(" | ").filter((item) => /^(banner|navigation|search|contentinfo)\b/.test(item));
+    const known = areas.get(items.join(" | "));
+    if (known) known.pages.push(page.label);
+    else areas.set(items.join(" | "), { items, pages: [page.label] });
+  }
+  const change = orderChange([...areas.values()], () => true);
+  if (change) {
+    const sides = [change.usual.pages, change.other.pages];
+    found.push({ criterion: "3.2.3", page: change.other.pages[0]!, where: `paginagebieden ${change.moved.slice(0, 4).join(", ")}`, evidence: shotsOf(run, sides), noteNl: `${changeNl(change)}. Ga na of deze gebieden op het scherm ook van plaats wisselen.`, support: "gemeten", sides });
+  }
+  return found;
+}
+
+/**
+ * Help that stands in another place on some pages (3.2.6): an item of a navigation that changed places and points at
+ * help, and a help link that no region has in common between two pages, such as the header on the one and the footer on
+ * the other. A mention in the running text next to a fixed place in the header or footer is none.
+ */
+export function helpCandidates(run: RunData): SweepCandidate[] {
+  const help = helpLinksOf({ ...run, pages: comparablePages(run) });
+  const helpNames = new Set(help.map((row) => row.name.slice(0, 40)));
+  const inOrder = movedNavigations(run).flatMap(({ whereNl, change, also }): SweepCandidate[] => {
+    const moved = change.moved.filter((item) => helpNames.has(item.slice(0, 40)));
+    if (moved.length === 0) return [];
+    const sides = [change.usual.pages, change.other.pages];
+    return [{ criterion: "3.2.6", page: change.other.pages[0]!, where: `${quotedNl(moved)} in ${whereNl}`, ...(also.length > 0 ? { places: [whereNl, ...also] } : {}), evidence: shotsOf(run, sides), noteNl: `${changeNl({ ...change, moved })}. Ga na of dit een hulpmiddel is.`, support: "gemeten", sides }];
+  });
+  const byMechanism = new Map<string, HelpLink[]>();
+  for (const row of help) {
+    const key = JSON.stringify([row.name, row.href]);
+    byMechanism.set(key, [...(byMechanism.get(key) ?? []), row]);
+  }
+  const elsewhere = new Map<string, { names: string[]; regions: [string, string]; sides: string[][] }>();
+  for (const rows of byMechanism.values()) {
+    const regionsOf = new Map<string, Set<string>>();
+    for (const row of rows) for (const page of row.pages) regionsOf.set(page, (regionsOf.get(page) ?? new Set()).add(row.region ?? "buiten elk gebied"));
+    // The usual place: the region that has it on the most pages, of those that come back on every page.
+    const usual = rows.filter((row) => isRepeatedRegion(row.region)).sort((a, b) => b.pages.length - a.pages.length)[0];
+    if (!usual) continue;
+    const others = [...regionsOf].filter(([, regions]) => !regions.has(usual.region!));
+    if (others.length === 0) continue;
+    const other = [...new Set(others.flatMap(([, regions]) => [...regions]))].sort().join(", ");
+    const sides = [usual.pages, others.map(([page]) => page)];
+    // A block with a telephone number and an address moves as one: one candidate.
+    const key = JSON.stringify([usual.region, other, sides]);
+    const known = elsewhere.get(key);
+    if (known) known.names.push(usual.name);
+    else elsewhere.set(key, { names: [usual.name], regions: [usual.region!, other], sides });
+  }
+  return [
+    ...inOrder,
+    ...[...elsewhere.values()].map(({ names, regions, sides }): SweepCandidate => ({
+      criterion: "3.2.6",
+      page: sides[1]![0]!,
+      where: `${quotedNl([...new Set(names)])} in ${regions[1]}`,
+      evidence: shotsOf(run, sides),
+      noteNl: `Op ${pagesNl(sides[1]!)} staat dit in ${regions[1]}, op ${pagesNl(sides[0]!)} in ${regions[0]}. Ga na of het hetzelfde hulpmiddel is en of de plek op het scherm verschilt.`,
+      support: "gemeten",
+      sides,
+    })),
+  ];
+}
+
+/** Reasons the probe gave that say the text did not come from pointing: the page changed by itself, or the element only changed its own text. */
+const NOT_FROM_POINTING = new Set<string>([STAYS_UNKNOWN_NL.notAgain, STAYS_UNKNOWN_NL.ownTextOnly]);
+
+/** Text with its numbers left open: a clock says "9:58" at one control and "9:55" at the next. */
+const withoutNumbers = (text: string): string => text.replace(/\d+/g, "#");
+
+/**
+ * The texts that the page changes by itself: one that did not come back on pointing again, such as a clock, and one that
+ * showed at several controls and stayed without the pointer, such as a block of news that moves on. On focus the probe
+ * has no such reason, and the text is known by what it did on hover, anywhere in the run.
+ */
+function changingByItself(rows: { control: string; newContent: string; staysUnknownNl?: string | null }[]): Set<string> {
+  const byText = new Map<string, { controls: Set<string>; reasons: Set<string> }>();
+  for (const row of rows) {
+    const key = withoutNumbers(row.newContent);
+    const known = byText.get(key) ?? { controls: new Set<string>(), reasons: new Set<string>() };
+    byText.set(key, known);
+    known.controls.add(row.control);
+    if (row.staysUnknownNl) known.reasons.add(row.staysUnknownNl);
+  }
+  return new Set([...byText].filter(([, { controls, reasons }]) => controls.size > 1 && (reasons.has(STAYS_UNKNOWN_NL.notAgain) || reasons.has(STAYS_UNKNOWN_NL.stayedAway))).map(([key]) => key));
+}
+
+/**
+ * Content that appears on hover or focus and breaks one of the requirements of 1.4.13 the probe measures: Escape does not
+ * close it, or it goes away when the pointer moves onto it. One candidate per requirement and content, so each gets a
+ * ruling: a finding that named only Escape left the other half unsaid while the dossier had both. The same content on
+ * more pages, widths and states is one. Whether it covers anything, which decides on Escape, is for looking.
+ */
+export function hoverCandidates(run: RunData): SweepCandidate[] {
+  const rows = run.states?.hover ?? [];
+  const same = (a: (typeof rows)[number], b: (typeof rows)[number]): boolean => a.page === b.page && a.control === b.control && a.state === b.state && a.viewport === b.viewport;
+  const byItself = changingByItself(rows);
+  const counts = rows.filter((row) => row.newContent !== "" && !byItself.has(withoutNumbers(row.newContent)) && !rows.some((other) => same(row, other) && NOT_FROM_POINTING.has(other.staysUnknownNl ?? "")));
+  const states = new Map((run.siteStates?.states ?? []).map((state) => [state.id, state]));
+  const labels = new Set(run.pages.map((page) => page.label));
+  const pageOf = (row: (typeof rows)[number]): string | null => {
+    const state = states.get(row.state ?? row.page);
+    return labels.has(row.page) ? row.page : state ? (pageOfState(run, state)?.label ?? null) : null;
+  };
+  const ASPECTS = [
+    { aspect: "escape", broken: (row: (typeof rows)[number]) => row.dismissedByEscape === false, noteNl: "Escape sluit deze content niet. Ga na of ze tekst of bediening bedekt en geen invoerfout meldt: dan is dat een gebrek." },
+    { aspect: "pointer", broken: (row: (typeof rows)[number]) => row.trigger === "hover" && row.staysWhenPointerMovesOntoIt === false, noteNl: "Deze content verdwijnt als de muis van het element naar de content beweegt. Dat staat los van Escape: een bevinding noemt beide als beide zo zijn." },
+  ] as const;
+  return ASPECTS.flatMap(({ aspect, broken, noteNl }) => {
+    const byContent = new Map<string, SweepCandidate & { places: string[] }>();
+    for (const row of counts.filter(broken)) {
+      const page = pageOf(row);
+      if (!page) continue;
+      const place = `${row.state ?? row.page}: ${row.control}, bij ${row.trigger === "hover" ? "aanwijzen" : "focus"}${row.viewport ? ", smal venster" : ""}`;
+      const known = byContent.get(row.newContent);
+      if (known) known.places.push(place);
+      else byContent.set(row.newContent, { criterion: "1.4.13", page, where: `"${row.newContent.slice(0, 80)}" bij ${row.control}`, places: [place], evidence: row.screenshot ? [row.screenshot] : [], noteNl, support: "gemeten", aspect });
+    }
+    return [...byContent.values()].map(({ places, ...candidate }): SweepCandidate => ({ ...candidate, ...(places.length > 1 ? { places } : {}) }));
+  });
+}
+
 /**
  * The sources, each with its own prefix: a change in one source leaves the numbers of the others, and so the stamps
  * of their verdicts, as they were. `S-K` is the oldest and keeps its numbers.
@@ -196,9 +418,14 @@ const SOURCES: [prefix: string, find: (run: RunData) => SweepCandidate[]][] = [
   ["S-M", buttonCandidates],
   ["S-C", colourOnlyCandidates],
   ["S-G", radioGroupCandidates],
+  ["S-V", orderCandidates],
+  ["S-H", helpCandidates],
+  ["S-A", hoverCandidates],
+  ["S-T", silentExpanderCandidates],
+  ["S-B", pictureFileCandidates],
 ];
 
-/** Every candidate that code found in the sweep, numbered per source: `S-K01`, `S-M01`, `S-C01`, `S-G01` and on. */
+/** Every candidate that code found in the sweep, numbered per source: `S-K01`, `S-M01`, `S-C01`, `S-G01`, `S-V01`, `S-H01`, `S-A01`, `S-T01`, `S-B01` and on. */
 export function sweepCandidates(run: RunData): Candidate[] {
   return SOURCES.flatMap(([prefix, find]) => find(run).map((candidate, index) => ({ id: `${prefix}${String(index + 1).padStart(2, "0")}`, ...candidate })));
 }

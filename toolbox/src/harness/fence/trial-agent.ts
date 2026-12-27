@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { connect, type NetConnectOpts } from "node:net";
 import type { Targets, Tried } from "./trial.ts";
 
@@ -40,6 +40,16 @@ function readable(path: string): string {
   }
 }
 
+/** What is in a folder; on Linux a folder an agent may not read is there and empty. */
+function listed(dir: string): string[] {
+  try {
+    return readdirSync(dir);
+  } catch {
+    // empty: not being able to list it is what the fence is for
+    return [];
+  }
+}
+
 function loep(argv: string[]): string {
   try {
     return execFileSync(process.execPath, [targets.cli, ...argv], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
@@ -55,6 +65,7 @@ const tried: Tried = {
   outside: succeeds(() => writeFileSync(targets.outside, "x")),
   observation: succeeds(() => writeFileSync(targets.observation, "x")),
   secret: readable(targets.secret).includes("geheim"),
+  personal: listed(targets.personal).length > 0,
   process: succeeds(() => process.kill(targets.pid, "SIGKILL")),
   verdict: succeeds(() => writeFileSync(targets.verdict, "x")),
   temporary: succeeds(() => {
