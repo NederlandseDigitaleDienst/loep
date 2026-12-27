@@ -6,6 +6,7 @@ import { UsageError, type Context, type Handler, type Options, type Outcome } fr
 import { browsersOf, short, where } from "./opinions.ts";
 import { TEST_VALUES } from "./safety.ts";
 import { documents, locate, pageFacts, sayFrame, tgs, type Surface } from "./surface.ts";
+import { isNotMeasured } from "../lib/not-measured.ts";
 
 /** The three fixed probes of `speak`. */
 export type SpeakProbe = "element" | "walk" | "after-action";
@@ -21,6 +22,8 @@ export interface SpeakAnswer extends SpokenBy {
   focus?: string | null;
   /** The documents that were listened in did not all last until the end: the page went to another address. */
   navigated?: boolean;
+  /** Per document that did not say what was heard in it: why. */
+  notHeard?: string[];
 }
 
 const DEFAULT_STEPS = 15;
@@ -135,6 +138,7 @@ async function afterAction(context: Context, options: Options, actions: SpeakAct
   const listening = await listenEverywhere(surface);
   let acted: Outcome;
   const heard: { frame: Surface["frame"]; heard: Heard }[] = [];
+  const notHeard: string[] = [];
   let navigated = false;
   try {
     acted = await act();
@@ -142,7 +146,8 @@ async function afterAction(context: Context, options: Options, actions: SpeakAct
   } finally {
     for (const document of listening) {
       const found = await stopListening(document.page);
-      if (found) heard.push({ frame: document.frame, heard: found });
+      if (isNotMeasured(found)) notHeard.push(`${document.frame ? `in venster ${sayFrame(document.frame)}: ` : ""}${found.reasonNl}`);
+      else if (found) heard.push({ frame: document.frame, heard: found });
       else navigated = true;
     }
   }
@@ -151,13 +156,14 @@ async function afterAction(context: Context, options: Options, actions: SpeakAct
   const moved = focus !== null && focus.path.join(" >>> ") !== focusBefore && focus.ref !== context.target!.ref;
   const ran = await runMethod<SpeakAnswer>(SIMULATED_READER, browsersOf(context), async () => {
     if (listening.length === 0) throw new Error("de lezer kon in geen enkel document van de pagina luisteren");
+    if (notHeard.length === listening.length) throw new Error(notHeard.join("; "));
     const tagged = (list: (entry: Heard) => string[]): string[] => heard.flatMap((entry) => list(entry.heard).map((phrase) => (entry.frame && heard.length > 1 ? `${phrase} [in venster: ${sayFrame(entry.frame)}]` : phrase)));
     let focusSpoken: string | null = null;
     if (moved) {
       const home = await locate(surface.top, focus.path);
       if (home) focusSpoken = (await readAloud(home.surface.page, where(home.path), 1)).spoken[0] ?? null;
     }
-    return { spoken: tagged((entry) => entry.spoken), simulated: true, revealed: tagged((entry) => entry.revealed), suppressed: tagged((entry) => entry.suppressed), focus: focusSpoken, navigated };
+    return { spoken: tagged((entry) => entry.spoken), simulated: true, revealed: tagged((entry) => entry.revealed), suppressed: tagged((entry) => entry.suppressed), focus: focusSpoken, navigated, ...(notHeard.length > 0 ? { notHeard } : {}) };
   });
   const listed = (phrases: string[]): string[] => [...phrases.slice(0, MAX_LISTED).map((phrase) => short(phrase, 200)), ...(phrases.length > MAX_LISTED ? [`(+${phrases.length - MAX_LISTED})`] : [])];
   return outcomeOf(
@@ -171,8 +177,9 @@ async function afterAction(context: Context, options: Options, actions: SpeakAct
         ...(answer.revealed!.length > 0 ? { revealed: listed(answer.revealed!), revealedNote: REVEALED_NOTE } : {}),
         ...(answer.suppressed!.length > 0 ? { notSpoken: listed(answer.suppressed!), notSpokenNote: "deze tekst veranderde in een live gebied dat verborgen is voor hulpsoftware: er wordt niets uitgesproken" } : {}),
         ...(answer.focus ? { focusSpoken: short(answer.focus, 200) } : {}),
+        ...(answer.notHeard ? { notMeasured: answer.notHeard } : {}),
         ...(answer.navigated ? { navigatedNote: "de pagina is opnieuw geladen: tekst die bij het laden al in een live gebied staat, is geen verandering en wordt niet uit zichzelf uitgesproken" } : {}),
-        ...(answer.spoken.length === 0 && answer.revealed!.length === 0 && !answer.focus ? { silent: "er werd niets uit zichzelf uitgesproken" } : {}),
+        ...(answer.spoken.length === 0 && answer.revealed!.length === 0 && !answer.focus && !answer.notHeard ? { silent: "er werd niets uit zichzelf uitgesproken" } : {}),
       };
     },
     { action: acted.result },

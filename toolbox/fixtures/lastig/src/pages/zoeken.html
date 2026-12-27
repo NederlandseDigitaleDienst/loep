@@ -1,0 +1,14 @@
+<h1>Zoeken</h1>
+<form role="search" action="/zoeken.html" method="get">
+  <label for="zoekterm">Zoekwoord</label>
+  <div class="zoekvak"><input type="search" id="zoekterm" name="q"><button type="submit" id="zoekknop" aria-label="<!--@bad 2.5.3-zoekknop-->Opdracht geven<!--@good-->Zoeken op deze website<!--@end-->">Zoeken</button></div>
+  <label class="vinkje"><input type="checkbox" name="archief" value="1"><span class="vak"></span> Ook in het archief</label>
+</form>
+<form action="/zoeken.html" method="get">
+  <div class="veld"><label for="volgorde">Volgorde</label>
+  <select id="volgorde" name="volgorde" style="min-height:44px"><option value="nieuw">Nieuwste eerst</option><option value="oud">Oudste eerst</option></select>
+  <!--@bad 3.2.2-volgorde--><!--@good--><button type="submit">Toepassen</button><!--@end--></div>
+</form>
+<h2>Uw resultaten</h2>
+<p>U hebt nog niets gezocht.</p>
+<p><button type="button" class="stil" id="bewaren"<!--@bad 1.4.3-bewaren--><!--@good--> disabled<!--@end-->>Bewaar deze zoekvraag</button></p>

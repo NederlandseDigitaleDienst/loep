@@ -1,0 +1,27 @@
+<h1>Een plek reserveren</h1>
+<p>Reserveer een picknickplek voor een groep. U ziet eerst een overzicht; er wordt nog niets verstuurd.</p>
+<div class="overzicht" id="overzicht" role="group" aria-labelledby="overzicht-kop" tabindex="-1" hidden><h2 id="overzicht-kop">Er klopt nog iets niet</h2><ul></ul></div>
+<form id="reservering" novalidate>
+  <div class="veld"><label for="naam">Naam (verplicht)</label><input type="text" id="naam" name="naam" autocomplete="name" required><p class="meldregel" id="naam-melding" hidden></p></div>
+  <div class="veld"><label for="email">E-mailadres (verplicht)</label><input type="email" id="email" name="email" autocomplete="email" required><div role="alert"><p class="meldregel" id="email-melding" hidden></p></div></div>
+  <button type="button" id="voorbeeld" aria-expanded="false" aria-controls="voorbeeldtekst">Toon een voorbeeld</button>
+  <p id="voorbeeldtekst" hidden>Voorbeeld: 12 personen, picknickplek bij het zuiderstrand, met barbecue.</p>
+  <div class="veld">
+    <span class="veldnaam" id="plek-naam">Plek</span>
+    <div class="keuze"><div class="keuze-vak" id="keuzevak"><span class="waarde">Kies een plek</span><input type="text" id="plek" role="combobox" aria-labelledby="plek-naam" aria-autocomplete="none" aria-expanded="false" aria-controls="plekken" aria-haspopup="listbox" autocomplete="off"></div>
+      <ul id="plekken" role="listbox" aria-labelledby="plek-naam" hidden><li role="option" id="plek-1" aria-selected="false">Zuiderstrand</li><li role="option" id="plek-2" aria-selected="false">Noordbaai</li><li role="option" id="plek-3" aria-selected="false">Speelweide</li></ul></div>
+  </div>
+  <div class="veld"><label for="personen" class="met-uitleg">Aantal personen</label><button type="button" class="uitlegknop" id="uitlegknop" aria-label="Uitleg bij het aantal personen" aria-expanded="false" aria-controls="groepsuitleg"><span aria-hidden="true">?</span></button>
+    <p id="groepsuitleg" hidden>Tel kinderen jonger dan 4 jaar niet mee.</p>
+    <input type="number" id="personen" name="personen" min="1" max="40"></div>
+  <div class="groepstitel"><!--@bad 1.3.1-groepstitel-->Extra wensen<!--@good--><h3>Extra wensen</h3><!--@end--></div>
+  <p>Deze keuzes zijn gratis.</p>
+  <p class="veldnaam" id="meenemen">Wat neemt u mee?</p>
+  <div class="vinkjes">
+    <label><input type="checkbox" name="mee" value="barbecue"<!--@bad 1.3.1-keuzevraag--><!--@good--> aria-describedby="meenemen"<!--@end-->> Barbecue</label>
+    <label><input type="checkbox" name="mee" value="tent"<!--@bad 1.3.1-keuzevraag--><!--@good--> aria-describedby="meenemen"<!--@end-->> Partytent</label>
+    <label><input type="checkbox" name="mee" value="muziek"<!--@bad 1.3.1-keuzevraag--><!--@good--> aria-describedby="meenemen"<!--@end-->> Muziek</label>
+  </div>
+  <p><button type="submit" class="hoofdknop" id="bekijk">Bekijk het overzicht</button></p>
+  <p id="klaar" role="status"></p>
+</form>

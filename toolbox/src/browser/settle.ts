@@ -186,7 +186,7 @@ export const LAYOUT_CAP_MS = 2000;
  */
 export async function waitForStableLayout(page: Page, { quietMs = LAYOUT_QUIET_MS, capMs = LAYOUT_CAP_MS }: { quietMs?: number; capMs?: number } = {}): Promise<number | null> {
   const began = performance.now();
-  const read = (): Promise<string | null> => call<string>(page, "layoutSignature").catch(() => null);
+  const read = (): Promise<string | null> => call<string>(page, "layoutSignature").catch(() => null); // empty: a layout that cannot be read never counts as stable
   let last = await read();
   let since = performance.now();
   for (;;) {

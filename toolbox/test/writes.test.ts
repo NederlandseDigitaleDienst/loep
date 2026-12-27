@@ -23,6 +23,7 @@ import { DEFAULT_DAEMON_LIMITS, GREETING_MS, MESSAGE_VALUES, Politeness, scopeFo
 import { openSurface } from "../src/session/surface.ts";
 import { startServer, type FixtureServer } from "./fixtures/session-site/server.ts";
 import { tempDir } from "./temp-dir.ts";
+import { type SpokenByItself } from "../src/instruments/methods/speech.ts";
 
 const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 let site: FixtureServer;
@@ -412,10 +413,10 @@ test("the form probe tries what a visitor does and says so when nothing at all f
     assert.deepEqual([sound!.outcome!.request, sound!.outcome!.requests, sound!.outcome!.nothing], [writes ? "verstuurd" : "tegengehouden", ["POST /submit"], false]);
     assert.deepEqual(sound!.liveRegionMessages, [writes ? "Bedankt voor uw bericht." : "Versturen is niet gelukt."]);
     // A simulated screen reader listened to each submission: what it said by itself is in the attempt, with the reader named as simulated.
-    assert.match(sound!.spokenByItself!.reader, /^virtual-screen-reader \d+\.\d+\.\d+ \(nagebootst\)$/);
-    assert.deepEqual([sound!.spokenByItself!.spoken, sound!.spokenByItself!.revealed, sound!.spokenByItself!.notSpoken], [[writes ? "polite: Bedankt voor uw bericht." : "polite: Versturen is niet gelukt."], [], []]);
-    assert.deepEqual(silent!.spokenByItself!.spoken, []);
-    assert.deepEqual(forms[0]!.attempts.find((attempt) => attempt.input === "leeg verstuurd")!.spokenByItself!.spoken, ["assertive: Vul een bericht in."]);
+    assert.match((sound!.spokenByItself as SpokenByItself).reader, /^virtual-screen-reader \d+\.\d+\.\d+ \(nagebootst\)$/);
+    assert.deepEqual([(sound!.spokenByItself as SpokenByItself).spoken, (sound!.spokenByItself as SpokenByItself).revealed, (sound!.spokenByItself as SpokenByItself).notSpoken], [[writes ? "polite: Bedankt voor uw bericht." : "polite: Versturen is niet gelukt."], [], []]);
+    assert.deepEqual((silent!.spokenByItself as SpokenByItself).spoken, []);
+    assert.deepEqual((forms[0]!.attempts.find((attempt) => attempt.input === "leeg verstuurd")!.spokenByItself as SpokenByItself).spoken, ["assertive: Vul een bericht in."]);
     assert.deepEqual(sound!.sent, writes ? [{ method: "POST", path: "/submit", status: 200 }] : undefined);
     // Only the form that works reached the server, and only as a visitor fills it in: the test text is no address for the link.
     assert.deepEqual(writesReceived(), writes ? ["POST 127.0.0.1/submit"] : []);

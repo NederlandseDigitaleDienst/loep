@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="nl">
+<head><meta charset="utf-8"><title>Speler die het bestand zelf laadt - Testsite sessie</title><link rel="stylesheet" href="/site.css"></head>
+<body>
+<main><h1>Speler die het bestand zelf laadt</h1>
+<!-- One button starts and stops, and the file is only set when it is used: play() before that leaves the video without a file, but not paused. -->
+<div class="speler"><video id="film" width="320" height="60" preload="none"></video><button type="button" id="speel">Afspelen</button><button type="button" id="tekst" hidden>Ondertitels</button></div>
+</main>
+<script>
+const film = document.getElementById("film");
+const play = document.getElementById("speel");
+play.addEventListener("click", () => {
+  if (!film.getAttribute("src")) film.src = "/tone.wav";
+  if (film.paused) film.play().catch(() => {}); else film.pause();
+});
+film.addEventListener("playing", () => { play.textContent = "Pauzeren"; document.getElementById("tekst").hidden = false; });
+film.addEventListener("pause", () => { play.textContent = "Afspelen"; });
+document.getElementById("tekst").addEventListener("click", () => fetch("/captions.vtt"));
+</script>
+</body>
+</html>

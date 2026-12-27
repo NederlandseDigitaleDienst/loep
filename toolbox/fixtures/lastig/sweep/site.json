@@ -1,0 +1,395 @@
+{
+  "version": 1,
+  "baseUrl": "{origin}/",
+  "descriptionNl": "Dit is de website van een recreatieschap. Bezoekers zoeken er routes en zwemplekken op een kaart, kijken wanneer het gebied open is en kiezen een plek voor een picknick. Er is nieuws met een film, een ontwerp met een tekening en een pagina in het Engels. Bij het eerste bezoek staat er een korte melding over cookies die met een knop weggaat.",
+  "pageTypes": [
+    {
+      "id": "start",
+      "descriptionNl": "Startpagina met een wisselend bericht, nieuws en een aankondiging met beeld",
+      "representative": "{origin}/",
+      "pages": [
+        "{origin}/"
+      ]
+    },
+    {
+      "id": "routes",
+      "descriptionNl": "Lijst met routes en een paneel om op soort te kiezen",
+      "representative": "{origin}/routes.html",
+      "pages": [
+        "{origin}/routes.html"
+      ]
+    },
+    {
+      "id": "kaart",
+      "descriptionNl": "Getekende kaart met lagen die aan en uit kunnen",
+      "representative": "{origin}/kaart.html",
+      "pages": [
+        "{origin}/kaart.html"
+      ]
+    },
+    {
+      "id": "reserveren",
+      "descriptionNl": "Formulier om een picknickplek te kiezen; het verstuurt niets",
+      "representative": "{origin}/reserveren.html",
+      "pages": [
+        "{origin}/reserveren.html"
+      ]
+    },
+    {
+      "id": "openingstijden",
+      "descriptionNl": "Openingstijden met tabbladen, een toelichting en een brede tabel",
+      "representative": "{origin}/openingstijden.html",
+      "pages": [
+        "{origin}/openingstijden.html"
+      ]
+    },
+    {
+      "id": "ontwerp",
+      "descriptionNl": "Toelichting op een ontwerp met tekening, tabel en bestanden",
+      "representative": "{origin}/ontwerp.html",
+      "pages": [
+        "{origin}/ontwerp.html"
+      ]
+    },
+    {
+      "id": "vragen",
+      "descriptionNl": "Veelgestelde vragen onder elkaar, met een kop die blijft staan",
+      "representative": "{origin}/veelgesteld.html",
+      "pages": [
+        "{origin}/veelgesteld.html"
+      ]
+    },
+    {
+      "id": "engels",
+      "descriptionNl": "Uitleg in het Engels",
+      "representative": "{origin}/visitors.html",
+      "pages": [
+        "{origin}/visitors.html"
+      ]
+    },
+    {
+      "id": "bericht-film",
+      "descriptionNl": "Nieuwsbericht met een voorleesknop en een film in een speler van een andere partij",
+      "representative": "{origin}/nieuws/fietsenstalling.html",
+      "pages": [
+        "{origin}/nieuws/fietsenstalling.html"
+      ]
+    },
+    {
+      "id": "bericht-fotos",
+      "descriptionNl": "Nieuwsbericht met foto's",
+      "representative": "{origin}/nieuws/bosloop.html",
+      "pages": [
+        "{origin}/nieuws/bosloop.html"
+      ]
+    },
+    {
+      "id": "zoeken",
+      "descriptionNl": "Zoekpagina met een keuze voor de volgorde",
+      "representative": "{origin}/zoeken.html",
+      "pages": [
+        "{origin}/zoeken.html"
+      ]
+    },
+    {
+      "id": "overzicht",
+      "descriptionNl": "Lijst van alle pagina's",
+      "representative": "{origin}/overzicht.html",
+      "pages": [
+        "{origin}/overzicht.html"
+      ]
+    },
+    {
+      "id": "niet-gevonden",
+      "descriptionNl": "Foutpagina voor een onbekend adres",
+      "representative": "{origin}/deze-pagina-bestaat-niet-toegankelijkheidsonderzoek",
+      "pages": [
+        "{origin}/deze-pagina-bestaat-niet-toegankelijkheidsonderzoek"
+      ]
+    }
+  ],
+  "blockers": [
+    {
+      "id": "melding",
+      "kind": "cookie-banner",
+      "descriptionNl": "Melding over cookies met de knop Begrepen",
+      "recipe": "blocker-melding",
+      "postcondition": {
+        "kind": "gone",
+        "selector": "#melding"
+      }
+    }
+  ],
+  "components": [
+    {
+      "id": "menu",
+      "type": "menu",
+      "descriptionNl": "Menu achter een knop. Staat op elke pagina; geopend op de startpagina",
+      "pageTypes": [
+        "start"
+      ],
+      "viewport": null,
+      "recipe": "component-menu",
+      "postcondition": {
+        "kind": "visible",
+        "selector": "#menu"
+      }
+    },
+    {
+      "id": "menu-smal",
+      "type": "menu",
+      "descriptionNl": "Hetzelfde menu op een klein scherm, waar het hoger is dan zijn vak",
+      "pageTypes": [
+        "start"
+      ],
+      "viewport": {
+        "maxWidth": 640
+      },
+      "recipe": "component-menu-smal",
+      "postcondition": {
+        "kind": "visible",
+        "selector": "#menu"
+      }
+    },
+    {
+      "id": "filterpaneel",
+      "type": "other",
+      "descriptionNl": "Paneel met soorten route, met een donker vlak erachter",
+      "pageTypes": [
+        "routes"
+      ],
+      "viewport": null,
+      "recipe": "component-filterpaneel",
+      "postcondition": {
+        "kind": "visible",
+        "selector": "#filterpaneel"
+      }
+    },
+    {
+      "id": "filter-gekozen",
+      "type": "other",
+      "descriptionNl": "Lijst met routes nadat Fietsen is gekozen",
+      "pageTypes": [
+        "routes"
+      ],
+      "viewport": null,
+      "recipe": "component-filter-gekozen",
+      "postcondition": {
+        "kind": "gone",
+        "selector": "#routes > li[data-soort=\"wandel\"]:not([hidden])"
+      }
+    },
+    {
+      "id": "plekkenlijst",
+      "type": "other",
+      "descriptionNl": "Keuzelijst voor de plek, met drie plekken",
+      "pageTypes": [
+        "reserveren"
+      ],
+      "viewport": null,
+      "recipe": "component-plekkenlijst",
+      "postcondition": {
+        "kind": "visible",
+        "selector": "#plekken"
+      }
+    },
+    {
+      "id": "leeg-overzicht",
+      "type": "form",
+      "descriptionNl": "Het formulier na Bekijk het overzicht zonder iets in te vullen",
+      "pageTypes": [
+        "reserveren"
+      ],
+      "viewport": null,
+      "recipe": "component-leeg-overzicht",
+      "postcondition": {
+        "kind": "visible",
+        "selector": "#overzicht"
+      },
+      "variants": [
+        "clean"
+      ]
+    },
+    {
+      "id": "leeg-overzicht",
+      "type": "form",
+      "descriptionNl": "Het formulier na Bekijk het overzicht zonder iets in te vullen",
+      "pageTypes": [
+        "reserveren"
+      ],
+      "viewport": null,
+      "recipe": "component-leeg-overzicht",
+      "postcondition": {
+        "kind": "visible",
+        "selector": "#naam[style*=\"border\"]"
+      },
+      "variants": [
+        "defect"
+      ]
+    },
+    {
+      "id": "uitleg",
+      "type": "tooltip",
+      "descriptionNl": "Uitleg bij het aantal personen achter een vraagteken",
+      "pageTypes": [
+        "reserveren"
+      ],
+      "viewport": null,
+      "recipe": "component-uitleg",
+      "postcondition": {
+        "kind": "visible",
+        "selector": "#groepsuitleg"
+      }
+    },
+    {
+      "id": "tab-winter",
+      "type": "tabs",
+      "descriptionNl": "Tabbladen Zomer en Winter; Winter is gekozen",
+      "pageTypes": [
+        "openingstijden"
+      ],
+      "viewport": null,
+      "recipe": "component-tab-winter",
+      "postcondition": {
+        "kind": "visible",
+        "selector": "#blad-2"
+      }
+    },
+    {
+      "id": "toelichting",
+      "type": "tooltip",
+      "descriptionNl": "Toelichting bij het woord bloktijd, bij focus",
+      "pageTypes": [
+        "openingstijden"
+      ],
+      "viewport": null,
+      "recipe": "component-toelichting",
+      "postcondition": {
+        "kind": "visible",
+        "selector": "#toelichting-1"
+      }
+    },
+    {
+      "id": "feestdagen",
+      "type": "accordion",
+      "descriptionNl": "Feestdagen achter een knop",
+      "pageTypes": [
+        "openingstijden"
+      ],
+      "viewport": null,
+      "recipe": "component-feestdagen",
+      "postcondition": {
+        "kind": "visible",
+        "selector": "#feestdagen"
+      }
+    },
+    {
+      "id": "speler",
+      "type": "player",
+      "descriptionNl": "Videospeler van een andere partij, terwijl de film speelt",
+      "pageTypes": [
+        "bericht-film"
+      ],
+      "viewport": null,
+      "recipe": "component-speler",
+      "postcondition": {
+        "kind": "text-visible",
+        "text": "Pauzeren",
+        "frame": "{thirdParty}/speler.html"
+      },
+      "frame": "{thirdParty}/speler.html"
+    },
+    {
+      "id": "lagen",
+      "type": "other",
+      "descriptionNl": "Aankruisvakjes voor de lagen Zwemplekken en Parkeerplaatsen",
+      "pageTypes": [
+        "kaart"
+      ],
+      "viewport": null,
+      "recipe": null,
+      "postcondition": null,
+      "notOpenedNl": "Niet als eigen toestand bewaard: de lagen staan al aan en de veegronde loopt ze zelf langs."
+    },
+    {
+      "id": "voorbeeld",
+      "type": "other",
+      "descriptionNl": "Knop Toon een voorbeeld",
+      "pageTypes": [
+        "reserveren"
+      ],
+      "viewport": null,
+      "recipe": null,
+      "postcondition": null,
+      "notOpenedNl": "Niet als eigen toestand bewaard: de proef op muisknoppen drukt de knop zelf in."
+    },
+    {
+      "id": "wissel",
+      "type": "carousel",
+      "descriptionNl": "Wisselend bericht met de knop Wisselen stoppen",
+      "pageTypes": [
+        "start"
+      ],
+      "viewport": null,
+      "recipe": null,
+      "postcondition": null,
+      "notOpenedNl": "Niet als eigen toestand bewaard: de tekst wisselt vanzelf."
+    },
+    {
+      "id": "zoekformulieren",
+      "type": "search",
+      "descriptionNl": "Zoekveld Zoekwoord en keuzelijst Volgorde",
+      "pageTypes": [
+        "zoeken"
+      ],
+      "viewport": null,
+      "recipe": null,
+      "postcondition": null,
+      "notOpenedNl": "Niet als eigen toestand bewaard: versturen laadt dezelfde pagina opnieuw."
+    },
+    {
+      "id": "voorlezen",
+      "type": "other",
+      "descriptionNl": "Knop van een voorleesdienst van een andere partij: Lees deze pagina voor, of Listen to the text of this page",
+      "pageTypes": [
+        "bericht-film"
+      ],
+      "viewport": null,
+      "recipe": null,
+      "postcondition": null,
+      "notOpenedNl": "Niet als eigen toestand bewaard: de knop leest alleen voor."
+    },
+    {
+      "id": "bewaren",
+      "type": "other",
+      "descriptionNl": "Knop Bewaar deze zoekvraag",
+      "pageTypes": [
+        "zoeken"
+      ],
+      "viewport": null,
+      "recipe": null,
+      "postcondition": null,
+      "notOpenedNl": "Niet als eigen toestand bewaard: na een klik verscheen er niets nieuws."
+    }
+  ],
+  "processes": [],
+  "content": [
+    {
+      "id": "film",
+      "kind": "video",
+      "descriptionNl": "Film over de fietsenstalling in de speler van een andere partij",
+      "pageTypes": [
+        "bericht-film"
+      ]
+    }
+  ],
+  "frames": [
+    {
+      "address": "{thirdParty}/speler.html",
+      "class": "own-content",
+      "descriptionNl": "Videospeler bij het bericht over de fietsenstalling",
+      "reasonNl": "Eigen film van het recreatieschap in een gekozen speler."
+    }
+  ],
+  "notesNl": []
+}

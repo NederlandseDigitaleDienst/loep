@@ -13,6 +13,7 @@ import { documents } from "../src/commands/documents.ts";
 import { states } from "../src/commands/states.ts";
 import { launchBrowser, loadPage, newContext } from "../src/browser/session.ts";
 import { readJson, sha256File, writeJson } from "../src/lib/canonical.ts";
+import { DEFAULT_AT_ONCE } from "../src/lib/atonce.ts";
 import { runSlowedBy429, setSlowAfter429MsForFixture, slowedAfter429Nl } from "../src/lib/pace.ts";
 import { sweepIncompleteNl, sweepRunGaps } from "../src/lib/sweep-coverage.ts";
 import { pageStampPath, STATES_UNITS } from "../src/lib/sweepstamp.ts";
@@ -291,7 +292,8 @@ test("collect stops at a site that went down, keeps what it measured, and measur
     // The sample's last four pages do not answer: the third of them makes it an outage, and the fourth is not asked for.
     for (const path of paths.slice(1)) dead.add(path);
     asked.length = 0;
-    await assert.rejects(collect({ run }), SiteUnavailable);
+    // One page at a time, so that the order of the failures is the order of the pages.
+    await assert.rejects(collect({ run, atOnce: 1 }), SiteUnavailable);
     assert.ok(!asked.includes("/vier"), "the site is left alone");
     const facts = (nr: number): string => join(run, "pages", `p${nr}`, "facts.json");
     assert.ok(existsSync(facts(1)));
@@ -310,6 +312,26 @@ test("collect stops at a site that went down, keeps what it measured, and measur
     const loaded = await loadRun(run);
     assert.match(sweepRunGaps(loaded).pagesLoaded[0]!.missingNl, /de site gaf geen antwoord, dus wacht eerst een kwartier en draai collect dan opnieuw voor deze pagina\.$/);
     assert.match(sweepIncompleteNl(loaded)!, /De site gaf geen antwoord: wacht eerst een kwartier\. Draai sweep opnieuw en daarna tasks$/);
+  } finally {
+    dead.clear();
+    setRunBlockade(null);
+    setRunScope(null);
+  }
+});
+
+test("with several pages at once a site that went down gets no page more than those that were open already", { timeout: 600_000 }, async () => {
+  const paths = ["/", ...Array.from({ length: 9 }, (_, index) => `/weg-${index + 1}`)];
+  const run = await sampledRun(paths);
+  setRunScope(run);
+  setRunBlockade(run);
+  try {
+    for (const path of paths.slice(1)) dead.add(path);
+    asked.length = 0;
+    await assert.rejects(collect({ run }), SiteUnavailable);
+    // Three failures make it an outage; at that moment at most the other two of the three lanes have a page open.
+    const gone = paths.slice(1).filter((path) => asked.includes(path));
+    assert.ok(gone.length >= 3 && gone.length <= 3 + DEFAULT_AT_ONCE - 1, `asked for ${gone.join(", ")}`);
+    assert.ok(!existsSync(join(run, "manifest.json")));
   } finally {
     dead.clear();
     setRunBlockade(null);

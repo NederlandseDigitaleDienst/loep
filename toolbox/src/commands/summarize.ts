@@ -86,7 +86,7 @@ const stoppingDefects = (evaluation: Evaluation): string[] => (deriveReport(eval
 async function standing(runDir: string, sourceSha256: string): Promise<"none" | "current" | SummaryStaleReason> {
   if (!existsSync(join(runDir, PROPOSAL))) return "none";
   if (!existsSync(join(runDir, STAMP))) return "unchecked";
-  // A stamp that cannot be read is no stamp: the summary is optional, and no command may stop on it.
+  // empty: a stamp that cannot be read is no stamp: the summary is optional, and no command may stop on it.
   const stamp = await readJson<SummaryStamp>(join(runDir, STAMP)).catch(() => null);
   if (!stamp || stamp.proposalSha256 !== (await sha256File(join(runDir, PROPOSAL)))) return "unchecked";
   if (stamp.sourceSha256 !== sourceSha256) return "report";
@@ -129,6 +129,7 @@ async function writeReadTask(runDir: string, evaluation: Evaluation, proposal: S
   const absoluteRun = resolve(runDir);
   const cli = resolve(new URL("../cli.ts", import.meta.url).pathname);
   // A verdict on an earlier text is not left where the next reader writes: it goes to the work folder of the writer, who needed it to repair.
+  // empty: a reading that is still being written stays where it is
   const earlier = existsSync(join(runDir, READING)) ? await readJson<SummaryReading | null>(join(runDir, READING)).catch(() => null) : undefined;
   // Only a reading that names another text is moved; one a reader is still working on, or that another command moved just now, is left alone.
   if (typeof earlier?.proposalSha256 === "string" && earlier.proposalSha256 !== (await sha256File(join(runDir, PROPOSAL)))) await rename(join(runDir, READING), join(await makeWorkDir(runDir, WORK), `lezing-${new Date().toISOString().replace(/[:.]/g, "-")}.json`)).catch(() => undefined);
@@ -183,6 +184,7 @@ export async function summaryInto(runDir: string, evaluation: Evaluation): Promi
     evaluation.executiveSummary = { status: "stale", reason: state };
     return { ...none, summary: "stale", reason: state };
   }
+  // empty: a proposal that cannot be read counts as not checked
   const proposal = await readJson<SummaryProposal | null>(join(runDir, PROPOSAL)).catch(() => null);
   if (!proposal) {
     evaluation.executiveSummary = { status: "stale", reason: "unchecked" };
@@ -278,6 +280,7 @@ export async function checkReading(runDir: string): Promise<{ problems: string[]
   const evaluation = await readEvaluation(join(runDir, "evaluation.json"));
   const source = summarySourceText(evaluation);
   if (!existsSync(join(runDir, PROPOSAL))) return { problems: [`${PROPOSAL} ontbreekt; er is geen samenvatting om te lezen`], refuted: [] };
+  // empty: the problem below says that it is no summary that can be read
   const proposal = await readJson<SummaryProposal | null>(join(runDir, PROPOSAL)).catch(() => null);
   if (!Array.isArray(proposal?.paragraphs) || proposal.paragraphs.some((paragraph) => typeof paragraph?.textNl !== "string")) return { problems: [`${PROPOSAL} is geen samenvatting die te lezen is; draai eerst check-summary`], refuted: [] };
   const read = await standingReading(runDir, proposal, source);

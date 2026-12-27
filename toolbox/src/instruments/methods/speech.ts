@@ -4,6 +4,7 @@ import type { Frame, Page } from "playwright";
 import type { MethodResult } from "../methods.ts";
 import { ensureHelpers, packageSource } from "./capsule.ts";
 import { packageVersion } from "./registry.ts";
+import { orDocumentGone, type NotMeasured } from "../../lib/not-measured.ts";
 
 /** The id of the simulated screen reader in the register of methods. */
 export const SIMULATED_READER = "virtual-screen-reader";
@@ -12,7 +13,7 @@ export const SIMULATED_READER = "virtual-screen-reader";
 export const SIMULATED_NOTE = "nagebootste schermlezer die de standaard volgt, geen echte: eigenaardigheden van NVDA, JAWS of VoiceOver ziet hij niet. Rollen en toestanden staan in het Engels, zoals de standaard ze noemt";
 
 /** Said when a region was hidden before the action and shows now. */
-export const REVEALED_NOTE = "dit gebied stond voor de handeling verborgen en is nu zichtbaar. De standaard legt niet vast of een schermlezer dat uitspreekt en echte schermlezers verschillen erin: probeer het met een echte schermlezer. Zeker is het alleen als het gebied al zichtbaar en leeg in de pagina staat en daarna tekst krijgt";
+export const REVEALED_NOTE = "dit gebied was voor de handeling verborgen of stond nog niet in de pagina, en is nu zichtbaar. De standaard legt niet vast of een schermlezer dat uitspreekt en echte schermlezers verschillen erin: probeer het met een echte schermlezer. In de proeven van loep werd een gebied met role=alert dan wel voorgelezen (NVDA met Chrome, en VoiceOver met Safari als het verborgen was) en een gebied met role=status niet. Zeker is het alleen als het gebied al zichtbaar en leeg in de pagina staat en daarna tekst krijgt";
 
 const INPAGE_SPEECH = readFileSync(fileURLToPath(new URL("./inpage-speech.js", import.meta.url)), "utf8");
 
@@ -74,7 +75,7 @@ export async function readAloud(page: Page | Frame, where: string | null, count:
 export interface Heard {
   /** What was said by itself: a change in a live region that assistive technology already had. */
   spoken: string[];
-  /** What a region says that was hidden before and is shown now; whether that is spoken is not settled. */
+  /** What a region says that was hidden before and is shown now, or that came into the page with its text; whether that is spoken is not settled. */
   revealed: string[];
   /** The text of regions that changed while assistive technology does not get them: not said. */
   suppressed: string[];
@@ -88,14 +89,14 @@ export async function startListening(page: Page | Frame): Promise<void> {
 }
 
 /** What was said since `startListening`; null when the document that was listened to is gone. */
-export async function stopListening(page: Page | Frame): Promise<Heard | null> {
-  return page.evaluate(() => (window as unknown as { __loepSpeech?: { stop: () => Promise<Heard> } }).__loepSpeech?.stop() ?? null).catch(() => null);
+export function stopListening(page: Page | Frame): Promise<Heard | null | NotMeasured> {
+  return orDocumentGone("wat er uit zichzelf werd uitgesproken", page.evaluate(() => (window as unknown as { __loepSpeech?: { stop: () => Promise<Heard> } }).__loepSpeech?.stop() ?? null));
 }
 
 /**
  * What a simulated screen reader said by itself after an action of the sweep, in its own words.
  * It follows the standard and is not a real one. `spoken`: a change in a live region that was
- * already there. `revealed`: what a region says that was hidden before; whether that is spoken
+ * already there. `revealed`: what a region says that was hidden before or came into the page with its text; whether that is spoken
  * is not settled. `notSpoken`: text that changed in a region hidden from assistive technology.
  */
 export interface SpokenByItself {

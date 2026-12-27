@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="nl">
+<head><meta charset="utf-8"><title>Lijst met een filter - Testsite sessie</title><link rel="stylesheet" href="/site.css"></head>
+<body>
+<main><h1>Lijst met een filter</h1>
+<button type="button" id="stil">Filter zonder melding</button> <button type="button" id="gemeld">Filter met melding</button>
+<p id="zichtbaar"></p><p id="status" role="status"></p>
+</main>
+<script>
+document.getElementById("stil").addEventListener("click", () => { document.getElementById("zichtbaar").textContent = "3 routes gevonden"; });
+document.getElementById("gemeld").addEventListener("click", () => { document.getElementById("status").textContent = "4 routes gevonden"; });
+</script>
+</body>
+</html>

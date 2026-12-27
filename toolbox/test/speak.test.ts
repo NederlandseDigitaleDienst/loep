@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { chromium, type Browser } from "playwright";
 import { INJECTED_FAULTS, methodById, packageVersion } from "../src/instruments/methods/registry.ts";
-import { readAloud, REVEALED_NOTE, SIMULATED_NOTE, speechDifferences, speechSource, startListening, stopListening } from "../src/instruments/methods/speech.ts";
+import { readAloud, REVEALED_NOTE, SIMULATED_NOTE, speechDifferences, speechSource, startListening, stopListening, type Heard } from "../src/instruments/methods/speech.ts";
 import { Daemon, type Response } from "../src/session/daemon.ts";
 import type { Observation } from "../src/session/observations.ts";
 import type { SpeakAnswer } from "../src/session/speak.ts";
@@ -224,7 +224,7 @@ test("the simulated reader leaves the page as it found it", async () => {
   await startListening(page);
   await page.click("#send-shown");
   await page.focus("#mail");
-  assert.deepEqual((await stopListening(page))?.spoken, ["polite: Bedankt voor uw bericht."]);
+  assert.deepEqual(((await stopListening(page)) as Heard).spoken, ["polite: Bedankt voor uw bericht."]);
   // The package would replace the clipboard and the focus function of the page; the toolbox takes that part out.
   const same = await page.evaluate((before) => {
     const card = document.querySelector("speech-card")!;
@@ -258,7 +258,7 @@ test("the simulated reader knows what the standard keeps from assistive technolo
     await startListening(page);
     await page.evaluate(change);
     await page.waitForTimeout(50);
-    return (await stopListening(page))!;
+    return (await stopListening(page)) as Heard;
   };
   const nothing = { spoken: [], revealed: [], suppressed: [], attributeChanges: 0 };
   assert.deepEqual(await after('<div id="s" role="alert"></div>', 'document.getElementById("s").innerHTML = "<p>Fout: vul uw naam in</p>"'), { ...nothing, spoken: ["assertive: Fout: vul uw naam in"] });
@@ -270,9 +270,20 @@ test("the simulated reader knows what the standard keeps from assistive technolo
   assert.deepEqual(await after('<style>.off{display:none}</style><div id="s" role="status" class="off"></div>', 'const s = document.getElementById("s"); s.textContent = "Bedankt"; s.classList.remove("off")'), { ...nothing, revealed: ["polite: Bedankt"] });
   // So is a region inside a panel that was hidden and is shown.
   assert.deepEqual(await after('<div id="panel" hidden><h2>Verstuurd</h2><p role="status">Bedankt</p></div>', 'document.getElementById("panel").hidden = false'), { ...nothing, revealed: ["polite: Bedankt"] });
-  // A class that changes says nothing; a region that is put into the page with its text is no change in a region; no region, nothing said.
+  // And a region that comes into the page with its text, as NVDA reads one with role=alert: also inside something else, filled after it was added, or in a shadow root.
+  assert.deepEqual(await after("<main></main>", 'document.querySelector("main").innerHTML = "<div role=alert>Vul uw naam in</div>"'), { ...nothing, revealed: ["assertive: Vul uw naam in"] });
+  assert.deepEqual(await after("<main></main>", 'document.querySelector("main").innerHTML = "<div role=status>Bedankt</div>"'), { ...nothing, revealed: ["polite: Bedankt"] });
+  assert.deepEqual(await after("<main></main>", 'document.querySelector("main").innerHTML = "<section><h2>Fout</h2><p role=alert>Vul uw naam in</p></section>"'), { ...nothing, revealed: ["assertive: Vul uw naam in"] });
+  assert.deepEqual(await after("<main></main>", 'const box = document.createElement("div"); box.setAttribute("role", "alert"); document.querySelector("main").append(box); box.textContent = "Vul uw naam in"'), { ...nothing, revealed: ["assertive: Vul uw naam in"] });
+  assert.deepEqual(await after("<main></main>", 'const toast = document.createElement("x-toast"); toast.attachShadow({ mode: "open" }).innerHTML = "<p role=alert>Vul uw naam in</p>"; document.querySelector("main").append(toast)'), { ...nothing, revealed: ["assertive: Vul uw naam in"] });
+  // One that comes empty is there from then on, and what it gets later is a change in it; one that comes hidden is revealed when it is shown.
+  assert.deepEqual(await after("<main></main>", 'document.querySelector("main").innerHTML = "<div role=status></div>"; setTimeout(() => { document.querySelector("[role=status]").textContent = "Bedankt"; }, 10)'), { ...nothing, spoken: ["polite: Bedankt"] });
+  assert.deepEqual(await after("<main></main>", 'document.querySelector("main").innerHTML = "<div role=alert hidden>Fout</div>"; setTimeout(() => { document.querySelector("[role=alert]").hidden = false; }, 10)'), { ...nothing, revealed: ["assertive: Fout"] });
+  // A region that only moves to another place says nothing, and one inside a region that was there is an addition to that.
+  assert.deepEqual(await after('<main></main><div role="status">Bedankt</div>', 'document.querySelector("main").append(document.querySelector("[role=status]"))'), nothing);
+  assert.deepEqual(await after('<div id="s" aria-live="polite"></div>', 'document.getElementById("s").innerHTML = "<p role=alert>Fout</p>"').then((heard) => heard.revealed), []);
+  // A class that changes says nothing; no region, nothing said.
   assert.deepEqual(await after('<div id="s" role="status">Oud</div>', 'document.getElementById("s").className = "x"'), { ...nothing, attributeChanges: 1 });
-  assert.deepEqual(await after("<main></main>", 'document.querySelector("main").innerHTML = "<div role=status>Bedankt</div>"'), nothing);
   assert.deepEqual(await after('<div id="s"></div>', 'document.getElementById("s").textContent = "Bedankt"'), nothing);
   assert.deepEqual(await after('<div id="s" aria-live="off"></div>', 'document.getElementById("s").textContent = "Bedankt"'), nothing);
   await page.close();

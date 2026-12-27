@@ -9,6 +9,7 @@ import { recordMedia } from "../instruments/record-media.ts";
 import { UsageError, type Context, type Handler, type Options, type Outcome } from "./commands.ts";
 import { browsersOf, methodLines, short, withBackground, type Slow } from "./opinions.ts";
 import { guardedDownload } from "./safety.ts";
+import { isNotMeasured } from "../lib/not-measured.ts";
 
 const line = (element: MediaElement): string => {
   const facts = [
@@ -18,7 +19,7 @@ const line = (element: MediaElement): string => {
     element.muted ? "gedempt" : `volume ${element.volume}`,
     element.durationSeconds === null ? "duur onbekend" : `${element.durationSeconds}s`,
     element.audioTrack === null ? "geluidsspoor onbekend" : element.audioTrack ? "geluidsspoor" : "geen geluidsspoor",
-    element.playingAfterLoad ? (element.timeAdvances ? "speelt" : "speelt volgens de browser, tijd loopt niet") : "speelt niet",
+    element.playingAfterLoad ? (isNotMeasured(element.timeAdvances) ? `speelt volgens de browser; ${element.timeAdvances.reasonNl}` : element.timeAdvances ? "speelt" : "speelt volgens de browser, tijd loopt niet") : "speelt niet",
     element.textTracks.length > 0 ? `sporen: ${element.textTracks.map((track) => `${track.kind} ${track.language || "?"}`).join(", ")}` : "geen tekstsporen",
     element.ownControls ? "eigen bediening zichtbaar" : element.pageControls.length > 0 ? `mogelijke knoppen: ${element.pageControls.map((control) => `${control.tag} "${control.text}" (${control.relation})`).join(", ")}` : "geen knop gevonden die het stopt of dempt",
   ].filter(Boolean);
@@ -75,9 +76,9 @@ async function listen(context: Context, options: Options): Promise<Outcome> {
   const browsers = browsersOf(context);
   const place = context.target.path.join(" >>> ");
   const work = await mkdtemp(join(tmpdir(), "loep-media-"));
-  const agent = await surface.page.evaluate(() => navigator.userAgent).catch(() => "");
+  const agent = await surface.page.evaluate(() => navigator.userAgent).catch(() => ""); // empty: the file is then asked for without the name of the browser
   const headers = async (url: string): Promise<Record<string, string>> => {
-    const cookies = await surface.context.cookies(url).catch(() => []);
+    const cookies = await surface.context.cookies(url);
     return { referer: surface.page.url(), ...(agent ? { "user-agent": agent } : {}), ...(cookies.length > 0 ? { cookie: cookies.map((cookie) => `${cookie.name}=${cookie.value}`).join("; ") } : {}) };
   };
   const fetch: FetchFile = (url, to, limits) => guardedDownload(env.scope, surface.guard, url, to, { ...limits, headers, blockade: env.blockade });

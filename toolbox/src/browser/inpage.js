@@ -870,6 +870,25 @@
   }
 
   /**
+   * The text of the list item above the one a link stands in, without the lists inside it: a question with its links in a
+   * nested list. Assistive technology gives that item with the link (technique H81). Null when the list is not nested.
+   */
+  function parentItemOf(element) {
+    const item = closestComposed(composedParent(element), "li,[role=listitem]");
+    const outer = item && closestComposed(composedParent(item), "li,[role=listitem]");
+    if (!outer) return null;
+    const pieces = [];
+    walkFlat(outer, (child) => child === outer || !child.matches("ul,ol,[role=list]"), (node) => pieces.push(squash(node.textContent)));
+    return pieces.join(" ").trim().slice(0, 160) || null;
+  }
+
+  /** The caption of the figure a link stands in: next to a link to a picture it can describe that picture. Null without one. */
+  function figureCaption(element) {
+    const caption = closestComposed(element, "figure")?.querySelector("figcaption");
+    return (caption && isVisible(caption) && text(caption, 600)) || null;
+  }
+
+  /**
    * What a sighted user reads in the clickable area of a link without text of its own: a link
    * stretched over a card shows the card. Null when the link has text or covers nothing.
    */
@@ -1103,6 +1122,29 @@
       boldLeads.push({ tag: element.localName, path: path(element), region: region(element), text: lead, kind: whole ? "whole-paragraph" : "lead-and-break", followedBy: rest });
     }
 
+    // A short block that is only styled as a heading: no heading in the code, but bolder or larger than the text it stands above.
+    const lookOf = (element) => ({ weight: Number(getComputedStyle(element).fontWeight), size: Number.parseFloat(getComputedStyle(element).fontSize) });
+    const naming = new Set(deepQueryAll("[aria-labelledby],[aria-describedby]").flatMap((element) => `${element.getAttribute("aria-labelledby") ?? ""} ${element.getAttribute("aria-describedby") ?? ""}`.split(/\s+/)));
+    for (const element of deepQueryAll("div,span,p,section,article")) {
+      if (!isVisible(element) || getComputedStyle(element).display.startsWith("inline")) continue;
+      const own = text(element, 101);
+      if (own.length > 100 || !/\p{L}{3}/u.test(own) || /[.,:;]$/.test(own)) continue;
+      // The block itself holds the text, at most with inline parts in it: a container of other blocks is not the title.
+      if ([...element.querySelectorAll("*")].some((child) => !getComputedStyle(child).display.startsWith("inline")) || element.querySelector(INTERACTIVE)) continue;
+      if (closestComposed(element, `h1,h2,h3,h4,h5,h6,[role=heading],a[href],button,label,legend,table,figure,li,dl,nav,header,footer,[role=tablist],[aria-live],[role=status],[role=alert],${INTERACTIVE}`)) continue;
+      if (boldLeads.some((entry) => entry.path.join() === path(element).join())) continue;
+      // The name or description of a group, field or table: the code says what it belongs to.
+      if (element.id && naming.has(element.id)) continue;
+      const position = sequence.findIndex((item) => item.text !== undefined && isComposedAncestor(element, item.parent));
+      let next = position;
+      while (sequence[next]?.text !== undefined && isComposedAncestor(element, sequence[next].parent)) next++;
+      const following = position < 0 ? undefined : sequence[next];
+      if (following?.text === undefined || closestComposed(following.parent, "nav,footer")) continue;
+      const [mine, theirs] = [lookOf(sequence[position].parent), lookOf(following.parent)];
+      if (!(mine.size >= theirs.size * 1.15 || (mine.size >= theirs.size && mine.weight >= 600 && theirs.weight < 600))) continue;
+      boldLeads.push({ tag: element.localName, path: path(element), region: region(element), text: own, kind: "styled-block", followedBy: following.text.slice(0, 80) });
+    }
+
     // Lines inside one element that each start with a dash: a list typed by hand.
     const dashLines = [];
     for (const element of deepQueryAll("p,li,dd,td")) {
@@ -1230,6 +1272,8 @@
         contextFrom: context.from,
         sentence: sentence ? text(sentence, 160) : null,
         sentenceFrom: sentence ? sentence.localName : null,
+        parentItem: parentItemOf(element),
+        figureCaption: figureCaption(element),
         parentTag: composedParent(element)?.localName ?? null,
         coveredText: coveredText(element),
       };
@@ -1268,6 +1312,8 @@
       caption: text(element.querySelector("caption") ?? document.createElement("i"), 120),
       headerCells: element.querySelectorAll("th,[role=columnheader],[role=rowheader]").length,
       rows: element.querySelectorAll("tr,[role=row]").length,
+      // The widest row, with the columns a cell spans: two columns of pairs are something else than a grid of data.
+      columns: Math.max(0, ...[...element.querySelectorAll("tr,[role=row]")].map((row) => [...row.querySelectorAll("td,th,[role=cell],[role=gridcell],[role=columnheader],[role=rowheader]")].filter((cell) => cell.closest("tr,[role=row]") === row).reduce((sum, cell) => sum + (cell.colSpan || Number(cell.getAttribute("aria-colspan")) || 1), 0))),
       layoutRole: element.getAttribute("role") === "presentation" || element.getAttribute("role") === "none",
     }));
 
@@ -1998,6 +2044,169 @@
     return result;
   }
 
+  /** Two lines of text lie over each other when they share at least this many pixels across, and this share of the lower of the two in height: lines close together share less. */
+  const OVERLAP_MIN_PX = 4;
+  const OVERLAP_MIN_SHARE = 0.4;
+  /** At most this many pairs and lines are looked at on the page itself, and at most this many are named. */
+  const MAX_OVERLAP_CANDIDATES = 200;
+  const MAX_OVERLAPS = 50;
+
+  /**
+   * Whether the background of `element` is painted after, so over, the text of `owner`, by the order in which
+   * CSS paints (CSS 2, appendix E). The backgrounds of ordinary blocks come before all text. What is painted
+   * as a whole comes later: an item of a grid or flex box and an inline block in the order of the code, a
+   * positioned element or a stacking context after those, by its z-index.
+   */
+  function paintedAfter(element, owner) {
+    const chain = (from) => {
+      const up = [];
+      for (let current = from; current; current = composedParent(current)) up.unshift(current);
+      return up;
+    };
+    const [one, two] = [chain(element), chain(owner)];
+    let shared = 0;
+    while (shared < one.length && one[shared] === two[shared]) shared++;
+    /** The outermost part of a chain below what the two share that is painted as a whole: 1 in the order of the code, 2 above that. */
+    const whole = (parts) => {
+      for (const part of parts.slice(shared)) {
+        const style = getComputedStyle(part);
+        const z = Number.parseInt(style.zIndex, 10) || 0;
+        const item = /^(?:inline-)?(?:grid|flex)$/.test(composedParent(part) ? getComputedStyle(composedParent(part)).display : "");
+        if (style.position !== "static" || style.transform !== "none" || Number(style.opacity) < 1 || style.filter !== "none" || (item && style.zIndex !== "auto")) return { layer: 2, z };
+        if (item || /^inline-/.test(style.display)) return { layer: 1, z: 0 };
+      }
+      return { layer: 0, z: 0 };
+    };
+    const [mine, its] = [whole(one), whole(two)];
+    if (mine.layer === 0) return its.z < 0;
+    if (mine.z !== its.z) return mine.z > its.z;
+    // Text of a block that is not painted as a whole stands in the same layer as an inline block: the order of the code decides.
+    if (mine.layer !== its.layer && Math.max(mine.layer, its.layer) === 2) return mine.layer > its.layer;
+    return Boolean(owner.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING);
+  }
+
+  /**
+   * Text that lies over other text, and text that runs out of its own box and is painted over there by
+   * something else. Neither makes a page scroll sideways nor is it cut off by its own box, so
+   * `overflowReport` says nothing of it: product names in three columns of 80 pixels run into each other.
+   * - `over`: two lines in the same place, both painted;
+   * - `behind`: a line that sticks out of its box, under the background, picture or control of something else.
+   * Text that something opaque lies over while it stands in its own box is left out: that is an open menu or
+   * a stack of slides. So are fixed and sticky layers (`textUnderFixedLayers`), text without a colour, and the
+   * back of a card that turns. Scrolls the window to look, and puts it back.
+   */
+  function overlappingText() {
+    const { nodes, rest } = pageTextNodes(MAX_TEXT_NODES);
+    const result = { over: [], behind: [], notNamed: 0, notExamined: 0, textNodesNotExamined: rest };
+    const lines = [];
+    const shown = new Map();
+    const readable = (owner) => {
+      if (!shown.has(owner)) {
+        let turned = false;
+        for (let current = owner; current; current = composedParent(current)) if (getComputedStyle(current).backfaceVisibility === "hidden") turned = true;
+        shown.set(owner, !turned && isVisible(owner) && !pinnedBox(owner) && !visuallyHidden(owner) && toRgba(getComputedStyle(owner).color)[3] > 0.05);
+      }
+      return shown.get(owner);
+    };
+    /** The box the text is laid out in: the nearest ancestor that is not inline. */
+    const blockOf = (owner) => {
+      let current = owner;
+      while (composedParent(current) && INLINE_DISPLAY.test(getComputedStyle(current).display) && !/^inline-/.test(getComputedStyle(current).display)) current = composedParent(current);
+      return current;
+    };
+    for (const { owner, node } of nodes) {
+      if (!readable(owner)) continue;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const block = blockOf(owner);
+      const box = block.getBoundingClientRect();
+      for (const rect of range.getClientRects()) {
+        if (rect.width < MIN_LINE_PX || rect.height < MIN_LINE_PX) continue;
+        lines.push({ owner, block, left: rect.left, right: rect.right, top: rect.top + window.scrollY, bottom: rect.bottom + window.scrollY, outLeft: box.left - rect.left, outRight: rect.right - box.right });
+      }
+    }
+    lines.sort((a, b) => a.top - b.top);
+    const candidates = [];
+    const seen = new Map();
+    const once = (first, second) => {
+      const known = seen.get(first) ?? new Set();
+      if (known.has(second)) return false;
+      seen.set(first, known.add(second));
+      return true;
+    };
+    for (let index = 0; index < lines.length; index++) {
+      const line = lines[index];
+      for (let other = index + 1; other < lines.length && lines[other].top < line.bottom; other++) {
+        const next = lines[other];
+        const across = Math.min(line.right, next.right) - Math.max(line.left, next.left);
+        const down = Math.min(line.bottom, next.bottom) - next.top;
+        if (across < OVERLAP_MIN_PX || down < OVERLAP_MIN_SHARE * Math.min(line.bottom - line.top, next.bottom - next.top)) continue;
+        if (!once(line.owner, next.owner)) continue;
+        candidates.push({ line, next, x: Math.max(line.left, next.left) + across / 2, y: next.top + down / 2, across: Math.round(across), down: Math.round(down) });
+      }
+      const out = Math.max(line.outLeft, line.outRight);
+      if (out < OVERLAP_MIN_PX || !once(line.owner, null)) continue;
+      // The middle of the part outside the box, and a point just past the edge: a neighbour can begin at either.
+      const at = (share) => (line.outRight >= line.outLeft ? line.right - out * share : line.left + out * share);
+      for (const share of [0.5, 0.9, 0.1]) candidates.push({ line, next: null, x: at(share), y: (line.top + line.bottom) / 2, across: Math.round(out), down: Math.round(line.bottom - line.top) });
+    }
+    result.notExamined = Math.max(0, candidates.length - MAX_OVERLAP_CANDIDATES);
+    const opaque = (element) => {
+      const style = getComputedStyle(element);
+      return toRgba(style.backgroundColor)[3] >= 0.9 || style.backgroundImage.includes("url(") || ["img", "video", "canvas", "iframe", "input", "textarea", "select"].includes(element.localName);
+    };
+    /**
+     * The opaque element that hides the text of `owner` at the point, from the elements that lie there; null when the
+     * text shows. A browser does not name an element where only its text sticks out of its box, so when `owner` is not
+     * among them the order of painting says it.
+     */
+    const hiddenBy = (stack, owner) => {
+      const own = stack.findIndex((element) => isComposedAncestor(owner, element));
+      const above = own === -1 ? stack : stack.slice(0, own);
+      return above.find((element) => !isComposedAncestor(element, owner) && !isComposedAncestor(owner, element) && opaque(element) && (own !== -1 || paintedAfter(element, owner))) ?? null;
+    };
+    const named = (element) => {
+      const described = describe(element);
+      return { tag: described.tag, text: described.text.slice(0, 80), path: described.path };
+    };
+    const add = (list, entry) => {
+      if (list.length < MAX_OVERLAPS) list.push(entry);
+      else result.notNamed++;
+    };
+    const covered = new Set();
+    const left = window.scrollX;
+    const was = window.scrollY;
+    // In the order of the page, so that it is scrolled through once.
+    const examined = candidates.slice(0, MAX_OVERLAP_CANDIDATES).sort((a, b) => a.y - b.y);
+    try {
+      for (const { line, next, x, y, across, down } of examined) {
+        if (y - window.scrollY < 1 || y - window.scrollY > innerHeight - 1) window.scrollTo({ left, top: Math.max(0, y - innerHeight / 2), behavior: "instant" });
+        const top = y - window.scrollY;
+        if (x < 0 || x >= innerWidth || top < 0 || top >= innerHeight) {
+          // Past the edge of the window: `overflowReport` names that.
+          continue;
+        }
+        if ([line, next].some((entry) => entry && cutOffAt(entry.owner, x, top) !== null)) continue;
+        // A bar or cookie notice that keeps its place in the window happens to lie here now: the text is judged without it.
+        const stack = document.elementsFromPoint(x, top).filter((element) => !pinnedBox(element));
+        if (next === null) {
+          if (covered.has(line.owner)) continue;
+          const by = hiddenBy(stack, line.owner);
+          if (!by) continue;
+          covered.add(line.owner);
+          add(result.behind, { ...named(line.owner), by: named(by), sticksOut: across });
+          continue;
+        }
+        // One of the two under something opaque: not two texts to be seen in one place.
+        if (hiddenBy(stack, line.owner) || hiddenBy(stack, next.owner)) continue;
+        add(result.over, { first: named(line.owner), second: named(next.owner), across, down });
+      }
+    } finally {
+      if (window.scrollY !== was) window.scrollTo({ left, top: was, behavior: "instant" });
+    }
+    return result;
+  }
+
   /** A fixed or sticky layer by its tag, its first words, its selector chain and its position. */
   function describeLayer(layer) {
     const described = describe(layer);
@@ -2568,8 +2777,7 @@
    * For each whether it is rendered at all: a target that is not, such as a <noscript> block,
    * cannot take focus, and the link then does nothing.
    */
-  function skipLinkTarget() {
-    const link = deepActiveElement();
+  function skipLinkTarget(link = deepActiveElement()) {
     if (!link) return null;
     const brief = (element) => ({ tag: element.localName, id: element.id || null, path: path(element), rendered: element.getClientRects().length > 0, tabindex: element.getAttribute("tabindex") });
     const href = link.getAttribute("href");
@@ -2580,6 +2788,18 @@
     for (let root = outer.getRootNode(); root instanceof ShadowRoot; root = outer.getRootNode()) outer = root.host;
     const following = outer.nextElementSibling;
     return { href, target: id === null ? null : named ? brief(named) : { missing: id }, following: following ? brief(following) : null };
+  }
+
+  /**
+   * The links to a place on the page with which the page starts, from the focused first Tab stop up to the first other link
+   * or control: a page can start with more than one, and the first need not lead to the content. Read from the code, before
+   * any of them is activated. For each its text and where it points.
+   */
+  function leadingAnchors() {
+    const all = deepQueryAll(INTERACTIVE);
+    const from = all.slice(Math.max(0, all.indexOf(deepActiveElement())));
+    const until = from.findIndex((element) => !/^#[^!/]/.test(element.getAttribute("href") ?? ""));
+    return (until < 0 ? from : from.slice(0, until)).slice(0, 6).map((link) => ({ text: text(link, 80), aim: skipLinkTarget(link) }));
   }
 
   function isComposedAncestor(ancestor, element) {
@@ -4490,6 +4710,87 @@
     return runs;
   }
 
+  /** Everything painted at a point of the window, from the top down, also inside shadow trees. */
+  function stackAt(x, y, root = document) {
+    return root.elementsFromPoint(x, y).filter((element) => element.getRootNode() === root).flatMap((element) => (element.shadowRoot ? [...stackAt(x, y, element.shadowRoot), element] : [element]));
+  }
+
+  /** The widest box around an element that keeps its place in the window (`pinnedBox`) and does not hold `other`. */
+  function layerWithout(element, other) {
+    let layer = null;
+    for (let box = pinnedBox(element); box && box !== other && !isComposedAncestor(box, other); box = pinnedBox(composedParent(box))) layer = box;
+    return layer;
+  }
+
+  /** Points across a line of text or a control where `hideFloatingOver` looks what lies over it. */
+  const OVER_COLUMNS = 9;
+  const OVER_ROWS = 3;
+  let floatingStyles = [];
+
+  /**
+   * Hides what floats over the given items (`position: fixed` or `sticky`: a chat button, a bar), so that a
+   * picture shows them as they are once the user scrolls them free. What lies behind an item is its background
+   * and what holds it is where it stands: both stay. `covered` holds the items whose layers are hidden now.
+   * An item that needs a layer hidden in which another one stands is in `later`, for a next picture.
+   * `showFloating` puts everything back.
+   */
+  function hideFloatingOver(items) {
+    const remember = (element, properties) => {
+      if (!floatingStyles.some((entry) => entry.element === element)) floatingStyles.push({ element, style: element.getAttribute("style") });
+      for (const [name, value] of Object.entries(properties)) element.style.setProperty(name, value, "important");
+    };
+    const pinned = [...deepElements(document.body)].filter((element) => isVisible(element) && pinnedBox(element) !== null);
+    const boxes = pinned.map((element) => element.getBoundingClientRect());
+    const candidates = items.flatMap((item, index) => {
+      const box = { left: item.box.x - window.scrollX, top: item.box.y - window.scrollY, width: item.box.width, height: item.box.height };
+      const near = boxes.some((rect) => rect.left < box.left + box.width && rect.right > box.left && rect.top < box.top + box.height && rect.bottom > box.top);
+      const element = near ? resolve(item.path) : null;
+      return element ? [{ index, element, box }] : [];
+    });
+    if (candidates.length === 0) return { covered: [], later: [] };
+    // What lets the pointer through is painted too, but does not show in the stack at a point.
+    for (const element of new Set([...pinned, ...candidates.map((candidate) => candidate.element)])) if (getComputedStyle(element).pointerEvents === "none") remember(element, { "pointer-events": "auto" });
+    const over = candidates.map(({ index, element, box }) => {
+      const layers = new Set();
+      for (let column = 0; column < OVER_COLUMNS; column++) {
+        for (let row = 0; row < OVER_ROWS; row++) {
+          const stack = stackAt(box.left + (box.width * (column + 0.5)) / OVER_COLUMNS, box.top + (box.height * (row + 0.5)) / OVER_ROWS);
+          for (const above of stack.slice(0, Math.max(0, stack.indexOf(element)))) {
+            const layer = layerWithout(above, element);
+            if (layer) layers.add(layer);
+          }
+        }
+      }
+      return { index, element, layers: [...layers] };
+    });
+    showFloating();
+    const hidden = new Set();
+    const kept = [];
+    const covered = [];
+    const later = [];
+    for (const { index, element, layers } of over) {
+      if (layers.length === 0) continue;
+      if (layers.some((layer) => kept.some((other) => isComposedAncestor(layer, other))) || [...hidden].some((layer) => layer === element || isComposedAncestor(layer, element))) later.push(index);
+      else {
+        for (const layer of layers) hidden.add(layer);
+        kept.push(element);
+        covered.push(index);
+      }
+    }
+    for (const layer of hidden) remember(layer, { opacity: "0", transition: "none" });
+    return { covered, later };
+  }
+
+  /** Puts back what `hideFloatingOver` changed. */
+  function showFloating() {
+    for (const { element, style } of floatingStyles) {
+      // Chromium writes the attribute lazily: unread, it comes back as an empty one after it is removed.
+      if (style === null && element.getAttribute("style") !== null) element.removeAttribute("style");
+      else if (style !== null) element.setAttribute("style", style);
+    }
+    floatingStyles = [];
+  }
+
   /** Text inside the element that has focus now: for content that only shows on focus, such as a skip link. */
   function focusedTextRuns() {
     const active = deepActiveElement();
@@ -4768,6 +5069,8 @@
     frameSources,
     graphicBoxes,
     textRuns,
+    hideFloatingOver,
+    showFloating,
     resolve,
     visibleDialogs,
     textChunks,
@@ -4817,6 +5120,8 @@
     },
     interactiveWithin: (ref) => composedWithin(registered(ref), INTERACTIVE).map(describe),
     freezeListeners,
+    /** Listen on the window without being counted among the listeners of the page: for what loep itself has to hear. */
+    listenUncounted: (type, listener) => addEventListener.call(window, type, listener, { capture: true, passive: true }),
     listenerCounts: () => JSON.parse(JSON.stringify(listeners)),
     // What the document registered itself: the counts as they were frozen, or as they are when nothing froze them.
     ownListeners: () => JSON.parse(JSON.stringify(frozenListeners ?? listeners)),
@@ -4867,11 +5172,13 @@
     targetSizes,
     overlays,
     textUnderFixedLayers,
+    overlappingText,
     isVisible,
     describe,
     headingContextOf,
     sentenceOf,
-    skipLinkTarget,
+    skipLinkTarget: () => skipLinkTarget(),
+    leadingAnchors,
   };
   // What only the copy in the page knows or does is not there in loep's own world: a call there would find nothing.
   if (ownWorld) for (const name of ["freezeListeners", "listenerCounts", "ownListeners", "timerReport", "clipboardWrites", "fullscreenState", "applyTextSpacing", "removeTextSpacing"]) delete library[name];

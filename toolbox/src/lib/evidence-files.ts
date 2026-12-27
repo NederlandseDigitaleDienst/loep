@@ -63,6 +63,7 @@ export const PAGE_PROBES = {
   paste: { file: "probes/paste.json", use: { loadedAs: "paste" } },
   pictures: { file: "probes/pictures.json", use: { loadedAs: "pictures" } },
   widths: { file: "probes/widths.json", use: { loadedAs: "widths" } },
+  notloaded: { file: "probes/notloaded.json", use: { loadedAs: "partsNotLoaded" } },
   hosts: { file: "probes/hosts.json", use: { loadedBy: "requestedHosts, the hosts list only" } },
   operables: { file: "probes/operables.json", use: { loadedBy: "operables, merged with operables-narrow" } },
   "operables-narrow": { file: "probes/operables-narrow.json", use: { loadedBy: "operables, merged with operables" } },

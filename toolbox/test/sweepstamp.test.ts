@@ -54,6 +54,7 @@ test("collect says in one line why a page is measured again, and keeps it when n
   assert.equal(await remeasureReason(stamp, pageKey(blockers, { ...item, kind: "embedded" }), blockers, now("same"), earlier), "pagina anders in de steekproef (soort of ingesloten venster)");
   assert.equal(loaded, 1, "the page is only loaded when the stamp and the key still agree");
 
+  assert.equal(await remeasureReason({ ...stamp, notMeasured: ["of het speelt, is niet gemeten: weg", "wat er staat, is niet gemeten: weg"] }, key, blockers, now("same"), earlier), "bij de vorige meting niet gemeten: of het speelt, is niet gemeten: weg (en nog 1)", "a page that could not be read whole is measured again, also when it stayed the same");
   assert.equal(await remeasureReason(stamp, key, blockers, async () => null, earlier), "pagina niet te laden om de inhoud te vergelijken");
   assert.equal(await remeasureReason(stamp, key, blockers, now("other", before.replace("kan", "kon")), earlier), 'inhoud anders, regel 5: "Aanvragen kan online." werd "Aanvragen kon online."');
   assert.equal(await remeasureReason(stamp, key, blockers, now("other"), async () => null), "inhoud anders", "a run of an older loep has no content next to its stamp");

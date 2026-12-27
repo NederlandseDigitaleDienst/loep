@@ -2,14 +2,17 @@ import { existsSync } from "node:fs";
 import { open, readdir, readFile, rm } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { readJson, sha256, sha256File, writeJson } from "../lib/canonical.ts";
+import { ADJUSTMENTS_DIR } from "../lib/adjustment.ts";
 import { checkDecisions } from "../lib/decisions.ts";
 import { evaluationHash, type Evaluation, type Signature } from "../lib/evaluation.ts";
 import { recordedNl, type RecordedVia } from "../lib/recorded.ts";
 import { reportHashes } from "../lib/report-files.ts";
 import { DAEMON_POINTER, notHashed, outsideSeal, RECHECKS_DIR, SEAL_INDEX, sealedRunNl, SIGNED_DIR } from "../lib/seal.ts";
 import { registerSessionSecrets } from "../lib/login.ts";
-import { isPacked, openPack, readPackRecord, sizeNl, PACK_ARCHIVE, writeSummary } from "../lib/pack.ts";
+import { hashesOfPack } from "../lib/picture-pool.ts";
+import { isPacked, openPack, packedBytes, readPackRecord, recordOfArchive, sizeNl, PACK_ARCHIVE, writeSummary } from "../lib/pack.ts";
 import { leakRefusalNl, scanRun } from "../lib/secrets.ts";
+import { originOfRun } from "../session/provenance.ts";
 
 export interface EvidenceIndex {
   files: Record<string, string>;
@@ -111,7 +114,7 @@ export async function hashRun(runDir: string, sealed: Record<string, string> = {
     if (name === DAEMON_POINTER && !(name in sealed)) continue;
     if (!(name in sealed) && (await isOsMetadata(name, path))) osMetadata.push(name);
     else if (outsideSeal(name)) outside.push(name);
-    else files[name] = sha256(await readFile(path));
+    else files[name] = await sha256File(path);
   }
   return { files, outside, osMetadata };
 }
@@ -268,18 +271,19 @@ export async function checkSeal(runDir: string): Promise<SealCheck | null> {
   const problems: string[] = [];
   // A packed run keeps its evidence in one archive. Every file in it is read back and hashed
   // here, so a packed run is checked as a run that was never packed: per file, against the seal.
-  const record = readPackRecord(runDir);
-  if (record !== null) {
+  const packed = readPackRecord(runDir);
+  if (packed !== null) {
     const archivePath = join(runDir, PACK_ARCHIVE);
     if (!existsSync(archivePath)) problems.push(`${PACK_ARCHIVE}: ontbreekt, terwijl ${SEAL_INDEX} verwijst naar een ingepakte run`);
     else {
-      if ((await sha256File(archivePath)) !== record.archiveSha256) problems.push(`${PACK_ARCHIVE}: het archief is veranderd sinds het inpakken`);
-      if ((await sha256File(join(runDir, INDEX))) !== record.sealSha256) problems.push(`${PACK_ARCHIVE}: hoort bij een ander zegel`);
+      const record = recordOfArchive(runDir, await sha256File(archivePath));
+      if (record === null) problems.push(`${PACK_ARCHIVE}: het archief is veranderd sinds het inpakken`);
+      if ((await sha256File(join(runDir, INDEX))) !== packed.sealSha256) problems.push(`${PACK_ARCHIVE}: hoort bij een ander zegel`);
       const reader = openPack(runDir);
       if (reader === null) problems.push(`${PACK_ARCHIVE}: het archief is niet te openen`);
       else {
         try {
-          for (const name of reader.names()) current.files[name] = sha256(reader.read(name));
+          Object.assign(current.files, await hashesOfPack(reader));
         } catch (error) {
           problems.push(`${PACK_ARCHIVE}: ${(error as Error).message}`);
         } finally {
@@ -314,14 +318,14 @@ export async function checkSeal(runDir: string): Promise<SealCheck | null> {
   return { files: Object.keys(sealedEvidence(sealed.files)).length, outside: current.outside, osMetadata: current.osMetadata, problems, resealed: sealed.resealed ?? [], signature };
 }
 
-/** How many answers of a person the run keeps, and how each came about. */
-async function answersRecorded(runDir: string): Promise<{ answers: number; viaConversation: number; viaTerminal: number }> {
-  const dir = join(runDir, "antwoorden");
-  const counts = { answers: 0, viaConversation: 0, viaTerminal: 0 };
+/** How many statements of a person the run keeps in a folder, under `key` in each file, and how each came about. */
+async function statementsRecorded(runDir: string, folder: string, key: "answers" | "adjustments"): Promise<{ count: number; viaConversation: number; viaTerminal: number }> {
+  const dir = join(runDir, folder);
+  const counts = { count: 0, viaConversation: 0, viaTerminal: 0 };
   if (!existsSync(dir)) return counts;
   for (const name of (await readdir(dir)).filter((entry) => entry.endsWith(".json"))) {
-    const stored = (await readJson<{ answers?: { recordedVia?: string }[] }>(join(dir, name)).catch(() => ({ answers: [] }))).answers ?? [];
-    counts.answers += stored.length;
+    const stored = (await readJson<Record<string, { recordedVia?: string }[] | undefined>>(join(dir, name)).catch((): Record<string, undefined> => ({})))[key] ?? [];
+    counts.count += stored.length;
     counts.viaConversation += stored.filter((answer) => answer.recordedVia === "gesprek").length;
     counts.viaTerminal += stored.filter((answer) => answer.recordedVia === "terminal").length;
   }
@@ -354,7 +358,7 @@ export async function verify(runDir: string): Promise<boolean> {
     return false;
   }
   const record = readPackRecord(runDir);
-  if (record !== null) process.stdout.write(`ingepakt: ${record.files} bestanden in ${record.archive}, ${sizeNl(record.archiveBytes)} voor ${sizeNl(record.rawBytes)} aan bewijs\n`);
+  if (record !== null) process.stdout.write(`ingepakt: ${record.files} bestanden in ${record.archive}, ${sizeNl(packedBytes(record))} voor ${sizeNl(record.rawBytes)} aan bewijs\n`);
   const evaluation = await readJson<Evaluation>(join(runDir, "evaluation.json")).catch(() => null);
   const decisions = await checkDecisions(runDir, evaluation?.defects);
   const problems = [...check.problems, ...(decisions?.problems ?? [])];
@@ -364,8 +368,13 @@ export async function verify(runDir: string): Promise<boolean> {
   process.stdout.write(check.signature ? `afgetekend op ${check.signature.signedAt.slice(0, 10)} voor zegel ${check.signature.sealSha256.slice(0, 12)}${via ? `, ${via}` : ""}\n` : "niet afgetekend\n");
   // A seal laid over a run that had changed keeps what a person said then: it stays visible that the evidence was touched after the first seal.
   for (const entry of check.resealed) process.stdout.write(`opnieuw verzegeld op ${entry.at.slice(0, 10)} na een wijziging, ${approvedByNl(entry.by)}: ${entry.note}; wat verschilde van zegel ${entry.from.slice(0, 12)}: ${entry.changes.slice(0, 3).join("; ")}${entry.changes.length > 3 ? `; en nog ${entry.changes.length - 3}` : ""}\n`);
-  const answers = await answersRecorded(runDir);
-  if (answers.answers > 0) process.stdout.write(`antwoorden van een persoon: ${answers.answers} (${waysNl(answers.answers, answers.viaTerminal, answers.viaConversation)})\n`);
+  // The seal says that nothing changed since; the log of the session process says who wrote the observations (#178). A packed run has them in its archive.
+  if (record !== null) process.stdout.write("herkomst van de waarnemingen: niet nagegaan, want ze zitten in het archief; pak de run daarvoor uit met unpack\n");
+  else for (const note of originOfRun(runDir).notesNl()) process.stdout.write(`herkomst van de waarnemingen: ${note}\n`);
+  for (const [whatNl, folder, key] of [["antwoorden van een persoon", "antwoorden", "answers"], ["bijstellingen door een persoon", ADJUSTMENTS_DIR, "adjustments"]] as const) {
+    const recorded = await statementsRecorded(runDir, folder, key);
+    if (recorded.count > 0) process.stdout.write(`${whatNl}: ${recorded.count} (${waysNl(recorded.count, recorded.viaTerminal, recorded.viaConversation)})\n`);
+  }
   if (decisions) process.stdout.write(`besluiten over gebreken: ${decisions.decisions} (${waysNl(decisions.decisions, decisions.viaTerminal, decisions.viaConversation)}); buiten het zegel, als eigen laag ${decisions.sha256 ? decisions.sha256.slice(0, 12) : "zonder index"}\n`);
   if (check.outside.length > 0) process.stdout.write(`buiten het zegel, gemaakt na het verzegelen of afgeleid van wat erin staat (conceptrapport, handtekening, afgetekend rapport, besluiten, verklaring, nametingen): ${check.outside.length}\n`);
   if (check.osMetadata.length > 0) process.stdout.write(`buiten het zegel, metadata van het besturingssysteem: ${check.osMetadata.join(", ")}\n`);

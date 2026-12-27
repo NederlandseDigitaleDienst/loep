@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lichtbak videospeler</title>
+<style>
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; font-family: system-ui, sans-serif; background: #111111; color: #ffffff; }
+  p { margin: 0; padding: 0.5rem; }
+  video { display: block; width: 100%; height: 220px; background: #000000; }
+  .balk { display: flex; flex-wrap: wrap; gap: 0.5rem; padding: 0.5rem; }
+  button { font: inherit; min-height: 40px; padding: 0.25rem 1rem; color: #ffffff; background: #2b2b2b; border: 1px solid #8c8c8c; border-radius: 4px; }
+  button:focus-visible { outline: none; }
+  body.zwart button:focus-visible { box-shadow: inset 0 0 0 2px #2b2b2b, inset 0 0 0 5px #ffffff; }
+</style>
+</head>
+<body>
+<p id="titel">De fietsenstalling</p>
+<video id="film" playsinline preload="none" lang="nl" aria-labelledby="titel"></video>
+<div class="balk">
+  <button type="button" id="speel">Afspelen</button>
+  <button type="button" id="geluid" aria-pressed="false">Geluid uit</button>
+  <button type="button" id="ondertitels" aria-pressed="false" hidden>Ondertitels</button>
+</div>
+<script>
+(function () {
+  var asked = new URLSearchParams(location.search);
+  document.body.className = asked.get('kleur') === 'zwart' ? 'zwart' : 'grijs';
+  var lines = { 'stalling-a': '/film/stalling.vtt' }[asked.get('film')];
+  var film = document.getElementById('film');
+  var play = document.getElementById('speel');
+  var sound = document.getElementById('geluid');
+  var captions = document.getElementById('ondertitels');
+  function toggle() {
+    if (!film.getAttribute('src')) film.src = '/film/stalling.webm';
+    if (film.paused) film.play().catch(function () {}); else film.pause();
+  }
+  function mute() { film.muted = !film.muted; sound.setAttribute('aria-pressed', String(film.muted)); }
+  // The button for the lines comes with the film, and their file comes with the button.
+  film.addEventListener('playing', function () { play.textContent = 'Pauzeren'; captions.hidden = !lines; });
+  film.addEventListener('pause', function () { play.textContent = 'Afspelen'; });
+  play.addEventListener('click', toggle);
+  sound.addEventListener('click', mute);
+  captions.addEventListener('click', function () {
+    var track = film.querySelector('track');
+    if (!track) {
+      track = document.createElement('track');
+      track.kind = 'captions'; track.srclang = 'nl'; track.label = 'Nederlands'; track.src = lines;
+      film.appendChild(track);
+    }
+    var show = captions.getAttribute('aria-pressed') !== 'true';
+    track.track.mode = show ? 'showing' : 'hidden';
+    captions.setAttribute('aria-pressed', String(show));
+  });
+  // Keys of the player itself: they work while the player has focus.
+  document.addEventListener('keydown', function (event) {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key === 'k') toggle();
+    if (event.key === 'm') mute();
+  });
+})();
+</script>
+</body>
+</html>

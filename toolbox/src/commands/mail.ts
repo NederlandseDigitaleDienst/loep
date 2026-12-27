@@ -1,7 +1,8 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Browser, BrowserContext, Locator, Page } from "playwright";
-import { launchBrowser, loadPage, newContext, type LoadResult } from "../browser/session.ts";
+import { openContext, openTab, PAGE_LIMITS_MS, withPages } from "../browser/open.ts";
+import { launchBrowser, loadPage, type LoadResult } from "../browser/session.ts";
 import { keepsRegistration, linkKind, linksOfRegistration, MAIL_ADDRESS_SOURCE, MAIL_CODE_SOURCE, MAIL_LINK_SOURCE, MAIL_PRIVATE, MAILBOX_STATE, mailboxForRun, markedMail, openMailbox, ownAddress, ownRegistration, readMailboxState, SHARED_REGISTRATION, siteDone, waitForMail, writeMailboxState, type CleanupStep, type MailServer, type Mailbox, type MailboxCleanup, type MailboxLink, type MailboxMark, type MailboxState, type ReceivedMail, type Registration, type SiteCleanup, type SiteOutcome } from "../lib/mailbox.ts";
 import { isLoginPath, loginForRun, onlyLogsOut, originOf, passwordFieldShows } from "../lib/login.ts";
 import { pathOf } from "../lib/reads.ts";
@@ -342,10 +343,11 @@ const aboutButton = (element: Element): { text: string; target: string; carried:
  * header or the navigation of a site is how a person logs out, so that one is left alone.
  */
 async function removeButton(page: Page, shield: Shield): Promise<Locator | null> {
-  const buttons = await page.getByRole("button", { name: REMOVE_NAME }).all().catch(() => [] as Locator[]);
+  const buttons = await page.getByRole("button", { name: REMOVE_NAME }).all();
   const ranked: { button: Locator; rank: number }[] = [];
   for (const button of buttons) {
-    if (!(await button.isVisible().catch(() => false))) continue;
+    if (!(await button.isVisible())) continue;
+    // empty: a button that is gone by now is none to press
     const about = await button.evaluate(aboutButton).catch(() => null);
     if (!about || onlyLogsOut({ text: about.text, href: about.target }) || NOT_THE_REGISTRATION.test(about.text)) continue;
     const bare = ONLY_AFMELDEN.test(about.text.trim());
@@ -361,18 +363,15 @@ const pathIn = (url: string): string => pathOf(url) ?? "";
 
 /** The addresses on a page with an alias in them that may be opened: the site keeps the personal code in its own links, also in those that do something by being opened. */
 async function personalLinksOn(page: Page, shield: Shield, mayOpen: (url: string) => boolean): Promise<string[]> {
-  const hrefs = await page
-    .locator("[href]")
-    .evaluateAll((elements) =>
-      elements
-        .filter((element) => element.localName !== "link")
-        .map((element) => {
-          // The href of a link in an SVG is an object, not an address.
-          const { href } = element as HTMLAnchorElement;
-          return (typeof href === "string" && href) || element.getAttribute("href") || "";
-        }),
-    )
-    .catch(() => [] as string[]);
+  const hrefs = await page.locator("[href]").evaluateAll((elements) =>
+    elements
+      .filter((element) => element.localName !== "link")
+      .map((element) => {
+        // The href of a link in an SVG is an object, not an address.
+        const { href } = element as HTMLAnchorElement;
+        return (typeof href === "string" && href) || element.getAttribute("href") || "";
+      }),
+  );
   return [...new Set(hrefs)].flatMap((href) => {
     try {
       const url = new URL(href, page.url()).href;
@@ -410,15 +409,13 @@ async function removeAtSite(browser: Browser, runDir: string, state: MailboxStat
   };
   const wasAsked = (): boolean => registration().askedLinks !== undefined;
   let unopened: string | null = null;
-  let context: BrowserContext | null = null;
-  try {
+  const askTheSite = async (): Promise<SiteOutcome> => {
     const scope = await scopeForRun(runDir, {});
     const guard: Guard = { blocked: [], outsideScopeLoaded: {}, sender: CLEANUP_SENDER };
-    const opened = await newContext(browser, { writes: scope.writes ?? null });
-    context = opened;
-    await guardContext(opened, scope, guard);
+    const context = await openContext(browser, { writes: scope.writes ?? null, bare: true });
+    await guardContext(context, scope, guard);
     const tab = async (): Promise<Page> => {
-      const fresh = await opened.newPage();
+      const fresh = await openTab(context);
       await guardRedirects(fresh, scope, guard);
       return fresh;
     };
@@ -490,6 +487,7 @@ async function removeAtSite(browser: Browser, runDir: string, state: MailboxStat
       steps.push({ whatNl: `persoonlijke link geopend${stable ? ", en bij een tweede keer hetzelfde" : ", maar een tweede keer gaf iets anders, dus deze link bewijst achteraf niets"}`, path: before.path });
       const button = await removeButton(page, shield);
       if (button) {
+        // empty: the step then names the button in our words
         const name = (await button.textContent().catch(() => null))?.trim() || "de knop om te verwijderen";
         const pressed = await asking(async () => {
           await button.click({ timeout: 5000 });
@@ -528,11 +526,12 @@ async function removeAtSite(browser: Browser, runDir: string, state: MailboxStat
     }
     const why = visits.some((visit) => visit.stable) ? "geen link laat zien dat de aanmelding weg is" : "geen enkele link gaf twee keer hetzelfde, dus een verschil achteraf bewijst niets";
     return { outcome: "not shown", noteNl: `de site kreeg het verzoek, maar ${why}${held.length > 0 ? `; ${held[0]}` : ""}`, steps };
+  };
+  try {
+    return await withPages(PAGE_LIMITS_MS.cleanup, askTheSite);
   } catch (error) {
     const brokeOffNl = `het opruimen op de site brak af: ${(error as Error).message.split("\n")[0]}`;
     return wasAsked() ? { outcome: "not shown", noteNl: `de site kan het verzoek hebben gekregen, maar ${brokeOffNl}`, steps } : { outcome: "failed", noteNl: brokeOffNl, steps };
-  } finally {
-    await context?.close().catch(() => undefined);
   }
 }
 

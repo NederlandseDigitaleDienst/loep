@@ -17,7 +17,7 @@ export interface FullscreenReading {
 }
 
 type Library = { __loep?: { fullscreenState?: () => FullscreenReading } };
-const read = (frame: Frame): Promise<FullscreenReading | null> => frame.evaluate(() => (window as unknown as Library).__loep?.fullscreenState?.() ?? null).catch(() => null);
+const read = (frame: Frame): Promise<FullscreenReading | null> => frame.evaluate(() => (window as unknown as Library).__loep?.fullscreenState?.() ?? null).catch(() => null); // empty: only a change that was seen is reported, so of this frame nothing is said
 
 export async function fullscreenReading(page: Page): Promise<FullscreenReading> {
   const total: FullscreenReading = { requests: 0, refused: 0, lastRefusal: null, asked: 0, askedNotAllowed: 0, active: false };

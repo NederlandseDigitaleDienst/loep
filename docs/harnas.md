@@ -8,7 +8,7 @@ loep schrijft nooit in de map van een run. Het zegel van loep dekt het bewijs da
 
 ## Installeren
 
-Het harnas zit in de toolbox; er is niets extra's te installeren. Het commando `loep` zelf maak je met `npm link` in `toolbox/`, één keer na het ophalen van de repository. Draai je loep liever zonder link, dan werkt `node toolbox/src/cli.ts` in plaats van `loep` overal in deze uitleg. Begin met `loep doctor`. Dat controleert wat een run nodig heeft: node, de toolbox, de werkstroom, de pluginversie, je standaard voor nieuwe sites, de agents uit de backlog, de vrije schijfruimte, de backlog en of de stand nog leest. Onder 15 GB vrij begint loep geen run: `run` weigert dan met de vrije ruimte erbij, en `LOEP_MIN_FREE_GB` verzet die grens voor een machine waar je zelf oplet. Die vloer is voor de laatste site die start. Met `--sites 3` telt `run` 2 GB extra op voor elke site na de eerste, want drie runs die tegelijk op dezelfde ruimte beginnen lopen de schijf vol halverwege; `LOEP_GB_PER_RUN` verzet dat getal. Een run die al loopt stopt niet als de schijf onder de vloer komt, want uren weggooien kost meer dan het stukje ruimte dat zo'n run nog schrijft. loep schrijft het in `loep.log`, en `loep status` en `loep watch` zeggen het met de vrije ruimte erbij. Eindigt de run terwijl de schijf nog onder de vloer zit, dan blijft die regel in `loep status` staan tot de volgende start van de site. Met `--probe` laat `doctor` elk model een getal in een afbeelding lezen.
+Het harnas zit in de toolbox; er is niets extra's te installeren. Het commando `loep` zelf maak je met `npm link` in `toolbox/`, één keer na het ophalen van de repository. Draai je loep liever zonder link, dan werkt `node toolbox/src/cli.ts` in plaats van `loep` overal in deze uitleg. Begin met `loep doctor`. Dat controleert wat een run nodig heeft: node, de toolbox, de werkstroom, de pluginversie, of de [grens om een agent](#de-grens-om-een-agent) houdt, je standaard voor nieuwe sites, de agents uit de backlog, de vrije schijfruimte, de backlog en of de stand nog leest. Onder 15 GB vrij begint loep geen run: `run` weigert dan met de vrije ruimte erbij, en `LOEP_MIN_FREE_GB` verzet die grens voor een machine waar je zelf oplet. Die vloer is voor de laatste site die start. Met `--sites 3` telt `run` 2 GB extra op voor elke site na de eerste, want drie runs die tegelijk op dezelfde ruimte beginnen lopen de schijf vol halverwege; `LOEP_GB_PER_RUN` verzet dat getal. Voor een run die al begon ligt de vloer op 5 GB: die schreef het meeste al, en `run`, `resume` en een volgende beurt gaan tot die grens gewoon verder. Een lagere `LOEP_MIN_FREE_GB` geldt ook daar. Een run die al loopt stopt niet als de schijf onder de vloer komt, want uren weggooien kost meer dan het stukje ruimte dat zo'n run nog schrijft. loep schrijft het in `loep.log`, en `loep status` en `loep watch` zeggen het met de vrije ruimte erbij. Eindigt de run terwijl de schijf nog onder de vloer zit, dan blijft die regel in `loep status` staan tot de volgende start van de site. Met `--probe` laat `doctor` elk model een getal in een afbeelding lezen.
 
 ## Agent en model
 
@@ -104,7 +104,7 @@ Of zet bij een site in de backlog:
 
 De poort is een kleine server op `127.0.0.1:47821`, één per machine, ook als je meerdere mappen met `LOEP_HOME` gebruikt. loep start hem voor de eerste vraag en daarna is hij er voor elke run. Na een uur zonder vragen stopt hij. Draait er nog een poort van een oudere loep, of een die een token kreeg dat inmiddels opnieuw is gemaakt, dan stopt loep die en start een nieuwe. Dat doet loep alleen als die poort geen vragen heeft lopen of in de rij, in de laatste 15 minuten geen vraag kreeg en het proces is dat in `gate.json` staat; anders zegt een melding welk proces het is en waarop loep wacht. Een agent die tussen twee vragen denkt of een tool draait, telt zo nog mee. Een poort die zo stopt, beantwoordt eerst wat onderweg is, en stopt uiterlijk na 10 minuten. De poort neemt de certificaten en de proxy van de machine mee (`NODE_EXTRA_CA_CERTS`, `HTTPS_PROXY`, `HTTP_PROXY` en `NO_PROXY`). Zonder eigen proxy van de provider gaat een vraag naar een https-adres via `HTTPS_PROXY` en een vraag naar een http-adres via `HTTP_PROXY`, steeds met CONNECT. Een adres op de machine zelf, zoals `localhost` of `127.0.0.1`, en een adres dat `NO_PROXY` noemt, gaan er niet langs. Een reeks adressen in `NO_PROXY` (zoals `10.0.0.0/8`) leest de poort niet. Wat boven de grens komt, wacht in een rij en gaat in volgorde van aankomst. Geeft de provider toch een 429, bijvoorbeeld omdat iemand anders dezelfde sleutel gebruikt, dan probeert de poort het zelf opnieuw na 1, 2, 4 seconden en zo verder, tot acht keer. De agent merkt daar niets van. Een stroom van OpenCode gaat door zoals hij binnenkomt.
 
-De poort krijgt geen sleutel. OpenCode stuurt de sleutel per vraag mee, en de poort geeft hem ongewijzigd door. Hij schrijft per vraag alleen de tijd, de wachttijd, de duur, de status en de host van de provider op, in `~/.local/state/loep/model-gate/requests.jsonl`. Headers en inhoud komen daar nooit in. Alleen een vraag met het token van de machine komt erdoor. Dat token staat in `~/.local/state/loep/model-gate/token`, dat alleen jij kunt lezen, en loep zet het in het adres dat OpenCode krijgt. Een ander programma op de machine, zoals een pagina in een browser, kan de poort zo niet gebruiken om iets door te sturen of de grens te verzetten. `LOEP_GATE_PORT` en `LOEP_GATE_DIR` verzetten de poort en de map.
+De poort krijgt geen sleutel. OpenCode stuurt de sleutel per vraag mee, en de poort geeft hem ongewijzigd door. Hij schrijft per vraag alleen de tijd, de wachttijd, de duur, de status en de host van de provider op, in `~/.local/state/loep/model-gate/requests.jsonl`. Headers en inhoud komen daar nooit in. In het adres dat OpenCode krijgt, staat waar de vraag heen gaat, met een handtekening van loep. Alleen een vraag met een goede handtekening komt erdoor. De sleutel daarvoor staat in `~/.local/state/loep/model-gate/token`, dat alleen jij kunt lezen en een agent niet. Een ander programma op de machine, zoals een pagina in een browser, kan de poort zo niet gebruiken om iets door te sturen of de grens te verzetten, en een agent kan er alleen zijn eigen provider mee bereiken. `LOEP_GATE_PORT` en `LOEP_GATE_DIR` verzetten de poort en de map.
 
 Het adres van de provider moet in je configuratie van OpenCode staan als `options.baseURL`, als gewoon adres. Een provider die OpenCode zelf kent, zonder eigen adres, kan niet door de poort. De grens geldt per host van de provider, dus twee providers op hetzelfde adres (zoals `vlam` en `vlam-prepaid`) delen haar. Geven twee runs een andere grens op, dan geldt de laagste van de runs die in de laatste tien minuten iets vroegen. Is de run met de lage grens klaar, dan geldt tien minuten later weer de hogere.
 
@@ -132,9 +132,11 @@ Wat wel van jou komt:
 
 Bij de eerste start van een run legt loep de provider vast in de stand, zonder sleutel. Een hervatting gebruikt die, ook als je je configuratie intussen verandert. Een run die begon voor deze versie, legt de provider vast bij de eerste hervatting. Een nieuwe run met `--new` neemt de provider zoals hij dan is.
 
+OpenCode krijgt van loep ook een lege thuismap. Het leest anders bij elke start `~/.opencode` en volgt daar elke link. Eén link naar je thuismap was genoeg om OpenCode bij elke start door al je mappen te laten lopen. De commando's die een agent draait, krijgen je eigen thuismap terug.
+
 Drie dingen kan loep niet buiten houden:
 
-- `~/.opencode`. OpenCode leest die map altijd. De installatie van OpenCode zet er alleen `bin` neer, en dat is geen probleem. Staat er configuratie, een plugin of een agent, dan noemt `loep setup` die.
+- `~/.opencode`, als je de [grens om een agent](#de-grens-om-een-agent) uitzet. `loep setup` noemt dan wat daar staat.
 - De configuratie die een organisatie centraal voor OpenCode beheert.
 - Een startscript dat zelf `OPENCODE_CONFIG`, `XDG_CONFIG_HOME` of `XDG_DATA_HOME` zet. Laat dat in een script voor loep weg.
 
@@ -197,6 +199,82 @@ Start je de golven van een run die niet door het harnas is begonnen, geef dan `-
 Op één computer lopen op één run geen golven naast elkaar. Start je ze nog een keer, dan weigert loep voordat er iets begint en noemt het wat er nog loopt, met het procesnummer. Dat geldt ook met een andere `LOEP_HOME` of een andere naam voor dezelfde run. De agents van de golven tellen mee. Stop je de golven, dan wachten ze hooguit een minuut tot hun agents weg zijn. Druk je nog een keer op Ctrl-C, dan wachten ze niet. Start je ze meteen opnieuw, of zijn ze weg door een `kill -9`, dan begint er niets zolang er nog een agent loopt. Wat een startscript start, legt loep na twee en na vijftien seconden vast. Laat het script iets draaien als de agent gewoon klaar is, zoals een tunnel, dan houdt dat niets tegen. Bij een stop krijgt alles wat loep van die agents vastlegde ook een stopsignaal. Reageert een tunnel daar niet op, of stopten de golven met een `kill -9`, dan houdt die tunnel de volgende start wel tegen. loep noemt het proces dan `agent`. Noemt loep geen `waves` meer en blijft hetzelfde procesnummer staan, kijk dan zelf wat het is. Stop het alleen als je zeker weet dat een startscript het liet draaien. Is het script weg voordat loep de agent eronder heeft vastgelegd, dan ziet loep die agent niet meer als de golven ook weg zijn. Dat kan na een `kill -9`, na twee keer Ctrl-C of als een agent na die minuut nog loopt. Kijk dan zelf of er nog een agent loopt. Startte een agent iets via een shell die al weg is, dan ziet loep dat ook niet als het nog niet was vastgelegd. Daarvoor kan één Ctrl-C al genoeg zijn. Wat een agent zelf in een andere procesgroep zet, telt ook niet mee. Weigert loep, draai dan over een paar minuten hetzelfde commando opnieuw; het begint pas als er niets meer loopt. Met `ps` is dat niet goed te zien, want een afgelopen proces kan daar nog in staan. loep houdt dit bij in `~/.loep/waves/`, buiten de run en buiten de repository waar die in kan staan. Een proces dat weg is, houdt niets tegen. De bestanden daarvan hoef je niet op te ruimen. Een gedeelde schijf of een container met eigen procesnummers of een eigen thuismap valt hierbuiten: daar ziet loep de andere golven niet.
 
 De golven zelf (`loep audit waves`) zijn van loep, niet van de agent: dezelfde ronde, dezelfde opdrachten, dezelfde pauzes. De oordelen komen wel van het model, dus een ander model kan tot een andere uitkomst komen.
+
+## De grens om een agent
+
+Elke agent die loep start, zit achter een grens: de regie, de agents van de golven, een losse agent met `audit agent` en de controle van het model. Een agent leest wat een onbekende site schrijft en heeft een shell. Achter de grens kan hij alleen dit:
+
+| | Wat mag |
+|---|---|
+| Netwerk | Alleen naar de aanbieder van het model, via een proxy van loep. Bij de site komt hij alleen met de commando's van loep |
+| Schrijven in de run | Een agent met één taak: `rondgang/`, `verdicts/`, `gate/` en `werk/`. Een nameting en een vergelijking van twee rondes: alleen hun eigen map. De regie: dezelfde vier mappen. De rest van de run schrijft loep zelf |
+| Schrijven daarbuiten | Een eigen tijdelijke map, die na afloop verdwijnt, en de eigen gegevens van Claude Code of OpenCode. De regie ook in haar werkmap, behalve in het transcript en het log |
+| Lezen | De schijf, behalve plekken waar vaak geheimen staan, je persoonlijke mappen en de sessiebestanden van de run |
+| Processen | Alleen die van hemzelf |
+
+Een commando van loep dat een agent geeft, draait buiten de grens, want dat heeft de site en de browser nodig. loep kijkt eerst of een agent het mag geven. Het moet over deze run gaan en mag geen ander programma, model of adres kiezen. Een stap van jou, zoals `sign` of `publish`, weigert loep, en ook een uitspraak van jou met `--recorded-via`. De agent leest dan waarom.
+
+Wat de grens tegenhield, staat in het logboek van de agent in regels die met `grens:` beginnen: een adres dat hij probeerde of een commando dat loep weigerde. Een geweigerde schrijfactie ziet de agent zelf, als `Read-only file system` of `Operation not permitted`, en die staat dan in zijn transcript.
+
+### Wat je ervoor nodig hebt
+
+Op Linux gebruikt loep [bubblewrap](https://github.com/containers/bubblewrap). `just tools` installeert het op Debian en Ubuntu, en met de hand gaat het zo:
+
+```
+sudo apt install bubblewrap
+```
+
+Ubuntu houdt vanaf 24.04 met AppArmor tegen dat een programma een eigen omgeving maakt. `loep doctor` zegt dan dat bubblewrap dat niet mag. Geef bubblewrap toestemming met een profiel in `/etc/apparmor.d/bwrap`:
+
+```
+abi <abi/4.0>,
+include <tunables/global>
+profile bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+}
+```
+
+Laad het met `sudo apparmor_parser -r /etc/apparmor.d/bwrap`. Op die computer kan dan elk programma via bubblewrap een eigen omgeving maken, zoals op Debian en Fedora.
+
+Op macOS gebruikt loep `sandbox-exec`, dat al op je computer staat. Dat profiel is alleen beproefd met OpenCode, op één Mac (macOS 26.7, Apple silicon), en nog niet met Claude Code. Draai daarom eerst `loep doctor`. Dat de grens persoonlijke mappen afsluit, is op die Mac in een losse proef gezien bij twee mappen: `~/Documents` en `~/Library/Containers`. De andere mappen zijn niet geprobeerd.
+
+### Je persoonlijke mappen
+
+Een agent ziet je bureaublad, documenten, downloads, foto's, films, muziek en prullenmand niet. Op macOS ook niet de gegevens van andere apps, zoals je agenda, contacten en herinneringen. macOS vraagt jou anders tijdens een onderzoek of een programma daarbij mag. Vraagt macOS dat toch, kies dan voor niet toestaan. Een onderzoek heeft die toegang niet nodig.
+
+Staat loep zelf, een onderzoek of het programma van de agent in zo'n map, bijvoorbeeld in `~/Documents`, dan blijft die hele map leesbaar. Bewaar de sleutel van je provider niet in een van deze mappen, want OpenCode kan hem daar niet lezen.
+
+### Een eigen project per site
+
+Een agent neemt de dichtstbijzijnde git-repository boven zijn werkmap als zijn project. Is je thuismap zelf een repository, ook een lege, dan is dat dus je hele thuismap. OpenCode loopt daar bij de start doorheen en bekijkt de namen van alle mappen en bestanden. Claude Code zet de uitvoer van `git status` in de vraag aan het model, met de namen van je mappen.
+
+Daarom maakt loep van elke werkmap een eigen, lege repository (`.git` in `.loep/<site>/`). Dat gebeurt ook als de grens uit staat. Een agent kan er niets in schrijven. Draait een agent zelf `git` in de map van een onderzoek, dan zoekt git ook niet verder omhoog (`GIT_CEILING_DIRECTORIES`). Een onderzoek dat buiten de map van loep staat, krijgt zijn werkmap in `.loep/.elders/`.
+
+OpenCode leest bij de start nog wel één keer de namen in elke map boven zijn werkmap, ook in je thuismap. In een proef op Linux stond geen van die namen in de vragen aan het model.
+
+Valt de map van loep zelf onder een andere repository, dan meldt `loep doctor` dat achter `git`. Loep heeft daar geen last van, maar andere programma's nemen dan wel die hele map als project.
+
+Claude Code leest ook een `CLAUDE.md` in de mappen boven de werkmap, zoals in je thuismap. Dat verandert hier niet door: zet daar niets in wat het model niet mag zien.
+
+### Nagaan of de grens staat
+
+`loep doctor` start een programma op de plek van een agent. Dat probeert een poort en een socket te bereiken, buiten zijn mappen te schrijven, een waarneming te vervalsen, een inlog te lezen, in een persoonlijke map te kijken en een ander proces te stoppen. Ook kijkt het of een agent nog wel kan werken. Achter `grens` staat daarna `houdt`, of wat er misging.
+
+Staat de grens niet, dan start er geen agent. Wil je toch zonder, zet dan `LOEP_AGENT_FENCE=off` in je omgeving. Een agent kan dan overal bij waar jij bij kunt. Het log van de run, het logboek van elke agent en `loep doctor` zeggen dat de grens uit staat.
+
+### Je eigen startscript en provider
+
+Een startscript (`command`) draait buiten de grens, met jouw rechten. De grens begint waar het script de agent start. Laat het script dat bij naam doen, zoals `exec opencode "$@"`. Met een volledig pad, of met een eigen `PATH`, gaat het langs de grens. De controle van het model merkt dat, en dan start de run niet.
+
+loep moet weten op welk adres je provider antwoordt. Bij Claude Code is dat het adres van Anthropic of `ANTHROPIC_BASE_URL`. Bij OpenCode is het `options.baseURL` van de provider in je configuratie, of het adres dat OpenCode zelf kent. Is er geen adres te vinden, dan zegt loep dat, en zet je `options.baseURL` erbij. Een tunnel of poort op je eigen computer blijft bereikbaar op zijn eigen nummer. Op Linux kan dat niet met een poort onder 1024, zoals `http://localhost` zonder nummer: loep weigert die en noemt de uitweg.
+
+OpenCode haalt zijn pakketten en de lijst met modellen op tijdens de controle van het model, voor de run. Alleen dan mag het ook naar `registry.npmjs.org`, `models.dev` en `models.opencode.ai`, en in zijn cache schrijven. OpenCode doorzoekt bestanden met ripgrep en haalt dat anders zelf op bij de eerste zoekvraag. Dat kan niet achter de grens. Staat ripgrep nog nergens, dan zegt loep dat voor de start; `just tools` installeert het.
+
+### Wat het kost
+
+Gemeten op 24 december 2026 in een Linux-container met vier kernen: een agent start ongeveer 0,2 seconde later, en een commando van loep duurt ongeveer 0,1 seconde langer. De veegronde start geen agents en merkt er niets van. Op macOS is het niet gemeten.
+
+Wat de grens niet tegenhoudt, staat in [SECURITY.md](../SECURITY.md#de-grens-om-een-agent).
 
 ## Een site erin zetten
 
@@ -276,7 +354,7 @@ Een tempo zet je ook bij het toevoegen: `loep add <url> --navigation-delay 2`.
 
 loep pakt het slot van de site, start de regie op de agent en het model van de site en leest de stream voor de voortgang: `inventory`, `gate`, `waves`. Een site die op een mens wacht houdt de rest niet tegen. Elke site krijgt één map voor zijn run: `~/onderzoeken/<slug>/<datum>/`. Een tweede start op dezelfde dag gaat verder in dezelfde map, want de run zelf zegt waar hij staat.
 
-Een regie die een subagent start en haar beurt teruggeeft, wacht daarop; zonder ingrijpen stopt `claude -p` zo'n subagent na tien minuten en blijft er een half onderzoek achter. loep zet die grens op zes uur en start, als een beurt toch zonder vraag en zonder zegel eindigt, zelf de volgende beurt, tot twintig keer, alleen zolang de run groeit en alleen zolang er 15 GB vrij is. Groeien is dat de inhoud van de run verandert: een bestand dat erbij kwam, zoals een antwoord, een waarneming of een schermafbeelding van de golven, of een ander doel in `manifest.json`. Een bestand dat opnieuw geschreven wordt met dezelfde lengte telt niet, en de stapelog van het manifest telt niet mee: een commando dat in een kringetje opnieuw draait zet daar een stap bij zonder dat er iets uit kwam. De logboeken die alleen maar regels erbij schrijven, zoals `reads-refused.jsonl`, tellen wel, dus een regie die dezelfde pagina's blijft bekijken houdt haar beurten; die grens is er voor een regie die niets meer oplevert, niet voor elke vorm van vastlopen. Hervat je zelf, dan begint die telling opnieuw. Een run telt pas als klaar wanneer `audit verify` zegt dat het zegel klopt met wat er staat: een zegel van voor een antwoord telt niet.
+Een regie die een subagent start en haar beurt teruggeeft, wacht daarop; zonder ingrijpen stopt `claude -p` zo'n subagent na tien minuten en blijft er een half onderzoek achter. loep zet die grens op zes uur en start, als een beurt toch zonder vraag en zonder zegel eindigt, zelf de volgende beurt, tot twintig keer, alleen zolang de run groeit en alleen zolang er 5 GB vrij is. Groeien is dat de inhoud van de run verandert: een bestand dat erbij kwam, zoals een antwoord, een waarneming of een schermafbeelding van de golven, of een ander doel in `manifest.json`. Een bestand dat opnieuw geschreven wordt met dezelfde lengte telt niet, en de stapelog van het manifest telt niet mee: een commando dat in een kringetje opnieuw draait zet daar een stap bij zonder dat er iets uit kwam. De logboeken die alleen maar regels erbij schrijven, zoals `reads-refused.jsonl`, tellen wel, dus een regie die dezelfde pagina's blijft bekijken houdt haar beurten; die grens is er voor een regie die niets meer oplevert, niet voor elke vorm van vastlopen. Hervat je zelf, dan begint die telling opnieuw. Een run telt pas als klaar wanneer `audit verify` zegt dat het zegel klopt met wat er staat: een zegel van voor een antwoord telt niet.
 
 Stop je loep met Ctrl-C, dan stopt de regie, staat de site op gepauzeerd en begint loep niet aan een volgende beurt of een volgende site. `loep resume <site>` gaat verder in dezelfde run. Vanuit een ander venster doet `loep stop <site>` hetzelfde: het zoekt loep op in de stand en stuurt het een stopsignaal, en loep stopt zijn regie zoals bij Ctrl-C. Is loep zelf weg, dan krijgt de regie het signaal.
 
@@ -307,12 +385,13 @@ De regie schrijft dan `vraag.md` in `~/onderzoeken/.loep/<slug>/`: de vraag, het
 ```
 loep audit login <site>          # het testaccount, als de site achter een inlog zit
 loep audit answer <site> --criterion 1.4.3 ...
+loep audit adjust <site> --finding <nummer> ...
 loep audit sign <site>
 loep audit decide <site>
 loep statement <site>
 ```
 
-Die vijf geven de terminal aan loep zelf, met de opties die je erachter zet. loep typt niets voor je in, want loep wil dat een mens het bevestigt. loep onthoudt wel wat je deed en zegt het de regie bij de volgende `resume`: na een antwoord draait die stap 7 opnieuw (`audit evaluate`, `audit render`, `audit seal`), na een handtekening `audit render` en `audit verify`. Daarna:
+Die zes geven de terminal aan loep zelf, met de opties die je erachter zet. loep typt niets voor je in, want loep wil dat een mens het bevestigt. loep onthoudt wel wat je deed en zegt het de regie bij de volgende `resume`: na een antwoord of een bijstelling draait die stap 7 opnieuw (`audit evaluate`, `audit render`, `audit seal`), na een handtekening `audit render` en `audit verify`. Daarna:
 
 ```
 loep resume <site> --what "de gebruiker bevestigde dat docs.voorbeeld.nl erbij hoort"
@@ -340,6 +419,19 @@ De uitslag van een meting wordt zelf tegen de sleutel gelegd. `audit evaluate` l
 
 Naast deze meting met agents is er de regressietoets zonder taalmodel die de pijplijn zelf draait: `just sweep-check`. Die telt of elk ingebouwd gebrek in het dossier staat, zonder taalmodel en zonder een agent.
 
+### Hoeveel bevindingen zijn onterecht
+
+Lindewaard en Berkenveen zeggen wat loep mist. Hoe vaak loep iets afkeurt wat aan de norm voldoet, meet je op een tweede paar testwebsites. Op Vennewaard lijkt van alles fout en is alles goed; op Hollerwoude zijn dezelfde plekken echt fout.
+
+```
+just testsite-lastig          # in een ander venster: Vennewaard op 4720 en Hollerwoude op 4721
+loep dev meting --set lastig
+```
+
+In het hoofdstuk over de sleutel staat dan het aandeel bevindingen op een plek waar de sleutel geen gebrek noemt, bijvoorbeeld "2 van de 31 (6%)". Op Vennewaard is elke bevinding onterecht. Op Hollerwoude telt loep per bevinding of de sleutel onder dat criterium op die pagina een gebrek heeft. Een onterechte bevinding naast een echt gebrek van hetzelfde criterium telt daar dus niet mee, zodat het aantal een ondergrens is. Een run op Lindewaard of Berkenveen krijgt dezelfde regel. De set hoort niet bij de meting voor een release.
+
+Zonder taalmodel zegt `just lastig-check` per geval of het dossier het feit bevat waarop goed en fout uit elkaar te houden zijn. Zie [toolbox/fixtures/lastig/README.md](../toolbox/fixtures/lastig/README.md).
+
 ## Waar alles staat
 
 | Wat | Waar |
@@ -355,10 +447,12 @@ Naast deze meting met agents is er de regressietoets zonder taalmodel die de pij
 
 `LOEP_HOME` verzet de backlog, de stand en de vragen naar een eigen map. Een meting heeft er altijd een van zichzelf, zodat de testwebsites buiten de backlog van echte eigenaren blijven.
 
-Een klaar onderzoek kan met `loep audit pack <site>` of `loep audit pack --run <run>` in één archief worden bewaard; `loep status` laat zien dat het gebeurde, met de datum en de grootte. Een stap die het bewijs nodig heeft pakt het onderzoek eerst zelf uit en zegt dat, en `loep audit unpack` doet dat met de hand. Wat leesbaar blijft en wat in het archief gaat, staat in [docs/methode.md](methode.md).
+Een klaar onderzoek kan met `loep audit pack <site>` of `loep audit pack --run <run>` in één archief worden bewaard; `loep status` laat zien dat het gebeurde, met de datum en de grootte. Loopt de schijf vol, dan pakt `loep audit pack --older` alle oudere onderzoeken in één keer in; het nieuwste van elke site blijft zoals het is, tenzij je `--all` geeft. `loep audit pack --compact` maakt daarna de archieven zelf ongeveer de helft kleiner; begin met `--dry-run`, dan zegt het eerst wat dat oplevert. Een stap die het bewijs nodig heeft pakt het onderzoek eerst zelf uit en zegt dat, en `loep audit unpack` doet dat met de hand. Wat leesbaar blijft en wat in het archief gaat, staat in [docs/methode.md](methode.md).
 
 ## Wat het harnas niet doet
 
 Het harnas meet niets zelf: elke meting en elk oordeel komt van een stap van het onderzoek, zodat het bewijs in de run staat en `loep audit verify --run <run>` het kan nalopen. Het start geen agent buiten de werkstroom om, en schrijft geen antwoord, besluit of handtekening voor een mens op.
 
-De regie mag Bash gebruiken, want de skill schrijft samengestelde commando's. `curl`, `wget`, `nc`, `ssh` en WebFetch zijn geweigerd, maar dat is geen harde grens: een regie kan via `node -e` de site bereiken of buiten de run schrijven. Dat ze het niet doet, hangt aan de spelregels in haar opdracht, en wat er toch in de run komt, ziet `audit verify`. De regie en elke agent van de golven krijgen een uitgekozen deel van de omgeving van wie loep start. Ze houden wat een programma nodig heeft om te draaien, de certificaten en de proxy van de machine, de ssh-agent voor een commit, de map waarin de runs staan, de plek van de browsers en van de meetinstrumenten als de persoon die verzet heeft, de inlog van de mailbox van de run, en de sleutel en het adres van de agent zelf, want zonder die komt een agent nergens. Een token voor GitHub, npm of een andere dienst gaat niet mee, dus `env` in een run laat die ook niet zien; de sleutel van de agent staat er wel in, en een agent die `env` in de run schrijft zet die dus in het transcript, net als het wachtwoord van de mailbox. Spelregel 5 van de regie verbiedt dat, maar dat is een regel in haar opdracht en geen grens. De lijst staat in `KEPT_ENV` in `toolbox/src/harness/backend.ts`; komt er een variabele bij die een run echt nodig heeft, dan hoort ze daar. Het transcript in `~/onderzoeken/.loep/` is alleen voor jou leesbaar.
+De regie mag Bash gebruiken, want de skill schrijft samengestelde commando's. Wat ze daarmee kan, begrenst het besturingssysteem, zie [De grens om een agent](#de-grens-om-een-agent). Een geweigerd commando als `curl` of WebFetch scheelt alleen een mislukte poging.
+
+De regie en elke agent van de golven krijgen een uitgekozen deel van de omgeving van wie loep start. Ze houden wat een programma nodig heeft om te draaien, de certificaten en de proxy van de machine, de map waarin de runs staan, de plek van de browsers en van de meetinstrumenten als de persoon die verzet heeft, en de sleutel en het adres van de agent zelf, want zonder die komt een agent nergens. Een token voor GitHub, npm of een andere dienst gaat niet mee, dus `env` in een run laat die ook niet zien; de sleutel van de agent staat er wel in, en een agent die `env` in de run schrijft zet die dus in het transcript. De inlog van de mailbox en de ssh-agent krijgen alleen de commando's van loep, niet de agent. Spelregel 5 van de regie verbiedt dat, maar dat is een regel in haar opdracht en geen grens. De lijst staat in `KEPT_ENV` in `toolbox/src/harness/backend.ts`; komt er een variabele bij die een run echt nodig heeft, dan hoort ze daar. Het transcript in `~/onderzoeken/.loep/` is alleen voor jou leesbaar.

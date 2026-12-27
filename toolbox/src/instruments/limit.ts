@@ -1,7 +1,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { noteTimelineLimit, timelineSpan } from "../lib/timeline.ts";
 
-export type Limited<T> = { ok: true; value: T } | { ok: false; reason: string };
+/** What came of a step: its value, or why not. `error` is what the step threw; without it the time was up. */
+export type Limited<T> = { ok: true; value: T } | { ok: false; reason: string; error?: Error };
 
 /** How long a stopped step waits for what it opened to close: a browser that no longer answers holds nothing beyond this. */
 const CLOSE_LIMIT_MS = 5_000;
@@ -18,14 +19,19 @@ export class StepStop {
   get stopped(): boolean {
     return this.ended;
   }
-  private readonly open: { close(): Promise<unknown> }[] = [];
+  private readonly open = new Set<{ close(): Promise<unknown> }>();
 
   watch(target: { close(): Promise<unknown> }): void {
     if (this.ended) {
       void target.close().catch(() => undefined);
       return;
     }
-    this.open.push(target);
+    this.open.add(target);
+  }
+
+  /** Follow something no longer: it is closed already. */
+  forget(target: { close(): Promise<unknown> }): void {
+    this.open.delete(target);
   }
 
   /**
@@ -36,8 +42,7 @@ export class StepStop {
   async stop(limitMs = CLOSE_LIMIT_MS): Promise<void> {
     if (this.ended) return;
     this.ended = true;
-    const open = this.open.splice(0);
-    const closing = Promise.all(open.map((target) => target.close().catch(() => undefined)));
+    const closing = Promise.all([...this.open].map((target) => target.close().catch(() => undefined)));
     let timer: NodeJS.Timeout | undefined;
     const limit = new Promise<void>((resolve) => {
       timer = setTimeout(resolve, limitMs);
@@ -62,13 +67,13 @@ export async function withinTime<T>(limitMs: number, work: () => Promise<T>, sto
     timer = setTimeout(() => resolve("timeout"), limitMs);
   });
   try {
-    const outcome = await Promise.race([work().then((value) => ({ value }), (error: Error) => ({ failed: (error.message ?? String(error)).split("\n")[0]! })), limit]);
+    const outcome = await Promise.race([work().then((value) => ({ value }), (error: Error) => ({ failed: error })), limit]);
     if (outcome === "timeout") {
       noteTimelineLimit(limitMs);
       await stop?.stop();
       return { ok: false, reason: `geen antwoord binnen ${limitMs / 1000} seconden` };
     }
-    if ("failed" in outcome) return { ok: false, reason: outcome.failed };
+    if ("failed" in outcome) return { ok: false, reason: (outcome.failed.message ?? String(outcome.failed)).split("\n")[0]!, error: outcome.failed };
     return { ok: true, value: outcome.value };
   } finally {
     clearTimeout(timer);

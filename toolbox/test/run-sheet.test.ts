@@ -363,6 +363,14 @@ test("every finished run under a folder gives a sheet, and the same run in two f
   assert.throws(() => contributeAll(root, { outDir: join(root, "een-bestand", "meetbladen"), key: "een-sleutel" }), /ENOTDIR|EEXIST/);
 });
 
+test("an evaluation played again with quick --from has no sheet: nobody judged those places again", () => {
+  const root = tempDir("loep-gate-sheet-");
+  mkdirSync(join(root, "poort", "quick"), { recursive: true });
+  writeFileSync(join(root, "poort", "quick", "summary.json"), JSON.stringify({ kind: "quick-from", entries: [] }));
+  assert.deepEqual(runsUnder(root).runs, []);
+  assert.throws(() => contribute(join(root, "poort"), { key: "mijn-sleutel" }), /heeft een meetblad/);
+});
+
 test("a quick measurement gives a sheet too: per rule the places on a strong and on a weak ground, and how the comparison ended", () => {
   const run = join(tempDir("loep-quick-sheet-"), "run");
   mkdirSync(join(run, "quick"), { recursive: true });

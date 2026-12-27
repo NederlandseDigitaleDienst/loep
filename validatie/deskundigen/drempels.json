@@ -1,0 +1,12 @@
+{
+  "schema": "loep/expert-thresholds/1",
+  "status": "voorstel",
+  "decidedOn": null,
+  "thresholds": [
+    { "measure": "falsePass", "bound": "high", "value": 0.1, "minSites": 5, "minUnits": 80 },
+    { "measure": "undecided", "bound": "high", "value": 0.25, "minSites": 5, "minUnits": 80 },
+    { "measure": "unjustified", "bound": "high", "value": 0.2, "minSites": 5, "minUnits": 100 },
+    { "measure": "found", "bound": "low", "value": 0.5, "minSites": 5, "minUnits": 100 },
+    { "measure": "sameOutcome", "bound": "low", "value": 0.9, "minSites": 3, "minUnits": 150 }
+  ]
+}

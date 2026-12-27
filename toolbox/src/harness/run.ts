@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { AGENT_LOGS_DIR } from "./agent-log.ts";
+import { isFenceNote } from "./fence/relay.ts";
 import { signalGroup } from "./process.ts";
 import { programOf, backendOfLine, keepInTranscript, stepOf, transcriptText, type Choice } from "./backend.ts";
 import { cliArgs, toolboxCli } from "./paths.ts";
@@ -203,7 +204,7 @@ export function lastWords(transcript: string, lines: number = 8): string[] {
  */
 export function lastErrorLine(transcript: string, from: number): string | null {
   if (!existsSync(transcript)) return null;
-  const line = readFileSync(transcript).subarray(from).toString("utf8").split("\n").findLast((entry) => entry.startsWith("# ") && entry.slice(2).trim() !== "");
+  const line = readFileSync(transcript).subarray(from).toString("utf8").split("\n").findLast((entry) => entry.startsWith("# ") && entry.slice(2).trim() !== "" && !isFenceNote(entry));
   return line === undefined ? null : line.slice(2).trim().slice(0, 160);
 }
 

@@ -5,7 +5,15 @@
  * slug is not one of these, because its address is another.
  */
 
+/**
+ * Which measurement a test site is for. "defects": the sites with built-in defects and their clean twin, the
+ * measurement before a release. "hard": the pages that look wrong and are not, next to the ones that really are.
+ */
+export const FIXTURE_SETS = ["defects", "hard"] as const;
+export type FixtureSet = (typeof FIXTURE_SETS)[number];
+
 export interface Fixture {
+  set: FixtureSet;
   slug: string;
   url: string;
   name: string;
@@ -14,9 +22,13 @@ export interface Fixture {
 }
 
 export const FIXTURES: Fixture[] = [
-  { slug: "lindewaard", url: "http://127.0.0.1:4710/", name: "Lindewaard", noteNl: "de testsite met de ingebouwde gebreken; de meting telt hoeveel ervan in het dossier staan" },
-  { slug: "berkenveen", url: "http://127.0.0.1:4711/", name: "Berkenveen", noteNl: "de schone tweeling; deze hoort geen bevinding te krijgen" },
+  { set: "defects", slug: "lindewaard", url: "http://127.0.0.1:4710/", name: "Lindewaard", noteNl: "de testsite met de ingebouwde gebreken; de meting telt hoeveel ervan in het dossier staan" },
+  { set: "defects", slug: "berkenveen", url: "http://127.0.0.1:4711/", name: "Berkenveen", noteNl: "de schone tweeling; deze hoort geen bevinding te krijgen" },
+  { set: "hard", slug: "vennewaard", url: "http://127.0.0.1:4720/", name: "Vennewaard", noteNl: "de testsite met lastige goede pagina's; elke bevinding is hier onterecht" },
+  { set: "hard", slug: "hollerwoude", url: "http://127.0.0.1:4721/", name: "Hollerwoude", noteNl: "dezelfde pagina's echt fout; de meting telt hoeveel ervan in het dossier staan" },
 ];
+
+export const fixturesOf = (set: FixtureSet): Fixture[] => FIXTURES.filter((fixture) => fixture.set === set);
 
 /** The test site a run measured, or null: both the slug of the run's folder and the address have to be that site's. */
 export function fixtureOff(slug: string, baseUrl: string): Fixture | null {

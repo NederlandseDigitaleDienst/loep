@@ -1192,8 +1192,14 @@ test("verification and measured states are shown only when the evaluation has th
   const markdown = renderMarkdown(evaluation);
   assert.equal((markdown.match(/^- Controle: Bij de controle bevestigd$/gm) ?? []).length, 1);
   assert.equal((markdown.match(/^- Controle: Toegevoegd bij de controle, één keer gezien$/gm) ?? []).length, 1);
+  assert.ok(markdown.includes("1 bij de controle toegevoegd; die laatste zijn dus één keer gezien."));
   assert.equal((markdown.match(/Gemeten toestanden: /g) ?? []).length, 1);
   assert.ok(markdown.includes("  - Gemeten toestanden: menu-open, zoekvenster"));
+  // Since the verifier shows its own finding twice, the report says that, and that nobody else saw it.
+  second!.verification = { status: "added", evidence: ["v-0009"] };
+  const twice = renderMarkdown(evaluation);
+  assert.equal((twice.match(/^- Controle: Toegevoegd bij de controle, twee keer gezien door één beoordelaar$/gm) ?? []).length, 1);
+  assert.ok(twice.includes("1 bij de controle toegevoegd; die laatste zag dezelfde beoordelaar twee keer, en niemand anders."));
 });
 
 test("the PDF is made for an evaluation with and without defects, passes its checks and is the same twice", async (context) => {

@@ -47,6 +47,7 @@ async function checkToon(toon: ToonRunner): Promise<void> {
 
 /** The admin origin from `toon whoami`, when the target names none. */
 async function loggedInHost(toon: ToonRunner): Promise<string> {
+  // empty: without a session there is no host, which the error below says
   const { stdout, stderr } = await toon(["whoami"]).catch(() => ({ stdout: "", stderr: "" }));
   const host = /\bon (https?:\/\/\S+?)\s/.exec(`${stdout}${stderr} `)?.[1];
   if (!host) throw new Error("er is geen sessie bij Toon: log eerst zelf in met toon login --host <beheeradres>");

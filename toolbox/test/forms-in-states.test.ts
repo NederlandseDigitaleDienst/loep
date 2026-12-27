@@ -8,7 +8,7 @@ import { INPAGE_PATH, launchBrowser, loadPage, newContext, refusedSoFar, type Wr
 import { arrowFocusInState, FormClaims, inState, probeArrowFocusInStates, probeFormsInStates } from "../src/commands/states.ts";
 import type { ModelSweep, StateOpener } from "../src/commands/modelsweep.ts";
 import { formShotName, lookOnlyChanges, probeForms, type FieldLook } from "../src/instruments/forms.ts";
-import { StepStop } from "../src/instruments/limit.ts";
+import { tryPages } from "../src/browser/open.ts";
 import { focusChanges, formErrors, settings } from "../src/lib/extractors.ts";
 import type { FormErrorState, RunData, States } from "../src/lib/rundata.ts";
 import { decideWrites, recordWrites, setRunWrites, writeBudget, WRITES_LOG, type WritePermission } from "../src/lib/writes.ts";
@@ -143,9 +143,13 @@ test("a form that only exists in a state is tried there without sending anything
 
 test("a step that ran out opens its state no more", async () => {
   const counter = { opened: 0 };
-  const stop = new StepStop();
-  await stop.stop();
-  const done = await inState(stepTwo(counter), async () => ({ complete: true }), stop);
+  const step: { done?: ReturnType<typeof inState> } = {};
+  // The work goes on after its time is up, and only then wants the state.
+  await tryPages(20, async () => {
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    await (step.done = inState(stepTwo(counter), async () => ({ complete: true })));
+  });
+  const done = await step.done!;
   assert.equal(done.examined, false);
   assert.equal(counter.opened, 0, "the recipe was not played");
   assert.match(done.reasonNl!, /tijdslimiet/);

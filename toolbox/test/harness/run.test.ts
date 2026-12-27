@@ -1,3 +1,4 @@
+import "./no-fence.ts";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
@@ -288,6 +289,13 @@ test("onder de vijftien gigabyte begint loep geen run", () => {
   assert.match(spaceProblemNl(9) ?? "", /9 GB vrij; onder 15 GB/);
   assert.equal(spaceProblemNl(15), null);
   assert.equal(spaceProblemNl(null), null, "een schijf die niet te lezen is, is geen reden om te weigeren");
+  // Een run die al begon, staat niet uren stil om ruimte die hij niet meer nodig heeft (#541).
+  assert.equal(spaceProblemNl(14, true), null);
+  assert.equal(spaceProblemNl(5, true), null);
+  assert.match(spaceProblemNl(4, true) ?? "", /4 GB vrij; onder 5 GB gaat loep niet verder/);
+  process.env["LOEP_MIN_FREE_GB"] = "2";
+  assert.equal(spaceProblemNl(2, true), null, "wie de vloer zelf lager zet, houdt die lagere vloer");
+  delete process.env["LOEP_MIN_FREE_GB"];
 });
 
 test("de vloer is voor de laatste site die start; de sites daarvoor hebben ruimte van zichzelf nodig (#783)", () => {

@@ -1,0 +1,27 @@
+{
+  "name": "component-feestdagen",
+  "start": {
+    "url": "{origin}/openingstijden.html",
+    "width": 1280,
+    "height": 800,
+    "scheme": "light"
+  },
+  "steps": [
+    {
+      "command": "click",
+      "args": [],
+      "options": {},
+      "target": [
+        "#melding > button"
+      ]
+    },
+    {
+      "command": "click",
+      "args": [],
+      "options": {},
+      "target": [
+        "#feestdagen-knop"
+      ]
+    }
+  ]
+}

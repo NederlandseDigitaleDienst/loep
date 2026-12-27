@@ -1,0 +1,521 @@
+{
+  "kind": "answer-key",
+  "wcagVersion": "2.2",
+  "sampleNote": "De testsite Hollerwoude heeft 12 pagina's en een foutpagina.",
+  "outcomeNote": "De sleutel bevat 46 ingebouwde gebreken. Wat de sleutel niet noemt, is niet met opzet fout gemaakt.",
+  "failed": [
+    "1.1.1",
+    "1.2.2",
+    "1.3.1",
+    "1.3.3",
+    "1.4.1",
+    "1.4.3",
+    "1.4.5",
+    "1.4.10",
+    "1.4.11",
+    "1.4.13",
+    "2.1.1",
+    "2.1.2",
+    "2.1.4",
+    "2.4.1",
+    "2.4.3",
+    "2.4.4",
+    "2.4.7",
+    "2.4.11",
+    "2.5.2",
+    "2.5.3",
+    "2.5.8",
+    "3.1.1",
+    "3.1.2",
+    "3.2.2",
+    "3.3.1",
+    "4.1.2",
+    "4.1.3"
+  ],
+  "failedOnlyInDocuments": [],
+  "problemCount": 46,
+  "findings": [
+    {
+      "id": "1.1.1-actiebeeld",
+      "criterion": "1.1.1",
+      "page": "/",
+      "descriptionNl": "Wat er wanneer gebeurt, staat alleen op de affiche in het beeld, en het beeld heeft een leeg alt.",
+      "where": "img[src=\"/beeld/actie.png\"]",
+      "state": "Direct na het laden.",
+      "medium": "web",
+      "alsoCriteria": [
+        "1.4.5"
+      ]
+    },
+    {
+      "id": "1.1.1-gebiedskaart",
+      "criterion": "1.1.1",
+      "page": "/kaart.html",
+      "descriptionNl": "De kaart is verborgen voor hulpsoftware en de plekken staan nergens als tekst.",
+      "where": ".kaartbeeld",
+      "state": "Direct na het laden.",
+      "medium": "web"
+    },
+    {
+      "id": "1.1.1-ontwerptekening",
+      "criterion": "1.1.1",
+      "page": "/bestanden/vlonder.png",
+      "descriptionNl": "Waar de delen op de tekening liggen, en dat er een bank, een hek en een trap zijn, staat nergens beschreven: het bijschrift noemt alleen de versie en de tabel alleen maten.",
+      "where": "#tekening",
+      "state": "Direct na het laden.",
+      "medium": "document"
+    },
+    {
+      "id": "1.1.1-jaarverslag",
+      "criterion": "1.1.1",
+      "page": "/bestanden/jaarverslag.pdf",
+      "descriptionNl": "Beide pagina's van de pdf zijn een plaatje van tekst, zonder tekstlaag en zonder alternatief.",
+      "where": "a[href=\"/bestanden/jaarverslag.pdf\"]",
+      "state": "Direct na het laden.",
+      "medium": "document",
+      "alsoCriteria": [
+        "1.3.1",
+        "1.4.5",
+        "2.4.2",
+        "3.1.1",
+        "4.1.2"
+      ]
+    },
+    {
+      "id": "1.1.1-spandoek",
+      "criterion": "1.1.1",
+      "page": "/nieuws/bosloop.html",
+      "descriptionNl": "De foto toont een bord met een zwemverbod en de reden daarvan. Het alt zegt alleen \"Bord bij het water\".",
+      "where": "#loopfoto",
+      "state": "Direct na het laden.",
+      "medium": "web",
+      "alsoCriteria": [
+        "1.4.5"
+      ]
+    },
+    {
+      "id": "1.2.2-ondertitels",
+      "criterion": "1.2.2",
+      "page": "/nieuws/fietsenstalling.html",
+      "descriptionNl": "Dezelfde film heeft geen ondertitels, ook niet tijdens het afspelen.",
+      "where": "iframe.speler",
+      "state": "Na een klik op Afspelen.",
+      "medium": "web"
+    },
+    {
+      "id": "1.3.1-keuzevraag",
+      "criterion": "1.3.1",
+      "page": "/reserveren.html",
+      "descriptionNl": "De vraag boven de aankruisvakjes is in de code nergens met de vakjes verbonden.",
+      "where": ".vinkjes",
+      "state": "Direct na het laden.",
+      "medium": "web",
+      "alsoCriteria": [
+        "3.3.2"
+      ]
+    },
+    {
+      "id": "1.3.1-groepstitel",
+      "criterion": "1.3.1",
+      "page": "/reserveren.html",
+      "descriptionNl": "Hetzelfde opschrift ziet eruit als een kop en is alleen een div.",
+      "where": ".groepstitel",
+      "state": "Direct na het laden.",
+      "medium": "web"
+    },
+    {
+      "id": "1.3.1-kenmerken",
+      "criterion": "1.3.1",
+      "page": "/ontwerp.html",
+      "descriptionNl": "Een gegevenstabel met vier kolommen en een rij met kolomnamen heeft geen kopcellen.",
+      "where": "#kenmerken",
+      "state": "Direct na het laden.",
+      "medium": "web"
+    },
+    {
+      "id": "1.3.3-verwijzing",
+      "criterion": "1.3.3",
+      "page": "/ontwerp.html",
+      "descriptionNl": "De zin noemt alleen \"de rechter link\", en geen van de links zegt dat het om de tekeningen gaat.",
+      "where": "#verwijzing",
+      "state": "Direct na het laden.",
+      "medium": "web",
+      "alsoCriteria": [
+        "2.4.4"
+      ]
+    },
+    {
+      "id": "1.4.1-tekstlink",
+      "criterion": "1.4.1",
+      "page": "/nieuws/fietsenstalling.html",
+      "descriptionNl": "De link heeft bijna dezelfde kleur als de tekst eromheen en geen ander teken.",
+      "where": "p a.gelinkt",
+      "state": "Direct na het laden.",
+      "medium": "web"
+    },
+    {
+      "id": "1.4.3-bewaren",
+      "criterion": "1.4.3",
+      "page": "/zoeken.html",
+      "descriptionNl": "Dezelfde lichtgrijze knop is gewoon te gebruiken, met een contrast van ongeveer 2,3 op 1.",
+      "where": "#bewaren",
+      "state": "Direct na het laden.",
+      "medium": "web"
+    },
+    {
+      "id": "1.4.5-foto-met-tekst",
+      "criterion": "1.4.5",
+      "page": "/nieuws/bosloop.html",
+      "descriptionNl": "Een bedankje en een datum staan als plaatje van tekst op een effen vlak.",
+      "where": "#dankfoto",
+      "state": "Direct na het laden.",
+      "medium": "web"
+    },
+    {
+      "id": "1.4.10-vlak",
+      "criterion": "1.4.10",
+      "page": "/ontwerp.html",
+      "descriptionNl": "De tekst in het vlak is 520 pixels breed, dus op 320 pixels moet je voor elke regel opzij scrollen.",
+      "where": ".vlak p",
+      "state": "Bij een venster van 320 pixels breed.",
+      "medium": "web"
+    },
+    {
+      "id": "1.4.10-schuifmenu",
+      "criterion": "1.4.10",
+      "page": "alle",
+      "descriptionNl": "Het vak kapt het menu af en scrolt niet met de muis of met aanraken: de onderste links zijn daarmee niet te bereiken.",
+      "where": "#menu",
+      "state": "Menu geopend bij 320 bij 256 pixels.",
+      "medium": "web",
+      "alsoCriteria": [
+        "1.4.4",
+        "2.4.11"
+      ]
+    },
+    {
+      "id": "1.4.10-schuiftabel",
+      "criterion": "1.4.10",
+      "page": "/openingstijden.html",
+      "descriptionNl": "In hetzelfde vak staat gewone tekst van 720 pixels breed.",
+      "where": ".schuiftabel",
+      "state": "Bij een venster van 320 pixels breed.",
+      "medium": "web"
+    },
+    {
+      "id": "1.4.11-zoekvak",
+      "criterion": "1.4.11",
+      "page": "/zoeken.html",
+      "descriptionNl": "Ook de rand van het vak om het zoekveld is lichtgrijs op wit.",
+      "where": "#zoekterm",
+      "state": "Direct na het laden.",
+      "medium": "web"
+    },
+    {
+      "id": "1.4.13-toelichting",
+      "criterion": "1.4.13",
+      "page": "/openingstijden.html",
+      "descriptionNl": "De toelichting sluit niet met Escape en verdwijnt als de muis erheen gaat.",
+      "where": ".term button",
+      "state": "Bij aanwijzen of focus op het woord bloktijd.",
+      "medium": "web"
+    },
+    {
+      "id": "2.1.1-waas",
+      "criterion": "2.1.1",
+      "page": "/routes.html",
+      "descriptionNl": "Het paneel sluit alleen met een klik op het donkere vlak.",
+      "where": "#waas",
+      "state": "Na Kies een soort route.",
+      "medium": "web",
+      "alsoCriteria": [
+        "2.1.2",
+        "4.1.2"
+      ]
+    },
+    {
+      "id": "2.1.1-tabbladen",
+      "criterion": "2.1.1",
+      "page": "/openingstijden.html",
+      "descriptionNl": "Het tweede tabblad staat niet in de Tab-volgorde en de pijltjestoetsen doen niets.",
+      "where": "[role=\"tablist\"]",
+      "state": "Direct na het laden.",
+      "medium": "web",
+      "alsoCriteria": [
+        "4.1.2"
+      ]
+    },
+    {
+      "id": "2.1.1-vinkje",
+      "criterion": "2.1.1",
+      "page": "/zoeken.html",
+      "descriptionNl": "Het echte aankruisvakje is weg met display: none, dus het toetsenbord komt er niet.",
+      "where": ".vinkje input",
+      "state": "Direct na het laden.",
+      "medium": "web",
+      "alsoCriteria": [
+        "4.1.2",
+        "2.4.7"
+      ]
+    },
+    {
+      "id": "2.1.2-lagenkiezer",
+      "criterion": "2.1.2",
+      "page": "/kaart.html",
+      "descriptionNl": "Tab en Shift met Tab gaan allebei rond door de lagen, Escape doet niets en de rest van de pagina is niet te bereiken.",
+      "where": "#lagen",
+      "state": "Direct na het laden.",
+      "medium": "web",
+      "alsoCriteria": [
+        "2.1.1",
+        "2.4.3"
+      ]
+    },
+    {
+      "id": "2.1.4-wisselend",
+      "criterion": "2.1.4",
+      "page": "/",
+      "descriptionNl": "Naast de wisselende tekst opent de letter m het menu, overal op de pagina en zonder dat dat uit kan.",
+      "where": "#wissel-tekst",
+      "state": "Na het indrukken van de letter m.",
+      "medium": "web"
+    },
+    {
+      "id": "2.4.1-springlink",
+      "criterion": "2.4.1",
+      "page": "alle",
+      "descriptionNl": "Het doel van de springlink bestaat niet, en de pagina heeft ook geen main.",
+      "where": ".springen a[href=\"#inhoud\"]",
+      "state": "Direct na het laden.",
+      "medium": "web"
+    },
+    {
+      "id": "2.4.1-tweede-springlink",
+      "criterion": "2.4.1",
+      "page": "/404.html",
+      "descriptionNl": "Alleen de link naar het menu werkt. Het doel van de link naar de inhoud bestaat niet.",
+      "where": ".springen a[href=\"#skipheader\"]",
+      "state": "Direct na het laden.",
+      "medium": "web"
+    },
+    {
+      "id": "2.4.3-melding",
+      "criterion": "2.4.3",
+      "page": "alle",
+      "descriptionNl": "Na het sluiten van de cookiemelding springt de focus naar de voettekst, voorbij de hele pagina.",
+      "where": "#melding button",
+      "state": "Na een klik op Begrepen.",
+      "medium": "web"
+    },
+    {
+      "id": "2.4.3-filterpaneel",
+      "criterion": "2.4.3",
+      "page": "/routes.html",
+      "descriptionNl": "Het paneel verschijnt op het scherm direct onder de knop en staat in de code helemaal onderaan de inhoud. Na het openen gaat de focus eerst langs de twee links onder de lijst.",
+      "where": "#filterknop",
+      "state": "Na Kies een soort route.",
+      "medium": "web",
+      "alsoCriteria": [
+        "1.3.2",
+        "2.4.11"
+      ]
+    },
+    {
+      "id": "2.4.3-kolomraster",
+      "criterion": "2.4.3",
+      "page": "/routes.html",
+      "descriptionNl": "Tabindex 1 tot en met 6 laat de focus kriskras door de tegels gaan, nog voor de kop van de pagina.",
+      "where": "#routes",
+      "state": "Direct na het laden.",
+      "medium": "web"
+    },
+    {
+      "id": "2.4.4-meer-informatie",
+      "criterion": "2.4.4",
+      "page": "/routes.html",
+      "descriptionNl": "Dezelfde twee links staan los onder elkaar, zonder zin, lijst of kop die zegt waar elk heen gaat.",
+      "where": "a.meer",
+      "state": "Direct na het laden.",
+      "medium": "web"
+    },
+    {
+      "id": "2.4.7-springlink",
+      "criterion": "2.4.7",
+      "page": "alle",
+      "descriptionNl": "De springlink blijft buiten beeld als hij focus heeft.",
+      "where": ".springen a",
+      "state": "Na de eerste Tab.",
+      "medium": "web",
+      "alsoCriteria": [
+        "2.4.3"
+      ]
+    },
+    {
+      "id": "2.4.7-nieuwskaart",
+      "criterion": "2.4.7",
+      "page": "/",
+      "descriptionNl": "Aan de link en aan de kaart verandert niets als de link focus heeft.",
+      "where": ".nieuwskaart a",
+      "state": "Direct na het laden.",
+      "medium": "web"
+    },
+    {
+      "id": "2.4.7-keuzelijst",
+      "criterion": "2.4.7",
+      "page": "/reserveren.html",
+      "descriptionNl": "Aan de keuzelijst is niets te zien als ze focus heeft.",
+      "where": "#plek",
+      "state": "Direct na het laden.",
+      "medium": "web",
+      "alsoCriteria": [
+        "2.4.3"
+      ]
+    },
+    {
+      "id": "2.4.7-uitlegknop",
+      "criterion": "2.4.7",
+      "page": "/reserveren.html",
+      "descriptionNl": "Aan het vraagteken verandert niets als de knop focus heeft.",
+      "where": ".uitlegknop",
+      "state": "Direct na het laden.",
+      "medium": "web",
+      "alsoCriteria": [
+        "2.4.3"
+      ]
+    },
+    {
+      "id": "2.4.7-afspeelknop",
+      "criterion": "2.4.7",
+      "page": "/nieuws/fietsenstalling.html",
+      "descriptionNl": "De knoppen in de speler tonen geen focus.",
+      "where": "iframe.speler",
+      "state": "Direct na het laden.",
+      "medium": "web"
+    },
+    {
+      "id": "2.4.11-plakkop",
+      "criterion": "2.4.11",
+      "page": "/veelgesteld.html",
+      "descriptionNl": "Zonder scroll-padding verdwijnt een link helemaal achter de vaste kop als je met Shift en Tab terugloopt.",
+      "where": ".vraag a",
+      "state": "Met Shift en Tab omhoog.",
+      "medium": "web",
+      "alsoCriteria": [
+        "2.4.7"
+      ]
+    },
+    {
+      "id": "2.5.2-voorbeeld",
+      "criterion": "2.5.2",
+      "page": "/reserveren.html",
+      "descriptionNl": "De knop toont het voorbeeld al bij het indrukken, en loslaten naast de knop houdt dat niet tegen.",
+      "where": "#voorbeeld",
+      "state": "Bij het indrukken van Toon een voorbeeld.",
+      "medium": "web",
+      "alsoCriteria": [
+        "2.1.1"
+      ]
+    },
+    {
+      "id": "2.5.3-zoekknop",
+      "criterion": "2.5.3",
+      "page": "/zoeken.html",
+      "descriptionNl": "Op de knop staat \"Zoeken\" en de toegankelijke naam is \"Opdracht geven\".",
+      "where": "#zoekknop",
+      "state": "Direct na het laden.",
+      "medium": "web"
+    },
+    {
+      "id": "2.5.8-stappen",
+      "criterion": "2.5.8",
+      "page": "/veelgesteld.html",
+      "descriptionNl": "Twee links van 16 bij 16 pixels staan los naast elkaar, met 2 pixels ertussen, en een andere weg naar die berichten staat er op de pagina niet.",
+      "where": ".stap a",
+      "state": "Direct na het laden.",
+      "medium": "web"
+    },
+    {
+      "id": "3.1.1-taal-van-de-pagina",
+      "criterion": "3.1.1",
+      "page": "/openingstijden.html",
+      "descriptionNl": "De pagina is Nederlands en heeft lang=\"en\".",
+      "where": "html",
+      "state": "Direct na het laden.",
+      "medium": "web",
+      "alsoCriteria": [
+        "3.1.2"
+      ]
+    },
+    {
+      "id": "3.1.2-voorlezen",
+      "criterion": "3.1.2",
+      "page": "/nieuws/fietsenstalling.html",
+      "descriptionNl": "De knop heeft voor elke bezoeker een Engelse tekst, zonder lang.",
+      "where": ".voorlees button",
+      "state": "Direct na het laden.",
+      "medium": "web"
+    },
+    {
+      "id": "3.1.2-leenwoorden",
+      "criterion": "3.1.2",
+      "page": "/nieuws/bosloop.html",
+      "descriptionNl": "Een hele alinea is Engels en heeft geen lang.",
+      "where": "#internationaal",
+      "state": "Direct na het laden.",
+      "medium": "web"
+    },
+    {
+      "id": "3.2.2-volgorde",
+      "criterion": "3.2.2",
+      "page": "/zoeken.html",
+      "descriptionNl": "Elke keuze in de lijst laadt meteen een andere pagina, zonder waarschuwing.",
+      "where": "#volgorde",
+      "state": "Na een andere keuze in Volgorde.",
+      "medium": "web"
+    },
+    {
+      "id": "3.3.1-foutregel",
+      "criterion": "3.3.1",
+      "page": "/reserveren.html",
+      "descriptionNl": "Een veld met een fout krijgt alleen een rode rand; geen tekst zegt wat er mis is.",
+      "where": "#reservering",
+      "state": "Na Bekijk het overzicht met lege velden.",
+      "medium": "web",
+      "alsoCriteria": [
+        "1.4.1",
+        "3.3.3",
+        "4.1.3"
+      ]
+    },
+    {
+      "id": "4.1.2-uitklapmenu",
+      "criterion": "4.1.2",
+      "page": "alle",
+      "descriptionNl": "De knop zegt niet of het menu open of dicht is.",
+      "where": "#menuknop",
+      "state": "Direct na het laden.",
+      "medium": "web"
+    },
+    {
+      "id": "4.1.2-doelanker",
+      "criterion": "4.1.2",
+      "page": "/openingstijden.html",
+      "descriptionNl": "Een a zonder href toont bij een klik de feestdagen, zonder rol en zonder dat het toetsenbord erbij kan.",
+      "where": "a#feestdagen-knop",
+      "state": "Direct na het laden.",
+      "medium": "web",
+      "alsoCriteria": [
+        "2.1.1"
+      ]
+    },
+    {
+      "id": "4.1.3-filter",
+      "criterion": "4.1.3",
+      "page": "/routes.html",
+      "descriptionNl": "De tekst \"3 routes gevonden\" verschijnt zonder live-regio.",
+      "where": "#routes-aantal",
+      "state": "Na het aanvinken van een soort route.",
+      "medium": "web"
+    }
+  ]
+}

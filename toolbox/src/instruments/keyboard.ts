@@ -5,6 +5,7 @@ import { wholePageScreenshot } from "../browser/screenshot.ts";
 import { RENDERING } from "../browser/session.ts";
 import { writeFileAtomic } from "../lib/canonical.ts";
 import { compareWithoutFocus, focusClip, focusPicture, type Clip, type FocusPicture } from "./focuspicture.ts";
+import { startAtTop } from "./focusstart.ts";
 import { ensureHelpers } from "./methods/capsule.ts";
 import { predictedOrder } from "./methods/taborder.ts";
 
@@ -262,23 +263,14 @@ async function walkWithTab(page: Page, options: TabWalkOptions): Promise<Record<
   const { focusDir, focusPath, maxStops = MAX_TAB_STOPS } = options;
   // A page can put focus somewhere itself on load; that element is reachable although Tab never lands on it first.
   const initialFocus = await call<Record<string, unknown> | null>(page, "focusState");
+  let started: (() => Promise<void>) | null = null;
   if (options.from) {
     await page.evaluate((chain) => (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLElement | null } }).__loep.resolve(chain)?.focus(), options.from);
-  } else {
-    await page.evaluate((fromTop) => {
-      window.scrollTo({ left: 0, top: 0, behavior: "instant" });
-      if (!fromTop) return;
-      // A browser continues from where focus last was, also after a blur, so focus is put on the body for a moment.
-      const previous = document.body.getAttribute("tabindex");
-      document.body.setAttribute("tabindex", "-1");
-      document.body.focus({ preventScroll: true });
-      if (previous === null) document.body.removeAttribute("tabindex");
-      else document.body.setAttribute("tabindex", previous);
-    }, options.fromTop === true);
-  }
+  } else if (options.fromTop) started = await startAtTop(page);
+  else await page.evaluate(() => window.scrollTo({ left: 0, top: 0, behavior: "instant" }));
   // Where the walk starts, as a place for a focus loss before the first stop: without it the next element
   // is looked for from the top, and an element right after the start that throws focus away reads as leaving the document.
-  const startPath = (await call<{ path: string[] } | null>(page, "focusState"))?.path ?? null;
+  const startPath = started ? null : ((await call<{ path: string[] } | null>(page, "focusState"))?.path ?? null);
   const startUrl = page.url();
   const stops: Record<string, unknown>[] = [];
   const focused: (FocusPicture | null)[] = [];
@@ -291,6 +283,7 @@ async function walkWithTab(page: Page, options: TabWalkOptions): Promise<Record<
   let completedBy: "back-at-first-stop" | "left-document" | null = null;
   for (let index = 0; index < maxStops; index++) {
     await page.keyboard.press("Tab");
+    if (index === 0) await started?.();
     let state = await call<(Record<string, unknown> & { path: string[] }) | null>(page, "focusState");
     let afterFocusLoss = false;
     if (state === null) {
@@ -523,7 +516,8 @@ export async function skipLinkProbe(page: Page): Promise<Record<string, unknown>
   await page.evaluate(() => window.scrollTo({ left: 0, top: 0, behavior: "instant" }));
   await page.keyboard.press("Tab");
   const first = await call<(Record<string, unknown> & { text: string }) | null>(page, "focusState");
-  if (!first || !SKIP_LINK.test(first.text)) return { firstTabStop: first, isSkipLink: false };
+  const anchors = first ? await call<{ text: string; aim: Record<string, unknown> | null }[]>(page, "leadingAnchors") : [];
+  if (!first || !SKIP_LINK.test(first.text)) return { firstTabStop: first, isSkipLink: false, leadingAnchors: anchors };
   const before = await page.evaluate(() => ({ scrollY: window.scrollY, hash: location.hash }));
   // Read where the link points while it still has focus: after Enter the focus is somewhere else, or nowhere.
   const aim = await call<Record<string, unknown> | null>(page, "skipLinkTarget");
@@ -533,7 +527,7 @@ export async function skipLinkProbe(page: Page): Promise<Record<string, unknown>
   const after = await page.evaluate(() => ({ scrollY: window.scrollY, hash: location.hash }));
   await page.keyboard.press("Tab");
   const nextStop = await call<Record<string, unknown> | null>(page, "focusState");
-  return { firstTabStop: first, isSkipLink: true, before, after, aim, focusAfterActivation: afterActivation, nextTabStop: nextStop };
+  return { firstTabStop: first, isSkipLink: true, before, after, aim, leadingAnchors: anchors, focusAfterActivation: afterActivation, nextTabStop: nextStop };
 }
 
 /** One place focus went to in a walk with one key, and what lay over its middle. */
@@ -571,6 +565,14 @@ const ARROW_ITEM = new Set(["menuitem", "menuitemradio", "menuitemcheckbox", "op
 const COVER_STOPS = 60;
 const ARROW_STOPS = 30;
 const ARROW_STARTS = 3;
+
+/** After the walk with Tab over a whole page: back with Shift+Tab from its last stop. Null when the walk had no such end. */
+export async function walkBack(page: Page, walk: Record<string, unknown>, dir: string, relative: string): Promise<CoverWalk | null> {
+  const last = (walk.stops as { path: string[] }[]).at(-1);
+  if (!last || (walk.outcome !== "completed" && walk.outcome !== "focus-lost-continued")) return null;
+  if ((await focusBack(page, last.path)) !== "element") return null;
+  return coverWalk(page, "Shift+Tab", { max: MAX_TAB_STOPS, dir, relative, prefix: "terug" });
+}
 
 type FocusNow = { path: string[]; tag: string; text: string; region: string | null; roleAttr: string | null; inViewport: boolean; viewportBox: Clip; coveredBy: string[] | null };
 

@@ -3,6 +3,7 @@ import { elementFactsIn, FETCHED_SUBTITLES, type ElementFacts, type PageTrack } 
 import { withinTime } from "./limit.ts";
 import { parseWebVtt } from "./methods/listen.ts";
 import type { Frame, Page, Response } from "playwright";
+import { isNotMeasured, measuredOr, orNotMeasured, type NotMeasured } from "../lib/not-measured.ts";
 
 export interface MediaControl {
   tag: string;
@@ -26,8 +27,8 @@ export interface MediaElement {
   /** Not paused and not ended at the first reading, after the page had loaded. */
   playingAfterLoad: boolean;
   /** The playing time moved on between the two readings: it really plays in this browser. */
-  timeAdvances: boolean;
-  playingAfterSeconds: boolean;
+  timeAdvances: boolean | NotMeasured;
+  playingAfterSeconds: boolean | NotMeasured;
   secondsBetweenReadings: number;
   currentTime: [number, number];
   muted: boolean;
@@ -174,13 +175,14 @@ interface Quick {
   volume: number;
 }
 
+/** The state of the element now; null when it is gone or does not answer, which each caller says. */
 const quick = (frame: Frame, path: string[]): Promise<Quick | null> =>
   frame
     .evaluate((chain) => {
       const element = (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLMediaElement | null } }).__loep.resolve(chain);
       return element ? { paused: element.paused, muted: element.muted, volume: element.volume } : null;
     }, path)
-    .catch(() => null);
+    .catch(() => null); // empty: the effect of a control then reads "niet meer te lezen"
 
 /**
  * Which of these controls send a form or stand in a form next to the media element: using those would
@@ -379,6 +381,11 @@ async function playForCaptions(frame: Frame, path: string[], stop: { now: boolea
     await Promise.race([start(), page.waitForTimeout(1000)]);
     let played = await advances(1500);
     if (!played) {
+      // play() on a video without a file yet makes it "not paused" while nothing runs: the button of the player would then stop it.
+      if (was?.paused !== false) {
+        await frame.evaluate((chain) => (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLMediaElement | null } }).__loep.resolve(chain)?.pause(), path);
+        await page.waitForTimeout(100);
+      }
       const button = (await shownControls(frame, path)).find((control) => START_CONTROL.test(control.text));
       goOn();
       if (button && (await press(frame, button.path))) played = await advances(START_LIMIT_MS);
@@ -497,14 +504,15 @@ export async function mediaReport(page: Page, options: { target?: string[]; tryC
   }
   if (first.every((entry) => entry.readings.length === 0)) return { note: NOTE, elements: [], framesNotInspected };
   await page.waitForTimeout(waitMs);
-  const second = new Map<Frame, Reading[]>();
-  for (const { frame } of first) second.set(frame, await readFrameWithin(frame, options.target ?? null).catch(() => [] as Reading[]));
+  const second = new Map<Frame, Reading[] | NotMeasured>();
+  for (const { frame } of first) second.set(frame, await orNotMeasured("of het na het wachten nog speelt", readFrameWithin(frame, options.target ?? null)));
   // Before the other controls are tried: one of those may be the button for subtitles, and its file is only seen while it is fetched.
   const addresses = new Map(first.map(({ frame }) => [frame, addressOf(frame)]));
   const playing = options.tryControls ? await playAll(first, options.playingMs) : new Map<Reading, WhilePlaying>();
   const elements: MediaElement[] = [];
   for (const { frame, readings } of first) {
-    const again = second.get(frame)!;
+    const read = second.get(frame)!;
+    const again = measuredOr(read, [] as Reading[]);
     for (const reading of readings) {
       const later = again.find((entry) => entry.path.join(" >>> ") === reading.path.join(" >>> ")) ?? reading;
       const ownControls = reading.attributes.controls && reading.visible;
@@ -519,8 +527,8 @@ export async function mediaReport(page: Page, options: { target?: string[]; tryC
         visible: reading.visible,
         attributes: reading.attributes,
         playingAfterLoad: !reading.paused && !reading.ended,
-        timeAdvances: later.currentTime > reading.currentTime || (later.loop && later.currentTime !== reading.currentTime && !later.paused),
-        playingAfterSeconds: !later.paused && !later.ended,
+        timeAdvances: isNotMeasured(read) ? read : later.currentTime > reading.currentTime || (later.loop && later.currentTime !== reading.currentTime && !later.paused),
+        playingAfterSeconds: isNotMeasured(read) ? read : !later.paused && !later.ended,
         secondsBetweenReadings: waitMs / 1000,
         currentTime: [reading.currentTime, later.currentTime],
         muted: later.muted,

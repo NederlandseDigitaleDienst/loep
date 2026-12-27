@@ -24,6 +24,7 @@ async function checkedReport(runDir: string, evaluation: Evaluation): Promise<Re
     // A run made by a version whose render records the report can only be here without that record
     // when it was removed or when no render ran: either way there is nothing that ties the report to
     // the evaluation, so it is not signed.
+    // empty: a manifest that cannot be read names no version, as in a run from before it was kept
     const ran = await readJson<{ toolbox?: { version?: string } }>(join(runDir, "manifest.json")).catch(() => null);
     const version = ran?.toolbox?.version;
     if (version !== undefined && versionAtLeast(version, REPORT_MANIFEST_SINCE)) {

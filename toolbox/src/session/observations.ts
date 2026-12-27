@@ -1,13 +1,14 @@
 import { existsSync } from "node:fs";
-import { mkdir, readdir } from "node:fs/promises";
+import { mkdir, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { readJson, sha256File, writeJson } from "../lib/canonical.ts";
+import { sha256, sha256File, writeJson } from "../lib/canonical.ts";
 import { refuseUnderSeal } from "../lib/seal.ts";
 import type { FrameRecord } from "../browser/frame.ts";
 import type { PassedWrite } from "../lib/writes.ts";
 import type { PassedReplay } from "../lib/recordings.ts";
 import type { Blocked, PassedChallenge, PassedRead } from "./safety.ts";
 import type { BlockadeEntry } from "./blockade.ts";
+import { ObservationOrigin, refusedObservationNl, type ObservationSigner } from "./provenance.ts";
 
 export interface StartState {
   url: string;
@@ -118,15 +119,17 @@ export interface Observation {
 
 export const observationId = (session: string, nr: number): string => `${session}-${String(nr).padStart(4, "0")}`;
 
-/** The numbered records of one session: `observations/<session>/<nr>.json` in the run directory. */
+/** The numbered records of one session: `observations/<session>/<nr>.json` in the run directory, each signed in the log of the session. */
 export class ObservationLog {
   readonly runDir: string;
   readonly session: string;
+  private readonly signer: ObservationSigner;
   private next = 1;
 
-  constructor(runDir: string, session: string) {
+  constructor(runDir: string, session: string, signer: ObservationSigner) {
     this.runDir = runDir;
     this.session = session;
+    this.signer = signer;
   }
 
   get relativeDir(): string {
@@ -155,27 +158,33 @@ export class ObservationLog {
     // A run sealed while this command ran takes no observation: checked here as well as at the
     // start of the command, so nothing is written after the seal appears in the middle of it.
     refuseUnderSeal(join(this.runDir, path));
-    await writeJson(join(this.runDir, path), observation);
+    this.signer.add(this.session, observation.nr, await writeJson(join(this.runDir, path), observation));
     return path;
   }
 }
 
-export async function readObservation(runDir: string, id: string): Promise<Observation> {
+/** One observation. Throws when it is not there, and when the session process did not write it. Pass `origin` to read many of one run. */
+export async function readObservation(runDir: string, id: string, origin = new ObservationOrigin(runDir)): Promise<Observation> {
   const split = id.lastIndexOf("-");
-  const path = join(runDir, "observations", id.slice(0, split), `${id.slice(split + 1)}.json`);
+  const [session, nr] = [id.slice(0, split), id.slice(split + 1)];
+  const path = join(runDir, "observations", session, `${nr}.json`);
   if (split < 1 || !existsSync(path)) throw new Error(`waarneming ${id} bestaat niet in deze run`);
-  return readJson<Observation>(path);
+  const text = await readFile(path, "utf8");
+  const standing = origin.check(session, nr, sha256(text));
+  if (standing.standing === "refused") throw new Error(refusedObservationNl(id, standing.reasonNl));
+  return JSON.parse(text) as Observation;
 }
 
-/** Every observation of the run, each session oldest first. A file that does not parse is left out. */
+/** Every observation of the run, each session oldest first. A file that does not parse, or that the session process did not write, is left out. */
 export async function readAllObservations(runDir: string): Promise<Observation[]> {
   const dir = join(runDir, "observations");
   if (!existsSync(dir)) return [];
   const observations: Observation[] = [];
+  const origin = new ObservationOrigin(runDir);
   for (const session of (await readdir(dir)).sort()) {
     const files = (await readdir(join(dir, session)).catch(() => [] as string[])).filter((name) => /^\d+\.json$/.test(name)).sort();
     for (const file of files) {
-      const observation = await readJson<Observation>(join(dir, session, file)).catch(() => null);
+      const observation = await readObservation(runDir, `${session}-${file.slice(0, -5)}`, origin).catch(() => null);
       if (observation) observations.push(observation);
     }
   }

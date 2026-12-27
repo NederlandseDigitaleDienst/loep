@@ -27,7 +27,7 @@ export const SITES = {
   thirdParty: { dir: "kijkpunt", name: "Kijkpunt", host: "localhost", port: 4712 },
 } as const;
 
-type Variant = "defect" | "clean";
+export type Variant = "defect" | "clean";
 
 interface PageSource {
   /** Path of the generated file below the site root. */
@@ -83,9 +83,10 @@ const MARKER = /(?:<!--|\/\*)@bad ([\w.-]+)(?:-->|\*\/)([\s\S]*?)(?:<!--|\/\*)@g
 /** Every switch that was used while building, so the key can be checked against the sources. */
 const usedSwitches = new Set<string>();
 
-function resolveMarkers(text: string, variant: Variant, origin: string): string {
+/** The text of one variant: of every marked place the version of that variant. `used` collects the ids, for the check of the key. */
+export function resolveMarkers(text: string, variant: Variant, origin: string, used: Set<string> = usedSwitches): string {
   const resolved = text.replace(MARKER, (_match, id: string, bad: string, good: string) => {
-    usedSwitches.add(id);
+    used.add(id);
     return variant === "defect" ? bad : good;
   });
   if (/@(bad|good|end)\b/.test(resolved)) throw new Error(`unbalanced marker left in ${origin}`);
@@ -248,7 +249,7 @@ function accountBar(page: PageSource, name: string): string {
 `;
 }
 
-function walk(dir: string): string[] {
+export function walk(dir: string): string[] {
   return readdirSync(dir).flatMap((entry) => {
     const path = join(dir, entry);
     return statSync(path).isDirectory() ? walk(path) : [path];

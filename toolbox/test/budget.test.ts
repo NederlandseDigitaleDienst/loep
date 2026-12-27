@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { BUDGETS, coverageOf } from "../src/commands/instrument-tasks.ts";
@@ -191,4 +191,24 @@ test("the extensions of a run are counted per role, and the report names them in
   evaluation.judgment.extensions = use;
   assert.equal(deriveReport(evaluation).extensionsNl, "beoordelaar: 1 van de 2 sessies (2 keer)");
   assert.match(renderMarkdown(evaluation), /^- Verlengd budget: beoordelaar: 1 van de 2 sessies \(2 keer\)\. Een agent kan het budget van zijn sessie hooguit twee keer zelf verlengen/m);
+});
+
+test("a session gets the budget of its task, whatever its agent names at the start", async () => {
+  const part = (session: string) => ({ session, maxCommands: 6, maxMinutes: 7 });
+  mkdirSync(join(run, "tasks"), { recursive: true });
+  writeFileSync(join(run, "tasks", "index.json"), JSON.stringify({ walks: [], tasks: [{ criterion: "1.3.1", judge: part("b-131"), verify: part("v-131"), finish: null }] }));
+  const start = async (session: string, limits: { maxCommands?: number; maxMinutes?: number }): Promise<Record<string, unknown>> => {
+    const answer = await daemon.handle({ op: "start", session, limits });
+    assert.equal(answer.ok, true);
+    await daemon.handle({ op: "stop", session });
+    return answer.print;
+  };
+  const more = await start("b-131", { maxCommands: 500, maxMinutes: 600 });
+  assert.match(`${more.commands} ${more.minutes}`, /^0 van 6 [\d.]+ van 7$/);
+  assert.match(more.taskBudget as string, /geeft 6 commando's en 7 minuten/);
+  const less = await start("v-131", { maxCommands: 3 });
+  assert.match(`${less.commands} ${less.minutes}`, /^0 van 3 [\d.]+ van 7$/);
+  assert.equal("taskBudget" in less, false);
+  // A session without a task of its own, as that of whoever leads the evaluation.
+  assert.match((await start("zonder-opdracht", { maxCommands: 500 })).commands as string, /van 500$/);
 });

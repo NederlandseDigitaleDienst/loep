@@ -3,6 +3,7 @@ import { readDossierInFull } from "./fixtures/dossier-reads.ts";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
+import { adjust } from "../src/commands/adjust.ts";
 import { answer } from "../src/commands/answer.ts";
 import { gatherVerdicts } from "../src/commands/evaluate.ts";
 import { BUDGETS, checkInstrumentVerdict, crossCandidates, crossLoops, instrumentPending, instrumentTasks, loadInstrumentIndex, loadObservations, NO_VERDICT_NL, skip, unruledCrossPoints, type InstrumentTask } from "../src/commands/instrument-tasks.ts";
@@ -13,7 +14,7 @@ import { type CriterionResult, type Evaluation, openCriteria, openPointsInFailed
 import { writeManifest } from "../src/lib/manifest.ts";
 import { deriveReport, renderMarkdown } from "../src/lib/report-markdown.ts";
 import type { RunData } from "../src/lib/rundata.ts";
-import { FINISH_FACTOR, openPoint, type Verdict } from "../src/lib/verdict.ts";
+import { FINISH_FACTOR, openPoint, type UncheckedFinding, type Verdict } from "../src/lib/verdict.ts";
 import { criterionById } from "../src/lib/wcag.ts";
 import { coveredPage, coveredRun } from "./fixtures/covered-run.ts";
 import { exampleEvaluation } from "./fixtures/example-evaluation.ts";
@@ -202,14 +203,19 @@ test("a finding of the finishing round is shown twice, the second time from a fr
   assert.match((await checkInstrumentVerdict(dir, CRITERIA.budget, "finish")).join("\n"), /has to be seen again from a fresh page/);
   flow.observe(session, "open");
   const again = flow.observe(session, "zoom");
-  flow.write(out, { ...verdict({ points, coverageNl, findings: [{ key: "F1", first: [first], repeated: [again] }] }), findings: [finding([first, again])] });
+  const finished = (entry: Partial<UncheckedFinding>): Verdict => ({ ...verdict({ points, coverageNl, findings: [{ key: "F1", first: [first], repeated: [again], ...entry }] }), findings: [finding([first, again])] });
+  // Nobody reads this finding after the round, so it rests on a passage of the procedure, not on the reading of its agent.
+  flow.write(out, finished({}));
+  assert.match((await checkInstrumentVerdict(dir, CRITERIA.budget, "finish")).join("\n"), /finish\.findings "F1": ruleNl quotes/);
+  // The verdict before it was open, not a pass: there is nothing to answer.
+  flow.write(out, finished({ ruleNl: "De procedure zegt \u201ewordt tekst afgekapt of bedekt zonder dat de gebruiker de rest kan bereiken\u201d, en de rest is hier niet te bereiken." }));
   assert.deepEqual(await checkInstrumentVerdict(dir, CRITERIA.budget, "finish"), []);
 });
 
 /** The criterion as `evaluate` resolves it, from what the run holds. */
 async function resolved(id: string): Promise<CriterionResult> {
   const gathered = await gatherVerdicts(dir, await flow.task(id));
-  return resolveCriterion({ criterion: criterionById(id)!, verdicts: gathered.verdicts, answers: gathered.answers, procedure: null, provenance: { dossierSha256: null, verdictSha256: gathered.hashes } }, "SITE");
+  return resolveCriterion({ criterion: criterionById(id)!, verdicts: gathered.verdicts, answers: gathered.answers, ...(gathered.adjustments ? { adjustments: gathered.adjustments } : {}), procedure: null, provenance: { dossierSha256: null, verdictSha256: gathered.hashes } }, "SITE");
 }
 
 /** The example evaluation with the criteria of this run in it. */
@@ -362,6 +368,85 @@ test("the answer of a person closes a criterion, stands in the report and under 
   assert.deepEqual((await checkSeal(dir))!.problems, [`gewijzigd: antwoorden/${CRITERIA.person}.json`]);
 });
 
+test("a person withdraws a finding with a reason, and nothing is recorded without who, why, what was checked and a confirmation", async () => {
+  const store = async (): Promise<Evaluation> => {
+    const evaluation = await evaluationOfRun();
+    await writeEvaluation(join(dir, "evaluation.json"), evaluation);
+    return evaluation;
+  };
+  const of = async (id: string): Promise<CriterionResult> => (await store()).criteria.find((criterion) => criterion.id === id)!;
+  const { id } = (await of(CRITERIA.budget)).findings[0]!;
+  const listed = await adjust({ run: dir, criterion: CRITERIA.budget });
+  assert.deepEqual([listed.findings, listed.written], [[{ id, criterion: CRITERIA.budget, severity: "hoog", titleNl: "Tekst valt weg bij vergroten", pages: ["P2"], withdrawn: false }], null]);
+
+  const file = join(dir, "bijstellingen", `${CRITERIA.budget}.json`);
+  const given = { run: dir, finding: id, reason: "De laatste regel staat in beeld; loep keek naar een verborgen kopie van de tekst.", did: "De contactpagina in Firefox op 200% bekeken: de hele inleiding is te lezen.", party: "owner", name: PERSON_NAME, role: "Webbeheerder", terminal: saysYes() };
+  await assert.rejects(adjust({ ...given, reason: "Klopt niet." }), /--reason zegt in een hele zin waarom/);
+  await assert.rejects(adjust({ ...given, did: undefined }), /--did zegt in een hele zin wat de persoon heeft nagegaan/);
+  await assert.rejects(adjust({ ...given, party: undefined }), /--party zegt of deze persoon bij de eigenaar van de site hoort/);
+  await assert.rejects(adjust({ ...given, role: " " }), /de naam staat alleen in bijstellingen/);
+  await assert.rejects(adjust({ ...given, finding: "SITE-1.4.4-zzzz" }), /staat niet in dit onderzoek/);
+  await assert.rejects(adjust({ ...given, restore: true }), /telt al mee/);
+  await assert.rejects(adjust({ ...given, finding: undefined }), /er is niets vastgelegd/);
+  await assert.rejects(adjust({ ...given, finding: undefined, criterion: CRITERIA.budget, outcome: "passed" }), /heeft bevindingen \(SITE-1\.4\.4-\w+\): laat de onterechte vervallen met --finding/);
+  // An agent without a person at a terminal, and without what that person said, records nothing.
+  await assert.rejects(adjust({ ...given, terminal: noTerminal }), /geen interactieve terminal/);
+  await assert.rejects(adjust({ ...given, terminal: noTerminal, recordedVia: "gesprek", summary: "Deze bevinding klopt niet." }), /--confirmation "<letterlijke tekst>"/);
+  assert.ok(!existsSync(file), "a refused step writes nothing");
+
+  const terminal = saysYes();
+  const done = await adjust({ ...given, terminal });
+  assert.equal(done.written, join("bijstellingen", `${CRITERIA.budget}.json`));
+  assert.deepEqual(done.findings.map((entry) => entry.withdrawn), [true]);
+  assert.match(terminal.asked[0]!, /^Bevinding SITE-1\.4\.4-\w+ \(1\.4\.4\) vervalt: Tekst valt weg bij vergroten\nReden: .+\nNagegaan: .+\nDoor: Een Toetser, Webbeheerder \(hoort bij de eigenaar van de site\)/);
+  await assert.rejects(adjust(given), /is al vervallen; met --restore telt ze weer mee/);
+  const emptied = await of(CRITERIA.budget);
+  assert.deepEqual([emptied.outcome, emptied.findings.length, emptied.withdrawnFindings!.map((entry) => [entry.id, entry.withdrawn!.role, entry.withdrawn!.party])], ["cantTell", 0, [[id, "Webbeheerder", "owner"]]]);
+  assert.ok(!JSON.stringify(emptied).includes(PERSON_NAME) && readFileSync(file, "utf8").includes(PERSON_NAME), "the name stands in the file of the run and not in the evaluation");
+  assert.deepEqual((await adjust({ run: dir, criterion: CRITERIA.budget })).findings.map((entry) => entry.withdrawn), [true], "still listed, as withdrawn");
+
+  // What is left is answered like any other point that asks a person.
+  const open = await answer({ run: dir, criterion: CRITERIA.budget });
+  assert.match(open.points.at(-1)!.textNl, /^Elke bevinding bij dit criterium is vervallen door een persoon/);
+  await answer({ run: dir, criterion: CRITERIA.budget, point: open.points.at(-1)!.number, did: "Beide pagina's in Firefox op 200% bekeken; alle tekst blijft in beeld.", outcome: "passed", name: PERSON_NAME, role: "Toetser", terminal: saysYes() });
+  assert.deepEqual([(await of(CRITERIA.budget)).outcome, (await of(CRITERIA.budget)).established!.by], ["passed", "person"]);
+
+  // Undone: the finding counts again, and every step stays in the file.
+  await adjust({ ...given, restore: true, reason: "Bij nader inzien valt de regel op een smal scherm wel weg.", terminal: noTerminal, recordedVia: "gesprek", confirmation: "Nee, hij klopte toch.", summary: "De bevinding over de vergrote tekst telt weer mee." });
+  const back = await of(CRITERIA.budget);
+  assert.deepEqual([back.outcome, back.findings.map((entry) => entry.id), back.withdrawnFindings], ["failed", [id], undefined]);
+  const steps = (JSON.parse(readFileSync(file, "utf8")) as { adjustments: { state: string; recordedVia: string; confirmationNl?: string }[] }).adjustments;
+  assert.deepEqual(steps.map((step) => [step.state, step.recordedVia, step.confirmationNl]), [["withdrawn", "terminal", undefined], ["restored", "gesprek", "Nee, hij klopte toch."]]);
+});
+
+test("a person adjusts an outcome that has no findings, and not one that an answer settles", async () => {
+  await writeEvaluation(join(dir, "evaluation.json"), await evaluationOfRun());
+  const given = { run: dir, criterion: CRITERIA.passed, outcome: "failed", reason: "De rand van het zoekveld is op een donkere achtergrond niet te zien.", did: "Op de contactpagina de rand gemeten met een kleurkiezer: 1,8 op 1.", party: "other", name: PERSON_NAME, role: "Toetser", terminal: saysYes() };
+  await assert.rejects(adjust({ ...given, outcome: "passed" }), /heeft de uitkomst "Voldoet" al/);
+  await assert.rejects(adjust({ ...given, criterion: CRITERIA.probe }), /er is geen oordeel om bij te stellen\. Een open punt sluit een persoon met answer/);
+  await assert.rejects(adjust({ ...given, criterion: CRITERIA.person }), /komt van het antwoord van een persoon/);
+  await adjust(given);
+  const adjusted = await resolved(CRITERIA.passed);
+  assert.deepEqual([adjusted.outcome, adjusted.established!.by, adjusted.rounds.final], ["failed", "person", "passed"]);
+  await writeEvaluation(join(dir, "evaluation.json"), await evaluationOfRun());
+  await assert.rejects(adjust({ ...given, outcome: "passed" }), /zet het terug met --restore/);
+  await adjust({ ...given, outcome: undefined, restore: true });
+  assert.deepEqual([(await resolved(CRITERIA.passed)).outcome, (await resolved(CRITERIA.passed)).adjustment], ["passed", undefined]);
+});
+
+test("nothing is withdrawn from a signed report, or from a verdict that changed after the last evaluate", async () => {
+  const evaluation = await evaluationOfRun();
+  const at = evaluation.criteria.find((criterion) => criterion.id === CRITERIA.budget)!;
+  const given = { run: dir, finding: at.findings[0]!.id, reason: "De laatste regel staat in beeld; loep keek naar een verborgen kopie.", did: "De contactpagina in Firefox op 200% bekeken: alles is te lezen.", party: "owner", name: PERSON_NAME, role: "Webbeheerder", terminal: saysYes() };
+  await writeEvaluation(join(dir, "evaluation.json"), { ...evaluation, criteria: evaluation.criteria.map((criterion) => (criterion === at ? { ...at, provenance: { ...at.provenance, verdictSha256: { ...at.provenance.verdictSha256, finish: "0".repeat(64) } } } : criterion)) });
+  await assert.rejects(adjust(given), /is veranderd na de laatste evaluate: draai evaluate opnieuw/);
+  await writeEvaluation(join(dir, "evaluation.json"), evaluation);
+  const { sha256: sealSha256 } = await seal(dir, { again: "De antwoorden en de bijstellingen zijn erbij gekomen." });
+  flow.write(join("signed", "signature.json"), { sealSha256 });
+  await assert.rejects(adjust(given), /dit onderzoek is afgetekend: .* Leg met decide vast/);
+  rmSync(join(dir, "signed"), { recursive: true });
+});
+
 test("an answer belongs to the verdict it was given to: after another verdict it no longer counts", async () => {
   // The verifier of the criterion writes another final verdict: the answers were given to the earlier one.
   const id = CRITERIA.person;
@@ -481,6 +566,18 @@ test("what a verifier passes on reaches the finishing round of that criterion, a
   assert.deepEqual((await instrumentPending(cross.dir)).finishers.map((entry) => entry.criterion), [CRITERIA.passed]);
   assert.deepEqual((JSON.parse(readFileSync(join(cross.dir, finish.candidates), "utf8")) as { id: string }[]).map((candidate) => candidate.id), ["XV145-01"]);
   assert.ok(!(await cross.task(CRITERIA.person)).finish);
+  // The task says that the criterion had passed and that the point is a question of another agent, not that nobody judged it.
+  const text = readFileSync(join(cross.dir, finish.prompt), "utf8");
+  assert.ok(text.includes('met als uitkomst "voldoet"') && text.includes("is een vraag, geen gebrek") && !text.includes("heeft toch geen oordeel"));
+
+  // To turn the pass, the round quotes the procedure and answers what the verdict before it said of the place.
+  const seenFirst = (await cross.passEvidence(CRITERIA.passed, "a-1411"))[0]!;
+  cross.observe("a-1411", "open");
+  const seenAgain = (await cross.passEvidence(CRITERIA.passed, "a-1411"))[0]!;
+  cross.write(join("verdicts", CRITERIA.passed, "afmaak.json"), { criterion: CRITERIA.passed, outcome: "failed", rule: "R1", summaryNl: "De rand van het zoekveld steekt te weinig af.", observations: [cross.seen([seenFirst], "finding", "F1")], findings: [finding([seenFirst, seenAgain])], candidates: [{ id: "XV145-01", ruling: "finding", finding: "F1", reasonNl: "Gemeten: de rand is 1,6 op 1.", evidence: [seenFirst] }], finish: { points: [{ point: 1, settled: true, howNl: "De rand van het zoekveld gemeten op de startpagina.", evidence: [seenFirst] }], coverageNl: "Gemeten op 2 van de 2 pagina's.", findings: [{ key: "F1", first: [seenFirst], repeated: [seenAgain] }] } } satisfies Verdict);
+  const turned = (await checkInstrumentVerdict(cross.dir, CRITERIA.passed, "finish")).join("\n");
+  assert.match(turned, /finish\.findings "F1": ruleNl quotes/);
+  assert.match(turned, /finish\.findings "F1": the verdict before yours was "passed"\. answersNl says/);
 
   // The finishing round of 1.4.11 rules on it, and passes something on to 1.4.5 in turn.
   const evidence = await cross.passEvidence(CRITERIA.passed, "a-1411");
@@ -562,7 +659,7 @@ test("a candidate two criteria pass on to each other closes the loop: it opens n
   // The finishing round of 4.1.2 measures the same name of the same region, and passes it back: role and name are there.
   const again = measure(loop, "a-412", "name", REGION);
   const evidence = await loop.passEvidence("4.1.2", "a-412");
-  const back = "Rol region en naam Collectie zijn er; of die naam de rij beschrijft, hoort bij 2.4.6.";
+  const back = "Rol region en naam Collectie zijn er; of die naam de rij beschrijft, hoort bij 2.4.6. In de procedure: \"Of een naam duidelijk genoeg is, hoort bij 2.4.4 en 2.4.6.\"";
   loop.write(join("verdicts", "4.1.2", "afmaak.json"), { criterion: "4.1.2", outcome: "passed", rule: "R1", summaryNl: "Ook het gebied met de evenementen heeft een rol en een naam.", observations: [loop.seen(evidence), { ...loop.seen([again]), ruling: "otherCriterion" }], findings: [], candidates: [{ id: "XV246-01", ruling: "otherCriterion", criterion: "2.4.6", reasonNl: back, evidence: [again] }], crossCandidates: [{ criterion: "2.4.6", page: "P1", where: "het gebied met de evenementen", evidence: [again], noteNl: NAME_ONLY }], finish: { points: [{ point: 1, settled: true, howNl: "De naam van het gebied gemeten: rol region, naam Collectie.", evidence: [again] }], coverageNl: "Gemeten op 2 van de 2 pagina's.", findings: [] } } satisfies Verdict);
   assert.deepEqual(await checkInstrumentVerdict(loop.dir, "4.1.2", "finish"), []);
 
@@ -662,4 +759,72 @@ test("a criterion that failed only on an old document gets a finishing round for
   small.write(join("verdicts", id, "afmaak.json"), { criterion: id, outcome: "passed", rule: "R6", summaryNl: "Randen en pictogrammen steken genoeg af op de pagina's.", observations: [small.seen(evidence)], findings: [], finish: { points: [{ ...points[0]!, evidence }], coverageNl, findings: [] } } satisfies Verdict);
   assert.deepEqual(await checkInstrumentVerdict(small.dir, id, "finish"), []);
   assert.equal((await instrumentPending(small.dir)).phase, "done");
+});
+
+test("a verifier that turns an approval around on another reading of the same picture brings a third reader, who enlarges it and decides", async () => {
+  const id = CRITERIA.passed;
+  const make = async () => {
+    const small = makeRun([id]);
+    await instrumentTasks(small.dir, small.options);
+    await skip(small.dir, { pageType: "start" }, "Voor deze test is geen rondgang nodig.");
+    await instrumentTasks(small.dir, small.options);
+    /** A picture of one element, as `crop` records it; with `at` a piece of it, enlarged. */
+    const crop = (session: string, path: string, at?: object): string => {
+      const ref = small.observe(session, "crop");
+      const file = join("observations", session, `${ref.slice(-4)}.json`);
+      const record = JSON.parse(readFileSync(join(small.dir, file), "utf8")) as Record<string, unknown>;
+      small.write(file, { ...record, target: { path: [path] }, page: { url: HOME, scheme: "light", viewport: { width: 1280 }, domSha256: "abc" }, result: at ? { at } : {} });
+      return ref;
+    };
+    small.write(join("verdicts", id, "oordeel.json"), { criterion: id, outcome: "passed", rule: "R6", summaryNl: "Het pictogram klopt.", observations: [small.seen([...(await small.passEvidence(id, "b-1411")), crop("b-1411", "#bord")])], findings: [] } satisfies Verdict);
+    assert.deepEqual(await checkInstrumentVerdict(small.dir, id, "judge"), []);
+    await instrumentTasks(small.dir, small.options);
+    const procedure = readFileSync(join(small.dir, (await small.task(id)).verify!.prompt), "utf8");
+    const quote = procedure.slice(procedure.indexOf("## Wat het criterium vraagt")).split("\n").find((line) => line.length > 80 && !line.startsWith("#"))!.slice(0, 60);
+    /** The verdict of the verifier: a finding on what it saw at `path`, first with `command`. */
+    const turnAround = async (path: string, measured = false): Promise<void> => {
+      const evidence = await small.passEvidence(id, "v-1411");
+      const first = measured ? evidence.at(-1)! : crop("v-1411", path);
+      small.observe("v-1411", "open");
+      const again = crop("v-1411", path, { x: 0, y: 0, width: 10, height: 10 });
+      small.write(join("verdicts", id, "final.json"), {
+        criterion: id, outcome: "failed", rule: "R1", summaryNl: "Het bord toont iets anders.", observations: [small.seen([first], "finding", "V1")],
+        findings: [{ ...finding([first, again]), key: "V1", locations: [{ page: "P1", where: "bord", wholePage: true }], pagesAffected: "gemeten op P1" }],
+        verification: { judgeOutcome: "passed", findings: [], attackNl: "De uitsnede van het bord opnieuw bekeken op de startpagina.", attackEvidence: [first], added: [{ key: "V1", first: [first], repeated: [again], ruleNl: `De procedure zegt "${quote}", en dat geldt hier.`, answersNl: "De beoordelaar zag op deze plek geen gebrek; mijn uitsnede laat het wel zien." }] },
+      } satisfies Verdict);
+      assert.deepEqual(await checkInstrumentVerdict(small.dir, id, "final"), []);
+    };
+    return { small, crop, turnAround };
+  };
+
+  // Another element, or a measurement: the verifier saw something the judge had not looked at, and its verdict stands.
+  for (const [path, measured] of [["#ander-bord", false], ["#bord", true]] as const) {
+    const { small, turnAround } = await make();
+    await turnAround(path, measured);
+    assert.equal((await instrumentTasks(small.dir, small.options)).finishers, 0, path);
+    assert.equal((await instrumentPending(small.dir)).phase, "done");
+  }
+
+  const { small, crop, turnAround } = await make();
+  await turnAround("#bord");
+  assert.equal((await instrumentPending(small.dir)).phase, "finishers");
+  assert.equal((await instrumentTasks(small.dir, small.options)).finishers, 1);
+  const finish = (await small.task(id)).finish!;
+  assert.deepEqual(finish.points, ["Twee agents zagen in hetzelfde beeld iets anders: het element `#bord` op P1. Wat toont dat beeld, en wat betekent dat voor dit criterium?"], "the place, and not what either of them saw");
+  const prompt = readFileSync(join(small.dir, finish.prompt), "utf8");
+  assert.match(prompt, /Kijk eerst zelf en lees pas daarna wat zij schreven/);
+  assert.doesNotMatch(prompt, /heeft toch geen oordeel/);
+
+  // The third reader has to enlarge the picture; then its verdict counts.
+  const evidence = await small.passEvidence(id, finish.session);
+  const passes = (look: string): Verdict => ({ criterion: id, outcome: "passed", rule: "R6", summaryNl: "Vergroot bekeken klopt het pictogram.", observations: [small.seen([...evidence, look])], findings: [], finish: { points: [{ point: 1, settled: true, howNl: "Het bord vergroot bekeken op de startpagina: het pictogram klopt.", evidence: [look] }], coverageNl: "Gemeten op 1 van de 1 paginatypen, met het bord vergroot.", findings: [] } });
+  small.write(finish.output, passes(crop(finish.session, "#bord")));
+  assert.match((await checkInstrumentVerdict(small.dir, id, "finish")).join("\n"), /two agents read this picture differently\. Enlarge the piece/);
+  small.write(finish.output, passes(crop(finish.session, "#bord", { x: 0, y: 0, width: 10, height: 10 })));
+  assert.deepEqual(await checkInstrumentVerdict(small.dir, id, "finish"), []);
+  assert.equal((await instrumentPending(small.dir)).phase, "done");
+  const gathered = await gatherVerdicts(small.dir, await small.task(id));
+  const result = resolveCriterion({ criterion: criterionById(id)!, verdicts: gathered.verdicts, answers: gathered.answers, procedure: null, provenance: { dossierSha256: null, verdictSha256: gathered.hashes } }, "SITE");
+  assert.deepEqual([result.outcome, result.findings.length, result.established?.by], ["passed", 0, "finishing"]);
+  assert.match(result.established!.noteNl, /zagen in hetzelfde beeld iets anders, en een derde beoordelaar heeft het vergroot bekeken/);
 });

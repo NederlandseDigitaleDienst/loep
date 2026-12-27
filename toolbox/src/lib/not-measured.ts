@@ -30,6 +30,18 @@ export async function orNotMeasured<T>(whatNl: string, reading: Promise<T>): Pro
   }
 }
 
+/** What the browser says when the document that was asked went away during the question: the page navigated, or the frame was taken out. */
+const DOCUMENT_GONE = /Execution context was destroyed|Cannot find context with specified id|Inspected target navigated|because of a navigation|frame (?:was|got) detached/i;
+
+/** As `orNotMeasured`, with null when the document that was read is gone: another page came, which is an answer and no failure. */
+export async function orDocumentGone<T>(whatNl: string, reading: Promise<T>): Promise<T | null | NotMeasured> {
+  try {
+    return await reading;
+  } catch (error) {
+    return DOCUMENT_GONE.test(error instanceof Error ? error.message : String(error)) ? null : orNotMeasured(whatNl, Promise.reject(error));
+  }
+}
+
 /** The value where it was measured, and `otherwise` where it was not: for a reader that has nothing to do with a value that is not there, and leaves saying so to whoever shows the mark itself. */
 export const measuredOr = <T, O>(value: T | NotMeasured, otherwise: O): T | O => (isNotMeasured(value) ? otherwise : value);
 

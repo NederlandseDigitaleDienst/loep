@@ -1,6 +1,7 @@
 import type { MediaElement, MediaReport } from "../instruments/media.ts";
 import type { ContentInventory } from "../instruments/overflow.ts";
 import type { ControlContrast, GraphicContrast } from "../instruments/contrast.ts";
+import type { PartNotLoaded } from "../instruments/notloaded.ts";
 import type { PasteField } from "../instruments/paste.ts";
 import type { ColourOnlyGroup, ColourOnlyReport } from "../instruments/colouronly.ts";
 import { SURE_WORDS } from "../instruments/methods/lang.ts";
@@ -10,7 +11,8 @@ import { requestVerdict } from "./sendrefusals.ts";
 import { writesAsDeclared } from "./writes.ts";
 import { acceptedGapFor, frameStanding, NOT_OPENED_ON_PAGE_TYPE } from "./sitemodel.ts";
 import { enginesWithoutResult, type EngineOutcome } from "./engines.ts";
-import { REGULAR_PATH, type ChoiceGroup, type Clickable, type DialogState, type Element, type Facts, type FormErrorState, type PageData, type RunData, type SkipLinkAim, type StructureCandidates, type TabStop } from "./rundata.ts";
+import { REGULAR_PATH, type ChoiceGroup, type Clickable, type DialogState, type Element, type Facts, type FormErrorState, type PageData, type RunData, type SkipLinkAim, type StructureCandidates, type TabStop, type States } from "./rundata.ts";
+import type { SiteStates } from "../commands/modelsweep.ts";
 import { isNotMeasured, measuredOr, type NotMeasured } from "./not-measured.ts";
 import { documents } from "./document-evidence.ts";
 import { listening } from "./listening-evidence.ts";
@@ -21,6 +23,7 @@ import { atNewPlace, contentKey, contentKeyAt, domName, elementPath, indexOnLoad
 import { underFixedLineNl, ZOOM200_MIN_WIDTH, type UnderFixedLine } from "../instruments/overflow.ts";
 import { clearsWhenScrolledNl, MINIMUM_TARGET, spacing } from "../instruments/target.ts";
 import { coversContent, type Overlay } from "../session/recipe.ts";
+import { sameRelativeOrder, type OrderVariant } from "./item-order.ts";
 import { darkScreenshot, DARK_SAME_AS_LIGHT_NL } from "./dark-screenshot.ts";
 
 /**
@@ -75,6 +78,38 @@ export function frameNotLoaded(page: PageData, run: RunData): string | null {
   const host = new URL(page.item.url).hostname;
   const whose = own.has(host) ? "van de site zelf" : `van een andere aanbieder (${host})`;
   return `Dit ingesloten venster ${whose} gaf bij het laden ${page.item.status === null ? "geen antwoord" : `foutstatus ${page.item.status}`} en is niet geladen. Wat onder dit label is vastgelegd, is een foutpagina en niet de inhoud van het venster. Het venster is daarom niet onderzocht. Noem dat als beperking. Laat dit label buiten beschouwing bij criteria die over de eigen pagina's van de site gaan (zoals taal, titel, koppen en structuur): het is daar geen reden voor 'kan niet bepalen'. Gaat een criterium over de inhoud van het venster zelf (zoals video en geluid), dan blijft die inhoud een open punt.`;
+}
+
+const WHY_MISSED_NL = { held: "door loep tegengehouden", lost: "de verbinding brak af of gaf geen antwoord", busy: "de server was te druk om te antwoorden" } as const;
+
+/** Why a part of another party did not load and what it shows because of that, in words. */
+export const partNotLoadedNl = (part: PartNotLoaded): string =>
+  `${part.requests.slice(0, 3).map((request) => `${request.method} ${request.address} is mislukt (${WHY_MISSED_NL[request.why]})`).join("; ")}${part.requests.length > 3 ? ` (+${part.requests.length - 3})` : ""}. Pas daarna verscheen: ${part.texts.slice(0, 5).map(({ text }) => `"${text.slice(0, 80)}"`).join(", ")}${part.texts.length > 5 ? ` (+${part.texts.length - 5})` : ""}.`;
+
+/** The parts of other parties on a page that did not load and show something because of that. */
+const brokenParts = (page: PageData): PartNotLoaded[] => (page.partsNotLoaded && !isNotMeasured(page.partsNotLoaded) ? page.partsNotLoaded.parts.filter((part) => part.texts.length > 0) : []);
+
+const PART_NOT_LOADED_NOTE = "Onderdelen van een andere partij die in deze run niet laadden. De genoemde teksten staan er alleen omdat een verzoek van dat onderdeel hier mislukte: ze ontbraken zolang het verzoek liep en verschenen in twee metingen pas nadat het mislukte. Een bezoeker bij wie het verzoek lukt, ziet ze niet. Keur niets af op deze teksten of op de plek waar ze staan; noem het onderdeel als niet geladen. Wat een onderdeel verder toont, beoordeel je gewoon.";
+
+function partsOnPage(page: PageData): Record<string, unknown> {
+  const parts = brokenParts(page);
+  const undecided = page.partsNotLoaded && !isNotMeasured(page.partsNotLoaded) ? page.partsNotLoaded.undecided : [];
+  return {
+    ...(parts.length > 0 ? { partsNotLoaded: { note: PART_NOT_LOADED_NOTE, rows: parts.map((part) => ({ party: part.party, reasonNl: partNotLoadedNl(part), texts: part.texts })) } } : {}),
+    ...(undecided.length > 0 ? { partsUndecided: { note: "Van deze andere partijen mislukte in deze run een verzoek, en niet is vastgesteld of er daardoor iets anders op de pagina staat.", rows: undecided } } : {}),
+  };
+}
+
+/** The party whose part that did not load stands at a place on a page. */
+function partyNotLoadedAt(run: RunData, label: string, place: string): string | undefined {
+  const page = run.pages.find((entry) => entry.label === label);
+  return page ? brokenParts(page).find((part) => part.texts.some((text) => text.where === place))?.party : undefined;
+}
+
+/** Whose part that did not load a row is about: on every page where the row occurs, the element holds or is what appeared because a request failed. */
+function inPartNotLoaded(run: RunData, labels: string[], place: string): { notLoaded: string } | null {
+  const parties = labels.map((label) => partyNotLoadedAt(run, label, place));
+  return parties.length > 0 && parties.every((party) => party !== undefined) ? { notLoaded: `onderdeel van ${parties[0]} dat in deze run niet laadde: zie partsNotLoaded in de legenda` } : null;
 }
 
 /**
@@ -394,7 +429,7 @@ export const legend: Extractor = (run) =>
   Object.fromEntries([
     ...run.pages.map((page) => {
       const notLoaded = frameNotLoaded(page, run);
-      return [page.label, { url: page.item.url, title: page.facts.title, status: page.item.status, ...(page.item.kind === "embedded" ? { embedded: page.item.reason } : {}), ...(page.placement ? { measured: measuredWhereNl(page.placement, run.states?.embedded?.find((entry) => entry.page === page.label)) } : {}), ...(notLoaded ? { notLoaded } : {}), files: page.dir, ...statesOfPage(page, run) }];
+      return [page.label, { url: page.item.url, title: page.facts.title, status: page.item.status, ...(page.item.kind === "embedded" ? { embedded: page.item.reason } : {}), ...(page.placement ? { measured: measuredWhereNl(page.placement, run.states?.embedded?.find((entry) => entry.page === page.label)) } : {}), ...(notLoaded ? { notLoaded } : {}), ...partsOnPage(page), files: page.dir, ...statesOfPage(page, run) }];
     }),
     // Documents of the sample stand next to the pages, under their own labels.
     ...(run.documents ?? []).map((document) => [document.label, { url: document.item.url, title: document.facts?.title ?? null, document: document.item.kind, measured: document.facts?.status ?? "notMeasured", ...(document.facts?.reasonNl ? { reasonNl: document.facts.reasonNl } : {}), files: document.dir }]),
@@ -486,6 +521,12 @@ function stateFiles(state: Captured, names: Record<string, string>): Record<stri
 
 export const siteStates: Extractor = (run, criterion) => siteStatesOf(run, criterion, { pageEnginesInDossier: false });
 
+/** Where a keyboard user is after a notice is closed. */
+const closingRow = ({ focus, nextTabStop, page }: NonNullable<SiteStates["closings"]>[number]): Record<string, unknown> => {
+  const placed = (place: typeof focus): string => (place ? `${place.tag} "${place.text}" [${place.region ?? "-"}]` : "geen element: de focus staat op de pagina zelf");
+  return { examined: true, method: "De melding is op een verse pagina gesloten volgens het recept. Vastgelegd is waar de focus toen stond en waar de volgende Tab terechtkwam.", page, focusAfterClosing: placed(focus), nextTabStop: isNotMeasured(nextTabStop) ? nextTabStop : nextTabStop ? placed(nextTabStop) : "geen: de focus verliet het document" };
+};
+
 /**
  * `siteStates` for one dossier. `pageEnginesInDossier` says whether the dossier also has `engine`, what the
  * engines found on every page: only then is a finding of a state that is also on its page left out here.
@@ -536,6 +577,7 @@ export function siteStatesOf(run: RunData, criterion: string, options: { pageEng
       largestFixedElementShareOfWindow: state.largestOverlayShare,
       // What is said by itself when the state opens matters for a status message and for an error; elsewhere it would only make the dossier longer.
       ...(state.spokenByItself && SPOKEN_CRITERIA.has(criterion) ? { spokenByItselfOnOpening: state.spokenByItself } : {}),
+      ...(state.textOnOpening && criterion === "4.1.3" ? { textOnOpening: { note: "Zichtbare tekst die bij de stap naar deze toestand verscheen buiten een statusgebied, en waar de focus heen ging. Een kandidaat: tekst die op de pagina vanzelf wisselt, kan ertussen staan.", ...state.textOnOpening } } : {}),
       ...((state.refused ?? []).length > 0 ? { refusedRequests: { note: "Verzoeken die zijn tegengehouden terwijl deze toestand werd bereikt en gemeten: een schrijfverzoek, of een adres buiten de run. Wat daarvan afhangt, werkte niet en is niet onderzocht.", requests: state.refused } } : {}),
       ...evidence(state.id, state.url),
     };
@@ -565,6 +607,7 @@ export function siteStatesOf(run: RunData, criterion: string, options: { pageEng
       closedBeforeMeasuring: captured.seeded.blockers.includes(blocker.id) ? "ja: elke meting begon met de keuze al gemaakt, zodat de blokkade niet verscheen" : "nee: het recept sloot de blokkade niet meer bij het begin van de meting",
       cameUpAnywayAndClosedOnThePage: captured.dismissals.filter((entry) => entry.blocker === blocker.id && entry.dismissed).length,
       notClosed: captured.dismissals.filter((entry) => entry.blocker === blocker.id && !entry.dismissed).map((entry) => ({ page: labelOf(entry.url) ?? entry.url, during: entry.where, reasonNl: entry.reasonNl })),
+      ...(criterion === "2.4.3" ? { afterClosing: captured.closings?.find((entry) => entry.blocker === blocker.id) ? closingRow(captured.closings.find((entry) => entry.blocker === blocker.id)!) : { examined: false } } : {}),
       capturedWithTheBlockerInPlace: statesFor("blocker", blocker.id),
     })),
     components: model.components.map((component) => {
@@ -916,7 +959,7 @@ function pageBlocksLanguage(run: RunData): Record<string, unknown> {
       return found > 0;
     });
   const rows = group({ ...run, pages: measured }, flagged, keyOf)
-    .map((entry) => ({ strength: strengths.get(keyOf(entry.example))!, words: entry.example.words, row: { ...pieceRow(entry.example), pointsAt: sureLanguages(entry.example), tag: entry.example.tag, region: entry.example.region, where: entry.example.path.join(" >>> "), pages: pagesText(entry.pages, measured.length) } }))
+    .map((entry) => ({ strength: strengths.get(keyOf(entry.example))!, words: entry.example.words, row: { ...pieceRow(entry.example), pointsAt: sureLanguages(entry.example), tag: entry.example.tag, region: entry.example.region, where: entry.example.path.join(" >>> "), pages: pagesText(entry.pages, measured.length), ...inPartNotLoaded(run, entry.pages, entry.example.path.join(" >>> ")) } }))
     .sort((a, b) => b.strength - a.strength || b.words - a.words)
     .map((entry) => entry.row);
   const cut = measured.filter((page) => page.languages!.maxBlocks !== undefined && page.languages!.textBlocks!.length >= page.languages!.maxBlocks).map((page) => page.label);
@@ -963,6 +1006,12 @@ function statesLanguage(run: RunData): Record<string, unknown> {
     }),
   };
 }
+
+const BOLD_KIND_NL: Record<StructureCandidates["boldLeads"][number]["kind"], string> = {
+  "whole-paragraph": "hele alinea is vet",
+  "lead-and-break": "vette tekst, dan een regeleinde, dan gewone tekst",
+  "styled-block": "los blok, vetter of groter dan de tekst eronder",
+};
 
 export const headings: Extractor = (run, criterion) => {
   const pages = run.pages.map((page) => {
@@ -1017,7 +1066,7 @@ export const headings: Extractor = (run, criterion) => {
             (section) => `${section.level}|${section.sectionHeading}|${section.titles.join("|")}`,
           ).map((entry) => ({ sectionHeading: `h${entry.example.level} ${entry.example.sectionHeading.slice(0, 70)}`, cardTitlesAtThatLevel: entry.example.titles.length, examples: entry.example.titles.slice(0, 4).map((title) => `h${entry.example.level} ${title.slice(0, 60)}`), pages: pagesText(entry.pages, total), firstCardWhere: where(entry.example) })),
           headingsWithoutContent: candidates((page) => page.facts.structure!.headingsWithoutContent, (item) => ({ heading: shown(item), nextHeading: item.nextHeading, linksOrButtonsAfter: item.controlsAfter, textBeforeInSameBlock: item.before, region: item.region })),
-          boldLeads: candidates((page) => page.facts.structure!.boldLeads, (item) => ({ tag: item.tag, boldText: item.text, kind: item.kind === "whole-paragraph" ? "hele alinea is vet" : "vette tekst, dan een regeleinde, dan gewone tekst", followedBy: item.followedBy, region: item.region })),
+          boldLeads: candidates((page) => page.facts.structure!.boldLeads, (item) => ({ tag: item.tag, boldText: item.text, kind: BOLD_KIND_NL[item.kind], followedBy: item.followedBy, region: item.region })),
           dashLines: candidates((page) => page.facts.structure!.dashLines, (item) => ({ tag: item.tag, firstLine: item.text, linesStartingWithDash: item.lineCount, lines: item.lines, region: item.region })),
         }
       : missing,
@@ -1214,7 +1263,7 @@ export const links: Extractor = (run, criterion) => {
   const notExamined = statesNotExaminedNl(run);
   return {
     sentenceScope: scoped
-      ? "`sentence` is de tekst van het dichtstbijzijnde element p, li, td, th, dd of figcaption om de link (zie `sentenceFrom`), en is leeg als de link niet in zo'n element staat of als dat element niets anders bevat dan de link zelf. `parent` is dan het soort ouderelement."
+      ? "`sentence` is de tekst van het dichtstbijzijnde element p, li, td, th, dd of figcaption om de link (zie `sentenceFrom`), en is leeg als de link niet in zo'n element staat of als dat element niets anders bevat dan de link zelf. `parentItem` is de tekst van het lijstitem waar de lijst met de link in staat: ook die context krijgt een lezer van hulpsoftware bij de link. `parent` is dan het soort ouderelement."
       : "Oudere run: `sentence` is de tekst van het ouderelement van de link, wat dat ook is (een hele kaart of kolom kan). Het telt niet als zin, alinea, lijstregel of tabelcel.",
     sentenceIsSentence: scoped,
     pagesExamined: run.pages.length,
@@ -1257,6 +1306,7 @@ function linkFlags(link: LinkFact, byName: Map<string, Set<string>>, scoped: boo
   const extra = flags.length
     ? {
         sentence,
+        ...(link.parentItem ? { parentItem: link.parentItem } : {}),
         sentenceFrom: scoped ? (link.sentenceFrom ?? null) : "ouderelement (niet beperkt tot zin of lijstregel)",
         parent: link.parentTag ?? undefined,
         contextFrom: link.contextFrom === "block" ? "kop van hetzelfde blok; de link staat in de code vóór die kop" : link.contextFrom === "preceding" ? "voorafgaande kop" : undefined,
@@ -1608,6 +1658,16 @@ export function expectedFocusable(page: PageData): (PageData["facts"]["links"][n
   return [...page.facts.links, ...page.facts.controls].filter((element) => element.visible && !element.ax?.ignored && element.ax?.properties.focusable === true && !(element as { disabled?: boolean }).disabled && (element as { tabindex?: string | null }).tabindex !== "-1");
 }
 
+/** Roles of which one item is a Tab stop and the arrow keys reach the others. An option is left out: a list box can point at it without moving focus. */
+const ARROW_ROLES = new Set(["tab", "menuitem", "menuitemradio", "menuitemcheckbox", "radio", "treeitem"]);
+
+/** Items taken out of the Tab order (tabindex -1) that the arrow keys did not reach either: a tab nobody can choose with the keyboard, or a widget that uses another key. */
+function widgetItemsNotReached(page: PageData): PageData["facts"]["controls"] {
+  if (page.tabwalk.arrowReach === undefined) return [];
+  const reached = reachedByKeyboard(page);
+  return page.facts.controls.filter((element) => element.visible && !element.ax?.ignored && !element.disabled && element.tabindex === "-1" && ARROW_ROLES.has(element.ax?.role ?? element.roleAttr ?? "") && !reached.has(where(element)));
+}
+
 /** Share of pixels that must change before focus counts as visibly indicated. */
 export const FOCUS_VISIBLE_THRESHOLD = 0.005;
 
@@ -1862,6 +1922,19 @@ const tabLoopsOf = (walks: { page: string; walk: PageData["tabwalk"] | NonNullab
   return rows.length > 0 ? { tabLoopsWithWayOut: rows } : {};
 };
 
+/** The walk back with Shift+Tab over each page: going up, a link can come to lie under a header that stays in place, where going down it never does. */
+function walkedBack(run: RunData): Record<string, unknown> {
+  const walked = run.pages.filter((page) => page.tabwalk.back);
+  return {
+    examined: walked.length === run.pages.length,
+    ...(walked.length < run.pages.length ? { pagesNotWalkedBack: run.pages.filter((page) => !page.tabwalk.back).map((page) => page.label) } : {}),
+    method: "Elke pagina is na de Tab-loop in het standaardvenster ook terug doorlopen met Shift+Tab, vanaf de laatste stop. `covered` noemt de stops waar iets anders over het midden van het element lag. Of er nog een deel te zien was, zegt de schermafbeelding.",
+    stops: walked.reduce((sum, page) => sum + page.tabwalk.back!.stops.length, 0),
+    notCompleted: walked.filter((page) => page.tabwalk.back!.outcome !== "completed").map((page) => page.label),
+    covered: group({ ...run, pages: walked }, (page) => page.tabwalk.back!.stops.filter((stop) => stop.coveredBy !== null).map((stop) => ({ ...stop, screenshot: stop.screenshot ? `${page.dir}/${stop.screenshot}` : null })), (stop) => `${stop.tag}|${stop.text}|${stop.region}|${stop.coveredBy}`).map((entry) => ({ tag: entry.example.tag, name: entry.example.text, region: entry.example.region, coveredBy: entry.example.coveredBy, screenshot: entry.example.screenshot, occurrences: entry.count, pages: pagesText(entry.pages, run.pages.length), where: entry.example.where })),
+  };
+}
+
 export const keyboard: Extractor = (run, criterion) => {
   const perPage = run.pages.map((page) => {
     const reached = reachedByKeyboard(page);
@@ -1899,10 +1972,12 @@ export const keyboard: Extractor = (run, criterion) => {
       // The same element in the narrow window or in a state has a crop of its own there.
       ...(entry.firstAt.length > 1 ? { elsewhere: entry.firstAt.slice(1, 1 + ELSEWHERE).map((item) => ({ seenAt: item.seenAt, pixelShare: item.stop.focusPixelShare, screenshot: item.screenshot, ...(item.page === null ? { open: openOfState(run, item.seenAt) } : {}) })), ...(entry.firstAt.length - 1 > ELSEWHERE ? { elsewhereCount: entry.firstAt.length - 1 } : {}) } : {}),
       where: where(stop),
+      ...inPartNotLoaded(run, entry.pages, where(stop)),
     };
   };
   const key = stopKey;
-  const stopsWhere = (items: PlacedStop[], pick: (stop: Stop) => boolean, by: (stop: Stop) => string = key) => groupPlaced(items.filter((item) => pick(item.stop)), (item) => by(item.stop));
+  // A stop in a part that did not load is a row of its own: the same kind of stop elsewhere is content of the site.
+  const stopsWhere = (items: PlacedStop[], pick: (stop: Stop) => boolean, by: (stop: Stop) => string = key) => groupPlaced(items.filter((item) => pick(item.stop)), (item) => `${by(item.stop)}|${item.page === null ? "" : (partyNotLoadedAt(run, item.page, where(item.stop)) ?? "")}`);
   // A site whose focus never shows has a row for every element. The rows kept are the ones that say most: buttons and
   // fields before links, then what only a state has, then what occurs most. The rest is listed in short, to measure.
   const leftOut: Record<string, { count: number; rows: { tag: string; name: string; seenAt: string[]; firstPage: string | null }[] }> = {};
@@ -1937,6 +2012,9 @@ export const keyboard: Extractor = (run, criterion) => {
     pages: perPage.map(({ page, expected, unreached, backwardJumps }) => ({ page: page.label, walk: page.tabwalk.outcome, stops: page.tabwalk.stopCount, focusableElements: expected, notReachedByTab: unreached.length, backwardJumps, orderScreenshot: `${page.dir}/probes/tabwalk.png` })),
     reachedWithArrowKeys: group(run, (page) => (page.tabwalk.arrowReach ?? []).map((entry) => ({ ...entry, count: entry.reached.length })), (entry) => `${entry.from}|${entry.key}|${entry.count}`).map((entry) => ({ fromTabStop: entry.example.from, key: entry.example.key, elementsReached: entry.example.count, examples: entry.example.reached.slice(0, 3).map((item) => `${item.tag} "${item.text}"`), pages: pagesText(entry.pages, run.pages.length) })),
     arrowKeysExamined: run.pages.every((page) => page.tabwalk.arrowReach !== undefined),
+    ...(criterion === "2.1.1"
+      ? { widgetItemsNotReached: group(run, widgetItemsNotReached, (element) => `${element.ax?.role}|${axName(element)}|${element.region}`).map((entry) => ({ role: entry.example.ax?.role ?? entry.example.roleAttr, name: axName(entry.example), region: entry.example.region, occurrences: entry.count, pages: pagesText(entry.pages, run.pages.length), where: where(entry.example) })) }
+      : {}),
     trapped: perPage.filter(({ page }) => page.tabwalk.outcome === "trapped").map(({ page }) => ({ page: page.label, at: where(page.tabwalk.stops.at(-1)!) })),
     ...tabLoopsOf(run.pages.map((page) => ({ page: page.label, walk: page.tabwalk }))),
     notReachedByTab: group(run, (page) => perPage.find((entry) => entry.page === page)!.unreached, (element) => `${element.tag}|${axName(element)}|${element.region}`).map((entry) => ({ tag: entry.example.tag, role: entry.example.ax?.role, name: axName(entry.example), region: entry.example.region, occurrences: entry.count, pages: pagesText(entry.pages, run.pages.length), where: where(entry.example) })),
@@ -1949,6 +2027,7 @@ export const keyboard: Extractor = (run, criterion) => {
     focusOutsideViewport: capped("focusOutsideViewport", stopsWhere(light, (stop) => !stop.inViewport).map(describeStop)),
     // On the pages, in both windows: what lay over a stop in a state is under `states`, with the walks back and along.
     focusCoveredByOtherContent: stopsWhere(onPages, (stop) => stop.coveredBy !== null).map((entry) => ({ ...describeStop(entry), coveredBy: entry.example.stop.coveredBy?.join(" >>> ") })),
+    ...(criterion === "2.4.11" ? { walkedBack: walkedBack(run) } : {}),
     focusIndicatorSamples: stopsWhere(onPages.filter((item) => item.seenAt === STANDARD_SEEN), (stop) => stop.focusPixelShare !== null, (stop) => `${stop.tag}|${stop.region}|${stop.outline}`).slice(0, 24).map(describeStop),
     scrollRegionsWithoutKeyboardAccess: group(run, (page) => page.scrollRegions.filter((region) => !region.selfFocusable && !region.focusableInside), (region) => where(region)).map((entry) => ({ where: where(entry.example), text: entry.example.text.slice(0, 80), pages: pagesText(entry.pages, run.pages.length) })),
     // Only when a walk went through an embedded frame: the frame is one Tab stop of the page, these are the places inside it.
@@ -2057,13 +2136,6 @@ function componentsPerPageType(run: RunData): Record<string, unknown> {
       };
     }),
   };
-}
-
-/** Whether the items two lists share stand in the same order in both. */
-function sameRelativeOrder(first: string[], second: string[]): boolean {
-  const shared = new Set(first.filter((item) => second.includes(item)));
-  const only = (list: string[]): string => [...new Set(list.filter((item) => shared.has(item)))].join(" | ");
-  return only(first) === only(second);
 }
 
 /** What each component shows when it is opened, compared between the page types it stands on (WCAG 3.2.3). */
@@ -2682,37 +2754,64 @@ export const targetSize: Extractor = (run) => {
   };
 };
 
-/** Navigation and other repeated blocks, compared across pages. */
-export const consistency: Extractor = (run) => {
-  const regions = new Map<string, Map<string, string[]>>();
+/** The regions whose content comes back on every page: navigation, header and footer. */
+const REPEATED_REGION = /^(nav|navigation|header|banner|footer|contentinfo)/;
+export const isRepeatedRegion = (region: string | null | undefined): boolean => REPEATED_REGION.test(region ?? "");
+
+const itemName = (element: Element): string => axName(element) || element.text.slice(0, 40);
+
+/** Per repeated region the orders of its links and controls, each with the pages it stands on. */
+export function regionOrders(run: Pick<RunData, "pages">): Map<string, OrderVariant[]> {
+  const regions = new Map<string, Map<string, OrderVariant>>();
   for (const page of run.pages) {
     const byRegion = new Map<string, string[]>();
     for (const element of [...page.facts.links, ...page.facts.controls]) {
-      if (!element.visible || !element.region || !/^(nav|navigation|header|banner|footer|contentinfo)/.test(element.region)) continue;
-      byRegion.set(element.region, [...(byRegion.get(element.region) ?? []), axName(element) || element.text.slice(0, 40)]);
+      if (!element.visible || !element.region || !isRepeatedRegion(element.region)) continue;
+      byRegion.set(element.region, [...(byRegion.get(element.region) ?? []), itemName(element)]);
     }
-    for (const [region, names] of byRegion) {
-      const variants = regions.get(region) ?? new Map<string, string[]>();
-      const signature = names.join(" | ");
-      variants.set(signature, [...(variants.get(signature) ?? []), page.label]);
+    for (const [region, items] of byRegion) {
+      const variants = regions.get(region) ?? new Map<string, OrderVariant>();
       regions.set(region, variants);
+      const signature = JSON.stringify(items);
+      const known = variants.get(signature);
+      if (known) known.pages.push(page.label);
+      else variants.set(signature, { items, pages: [page.label] });
     }
   }
-  const HELP = /contact|hulp|help|vraag|chat|veelgestelde|faq|bel ons|telefoon|klantenservice|mailto:|tel:/i;
-  const helpLinks = group(
+  return new Map([...regions].map(([region, variants]) => [region, [...variants.values()]]));
+}
+
+const HELP = /contact|hulp|help|vraag|chat|veelgestelde|faq|bel ons|telefoon|klantenservice|mailto:|tel:/i;
+
+export interface HelpLink {
+  name: string;
+  href: string | null;
+  region: string | null;
+  underHeading: string | null;
+  pages: string[];
+}
+
+/** The visible links and controls that point at contact, chat, help or frequent questions, one per name, address and region (WCAG 3.2.6). */
+export const helpLinksOf = (run: RunData): HelpLink[] =>
+  group(
     run,
     (page) => [...page.facts.links, ...page.facts.controls].filter((element) => element.visible && HELP.test(`${axName(element)} ${element.text} ${(element as { href?: string | null }).href ?? ""}`)),
-    (element) => `${axName(element) || element.text.slice(0, 40)}|${(element as { href?: string | null }).href ?? ""}|${element.region}`,
-  ).map((entry) => ({ name: axName(entry.example) || entry.example.text.slice(0, 60), href: (entry.example as { href?: string | null }).href ?? null, region: entry.example.region, underHeading: (entry.example as { context?: string }).context ?? null, pages: pagesText(entry.pages, run.pages.length) }));
+    (element) => `${itemName(element)}|${(element as { href?: string | null }).href ?? ""}|${element.region}`,
+  ).map((entry) => ({ name: axName(entry.example) || entry.example.text.slice(0, 60), href: (entry.example as { href?: string | null }).href ?? null, region: entry.example.region, underHeading: (entry.example as { context?: string }).context ?? null, pages: entry.pages }));
+
+/** Navigation and other repeated blocks, compared across pages. */
+export const consistency: Extractor = (run) => {
+  const regions = regionOrders(run);
   return {
     pagesExamined: run.pages.length,
-    helpMechanisms: { note: "Links en knoppen die naar contact, chat, hulp of veelgestelde vragen wijzen, met het paginagebied en de kop waaronder ze staan.", rows: helpLinks },
-    method: "Per pagina is de volgorde van links en knoppen in elk navigatie-, kop- en voetgebied vastgelegd en tussen pagina's vergeleken, in het standaardvenster in de begintoestand. Onder `opened` staat dezelfde vergelijking voor wat een onderdeel toont als het open is, per paginatype.",
+    helpMechanisms: { note: "Links en knoppen die naar contact, chat, hulp of veelgestelde vragen wijzen, met het paginagebied en de kop waaronder ze staan.", rows: helpLinksOf(run).map((row) => ({ ...row, pages: pagesText(row.pages, run.pages.length) })) },
+    method: "Per pagina is de volgorde van links en knoppen in elk navigatie-, kop- en voetgebied vastgelegd en tussen pagina's vergeleken, in het standaardvenster in de begintoestand. `sameOrderOnAllPages` is waar als de items die pagina's delen overal dezelfde onderlinge volgorde hebben; er mogen er dus bij komen of wegvallen. Onder `opened` staat dezelfde vergelijking voor wat een onderdeel toont als het open is, per paginatype.",
     opened: openedComponents(run),
     regions: [...regions.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([region, variants]) => ({
       region,
-      identicalOnAllPages: variants.size === 1 && [...variants.values()][0]!.length === run.pages.length,
-      variants: [...variants.entries()].map(([items, pages]) => ({ items: items.split(" | "), pages: pagesText(pages, run.pages.length) })),
+      identicalOnAllPages: variants.length === 1 && variants[0]!.pages.length === run.pages.length,
+      sameOrderOnAllPages: variants.every((one, index) => variants.slice(index + 1).every((other) => sameRelativeOrder(one.items, other.items))),
+      variants: variants.map(({ items, pages }) => ({ items, pages: pagesText(pages, run.pages.length) })),
     })),
   };
 };
@@ -2746,7 +2845,8 @@ const pasteRow = (field: PasteField): Record<string, unknown> => ({
   ...(field.reasonNl ? { reasonNl: field.reasonNl } : {}),
   ...(field.notTriedNl ? { notTriedNl: field.notTriedNl } : {}),
   ...(field.eventOnField === false ? { eventOnField: false } : {}),
-  ...(field.restored === false ? { restored: false } : {}),
+  ...(field.restored === false || isNotMeasured(field.restored) ? { restored: field.restored } : {}),
+  ...(field.notRead ? { notMeasured: field.notRead.reasonNl } : {}),
 });
 
 /**
@@ -2799,7 +2899,7 @@ export const paste: Extractor = (run) => {
 export const tables: Extractor = (run, criterion) => ({
   pagesExamined: run.pages.length,
   tablesExamined: run.pages.reduce((sum, page) => sum + page.facts.tables.length, 0),
-  tables: group(run, (page) => page.facts.tables, (table) => where(table)).map((entry) => ({ caption: entry.example.caption, headerCells: entry.example.headerCells, rows: entry.example.rows, pages: pagesText(entry.pages, run.pages.length), where: where(entry.example) })),
+  tables: group(run, (page) => page.facts.tables, (table) => where(table)).map((entry) => ({ caption: entry.example.caption, headerCells: entry.example.headerCells, rows: entry.example.rows, ...(entry.example.columns !== undefined ? { columns: entry.example.columns } : {}), pages: pagesText(entry.pages, run.pages.length), where: where(entry.example) })),
   lists: run.inventory.totals.lists ?? 0,
   inStates: tablesInStates(run, criterion),
 });
@@ -2925,9 +3025,11 @@ function skipElement(element: SkipLinkAim["target"], href: string | null): strin
 /** Does the skip link exist, and does activating it move focus past the repeated blocks? */
 export const bypass: Extractor = (run) => ({
   pagesExamined: run.pages.length,
-  method: "Eerste Tab-stop bepaald, het doel van de skiplink gelezen (het element dat de href noemt en het element dat in de code op de skiplink volgt, elk met of het wordt weergegeven), met Enter geactiveerd, daarna opnieuw op Tab gedrukt en vastgelegd waar de focus landt. repeatedBeforeContent: welke Tab-stops vóór de laatste eigen link of knop van de pagina ook op een andere pagina van de steekproef staan (zelfde element, naam en adres zonder zoekdeel), en welke oriëntatiepunten banner en navigation de pagina met een andere deelt.",
+  method: "Eerste Tab-stop bepaald, het doel van de skiplink gelezen (het element dat de href noemt en het element dat in de code op de skiplink volgt, elk met of het wordt weergegeven), met Enter geactiveerd, daarna opnieuw op Tab gedrukt en vastgelegd waar de focus landt. otherLeadingAnchors: de andere links naar een plek op de pagina waarmee de pagina begint, met het element dat de href noemt; die zijn niet geactiveerd. repeatedBeforeContent: welke Tab-stops vóór de laatste eigen link of knop van de pagina ook op een andere pagina van de steekproef staan (zelfde element, naam en adres zonder zoekdeel), en welke oriëntatiepunten banner en navigation de pagina met een andere deelt.",
   pages: run.pages.map((page) => {
     const probe = page.skiplink;
+    // The first Tab stop has its own fields once it was activated.
+    const others = (probe.leadingAnchors ?? []).slice(probe.isSkipLink ? 1 : 0);
     return {
       page: page.label,
       firstTabStop: probe.firstTabStop ? `${probe.firstTabStop.tag} "${probe.firstTabStop.text.slice(0, 40)}"` : null,
@@ -2935,6 +3037,7 @@ export const bypass: Extractor = (run) => ({
       scrolledBy: probe.after && probe.before ? probe.after.scrollY - probe.before.scrollY : null,
       hashAfter: probe.after?.hash ?? null,
       ...(probe.aim ? { target: skipElement(probe.aim.target, probe.aim.href), followingElement: skipElement(probe.aim.following, null) } : {}),
+      ...(others.length > 0 ? { otherLeadingAnchors: others.map((link) => ({ link: link.text, target: link.aim ? skipElement(link.aim.target, link.aim.href) : null })) } : {}),
       focusAfterActivation: probe.focusAfterActivation ? `${probe.focusAfterActivation.tag} [${probe.focusAfterActivation.region ?? "-"}]` : null,
       nextTabStopRegion: probe.nextTabStop?.region ?? null,
       nextTabStop: probe.nextTabStop ? `${probe.nextTabStop.tag} "${probe.nextTabStop.text.slice(0, 40)}"` : null,
@@ -3158,7 +3261,7 @@ function sessionWatchFound(run: RunData): Record<string, unknown> {
   const final = watch !== null && (watch.status === "expired" || watch.status === "stopped");
   return {
     ...watchNl(watch),
-    ...(final ? { checks: watch.checks.length, longestQuietAliveMinutes: watch.longestQuietAliveMinutes, expired: watch.expired, warning: watch.warning, screenshotBeforeExpiry: watch.beforeExpiry } : {}),
+    ...(final ? { checks: watch.checks.length, longestQuietAliveMinutes: watch.longestQuietAliveMinutes, expired: watch.expired, warning: watch.warning, ...(watch.looksFailed ? { looksFailed: watch.looksFailed } : {}), screenshotBeforeExpiry: watch.beforeExpiry } : {}),
     ...(watch?.mainSessionExpiredAt ? { mainSessionExpiredAt: watch.mainSessionExpiredAt, mainSessionNl: "Ook de sessie van de meting zelf verliep tijdens de proef: een stap die toen mislukte, mislukte daardoor." } : {}),
   };
 }
@@ -3224,6 +3327,15 @@ function listenerTable(run: RunData, events: string[]): { event: string; target:
   return rows.map((entry) => ({ event: entry.example.split("|")[0]!, target: entry.example.split("|")[1]!, pages: pagesText(entry.pages, run.pages.length) }));
 }
 
+/** The presses of which it is not known what they did, or what releasing elsewhere did: no reaction and no action. */
+function notMeasuredPresses(presses: NonNullable<NonNullable<RunData["states"]>["downEvents"]>): { notMeasured?: Record<string, unknown>[] } {
+  const rows = presses.flatMap((entry) => {
+    const mark = isNotMeasured(entry.changeOnDown) ? entry.changeOnDown : entry.changeAfterReleaseElsewhere;
+    return isNotMeasured(mark) ? [{ page: entry.page, ...(entry.state ? { state: entry.state } : {}), ...(entry.viewport ? { viewport: entry.viewport } : {}), control: entry.control, reasonNl: mark.reasonNl }] : [];
+  });
+  return rows.length > 0 ? { notMeasured: rows } : {};
+}
+
 /** Which pointer, drag and motion events the page listens for: where gesture criteria can apply at all. */
 export const pointer: Extractor = (run, criterion) => ({
   pagesExamined: run.pages.length,
@@ -3241,9 +3353,10 @@ export const pointer: Extractor = (run, criterion) => ({
         method: "Op elk soort bedieningselement dat een listener voor het indrukken van de aanwijzer kan bereiken, is de muis ingedrukt, weggeschoven en elders losgelaten. Een element telt mee als het zelf, een element eromheen of zijn label luistert (`via: own`); welke elementen luisteren, is per element bijgehouden vanaf het laden van de pagina, dus één link met een listener maakt niet elke link een kandidaat. Luistert alleen het document of het venster, dan telt elk bedieningselement mee (`via: delegated`). De proef is gedaan op elke pagina in het standaardvenster, op één pagina per paginatype in een venster van 360 pixels breed (`coverage.narrowPages`) en in elke toestand uit het sitemodel (`coverage.states`), daar telkens voor de soorten die nieuw waren; `state` en `viewport` bij een uitkomst zeggen waar. Eén proef per soort. Elementen zijn één soort als ze er gelijk uitzien en zich vooraf gezien gelijk gedragen: dezelfde rol, of ze een toestand hebben, hetzelfde paginagebied en onderdeel, dezelfde grootte binnen een marge, hetzelfde uiterlijk in rust en bij aanwijzen en focus, en dezelfde code van de listeners voor het indrukken op het element, eromheen en op zijn label. Tekst, klassen en attributen tellen niet mee: zeventig aankruisvakjes van één lijst zijn één soort, wat het bijschrift ook is, en zo ook de links van één lijst met dezelfde code. `effectOnDown` zegt wat voor effect het indrukken had; `toestand` is een aangevinkte, ingedrukte of uitgeklapte toestand die wisselde. `coverage` zegt hoeveel soorten er zijn gevonden, hoeveel zijn onderzocht en welke niet. Na het indrukken (voor het loslaten) en na het loslaten elders is vergeleken wat er veranderde: tekst die verscheen of verdween, statusmeldingen, toestanden (aangevinkt, uitgeklapt, ingedrukt, waarde), dialogen, scrollpositie en adres. De eigen stijl en focus van het element tellen niet als reactie. undoneByReleasingElsewhere zegt of wat bij het indrukken gebeurde na het loslaten elders weer weg was.",
         targetsExamined: run.states.examined.downEventTargets ?? 0,
         coverage: run.states.downEventCoverage ?? { note: "Oudere run: de proef stopte na 40 soorten zonder te melden wat was overgeslagen, en sloeg pagina's over waar alleen het document luistert." },
-        actedOnDown: run.states.downEvents.filter((entry) => entry.changeOnDown !== null),
-        actedAfterReleaseElsewhere: run.states.downEvents.filter((entry) => entry.changeAfterReleaseElsewhere !== null),
+        actedOnDown: run.states.downEvents.filter((entry) => entry.changeOnDown !== null && !isNotMeasured(entry.changeOnDown)),
+        actedAfterReleaseElsewhere: run.states.downEvents.filter((entry) => entry.changeAfterReleaseElsewhere !== null && !isNotMeasured(entry.changeAfterReleaseElsewhere)),
         noReaction: run.states.downEvents.filter((entry) => entry.changeOnDown === null && entry.changeAfterReleaseElsewhere === null).length,
+        ...notMeasuredPresses(run.states.downEvents),
         ...blockedStepsField(run, ["pointer"]),
       }
     : { examined: false },
@@ -3529,7 +3642,19 @@ function afterFilledSubmit(run: RunData): Record<string, unknown> {
 }
 
 /** Reactions to single printable keys pressed with focus on the page body. */
-export const singleKeys: Extractor = (run) => (run.states ? { examined: true, method: "Op elke pagina zijn, met de focus op de pagina zelf, alle letters, cijfers en gangbare leestekens één voor één ingedrukt. Elke reactie is vastgelegd: tekst die verschijnt of verdwijnt, een statusmelding, een toestand die wisselt (uitgeklapt, ingedrukt, aangevinkt, waarde), een dialoog, focus, scrollpositie of adres. Tekst die vanzelf verandert, zoals een klok, telt niet. Na elke reactie is verder gegaan op een verse pagina. In een run met een sitemodel zijn dezelfde toetsen ook ingedrukt in elke toestand uit dat model (`states`): elk onderdeel en proces zoals het recept het opent, en elke blokkade één keer. De focus blijft waar ze na het openen staat; staat ze in een invoerveld, dan is ze er eerst uit gehaald, omdat een letter daar invoer is en geen sneltoets. Na een reactie is de toestand opnieuw geopend voor de overige toetsen.", pagesExamined: run.states.singleKeys.pagesExamined, keysPressed: run.states.singleKeys.keysPressed, reactions: run.states.singleKeys.reactions.map(({ details: _details, ...reaction }) => reaction), states: run.siteModel ? (run.states.singleKeys.states ?? { examined: false, note: "In de toestanden van het sitemodel zijn in deze run geen toetsen ingedrukt." }) : { examined: false, note: "Deze run heeft geen sitemodel; er zijn geen toestanden om toetsen in te drukken." }, ...blockedStepsField(run, ["keys", "keysInStates"]) } : NOT_EXAMINED);
+/** Per page and reason: how often the page changed at a key that did not cause it, with the first few. */
+function unattributedRows(changes: NonNullable<States["singleKeys"]["unattributed"]>): { page: string; reasonNl: string; count: number; examples: { key: string; change: string }[] }[] {
+  const rows = new Map<string, { page: string; reasonNl: string; count: number; examples: { key: string; change: string }[] }>();
+  for (const { page, reasonNl, key, change } of changes) {
+    const row = rows.get(`${page}|${reasonNl}`) ?? { page, reasonNl, count: 0, examples: [] };
+    rows.set(`${page}|${reasonNl}`, row);
+    row.count++;
+    if (row.examples.length < 3 && !row.examples.some((example) => example.change === change)) row.examples.push({ key, change });
+  }
+  return [...rows.values()];
+}
+
+export const singleKeys: Extractor = (run) => (run.states ? { examined: true, method: "Op elke pagina zijn, met de focus op de pagina zelf, alle letters, cijfers en gangbare leestekens één voor één ingedrukt. Elke reactie is vastgelegd: tekst die verschijnt of verdwijnt, een statusmelding, een toestand die wisselt (uitgeklapt, ingedrukt, aangevinkt, waarde), een dialoog, focus, scrollpositie of adres. Een reactie telt pas als ze terugkomt: de toets is vanaf een verse pagina nog drie keer ingedrukt, elk na een andere tijd wachten, en wat in die wachttijd ook veranderde telt niet. Een klok, een blok dat vanzelf doorschuift of een melding die na een tijd verschijnt, staat daarom niet bij de reacties. Wat samenviel met een toets en niet terugkwam, staat in `notFromAKey`. Na elke reactie is verder gegaan op een verse pagina. In een run met een sitemodel zijn dezelfde toetsen ook ingedrukt in elke toestand uit dat model (`states`): elk onderdeel en proces zoals het recept het opent, en elke blokkade één keer. De focus blijft waar ze na het openen staat; staat ze in een invoerveld, dan is ze er eerst uit gehaald, omdat een letter daar invoer is en geen sneltoets. Na een reactie is de toestand opnieuw geopend voor de overige toetsen.", pagesExamined: run.states.singleKeys.pagesExamined, keysPressed: run.states.singleKeys.keysPressed, reactions: run.states.singleKeys.reactions.map(({ details: _details, ...reaction }) => reaction), ...(run.states.singleKeys.unattributed?.length ? { notFromAKey: unattributedRows(run.states.singleKeys.unattributed) } : {}), states: run.siteModel ? (run.states.singleKeys.states?.map(({ unattributed, ...state }) => ({ ...state, ...(unattributed?.length ? { notFromAKey: unattributedRows(unattributed.map((entry) => ({ page: state.state, ...entry }))).map(({ page: _state, ...row }) => row) } : {}) })) ?? { examined: false, note: "In de toestanden van het sitemodel zijn in deze run geen toetsen ingedrukt." }) : { examined: false, note: "Deze run heeft geen sitemodel; er zijn geen toestanden om toetsen in te drukken." }, ...blockedStepsField(run, ["keys", "keysInStates"]) } : NOT_EXAMINED);
 
 const HOVER_METHOD_ALL = "Elk uniek bedieningselement op alle pagina's is met de muis aangewezen en met het toetsenbord gefocust. Verscheen er nieuwe content, dan is vastgelegd of Escape die sluit en of die blijft staan als de muis erop komt.";
 const HOVER_METHOD_KINDS =
@@ -4074,7 +4199,7 @@ const STRUCTURE_ROWS: Record<string, (item: StructureItem) => Record<string, unk
   beforeHeading: (item) => ({ heading: headingShown(item as never), before: item.before, block: (item.block as string[]).join(" >>> "), region: item.region }),
   headingsWithoutContent: (item) => ({ heading: headingShown(item as never), nextHeading: item.nextHeading, linksOrButtonsAfter: item.controlsAfter, textBeforeInSameBlock: item.before, region: item.region }),
   cardTitlesAtSectionLevel: (item) => ({ sectionHeading: `h${item.level ?? "?"} ${String(item.sectionHeading).slice(0, 70)}`, cardTitle: headingShown(item as never), region: item.region }),
-  boldLeads: (item) => ({ tag: item.tag, boldText: item.text, kind: item.kind === "whole-paragraph" ? "hele alinea is vet" : "vette tekst, dan een regeleinde, dan gewone tekst", followedBy: item.followedBy, region: item.region }),
+  boldLeads: (item) => ({ tag: item.tag, boldText: item.text, kind: BOLD_KIND_NL[item.kind as keyof typeof BOLD_KIND_NL], followedBy: item.followedBy, region: item.region }),
   dashLines: (item) => ({ tag: item.tag, firstLine: item.text, linesStartingWithDash: item.lineCount, lines: item.lines, region: item.region }),
 };
 
@@ -4107,7 +4232,7 @@ function headingsInStates(run: RunData, criterion: string | undefined): Record<s
 
 /** The landmarks that assistive technology gets: those the tree hides behind an open dialog do not count. */
 const landmarksShown = (facts: Facts): string => landmarkSignature({ ...facts, landmarks: facts.landmarks.filter((landmark) => !landmark.ax?.ignored) });
-const landmarkSignature = (facts: Facts): string => facts.landmarks.map((landmark) => `${landmark.ax?.role ?? landmark.tag}${axName(landmark) ? ` "${axName(landmark)}"` : ""}`).join(" | ");
+export const landmarkSignature = (facts: Facts): string => facts.landmarks.map((landmark) => `${landmark.ax?.role ?? landmark.tag}${axName(landmark) ? ` "${axName(landmark)}"` : ""}`).join(" | ");
 
 /** The sets of landmarks of the opened states that differ from the page each was opened on. */
 function landmarksInStates(run: RunData, criterion: string | undefined): Record<string, unknown> | undefined {
@@ -4126,7 +4251,7 @@ function landmarksInStates(run: RunData, criterion: string | undefined): Record<
 function tablesInStates(run: RunData, criterion: string | undefined): Record<string, unknown> | undefined {
   return inStatesSection(run, criterion, "tables", () => ({
     method: STATES_SEE_NL,
-    tables: newInStates(run, { pick: (facts) => facts.tables.filter((table) => table.visible), all: (facts) => facts.tables }).map((row) => ({ caption: row.item.caption, headerCells: row.item.headerCells, rows: row.item.rows, text: row.item.text.slice(0, 80), ...seenWhere(row), where: where(row.item) })),
+    tables: newInStates(run, { pick: (facts) => facts.tables.filter((table) => table.visible), all: (facts) => facts.tables }).map((row) => ({ caption: row.item.caption, headerCells: row.item.headerCells, rows: row.item.rows, ...(row.item.columns !== undefined ? { columns: row.item.columns } : {}), text: row.item.text.slice(0, 80), ...seenWhere(row), where: where(row.item) })),
   }));
 }
 

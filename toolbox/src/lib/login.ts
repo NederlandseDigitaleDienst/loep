@@ -373,7 +373,7 @@ export const loginNl = (mark: LoginMark): string =>
  */
 export const agentLoginNl = (mark: LoginMark | null | undefined): string =>
   mark
-    ? `\n\n**Deze site wordt onderzocht achter een inlog.** Elke \`open\` begint ingelogd met een testaccount${mark.role ? ` (rol: ${mark.role})` : ""}. Een mens heeft ingelogd; jij krijgt geen wachtwoord en hebt er geen nodig. Log nooit uit: klik niet op uitloggen of afmelden en open zo'n adres niet. Het gereedschap weigert het, en uitloggen beëindigt de sessie voor iedereen die na jou komt. Meldt een commando dat de inlogsessie is verlopen, stop dan en meld dat aan wie het onderzoek leidt: alleen een mens kan opnieuw inloggen. Probeer niet zelf in te loggen en vul nergens een gebruikersnaam of wachtwoord in. Gegevens van het account die je op het scherm ziet (een naam, een adres, een nummer) neem je niet over in je uitvoer: beschrijf de plek, niet de gegevens.`
+    ? `\n\n**Deze site wordt onderzocht achter een inlog.** Elke \`open\` begint ingelogd met een testaccount${mark.role ? ` (rol: ${mark.role})` : ""}. Een mens heeft ingelogd; jij krijgt geen wachtwoord en hebt er geen nodig. Log nooit uit: klik niet op uitloggen of afmelden en open zo'n adres niet. Het gereedschap weigert het, en uitloggen beëindigt de sessie voor iedereen die na jou komt. Meldt een commando dat de inlogsessie is verlopen, stop dan en meld dat aan wie het onderzoek leidt: alleen een mens kan opnieuw inloggen. Probeer niet zelf in te loggen en vul nergens een gebruikersnaam of wachtwoord in. Gegevens van het account die je op het scherm ziet (een naam, een adres, een nummer) neem je niet over in je uitvoer: beschrijf de plek, niet de gegevens. Zegt de procedure dat er niet wordt ingelogd of dat alles achter een inlog open blijft, dan geldt dat in deze run niet voor wat dit account ziet: dat meet en beoordeel je. Wat alleen een ander account of een andere rol ziet, valt buiten dit onderzoek en het rapport zegt dat bij de beperkingen. Het is dus geen open punt en houdt een oordeel niet tegen.`
     : "";
 
 export const NOT_LOGGED_IN_NL = "Er is niet ingelogd. Wat achter een inlog staat, is niet onderzocht.";
@@ -576,7 +576,7 @@ export async function addressAfterLateRedirect(page: Page, mark: Pick<LoginMark,
       const entry = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
       return performance.now() - (entry && entry.loadEventEnd > 0 ? entry.loadEventEnd : 0);
     })
-    .catch(() => 0);
+    .catch(() => 0); // empty: counted as loaded just now, so the whole wait is taken
   const first = withoutHashOf(page.url());
   const end = Date.now() + Math.max(0, windowMs - sinceLoad);
   while (Date.now() < end) {
@@ -589,12 +589,23 @@ export async function addressAfterLateRedirect(page: Page, mark: Pick<LoginMark,
   return page.url();
 }
 
-/** Whether a password field shows on the page, through shadow roots. */
-export const passwordFieldShows = (page: Page): Promise<boolean> =>
-  page
-    .locator('input[type="password"]:visible')
-    .count()
-    .then((count) => count > 0, () => false);
+/** How often a page is asked whether a password field shows: it can be on its way to another page at the first question. */
+const FIELD_TRIES = 3;
+
+/**
+ * Whether a password field shows on the page, through shadow roots. Throws when the page keeps giving no answer: "no
+ * field" would say that the session still holds.
+ */
+export async function passwordFieldShows(page: Page): Promise<boolean> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return (await page.locator('input[type="password"]:visible').count()) > 0;
+    } catch (error) {
+      if (attempt >= FIELD_TRIES || page.isClosed()) throw error;
+      await page.waitForLoadState("domcontentloaded", { timeout: 5000 }).catch(() => undefined);
+    }
+  }
+}
 
 /** What a command says when the session of the run ran out on a page. */
 export const loginExpiredMessageNl = (address: string, reasonNl: string, runDir: string): string =>

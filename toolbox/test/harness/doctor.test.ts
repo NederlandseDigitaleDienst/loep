@@ -1,3 +1,4 @@
+import "./no-fence.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";

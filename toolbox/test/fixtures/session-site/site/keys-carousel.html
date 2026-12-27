@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="nl">
+  <head>
+    <meta charset="utf-8" />
+    <title>Een blok dat vanzelf wisselt</title>
+  </head>
+  <body>
+    <h1>Een blok dat vanzelf wisselt</h1>
+    <!-- Turns by itself, whatever is pressed. ?n lets the key n turn it too, ?s adds a real shortcut that opens the search, ?melding a dialog after a while. -->
+    <section aria-label="Uitgelicht">
+      <p id="slide">De bibliotheek is zaterdag open</p>
+      <button type="button" id="dot-0" aria-current="true">1</button>
+      <button type="button" id="dot-1" aria-current="false">2</button>
+      <button type="button" id="dot-2" aria-current="false">3</button>
+    </section>
+    <p id="search" hidden>Waar zoekt u naar?</p>
+    <dialog id="notice"><p>Doe mee aan ons onderzoek</p></dialog>
+    <script>
+      const query = new URLSearchParams(location.search);
+      const slides = ["De bibliotheek is zaterdag open", "Het zwembad krijgt een nieuw dak", "Vraag uw parkeervergunning aan"];
+      let at = 0;
+      const turn = () => {
+        at = (at + 1) % slides.length;
+        document.getElementById("slide").textContent = slides[at];
+        slides.forEach((_, index) => document.getElementById(`dot-${index}`).setAttribute("aria-current", String(index === at)));
+      };
+      setInterval(turn, Number(query.get("ms") ?? 1500));
+      if (query.has("melding")) setTimeout(() => document.getElementById("notice").showModal(), 3000);
+      document.addEventListener("keydown", (event) => {
+        if (query.has("n") && event.key === "n") turn();
+        if (query.has("s") && event.key === "s") document.getElementById("search").hidden = false;
+      });
+    </script>
+  </body>
+</html>

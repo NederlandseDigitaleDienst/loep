@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<title>Proef meldingen</title>
+<style>.weg { display: none; }</style>
+</head>
+<body>
+<h1>Proef meldingen</h1>
+<p><button type="button" data-geval="status-leeg">Status die leeg klaarstond</button></p>
+<p><button type="button" data-geval="alert-leeg">Alert die leeg klaarstond</button></p>
+<p><button type="button" data-geval="status-verborgen">Status die verborgen was</button></p>
+<p><button type="button" data-geval="alert-verborgen">Alert die verborgen was</button></p>
+<p><button type="button" data-geval="status-nieuw">Status die nieuw in de pagina komt</button></p>
+<p><button type="button" data-geval="alert-nieuw">Alert die nieuw in de pagina komt</button></p>
+<p><button type="button" data-geval="gewone-tekst">Tekst zonder rol</button></p>
+<p>
+  <label for="email">E-mailadres</label>
+  <input type="text" id="email" aria-describedby="email-fout" aria-invalid="true" aria-required="true">
+  <span id="email-fout">Vul een geldig e-mailadres in</span>
+</p>
+<div role="status" id="status-leeg"></div>
+<div role="alert" id="alert-leeg"></div>
+<div role="status" id="status-verborgen" class="weg">Bedankt, uw bericht is verzonden</div>
+<div role="alert" id="alert-verborgen" class="weg">Bedankt, uw bericht is verzonden</div>
+<div id="nieuw"></div>
+<p id="gewone-tekst"></p>
+<script>
+var TEXT = 'Bedankt, uw bericht is verzonden';
+document.addEventListener('click', function (event) {
+  var name = event.target.getAttribute('data-geval');
+  if (!name) return;
+  if (/verborgen$/.test(name)) {
+    document.getElementById(name).classList.remove('weg');
+  } else if (/nieuw$/.test(name)) {
+    var box = document.createElement('div');
+    box.setAttribute('role', name.split('-')[0]);
+    box.textContent = TEXT;
+    document.getElementById('nieuw').appendChild(box);
+  } else {
+    document.getElementById(name).textContent = TEXT;
+  }
+});
+</script>
+</body>
+</html>

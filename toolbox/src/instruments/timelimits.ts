@@ -92,7 +92,7 @@ export async function timeLimitsAfterSubmit(page: Page, fields: string[][], mayW
           form?.requestSubmit();
           return form !== undefined;
         }, target.form.ref)
-        .catch(() => false);
+        .catch(() => false); // empty: said below, as not sent
       if (!sent) return notSent("de knop om te versturen was niet aan te klikken en het formulier liet zich niet versturen");
     }
     await page.waitForTimeout(AFTER_SUBMIT_MS);

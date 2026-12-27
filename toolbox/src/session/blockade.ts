@@ -613,7 +613,7 @@ export class Blockade {
     const asks = pause.reason === "refused" ? this.refusalProbe : this.probe;
     // A refusal is asked of an address the site served, or of the page the person logged in on, not of the refused address itself.
     const asked = asks(pause.probeUrl ?? pause.url)
-      .catch(() => false)
+      .catch(() => false) // empty: a question that fails got no answer, and that pauses the site again
       .then((answer) => {
         this.sync();
         // Another process asked meanwhile and noted what it got.
@@ -740,7 +740,7 @@ export class Blockade {
     this.sync();
     const open = this.openLogin();
     if (!open) return null;
-    const answer = await holds(this.runDir).catch(() => null);
+    const answer = await holds(this.runDir).catch(() => null); // empty: null is no answer, handled apart below
     this.sync();
     if (answer === true) {
       // Read again: another process may have written while the page was opening.
@@ -962,7 +962,7 @@ export class Blockade {
     // The answer names no length: only a short document is a refusal page, so the body has to say.
     if (!bodyBytes) return;
     void bodyBytes()
-      .catch(() => null)
+      .catch(() => null) // empty: of an unknown length, so it does not count as a refusal page
       .then((bytes) => {
         if (bytes !== null && bytes <= REFUSAL_PAGE_BYTES && !this.refuses(url)) this.refuseAddress(origin, url, status);
       });

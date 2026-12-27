@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { findNotMeasured, isNotMeasured, measuredOr, notMeasuredBecause, orNotMeasured } from "../src/lib/not-measured.ts";
+import { findNotMeasured, isNotMeasured, measuredOr, notMeasuredBecause, orDocumentGone, orNotMeasured } from "../src/lib/not-measured.ts";
 import type { PageData, RunData } from "../src/lib/rundata.ts";
 import { NOT_MEASURED_CHECK, sweepCoverageGaps } from "../src/lib/sweep-coverage.ts";
 import { Units, type Unit } from "../src/lib/units.ts";
@@ -47,4 +47,30 @@ test("a page with something that was not measured is measured again by the next 
   const second = await sweep(first.units.now, [{ appeared: null }]);
   assert.deepEqual(second.worked, ["P01"]);
   assert.deepEqual((await sweep(second.units.now, [])).worked, []);
+});
+
+test("a document that went away is an answer; one that does not answer is not", async () => {
+  const ask = (message: string): Promise<unknown> => orDocumentGone("wat er in het veld staat", Promise.reject(new Error(message)));
+  assert.equal(await ask("elementHandle.evaluate: Execution context was destroyed, most likely because of a navigation"), null);
+  assert.equal(await ask("frame.evaluate: Frame was detached"), null);
+  assert.deepEqual(await ask("page.evaluate: Target crashed"), notMeasuredBecause("wat er in het veld staat, is niet gemeten: Target crashed"));
+  assert.equal(await orDocumentGone("wat er in het veld staat", Promise.resolve("")), "");
+});
+
+test("the gate also finds what was not measured of audio and video, of pasting, in an embedded window and in what a state said", () => {
+  const mark = (what: string) => notMeasuredBecause(`${what}, is niet gemeten: weg`);
+  const page = {
+    label: "P01",
+    item: { url: "https://site.nl/", slug: "p01", kind: "structured" },
+    facts: { links: [], controls: [], iframes: [], counts: {}, media: { elements: [{ timeAdvances: mark("of het speelt") }] } },
+    tabwalk: { outcome: "completed", stops: [] },
+    paste: { fields: [{ arrived: null, notRead: mark("wat er na het plakken staat") }] },
+    operablesNotRead: [mark("wat er te bedienen is")],
+  } as unknown as PageData;
+  const run = { pages: [page], states: null, contrast: null, dir: "", siteStates: { states: [{ id: "menu", url: "https://site.nl/", reached: true, files: {}, spokenByItself: mark("wat er werd uitgesproken") }] }, stateEvidence: { menu: { paste: { fields: [{ notRead: mark("wat er na het plakken staat") }] } } } } as unknown as RunData;
+  const gaps = sweepCoverageGaps(run).coverage.filter((gap) => gap.check === NOT_MEASURED_CHECK);
+  assert.deepEqual(gaps.map((gap) => [gap.page, gap.state, (gap.measured as { missing: string[] }).missing]), [
+    ["P01", "default", ["mediaAtLoad.elements.timeAdvances", "operables", "paste.fields.notRead"]],
+    [null, "menu", ["paste.fields.notRead", "spokenByItself"]],
+  ]);
 });

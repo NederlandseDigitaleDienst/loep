@@ -186,6 +186,7 @@ test("a paste that did not arrive says why, a refusal by the page wins, and a pa
   assert.deepEqual(pasteOutcome(state(), state(), { ...fired, paste: { fired: true, prevented: true } }, TEXT), { arrived: false, prevented: "paste", reasonNl: "een paste-handler van de pagina hield het plakken tegen" });
   assert.equal(pasteOutcome(state(), null, fired, TEXT).reasonNl, "de pagina navigeerde bij het plakken");
   assert.match(pasteOutcome(state(), state(), fired, TEXT).reasonNl!, /zonder dat een handler het plakken tegenhield/);
+  assert.match(pasteOutcome(state(), state(), null, TEXT).reasonNl!, /het plakken tegenhield, is niet gemeten$/, "without the watch nothing is known of a handler");
   // A maxlength of 32 keeps the start of the sentence; a field for 6 digits keeps "12" of "12"; a field that had "a" keeps "a" and the start.
   assert.equal(pasteOutcome(state(), holding(TEXT.slice(0, 32)), fired, TEXT).arrived, true);
   assert.equal(pasteOutcome(state(), holding("1"), fired, "12").arrived, true);

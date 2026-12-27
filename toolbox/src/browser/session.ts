@@ -3,7 +3,7 @@ import { timelineBound } from "../lib/timeline.ts";
 import { chromium, type APIResponse, type Browser, type BrowserContext, type Page, type Request, type Response, type Route } from "playwright";
 import type { Crowd } from "../lib/atonce.ts";
 import { CHALLENGE_RULE, isChallenge, servedByCloudflare } from "../lib/challenge.ts";
-import { confirmLoginOn, LoginExpired, loginForRun, logsOut, registerSessionSecrets, runLoginMark, runLoginState, runOfLogin, sessionWithAliases, throwIfLoginExpired, watchLogin } from "../lib/login.ts";
+import { LoginExpired, loginForRun, logsOut, registerSessionSecrets, runLoginMark, runLoginState, runOfLogin, sessionWithAliases, throwIfLoginExpired, watchLogin } from "../lib/login.ts";
 import { environmentReadFor, inTestEnvironment, type EnvironmentRead, type TestEnvironment } from "../lib/environment-reads.ts";
 import { addressOf, fixedReadFor, noteFixedRead, noteRefusedRead, readDecision, readRuleFor, runReads, type ReadRequest } from "../lib/reads.ts";
 import { claimInTurn, claimLink, isThisMachine, isWriteOrigin, runWrites, testEnvironmentsForRun, SocketFrames, type PassedWrite, type SendDeadline, type WriteAccess } from "../lib/writes.ts";
@@ -343,6 +343,7 @@ function watchLanding(context: BrowserContext, sent: Request): LandingWatch {
       at = at.redirectedFrom();
     }
     if (at !== sent || hops.length === 0 || (response.status() >= 300 && response.status() < 400)) return;
+    // empty: landingRefusalNl then says that the page was not to be read
     finish({ hops, response, body: response.body().catch(() => null) });
   };
   const onClose = (): void => finish(null);
@@ -375,6 +376,7 @@ async function recordAnswer(recordings: HttpRecordings, sent: { method: string; 
   if (response.status() >= 300 && response.status() < 400 && !refusedNl) {
     const landed = await landing.landed;
     if (!landed) return;
+    // empty: a hop without an answer gets status 0, which is no page to play back
     chain = await Promise.all(landed.hops.map(async (hop) => ({ url: hop.url(), status: hop === landed.response.request() ? landed.response.status() : ((await hop.response().catch(() => null))?.status() ?? 0) })));
     refusedNl = await landingRefusalNl(landed, chain, sent.origin, sent.shield);
   } else landing.cancel();
@@ -916,13 +918,14 @@ export async function revealOnScroll(page: Page): Promise<boolean> {
       stops.push(height);
       return { stops, left: window.scrollX, top: window.scrollY };
     }, REVEAL)
-    .catch(() => null);
+    .catch(() => null); // empty: a document that went away meanwhile is not walked: measureLoaded sees that it went, and loads the page again
   if (!plan) return false;
   await page.evaluate(markHiddenText, REVEAL.maxHidden).catch(() => undefined);
   let shown = 0;
   for (const y of plan.stops) {
     await page.evaluate((top) => window.scrollTo({ top, behavior: "instant" as ScrollBehavior }), y).catch(() => undefined);
     await page.waitForTimeout(REVEAL.pauseMs);
+    // empty: the number of the stop before stands
     shown = (await page.evaluate(takeShownState, SHOWN_PROPERTIES).catch(() => null)) ?? shown;
   }
   await page.evaluate(({ left, top }) => window.scrollTo({ left, top, behavior: "instant" as ScrollBehavior }), plan).catch(() => undefined);
@@ -1012,30 +1015,6 @@ export async function retryOnce<T>(what: string, work: () => Promise<T>, crowd?:
 /** The first line of an error: Playwright appends its call log below it. */
 export const firstLineOf = (error: unknown): string => ((error as Error)?.message ?? String(error)).split("\n")[0]!;
 
-/**
- * The context in which loep checks whether the login of the run still holds: the session, the boundary and the read rules
- * of the test environment as in every context of the run, and nothing that could change something. The dry run of the login
- * (`check-login`) opens its pages in this same context, so what it finds is what this check meets.
- */
-export const loginCheckContext = (browser: Browser, guard?: WriteGuard): Promise<BrowserContext> => newContext(browser, { writes: null }, guard);
-
-/**
- * In a run with a login: open the page that only shows with a session and stop with a
- * `LoginExpired` when it is the login screen. A command of the sweep asks this before and
- * after its work, so that a session that ran out on pages anybody may see is noticed too.
- */
-export async function confirmLogin(browser: Browser): Promise<void> {
-  const mark = runLoginMark();
-  if (!mark) return;
-  throwIfLoginExpired();
-  const context = await loginCheckContext(browser);
-  try {
-    await confirmLoginOn(await context.newPage(), mark);
-  } finally {
-    await context.close().catch(() => undefined);
-  }
-}
-
 /** How an embedded window of the sample was measured: where it stands, or on its own with the reason. */
 export interface Placement {
   /** The page it stands on, when it was measured there. */
@@ -1070,6 +1049,7 @@ export async function loadSampled(tab: Page, item: { url: string; embeddedOn?: s
   await loadPage(tab, on);
   await settle(tab);
   const frame = tab.frames().find((entry) => entry !== tab.mainFrame() && entry.url() === item.url) ?? tab.frames().find((entry) => entry !== tab.mainFrame() && sameDocument(entry.url(), item.url));
+  // empty: the window is then opened on its own, and the placement says why
   const readable = frame ? await frame.evaluate(readableFrame).catch(() => false) : false;
   if (frame && readable) return { page: await frameAsPage(tab, frame), placement: { inPlaceOn: on, apartNl: null } };
   await loadPage(tab, item.url, on);
@@ -1084,6 +1064,7 @@ const NAVIGATED_AWAY = /Execution context was destroyed|Cannot find context with
 export const SELF_NAVIGATION_TRIES = 2;
 
 /** When the document of a page began: a page that reloaded itself has a new one. Null when the page does not answer. */
+// empty: without an answer nobody can tell that the page loaded itself again, and the error of the measurement stands
 const documentBeganAt = async (page: Page): Promise<number | null> => answerWithin(2000, page.evaluate(() => performance.timeOrigin), "").catch(() => null);
 
 /**
@@ -1122,7 +1103,7 @@ export class PageBusy extends Error {
 }
 
 /** Begins as the time limit of a command of the session does, which then closes the page. */
-const busyNl = (limitMs: number, when: string): string => `geen antwoord binnen ${limitMs / 1000} seconden${when}: een script van de pagina houdt de browser misschien bezig`;
+export const busyNl = (limitMs: number, when: string): string => `geen antwoord binnen ${limitMs / 1000} seconden${when}: een script van de pagina houdt de browser misschien bezig`;
 
 /** Wait at most `limitMs` for a promise, counted by Node; a promise that is still open then throws a `PageBusy`. */
 async function answerWithin<T>(limitMs: number, answer: Promise<T>, reasonNl: string): Promise<T> {
@@ -1134,45 +1115,6 @@ async function answerWithin<T>(limitMs: number, answer: Promise<T>, reasonNl: st
     return await Promise.race([answer, limit]);
   } finally {
     clearTimeout(timer);
-  }
-}
-
-/**
- * Run the work on one page with a time limit counted by Node. When the time is up, `discard` closes
- * what the work runs on (its tab or its browser contexts), the work gets a moment to end, and a
- * `PageBusy` is thrown: the command notes the page as not measured and goes on.
- */
-export async function withinPageTime<T>(limitMs: number, work: () => Promise<T>, discard: () => Promise<unknown>): Promise<T> {
-  const running = work();
-  try {
-    return await answerWithin(limitMs, running, busyNl(limitMs, ""));
-  } catch (error) {
-    if (error instanceof PageBusy) {
-      await discard().catch(() => undefined);
-      // Closed, every call to the page fails at once; the work ends before the next try begins.
-      await answerWithin(10_000, running, "").catch(() => undefined);
-    }
-    throw error;
-  }
-}
-
-/** The browser contexts of one try of work on a page: all closed when the time is up, and no new one after that. */
-export class PageContexts {
-  private readonly open = new Set<BrowserContext>();
-  private closed = false;
-
-  add(context: BrowserContext): BrowserContext {
-    if (this.closed) {
-      void context.close().catch(() => undefined);
-      throw new PageBusy("de tijd voor deze pagina is op");
-    }
-    this.open.add(context);
-    return context;
-  }
-
-  async closeAll(): Promise<void> {
-    this.closed = true;
-    await Promise.all([...this.open].map((context) => context.close().catch(() => undefined)));
   }
 }
 
@@ -1207,11 +1149,12 @@ export async function settlePage(page: Page): Promise<SettleNote | null> {
         visit(document);
         return [...names];
       })
-      .catch(() => [] as string[]);
+      .catch(() => [] as string[]); // empty: a page that went away has nothing to wait for; the freeze below notices a page that no longer answers
     let quietSince = performance.now();
     while (waiting.length > 0 && left() > 0 && (performance.now() - quietSince < DEFINITION_STALL_MS || scriptsInFlight(page) > 0)) {
       await new Promise((resolve) => setTimeout(resolve, 100));
       if (scriptsInFlight(page) > 0) quietSince = performance.now();
+      // empty: a page that went away has nothing left to wait for; the freeze below notices a page that no longer answers
       const still = await page.evaluate((names) => names.filter((name) => !customElements.get(name)), waiting).catch(() => [] as string[]);
       if (still.length < waiting.length) quietSince = performance.now();
       waiting = still;

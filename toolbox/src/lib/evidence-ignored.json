@@ -54,15 +54,6 @@
     "issue": 854,
     "why": "NOT_JUDGED"
   },
-  "documents/*/facts.json:pdf.counts": {
-    "children": [
-      "fields",
-      "headings",
-      "tables"
-    ],
-    "issue": 854,
-    "why": "NOT_JUDGED"
-  },
   "documents/*/facts.json:pdf.pageText": {
     "children": [
       "[].notInTextLayer",
@@ -403,6 +394,14 @@
     "issue": 854,
     "why": "DERIVED"
   },
+  "pages/*/facts.json:links[].figureCaption": {
+    "note": "only for a link to a picture that is in the sample as a document",
+    "why": "SOMETIMES"
+  },
+  "pages/*/facts.json:links[].parentItem": {
+    "note": "only for a link with a flag",
+    "why": "SOMETIMES"
+  },
   "pages/*/facts.json:links[].target": {
     "issue": 854,
     "why": "DERIVED"
@@ -600,6 +599,14 @@
     "issue": 854,
     "why": "NARROW_NAMES"
   },
+  "pages/*/probes/named-narrow.json:links[].figureCaption": {
+    "issue": 829,
+    "why": "NARROW_NAMES"
+  },
+  "pages/*/probes/named-narrow.json:links[].parentItem": {
+    "issue": 829,
+    "why": "NARROW_NAMES"
+  },
   "pages/*/probes/named-narrow.json:links[].target": {
     "issue": 854,
     "why": "NARROW_NAMES"
@@ -608,6 +615,13 @@
     "issue": 854,
     "note": "where the narrow screenshot stops; the screenshots extractor names only the default one",
     "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/notloaded.json:parts": {
+    "children": [
+      "[].party",
+      "[].requests"
+    ],
+    "why": "SOMETIMES"
   },
   "pages/*/probes/operables-narrow.json": {
     "issue": 854,
@@ -1032,6 +1046,10 @@
     "issue": 854,
     "why": "NOT_JUDGED"
   },
+  "pages/*/probes/skiplink.json:leadingAnchors": {
+    "note": "only the links after the first, which has its own fields once it was activated",
+    "why": "SOMETIMES"
+  },
   "pages/*/probes/skiplink.json:nextTabStop": {
     "children": [
       "ariaHidden",
@@ -1152,6 +1170,14 @@
   },
   "pages/*/probes/smallest.json:links[].ax.role": {
     "why": "SOMETIMES"
+  },
+  "pages/*/probes/smallest.json:links[].figureCaption": {
+    "issue": 829,
+    "why": "NARROW_NAMES"
+  },
+  "pages/*/probes/smallest.json:links[].parentItem": {
+    "issue": 829,
+    "why": "NARROW_NAMES"
   },
   "pages/*/probes/smallest.json:links[].path": {
     "why": "SOMETIMES"
@@ -1385,6 +1411,33 @@
     "why": "SOMETIMES"
   },
   "pages/*/probes/tabwalk.json:arrowReach[].reached[].region": {
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "pages/*/probes/tabwalk.json:back": {
+    "children": [
+      "completedBy",
+      "from",
+      "key"
+    ],
+    "why": "PROBE"
+  },
+  "pages/*/probes/tabwalk.json:back.stops": {
+    "children": [
+      "[].index",
+      "[].region",
+      "[].tag",
+      "[].text",
+      "[].where"
+    ],
+    "note": "only a stop with something over its middle is a row",
+    "why": "SOMETIMES"
+  },
+  "pages/*/probes/tabwalk.json:back.stops[].inViewport": {
+    "issue": 854,
+    "why": "NOT_JUDGED"
+  },
+  "pages/*/probes/tabwalk.json:back.stops[].roleAttr": {
     "issue": 854,
     "why": "DETAIL"
   },
@@ -2081,6 +2134,14 @@
     "issue": 854,
     "why": "STATE_FACTS"
   },
+  "site-states/*/facts.json:links[].figureCaption": {
+    "note": "only for a link to a picture that is in the sample as a document",
+    "why": "SOMETIMES"
+  },
+  "site-states/*/facts.json:links[].parentItem": {
+    "note": "only for a link with a flag",
+    "why": "SOMETIMES"
+  },
   "site-states/*/facts.json:listeners": {
     "children": [
       "click",
@@ -2113,6 +2174,10 @@
   },
   "site-states/*/facts.json:media.note": {
     "why": "PROBE"
+  },
+  "site-states/*/facts.json:structure.boldLeads[].kind": {
+    "issue": 854,
+    "why": "DERIVED"
   },
   "site-states/*/facts.json:structure.headingsWithoutContent": {
     "children": [

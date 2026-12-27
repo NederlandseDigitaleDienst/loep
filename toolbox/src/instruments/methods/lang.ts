@@ -2,6 +2,7 @@ import type { Page } from "playwright";
 import type { MethodFailure, MethodResult } from "../methods.ts";
 import { ensureHelpers } from "./capsule.ts";
 import { idOf, knownError, runMethod, sortRan, type BrowserVersions } from "./registry.ts";
+import { isNotMeasured, orNotMeasured } from "../../lib/not-measured.ts";
 
 /** Below this many words a detector guesses; the answer is then "cannot tell", not a language. */
 export const MIN_WORDS = 5;
@@ -128,16 +129,22 @@ function verdictOf(declaredLang: string | null, answers: { id: string; answer: D
 
 /**
  * The language of loose pieces of text, such as text alternatives and names, recorded by the
- * sweep: both detectors on each piece, with the same rules as `loep lang`. A detector that
- * cannot be loaded on this machine is left out, and the pieces are then "cannot tell".
+ * sweep: both detectors on each piece, with the same rules as `loep lang`. When a detector
+ * cannot be loaded on this machine, no piece has the two answers a verdict needs: each is then
+ * "cannot tell", with that reason.
  */
 export async function languageOfPieces<T extends { text: string; words: number; declared: string | null }>(pieces: T[]): Promise<(T & { verdict: LanguageVerdict; detected: Record<string, string | null>; reason?: string })[]> {
   const loaded: { id: string; run: Detector }[] = [];
+  const missing: string[] = [];
   for (const id of ["eld", "cld3"] as const) {
-    const run = await detector(id).catch(() => null);
-    if (run) loaded.push({ id, run });
+    const run = await orNotMeasured(`de taal volgens ${id}`, detector(id));
+    if (isNotMeasured(run)) missing.push(run.reasonNl);
+    else loaded.push({ id, run });
   }
-  return pieces.map((piece) => ({ ...piece, ...verdictOf(piece.declared, loaded.map(({ id, run }) => ({ id, answer: detect(run, { where: "", declared: piece.declared, ownAttribute: false, text: piece.text, words: piece.words }) }))) }));
+  return pieces.map((piece) => {
+    const found = verdictOf(piece.declared, loaded.map(({ id, run }) => ({ id, answer: detect(run, { where: "", declared: piece.declared, ownAttribute: false, text: piece.text, words: piece.words }) })));
+    return { ...piece, ...found, ...(missing.length > 0 ? { verdict: "cantTell" as const, reason: missing.join("; ") } : {}) };
+  });
 }
 
 /** Where the two detectors, both sure of themselves, name another language for the same piece. */

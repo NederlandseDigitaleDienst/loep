@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { test } from "node:test";
 import { readBacklog } from "../../src/harness/backlog.ts";
-import { answering, FIXTURES, metingHome, prepareBacklog, silent } from "../../src/harness/meting.ts";
+import { answering, METING_SETS, metingHome, metingSet, prepareBacklog, silent } from "../../src/harness/meting.ts";
+import type { Fixture } from "../../src/lib/fixtures.ts";
 import { tempDir } from "../temp-dir.ts";
 
 const CHOICE = { agent: "opencode", model: "provider/een-model", command: null, passEnv: [] };
@@ -57,14 +59,33 @@ test("een meting begint pas als elke testwebsite antwoordt", async () => {
   const server = createServer((request, response) => response.writeHead(200).end("ok"));
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address() as AddressInfo;
-  const fixtures = [{ slug: "een", url: `http://127.0.0.1:${port}/`, name: "Een", noteNl: "" }];
+  const fixtures: Fixture[] = [{ set: "defects", slug: "een", url: `http://127.0.0.1:${port}/`, name: "Een", noteNl: "" }];
   try {
     assert.deepEqual(await silent(fixtures), []);
     assert.deepEqual((await silent([...fixtures, { ...fixtures[0]!, slug: "twee", url: "http://127.0.0.1:9/" }])).map((fixture) => fixture.slug), ["twee"]);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
-  assert.equal(FIXTURES.length, 2, "de meting kent de twee testwebsites");
+});
+
+test("de lastige pagina's zijn een eigen meting, en die voor een release blijft wat ze was", () => {
+  const slugs = (set?: string, only?: string): string[] => metingSet(set, only).fixtures.map((fixture) => fixture.slug);
+  assert.deepEqual(slugs(), ["lindewaard", "berkenveen"]);
+  assert.deepEqual(slugs("gebreken"), slugs());
+  assert.deepEqual(slugs("lastig"), ["vennewaard", "hollerwoude"]);
+  // Wie één site noemt, hoeft de set niet te weten; een set waar die site niet in zit, is een vergissing.
+  assert.deepEqual(slugs(undefined, "hollerwoude"), ["vennewaard", "hollerwoude"]);
+  assert.throws(() => metingSet("lastig", "lindewaard"), /lindewaard hoort niet bij --set lastig/);
+  assert.throws(() => metingSet("toString", undefined), /--set moet gebreken of lastig zijn/);
+  // De opdracht in de foutmelding bestaat.
+  const recipes = readFileSync(new URL("../../../justfile", import.meta.url), "utf8");
+  for (const { recipe } of Object.values(METING_SETS)) assert.match(recipes, new RegExp(`^${recipe} `, "m"));
+
+  // Beide sets staan naast elkaar in dezelfde backlog, en alleen de gevraagde komt erbij.
+  const path = join(tempDir("backlog-meting-"), "backlog.yaml");
+  prepareBacklog(path, () => CHOICE);
+  assert.deepEqual(prepareBacklog(path, () => CHOICE, metingSet("lastig", undefined).fixtures).added.map((fixture) => fixture.slug), ["vennewaard", "hollerwoude"]);
+  assert.equal(readBacklog(path).sites.length, 4);
 });
 
 test("een meting zegt of de uitkomst van een testsite van de sleutel afwijkt (#781)", async () => {

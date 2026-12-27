@@ -815,6 +815,10 @@ function defectsChapter(context: Context): string {
     const cards = derived.cards.filter((card) => card.severity === severity);
     parts.push(spacer(40), title(derived.severityHeadingNl[severity]!, 3, 3), spacer(16), stack(cards.map((card) => defectCard(card, context)).join(""), { gap: 24 }));
   }
+  if (derived.disputed.length > 0) {
+    const items = derived.disputed.map((item) => `${link(`#${ID.criterion(item.criterion)}`, attr(item.criterion))}: ${link(`#${item.cardId}`, inline(item.titleNl))}. ${item.readings.map((reading) => `${link(reading.url, attr(reading.nameNl))}, ${attr(reading.statusNl)}`).join("; ")}`);
+    parts.push(spacer(40), title(REPORT_TEXT.disputed, 3, 3), spacer(8), rich(`<p>${attr(REPORT_TEXT.disputedIntro)}</p>${list(items)}`));
+  }
   return parts.join("");
 }
 
@@ -1068,7 +1072,8 @@ function outcomeNote(criterion: CriterionResult, { derived }: Context): Cell {
   const cards = [...new Set(criterion.findings.map((finding) => derived.details[finding.id]!.cardId))].map((id) => derived.cards.find((card) => card.id === id)!);
   const items = [
     ...cards.map((card) => cellLink(`#${card.id}`, card.titleNl)),
-    ...(criterion.established?.by === "person" ? [textInline(attr(REPORT_TEXT.personFound))] : []),
+    ...(brief.personNl ? [textInline(attr(brief.personNl))] : []),
+    ...(brief.withdrawnCountNl ? [cellLink(`#${ID.appendix(criterion.id)}`, brief.withdrawnCountNl)] : []),
     ...(brief.exemptCountNl ? [cellLink(`#${ID.appendix(criterion.id)}`, brief.exemptCountNl)] : []),
     ...(brief.openWhyNl ? [brief.openListedNl ? cellLink(`#${ID.open(criterion.id)}`, brief.openWhyNl) : textInline(attr(brief.openWhyNl))] : []),
   ];
@@ -1292,6 +1297,7 @@ function appendixEntry(criterion: CriterionResult, context: Context): string {
     spacer(12),
     rich(`<p>${inline(criterion.summaryNl)}</p><p>Zekerheid: ${inline(brief.certaintyNl)}</p>${brief.coverageNl ? `<p>${attr(REPORT_TEXT.measured)}: ${inline(brief.coverageNl)}</p>` : ""}`, { spacing: "tight" }),
     ...criterion.findings.flatMap((finding) => [spacer(12), findingDetail(finding, derived, pictures)]),
+    ...brief.adjustedNl.flatMap((entry) => [spacer(12), rich(`${subhead(entry.titleNl, 4)}${list(entry.linesNl.map(inline))}`, { spacing: "tight" })]),
     ...(brief.exemptNl.length > 0 ? [spacer(12), rich(block(REPORT_TEXT.exempt, brief.exemptNl), { spacing: "tight" })] : []),
     spacer(12),
     rich(html, { spacing: "tight" }),

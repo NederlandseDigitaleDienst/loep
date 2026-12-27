@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { DECISIONS_DIR } from "./decisions.ts";
 import { ALL_SECRET_FILES } from "./login.ts";
-import { PACK_ARCHIVE, PACK_RECORD, SUMMARY_FILE } from "./pack.ts";
+import { madeByPack, SUMMARY_FILE } from "./pack.ts";
 import { DECLARATION_FILE } from "./writes.ts";
 
 /*
@@ -45,7 +45,7 @@ export const outsideSeal = (name: string): boolean => OUTSIDE_SEAL.files.include
  * archive), the sessions of a login and the register of secrets (a secret, no evidence), a
  * declaration kept for a retry of inventory (gone once the inventory succeeds) and half-written files.
  */
-export const notHashed = (name: string): boolean => name === SEAL_INDEX || name === PACK_RECORD || name === PACK_ARCHIVE || name === SUMMARY_FILE || ALL_SECRET_FILES.includes(name) || name === DECLARATION_FILE || name.endsWith(".tmp");
+export const notHashed = (name: string): boolean => name === SEAL_INDEX || madeByPack(name) || name === SUMMARY_FILE || ALL_SECRET_FILES.includes(name) || name === DECLARATION_FILE || name.endsWith(".tmp");
 
 /** The sealed run a path lies in: the nearest folder at or above it with a seal. Null when no folder above it is sealed. */
 export function sealedRunOf(path: string): string | null {

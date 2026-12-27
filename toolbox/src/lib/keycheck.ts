@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { readJson } from "./canonical.ts";
+import { pageLabels, readJson } from "./canonical.ts";
 import { compare, type Comparison, type ReferenceAudit } from "./compare.ts";
 import type { CriterionOutcome, Evaluation } from "./evaluation.ts";
 import { fixtureOff } from "./fixtures.ts";
@@ -19,6 +19,47 @@ import { REPO_ROOT } from "./procedures.ts";
 export interface KeyCheck extends Comparison {
   /** The key, relative to the repository, so a reader can open it. */
   referenceNl: string;
+  /** Every finding of the run next to the places the key names. Absent in evaluations from before this was counted. */
+  unfounded?: Unfounded;
+}
+
+/** The findings on places where the key has no defect: how many of all findings, and which. */
+export interface Unfounded {
+  findings: number;
+  outside: { id: string; criterion: string; titleNl: string; pages: string[] }[];
+}
+
+/** The addresses a key means with one place: "alle" for every page, or one or more paths or addresses. */
+function keyPages(page: string, baseUrl: string): Set<string> | null {
+  if (page === "alle") return null;
+  return new Set(page.split(", ").map((path) => new URL(path, baseUrl).href));
+}
+
+/**
+ * The findings that the key does not know: no defect of the key has both the criterion (its own, or one it also
+ * touches) and one of the pages of the finding. The comparison per criterion cannot show these. A false finding
+ * under a criterion that fails with reason elsewhere on the site looks the same there as a right one. This reads
+ * pages and not selectors, so a false finding next to a built-in defect of the same criterion on the same page
+ * counts as founded: the count is a lower bound.
+ */
+export function unfoundedOf(evaluation: Evaluation, reference: ReferenceAudit): Unfounded {
+  const { baseUrl } = evaluation.site;
+  const { items, documents = [] } = evaluation.sample;
+  const findings = evaluation.criteria.flatMap((criterion) => criterion.findings);
+  // As wide as the findings write them (see deriveDefects): "P04" also in a sample of eight pages.
+  const used = findings.flatMap((finding) => finding.locations).map((location) => /^P(\d+)$/.exec(location.page)?.[1]?.length ?? 0);
+  const labels = pageLabels(items.length, Math.max(0, ...used));
+  // A finding in an embedded window lies on the pages it is embedded in: that is where the key names it.
+  const addresses = new Map<string, string[]>([
+    ...items.map((item, index): [string, string[]] => [labels[index]!, [item.url, ...item.aliases, ...(item.embeddedOn ?? [])]]),
+    ...documents.map((document): [string, string[]] => [document.label, [document.url]]),
+  ]);
+  const defects = (reference.findings ?? []).map((entry) => ({ criteria: new Set([entry.criterion, ...(entry.alsoCriteria ?? [])]), pages: keyPages(entry.page, baseUrl) }));
+  const outside = findings.filter((finding) => {
+    const at = finding.locations.flatMap((location) => addresses.get(location.page) ?? []).map((url) => new URL(url, baseUrl).href);
+    return !defects.some((defect) => defect.criteria.has(finding.criterion) && (defect.pages === null || at.some((url) => defect.pages!.has(url))));
+  });
+  return { findings: findings.length, outside: outside.map((finding) => ({ id: finding.id, criterion: finding.criterion, titleNl: finding.titleNl, pages: [...new Set(finding.locations.map((location) => location.page))] })) };
 }
 
 /**
@@ -33,7 +74,7 @@ export async function keyCheckFor(runDir: string, evaluation: Evaluation): Promi
   const file = join(REPO_ROOT, relative);
   if (!existsSync(file)) return null;
   const reference = await readJson<ReferenceAudit>(file);
-  return { ...compare(evaluation, reference), referenceNl: relative };
+  return { ...compare(evaluation, reference), unfounded: unfoundedOf(evaluation, reference), referenceNl: relative };
 }
 
 /** Whether the run's judgement differs from the key anywhere: a missed defect or one the key does not know. */
@@ -77,6 +118,16 @@ export function keyCheckLinesNl(keyCheck: KeyCheck, evaluation: Evaluation): str
     const one = keyCheck.onlyOurs.length === 1;
     const list = keyCheck.onlyOurs.map((id) => titleNl(evaluation, id)).join("; ");
     lines.push(`Deze run keurt ${one ? "een criterium af dat" : `${keyCheck.onlyOurs.length} criteria af die`} de sleutel niet noemt: ${list}. ${one ? "Dat is een valse melding, of een gebrek dat er per ongeluk in zit." : "Dat zijn valse meldingen, of gebreken die er per ongeluk in zitten."}`);
+  }
+  const { unfounded } = keyCheck;
+  if (unfounded !== undefined && unfounded.findings > 0) {
+    const { findings, outside } = unfounded;
+    const share = percent(outside.length / findings);
+    lines.push(
+      outside.length === 0
+        ? `Bevindingen op een plek waar de sleutel geen gebrek noemt: 0 van de ${findings} (${share}).`
+        : `Bevindingen op een plek waar de sleutel geen gebrek noemt: ${outside.length} van de ${findings} (${share}). Het gaat om ${outside.map((finding) => `${finding.criterion} op ${finding.pages.join(", ")} (${finding.titleNl})`).join("; ")}.`,
+    );
   }
   return lines;
 }

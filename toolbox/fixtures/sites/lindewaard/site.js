@@ -421,4 +421,11 @@
       });
     });
   }
+
+  // Page numbers under the news: the same static page answers on every number, so the current one is marked here
+  var shown = param('pagina') || '1';
+  all('.paginering a').forEach(function (link) {
+    if ((new URL(link.href).searchParams.get('pagina') || '1') === shown) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  });
 })();

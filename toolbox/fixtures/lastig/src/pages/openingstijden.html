@@ -1,0 +1,18 @@
+<h1>Openingstijden</h1>
+<ul><li><a href="#zomer">Zomer</a></li><li><a href="#receptie">Receptie</a></li></ul>
+<h2><a id="zomer">Zomer en winter</a></h2>
+<div class="tabbladen">
+  <div role="tablist" aria-label="Seizoen"><button type="button" role="tab" id="tab-1" aria-selected="true" aria-controls="blad-1">Zomer</button><button type="button" role="tab" id="tab-2" aria-selected="false" aria-controls="blad-2" tabindex="-1">Winter</button></div>
+  <div role="tabpanel" id="blad-1" aria-labelledby="tab-1" tabindex="0">Van april tot en met september is het gebied open van 7 tot 22 uur.</div>
+  <div role="tabpanel" id="blad-2" aria-labelledby="tab-2" tabindex="0" hidden>Van oktober tot en met maart is het gebied open van 8 tot 18 uur.</div>
+</div>
+<h2><a id="receptie">Receptie</a></h2>
+<p>Voor groepen geldt een <span class="term"><button type="button" id="bloktijd" aria-describedby="toelichting-1">bloktijd</button><span class="toelichting" role="tooltip" id="toelichting-1"<!--@bad 1.4.13-toelichting--><!--@good--> hidden<!--@end-->>Een bloktijd is een vast deel van de dag, van 9 tot 13 of van 13 tot 17 uur.</span></span> per dag.</p>
+<!--@bad 4.1.2-doelanker--><p><a id="feestdagen-knop" class="gelinkt" style="cursor:pointer">Toon de feestdagen</a></p><!--@good--><p><button type="button" id="feestdagen-knop" aria-expanded="false" aria-controls="feestdagen">Toon de feestdagen</button></p><!--@end-->
+<p id="feestdagen" hidden>Op 25 en 26 december en op 1 januari is de receptie dicht.</p>
+<h2 id="week">Per dag</h2>
+<!--@bad 1.4.10-schuiftabel--><div class="schuiftabel" role="region" aria-labelledby="week" tabindex="0"><div style="width:720px"><p>De receptie is op maandag tot en met donderdag open van 9 tot 17 uur, op vrijdag van 9 tot 21 uur en in het weekend van 10 tot 16 uur. Buiten die tijden kunt u bellen met de toezichthouder in het gebied.</p></div></div><!--@good--><div class="schuiftabel" role="region" aria-labelledby="week" tabindex="0"><table>
+  <tr><th scope="col">Loket</th><th scope="col">Maandag</th><th scope="col">Dinsdag</th><th scope="col">Woensdag</th><th scope="col">Donderdag</th><th scope="col">Vrijdag</th><th scope="col">Zaterdag</th></tr>
+  <tr><th scope="row">Receptie</th><td>9 tot 17</td><td>9 tot 17</td><td>9 tot 17</td><td>9 tot 17</td><td>9 tot 21</td><td>10 tot 16</td></tr>
+  <tr><th scope="row">Verhuur</th><td>10 tot 16</td><td>10 tot 16</td><td>10 tot 16</td><td>10 tot 16</td><td>10 tot 18</td><td>10 tot 18</td></tr>
+</table></div><!--@end-->

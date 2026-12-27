@@ -61,7 +61,7 @@ export async function reportedModels(runDir: string): Promise<RoleModels[]> {
     const role = roleOfSession(name);
     const file = join(sessions, name, "session.json");
     if (!role || !existsSync(file)) continue;
-    const session = await readJson<{ models?: unknown }>(file).catch(() => null);
+    const session = await readJson<{ models?: unknown }>(file).catch(() => null); // empty: counted below as an agent whose model is not given
     const models = (Array.isArray(session?.models) ? session.models : []).map(cleanModel).filter((model): model is string => model !== null);
     // A session that was started again on another model counts once for each.
     if (models.length === 0) add(role, null);
@@ -70,8 +70,8 @@ export async function reportedModels(runDir: string): Promise<RoleModels[]> {
   const gate = join(runDir, "gate");
   for (const name of existsSync(gate) ? (await readdir(gate)).sort() : []) {
     if (!/^answers(-\d+)?\.json$/.test(name)) continue;
-    const answers = await readJson<{ model?: unknown }>(join(gate, name)).catch(() => null);
-    if (answers !== null && typeof answers === "object") add("gate", cleanModel(answers.model));
+    const answers = await readJson<{ model?: unknown }>(join(gate, name)).catch(() => null); // empty: counted below as an agent whose model is not given
+    add("gate", cleanModel(answers?.model));
   }
   return ROLE_ORDER.filter((role) => given.has(role)).map((role) => {
     const entries = given.get(role)!;

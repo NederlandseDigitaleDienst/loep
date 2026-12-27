@@ -140,7 +140,8 @@ export interface CompareStamp {
 }
 
 const DIR = "compare";
-const INPUT = join(DIR, "invoer.json");
+/** What both classifiers got, relative to the run. The package for the expert (lib/expert-package.ts) takes the places of the findings from it. */
+export const INPUT = join(DIR, "invoer.json");
 const PREVIOUS = join(DIR, "vorige.json");
 const PROCEDURES_COPY = join(DIR, "procedures");
 const promptFile = (round: CompareRound): string => join(DIR, `opdracht-${round}.md`);
@@ -474,6 +475,13 @@ export async function checkClassification(runDir: string, round: CompareRound): 
   return problems;
 }
 
+export interface MadeWith {
+  version: string;
+  commit: string | null;
+  dirty: boolean;
+  model: string;
+}
+
 type Column = "a" | "b" | "agreed";
 type Tally<K extends string> = Record<K, Record<Column, number>>;
 
@@ -481,7 +489,7 @@ export interface FindingsSummary {
   schema: "loep/compare-findings-summary/2";
   site: string;
   referenceKind: "audit" | "answer-key";
-  provenance: { inputSha256: string; evaluationSha256: string; classificationSha256: Record<CompareRound, string>; promptSha256: string };
+  provenance: { inputSha256: string; evaluationSha256: string; classificationSha256: Record<CompareRound, string>; promptSha256: string; /** The code and the model that made the run; absent in summaries from before it was kept. */ madeWith?: MadeWith };
   reference: {
     total: number;
     /** Findings of the reference under criteria the run did not judge: not in the input, and in no count. */
@@ -779,6 +787,8 @@ export async function findingsSummary(runDir: string): Promise<FindingsSummary> 
   if (evaluationSha256 !== input.evaluationSha256) throw new Error("evaluation.json changed after the comparison tasks were written; run \"compare --findings tasks\" again");
   const [a, b] = [await readJson<Classification>(join(runDir, outputFile("a"))), await readJson<Classification>(join(runDir, outputFile("b")))];
   const inputSha256 = await sha256File(join(runDir, INPUT));
+  const evaluation = await readJson<Evaluation>(join(runDir, "evaluation.json"));
+  const { version, commit, dirty } = evaluation.toolchain.toolbox;
   let previous: PreviousComparison | null = null;
   if (existsSync(join(runDir, PREVIOUS))) {
     previous = await readJson<PreviousComparison>(join(runDir, PREVIOUS));
@@ -788,13 +798,14 @@ export async function findingsSummary(runDir: string): Promise<FindingsSummary> 
     input,
     a,
     b,
-    await readJson<Evaluation>(join(runDir, "evaluation.json")),
+    evaluation,
     {
       inputSha256,
       evaluationSha256,
       classificationSha256: { a: await sha256File(join(runDir, outputFile("a"))), b: await sha256File(join(runDir, outputFile("b"))) },
       // The fixed text with its examples: what both classifiers read apart from the paths.
       promptSha256: sha256(readFileSync(join(TEMPLATES_DIR, "vergelijk.md"), "utf8") + examplesTable()),
+      madeWith: { version, commit: commit ?? null, dirty: dirty ?? false, model: evaluation.judgment.model },
     },
     previous,
   );

@@ -169,7 +169,7 @@ test("in an opened state the probes take what is new there, and open the state a
   const pressed = await inState(panelState(counter), (source, narrow) => pressing.on({ label: "component-paneel", narrow, state: "component-paneel", shot: "state-paneel" }, source, new Set(), false));
   assert.deepEqual([pressed.found!.kindsFound, pressed.found!.pressed], [1, 1]);
   assert.equal(pressing.results[0]!.state, "component-paneel");
-  assert.match(pressing.results[0]!.changeOnDown!, /Gekozen\./);
+  assert.match(String(pressing.results[0]!.changeOnDown), /Gekozen\./);
 });
 
 test("the press probe tries the elements that listen, not every element of a tag that listens, and keeps a page while a press changed nothing", async () => {

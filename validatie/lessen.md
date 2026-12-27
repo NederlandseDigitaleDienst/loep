@@ -149,3 +149,12 @@ Negen ronden op bestaande evaluaties: één onderzoek van een echte site drie ke
 - **Niet pushen met een rode test.** Eén keer gebeurd, een minuut later hersteld; de controle hoort vóór de push te slagen, niet ernaast te lopen.
 - **Afstellen op één site generaliseert niet.** Elke grens in een procedure moet uit de normtekst volgen. De testsite laat zien dat iets misgaat, niet wat de regel moet zijn.
 - **Eerst de regel, dan de uitkomst.** Bij de meting op 0.11.0 stonden opzet, stopregel en marge in het issue voordat een variant draaide. Daardoor viel er achteraf niets te kiezen, ook niet toen een variant net buiten de marge viel.
+
+## Uit de meting op de lastige testsite (25 december 2026)
+
+| Les | Wat er nu is | Status |
+|---|---|---|
+| Een site die goed hoort te zijn, is dat niet vanzelf. Acht van de tien bevindingen op Vennewaard waren terecht. | De acht gebreken zijn hersteld. Een test gaat na dat de goede site ook buiten de gevallen om klopt. | hersteld |
+| "Een rij links hoort een lijst te zijn" zonder grens keurde losse links in alinea's af (1.3.1). | De procedure zegt wanneer de opmaak links als reeks toont. | gemeten |
+| Een doel dat half onder een zelf geopend menu ligt, werd als te klein gemeld (2.5.8). | Nog niets: het criterium was apart gehouden om niet op bij te stellen. | open |
+| Een beeld van een ingesloten venster laat zien wat het venster toont, niet wat erin staat. Een knop die lager stond, heette weg (1.4.10). | `loep look` zegt hoeveel er buiten beeld staat en of een bezoeker erheen kan scrollen; de procedure vraagt eerst te scrollen. | hersteld |

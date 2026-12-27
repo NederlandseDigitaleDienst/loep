@@ -1,6 +1,7 @@
 import type { CDPSession, Page } from "playwright";
 import { axInfo, call, type AxInfo } from "../browser/call.ts";
 import { mediaReport } from "./media.ts";
+import { orNotMeasured, type NotMeasured } from "../lib/not-measured.ts";
 
 export interface Described {
   ref: number;
@@ -11,7 +12,7 @@ export interface FrameListeners {
   /** Address of the frame. */
   address: string;
   /** Title of the iframe element, as a person would name the frame. */
-  title: string | null;
+  title: string | null | NotMeasured;
   /** How deep the frame is nested: 1 is a frame of the page itself. */
   depth: number;
   listeners: Record<string, Record<string, number>>;
@@ -19,7 +20,7 @@ export interface FrameListeners {
 
 export interface FrameNotInspected {
   address: string;
-  title: string | null;
+  title: string | null | NotMeasured;
   reasonNl: string;
 }
 
@@ -34,10 +35,10 @@ export async function frameListeners(page: Page): Promise<{ frames: FrameListene
   for (const frame of page.frames()) {
     if (frame === page.mainFrame() || frame.isDetached()) continue;
     const address = frame.url();
-    const title = await frame
-      .frameElement()
-      .then((element) => element.evaluate((node) => (node as Element).getAttribute("title") || (node as Element).getAttribute("aria-label") || (node as Element).getAttribute("name")))
-      .catch(() => null);
+    const title = await orNotMeasured(
+      "welke titel het venster heeft",
+      frame.frameElement().then((element) => element.evaluate((node) => (node as Element).getAttribute("title") || (node as Element).getAttribute("aria-label") || (node as Element).getAttribute("name"))),
+    );
     let depth = 0;
     for (let current = frame.parentFrame(); current; current = current.parentFrame()) depth++;
     try {

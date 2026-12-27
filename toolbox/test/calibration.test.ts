@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { PAGE_LIMITS_MS } from "../src/browser/open.ts";
 import { alfaMapping, describeSource, runCalibration, serveTestcases } from "../src/commands/calibrate.ts";
 import {
   calibrate,
@@ -23,6 +26,7 @@ import {
   type TestCase,
 } from "../src/lib/calibration.ts";
 import type { EngineId } from "../src/instruments/methods/rules.ts";
+import { tempDir } from "./temp-dir.ts";
 
 // The calibration against the ACT test cases of W3C runs on request only (`just calibrate`): it
 // fetches the cases. What is tested here needs no network: the tie between a rule of an
@@ -237,4 +241,23 @@ test("a run on a handful of own cases: every rule set finds the button without a
   assert.match(text, /\| axe-core \| \d+ \| \d+ \| \d+ \|/);
   assert.match(text, /100,0% \(\d+ van \d+\)/);
   assert.match(text, /commit `een-commit`/);
+});
+
+test("a case that keeps the browser busy is named as not loaded, and the other cases are measured (#179)", { timeout: 300_000 }, async (t) => {
+  const dir = join(tempDir("loep-calibration-busy-"), "copy");
+  const limit = PAGE_LIMITS_MS.calibrate;
+  PAGE_LIMITS_MS.calibrate = 20_000;
+  t.after(() => {
+    PAGE_LIMITS_MS.calibrate = limit;
+    rmSync(join(dir, ".."), { recursive: true, force: true });
+  });
+  cpSync(FIXTURE, dir, { recursive: true });
+  const page = join(dir, "content-assets/wcag-act-rules/testcases/knop/knop-met-naam.html");
+  writeFileSync(page, readFileSync(page, "utf8").replace("</body>", `<script>addEventListener("load", () => setTimeout(() => { for (;;) {} }, 0));</script></body>`));
+  const { report, cases } = await runCalibration({ dir, commit: "een-commit", concurrency: 2 });
+  assert.equal(report.run.pagesNotLoaded, 1);
+  assert.equal(report.run.pagesMeasured, 7);
+  const button = report.rules.find((row) => row.rule === "97a4e1")!.instruments["axe-core"]!.tally;
+  assert.deepEqual([button.found, button.error], [1, 1], "the case that hung is an error, not a silence");
+  assert.ok(cases.some((entry) => entry.id === "knop-met-naam"));
 });

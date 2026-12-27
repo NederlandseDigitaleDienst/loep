@@ -2,6 +2,7 @@ import { appendFileSync, closeSync, mkdirSync, openSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { maskText } from "../lib/secrets.ts";
 import { choiceNl, secretValues, type Choice } from "./backend.ts";
+import { fenceNl } from "./fence/fence.ts";
 import { redact } from "./redact.ts";
 
 /*
@@ -74,6 +75,6 @@ export function openAgentLog(wanted: string, choice: Choice, heading: string, sa
     const seconds = Math.round((Date.now() - opened) / 1000);
     write("answer" in outcome ? `# klaar in ${seconds}s\n# eindtekst\n${outcome.answer}` : `# geen antwoord na ${seconds}s: ${outcome.error}`);
   };
-  write(`# ${new Date().toISOString()} agent op ${choiceNl(choice)}\n${heading}`);
+  write(`# ${new Date().toISOString()} agent op ${choiceNl(choice)}\n# ${fenceNl()}\n${heading}`);
   return { file, transcript, ended };
 }

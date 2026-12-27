@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Browser, BrowserContext, ElementHandle, Frame, Page, Response } from "playwright";
 import { frameAsPage, frameRecord } from "../browser/frame.ts";
-import { INPAGE_PATH, loadPage, newContext, PAUSE_IN_PAGE_SECONDS, settlePage, type LoadResult } from "../browser/session.ts";
+import { openSessionContext } from "../browser/open.ts";
+import { INPAGE_PATH, loadPage, PAUSE_IN_PAGE_SECONDS, settlePage, type LoadResult } from "../browser/session.ts";
 import { isNotMeasured, orNotMeasured } from "../lib/not-measured.ts";
 import { LoginExpired, loginExpiredMessageNl, loginForRun, LOGOUT_REFUSED_NL, logsOut } from "../lib/login.ts";
 import { loginHolds } from "./probe.ts";
@@ -72,7 +73,12 @@ export interface Surface {
   refBase: number;
   /** Where each reference that was shown to the agent pointed, with the chain from the tab down, to find the element again when a page redraws itself. */
   refs: Map<number, { doc: string; path: string[]; tag?: string; text?: string }>;
+  /** The addresses of the windows the page opened beside itself, which are closed. */
   popups: string[];
+  /** Set while an action runs whose new window the session goes on in (see `followWindow`): takes the first window that opens. */
+  following?: ((window: Page) => void) | undefined;
+  /** Watch a tab the way the first page of the surface is watched; the tab the session goes on in gets it too. */
+  watch?: (page: Page) => Promise<void>;
   alerts: { type: string; message: string }[];
   /** Counts navigations of the main frame, to tell whether an action caused one. */
   navigations: number;
@@ -157,7 +163,7 @@ export async function openSurface(env: Env, start: StartState, onContext?: (cont
   const reads = env.reads ?? approvedReads(env.runDir);
   // The instruments in this process read the same rules: a search that went through is no submission that was held back.
   setRunReads(reads);
-  const context = await newContext(env.browser, { viewport: { width: start.width, height: start.height }, colorScheme: start.scheme, reads, runDir: env.runDir });
+  const context = await openSessionContext(env.browser, { viewport: { width: start.width, height: start.height }, colorScheme: start.scheme, reads, runDir: env.runDir });
   onContext?.(context);
   let sentAway = (): boolean => false;
   try {
@@ -165,13 +171,14 @@ export async function openSurface(env: Env, start: StartState, onContext?: (cont
     await context.addInitScript({ content: INPAGE_SOURCE });
     await context.addInitScript({ content: SESSION_INPAGE_SOURCE });
     const page = await context.newPage();
-    // Pausing a response needs Chromium's protocol; another browser gets the same watch through its routes.
-    if (env.browser.browserType().name() === "chromium") await guardRedirects(page, env.scope, guard);
-    else await guardRedirectsByRoute(context, env.scope, guard);
     const surface = topSurface({ context, page, guard, start, steps: [], refBase: 0, refs: new Map(), popups: [], alerts: [], navigations: 0, framesNavigated: new Set() });
-    // A session has one window. Whatever else a page opens is noted and closed.
+    // A session has one window. Whatever else a page opens is noted and closed, unless the action asked to go on in it.
     context.on("page", (other) => {
-      if (other === page) return;
+      if (surface.following) {
+        const take = surface.following;
+        surface.following = undefined;
+        return take(other);
+      }
       void other
         .waitForLoadState("domcontentloaded", { timeout: 2000 })
         .catch(() => undefined)
@@ -181,23 +188,31 @@ export async function openSurface(env: Env, start: StartState, onContext?: (cont
         })
         .catch(() => undefined);
     });
-    page.on("dialog", (dialog) => {
-      surface.alerts.push({ type: dialog.type(), message: dialog.message().slice(0, 300) });
-      dialog.dismiss().catch(() => undefined);
-    });
-    page.on("framenavigated", (frame) => {
-      if (frame !== page.mainFrame()) return void surface.framesNavigated.add(frame);
-      surface.navigations++;
-      env.politeness.seen(frame.url());
-    });
-    // Only the reference is kept; the body is asked for when a command wants the source.
-    page.on("response", (response) => {
-      try {
-        if (response.frame() === page.mainFrame() && response.request().isNavigationRequest() && !(response.status() >= 300 && response.status() < 400)) surface.received = response;
-      } catch {
-        // A response without a frame, such as one for a worker: not the document.
-      }
-    });
+    surface.watch = async (tab) => {
+      tab.on("dialog", (dialog) => {
+        surface.alerts.push({ type: dialog.type(), message: dialog.message().slice(0, 300) });
+        dialog.dismiss().catch(() => undefined);
+      });
+      tab.on("framenavigated", (frame) => {
+        if (frame === tab.mainFrame()) env.politeness.seen(frame.url());
+        // The window a session left behind may still load something: that is no change of the page it works in.
+        if (surface.page !== tab) return;
+        if (frame === tab.mainFrame()) surface.navigations++;
+        else surface.framesNavigated.add(frame);
+      });
+      // Only the reference is kept; the body is asked for when a command wants the source.
+      tab.on("response", (response) => {
+        try {
+          if (surface.page === tab && response.frame() === tab.mainFrame() && response.request().isNavigationRequest() && !(response.status() >= 300 && response.status() < 400)) surface.received = response;
+        } catch {
+          // A response without a frame, such as one for a worker: not the document.
+        }
+      });
+      // Pausing a response needs Chromium's protocol; another browser gets the same watch through its routes.
+      if (env.browser.browserType().name() === "chromium") await guardRedirects(tab, env.scope, guard);
+      else await guardRedirectsByRoute(context, env.scope, guard);
+    };
+    await surface.watch(page);
     if (loginForRun(env.runDir)) sentAway = watchSentAway(page, env.scope, guard, start.url);
     await env.politeness.before(start.url);
     const load = await loadPage(page, start.url, embeddingPage(env.runDir, start.url));
@@ -231,7 +246,7 @@ export async function openSurface(env: Env, start: StartState, onContext?: (cont
  * Whether the session of the run ran out, asked when a page was sent off the site: where another party logs in, the guard stops
  * the browser on its way there and the login screen is never seen. The page the person pointed at decides; no answer is no proof.
  */
-const loginRanOut = async (env: Env): Promise<boolean> => (await loginHolds(env.runDir).catch(() => null)) === false;
+const loginRanOut = async (env: Env): Promise<boolean> => (await loginHolds(env.runDir).catch(() => null)) === false; // empty: no answer is no proof
 
 /** A page that ended up on a host outside the scope is left at once; nothing more is done there. */
 export async function leftScope(env: Env, surface: Surface): Promise<void> {
@@ -243,6 +258,41 @@ export async function leftScope(env: Env, surface: Surface): Promise<void> {
   await page.goto("about:blank").catch(() => undefined);
   const where = /^(https?|wss?):/.test(url) ? new URL(url).hostname : `een adres dat begint met ${url.split(":")[0]}:`;
   throw new Error(`de pagina kwam uit op ${where}, buiten de scope van deze run; de pagina is verlaten, begin opnieuw met open`);
+}
+
+/** How long an action gets to open its new window, and that window to leave the empty page it starts on. */
+const NEW_WINDOW_MS = 5000;
+
+/**
+ * Do an action that opens a new window and go on in that window, as a visitor does (#574). The window that opened
+ * it stays: the new one may still talk to it. Every limit of the run holds in the new window, as they sit on the context;
+ * the redirects of its first load are the exception, as for any window that opens, so the caller asks `leftScope` where it ended.
+ */
+export async function followWindow(surface: Surface, action: () => Promise<void>): Promise<void> {
+  const { top } = surface;
+  if (!top.watch) throw new Error("op deze pagina kan loep niet verder in een nieuw venster");
+  let timer: NodeJS.Timeout | undefined;
+  const opened = new Promise<Page>((resolve) => (top.following = resolve));
+  try {
+    await action();
+    const window = await Promise.race([opened, new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), NEW_WINDOW_MS)))]);
+    if (!window) throw new Error("er ging geen nieuw venster open; laat --follow weg als de pagina in hetzelfde venster verandert");
+    await top.watch(window);
+    // A script often opens an empty window first and sends it on after that.
+    await window.waitForURL((url) => url.href !== "about:blank", { timeout: NEW_WINDOW_MS, waitUntil: "commit" }).catch(() => undefined);
+    if (/^(about:blank$|chrome-error:|$)/.test(window.url())) {
+      await window.close().catch(() => undefined);
+      throw new Error("het nieuwe venster bleef leeg: het kreeg geen adres, of de grens van de run weigerde dat adres; de sessie bleef op haar pagina");
+    }
+    top.page = window;
+    // The source of the new document came in before anybody could listen to it.
+    delete top.received;
+    top.framesNavigated.clear();
+    top.navigations++;
+  } finally {
+    clearTimeout(timer);
+    top.following = undefined;
+  }
 }
 
 /** Wait for whatever an action set in motion: a short pause, and the full settling of a page when it navigated. */
@@ -259,7 +309,7 @@ export async function settleAfter(surface: Surface, navigationsBefore: number, p
 
 /** Start on a document: which document it is, and a clean registry in the read-only library. The numbering itself is kept by `tgs`. */
 export async function syncRefs(surface: Surface): Promise<string | null> {
-  const synced = await tgs<{ doc: string }>(surface, "sync", surface.refBase).catch(() => null);
+  const synced = await tgs<{ doc: string }>(surface, "sync", surface.refBase).catch(() => null); // empty: null is a page that did not answer; no number is then kept
   return synced?.doc ?? null;
 }
 
@@ -293,10 +343,10 @@ export async function enter(surface: Surface, element: string[]): Promise<Surfac
   const depth = depthOf(surface) + 1;
   if (depth > MAX_FRAME_DEPTH) return null;
   const handle = await surface.page.evaluateHandle((chain) => (window as unknown as { __loep: { resolve: (chain: string[]) => Element | null } }).__loep.resolve(chain), element);
-  const frame = (await handle.asElement()?.contentFrame().catch(() => null)) ?? null;
+  const frame = (await handle.asElement()?.contentFrame().catch(() => null)) ?? null; // empty: a frame that cannot be entered, which every caller names
   await handle.dispose().catch(() => undefined);
   if (!frame) return null;
-  const ready = await frame.evaluate(() => typeof (window as unknown as { __loeps?: unknown }).__loeps === "object" && document.body !== null && document.body.childNodes.length > 0).catch(() => false);
+  const ready = await frame.evaluate(() => typeof (window as unknown as { __loeps?: unknown }).__loeps === "object" && document.body !== null && document.body.childNodes.length > 0).catch(() => false); // empty: as above
   if (!ready) return null;
   const held = { page: await frameAsPage(surface.top.page, frame), frame: { ...(await frameRecord(frame)), path: fromTab(surface, element) }, depth };
   const known = frameSurfaces.get(frame);
@@ -317,7 +367,7 @@ export async function locate(surface: Surface, path: string[]): Promise<{ surfac
   let current = surface;
   let rest = path;
   for (;;) {
-    const hop = await tgs<number>(current, "frameHop", rest).catch(() => 0);
+    const hop = await tgs<number>(current, "frameHop", rest);
     if (hop === 0) return { surface: current, path: rest };
     const inner = await enter(current, rest.slice(0, hop));
     if (!inner) return null;
@@ -476,15 +526,19 @@ export interface PageFacts extends PageRecord {
 /** Where the session is: the tab, with what its embedded frames hold and what has focus in them. */
 export async function pageFacts(surface: Surface): Promise<PageFacts | null> {
   const top = surface.top;
-  const state = await tgs<InPageState>(top, "pageState").catch(() => null);
+  const state = await tgs<InPageState>(top, "pageState").catch(() => null); // empty: null is a page that did not answer
   if (!state) return null;
   const { snapshot, ...rest } = state;
   const snapshots = [snapshot];
   let focus = state.focus ? outward(top, state.focus) : null;
   for (const document of (await documents(top).catch(() => [top])).slice(1)) {
-    const inner = await tgs<{ snapshot: string; focus: TargetInfo | null }>(document, "pageState").catch(() => null);
-    if (!inner) continue;
+    const inner = await tgs<{ snapshot: string; focus: TargetInfo | null }>(document, "pageState").catch(() => null); // empty: the frame counts as unread in the hash below
     const frame = document.frame!.path.join(" >>> ");
+    if (!inner) {
+      // Another page than one on which this frame was read or is not there: an answer measured on that one is not taken for this.
+      snapshots.push(`#frame ${frame}\nniet gelezen`);
+      continue;
+    }
     snapshots.push(`#frame ${frame}\n${inner.snapshot}`);
     // The document around a frame names the frame element as what has focus; the frame knows which element it is.
     if (inner.focus && focus && focus.path.join(" >>> ") === frame) focus = outward(document, inner.focus);
@@ -500,15 +554,20 @@ export interface ChangeState {
   chunks: string[];
   live: string[];
   scroll: [number, number];
+  /** The embedded frames that could not be read, by their place: what is in them is not in the rest. */
+  notRead: string[];
 }
 
 /** What an action can change, on the page and in every embedded frame: an action in a frame can show itself around it, and the other way round. */
 export async function changeState(surface: Surface): Promise<ChangeState> {
   const top = surface.top;
-  const state = await tgs<ChangeState>(top, "changeState");
+  const state: ChangeState = { ...(await tgs<Omit<ChangeState, "notRead">>(top, "changeState")), notRead: [] };
   for (const document of (await documents(top).catch(() => [top])).slice(1)) {
-    const inner = await tgs<ChangeState>(document, "changeState").catch(() => null);
-    if (!inner) continue;
+    const inner = await tgs<ChangeState>(document, "changeState").catch(() => null); // empty: named in `notRead`
+    if (!inner) {
+      state.notRead.push(document.frame!.path.join(" >>> "));
+      continue;
+    }
     state.dialogs += inner.dialogs;
     state.expanded += inner.expanded;
     state.chunks.push(...inner.chunks);

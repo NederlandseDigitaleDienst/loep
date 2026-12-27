@@ -6,7 +6,8 @@ import { readJson, sha256, sha256File, writeFileAtomic, writeJson } from "../lib
 import { imagesNotSeen, imagesNotSeenIn, imagesNotSeenNl, IMAGES_NOT_SEEN_PROBLEM_NL } from "../lib/images-not-seen.ts";
 import { startedDownload } from "../lib/documents.ts";
 import { enginesToRetry, enginesWithoutResult, type EngineRun } from "../lib/engines.ts";
-import { expectedFocusable, reachedByKeyboard, representativePages } from "../lib/extractors.ts";
+import { partNotLoadedNl, expectedFocusable, reachedByKeyboard, representativePages } from "../lib/extractors.ts";
+import { isNotMeasured } from "../lib/not-measured.ts";
 import { type Manifest, type ManifestStep, stepStart, writeManifest } from "../lib/manifest.ts";
 import { fill, readTemplate } from "../lib/templates.ts";
 import { exploreRoundBudget, exploreTime as exploreTimeOf, exploreTotalMinutes, sweepMinutes, type Outage } from "../lib/explore-budget.ts";
@@ -423,6 +424,15 @@ export function gateChecks(run: RunData): { checks: Check[]; gaps: Gap[]; warnin
       });
   }
   add("page-resource-not-loaded", pageNotLoadedGaps, "elke pagina is gemeten met de stylesheets en scripts van de site zelf");
+
+  // A part of another party that shows an error only because its request did not get through in this run: not measured, and no content of the site (#973).
+  for (const page of run.pages) {
+    const found = page.partsNotLoaded;
+    if (!found) continue;
+    const place = { check: "outside-part-not-loaded", ...on(page), state: "default" };
+    if (isNotMeasured(found)) limitations.push({ ...place, missingNl: `Verzoeken van een andere partij kwamen er in deze run niet door, en ${found.reasonNl}.` });
+    else for (const part of found.parts.filter((entry) => entry.texts.length > 0)) limitations.push({ ...place, missingNl: `Niet geladen: het onderdeel van ${part.party} op deze pagina. ${partNotLoadedNl(part)} Wat het onderdeel een bezoeker toont, is niet onderzocht.` });
+  }
 
   // 5. The sweep itself must be complete, from the same definition `tasks` refuses on (#765).
   add("sweep-complete", sweepRun.sweepComplete, "collect, contrast en states hebben gedraaid");

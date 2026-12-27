@@ -55,14 +55,16 @@ type CapturedState = NonNullable<RunData["siteStates"]>["states"][number];
 
 /** The check of a value in the evidence that says it was not measured (#180). */
 export const NOT_MEASURED_CHECK = "not-measured";
+/** The check of a document that loep did not read, or read for a part, by a limit of its own or of the machine. */
+const DOCUMENT_LIMIT_CHECK = "document-limit";
 /** The reasons one gap names; the count says how many there were. */
 const REASONS_NAMED = 4;
 
 /**
  * Every value that an instrument marked as not measured, as one gap per page and per state: a new sweep measures it again,
  * and what still fails after that is a limitation, so that nobody reads it as "nothing found" (#180). The marks stand in
- * what the interaction probe found, in the colours of links and buttons under the pointer and with focus, and in what a
- * state kept from sending its form; a measurement of a page that fails as a
+ * what the interaction probe found, in the colours of links and buttons under the pointer and with focus, in audio and
+ * video, in pasting, in the embedded windows that were counted, and in what a state said or kept from sending its form; a measurement of a page that fails as a
  * whole has no file or says `failedNl`, and is a gap of `coverage`.
  */
 function notMeasuredGaps(run: RunData): SweepCoverageGap[] {
@@ -80,7 +82,9 @@ function notMeasuredGaps(run: RunData): SweepCoverageGap[] {
     for (const row of rows as { page?: string; state?: string }[]) add(row.page ?? null, row.state, findNotMeasured(row, [part]));
   }
   for (const entry of run.contrast ?? []) add(run.pages.find((page) => page.item.slug === entry.slug)?.label ?? entry.slug, undefined, findNotMeasured(entry.hoverFocus, ["contrast", "hoverFocus"]));
-  for (const [id, evidence] of Object.entries(run.stateEvidence ?? {})) add(null, id, findNotMeasured(evidence?.timeLimitsAfterSubmit, ["timeLimitsAfterSubmit"]));
+  for (const page of run.pages) add(page.label, undefined, findNotMeasured({ media: page.media, mediaAtLoad: page.facts.media, paste: page.paste, operables: page.operablesNotRead }));
+  for (const [id, evidence] of Object.entries(run.stateEvidence ?? {})) add(null, id, findNotMeasured({ timeLimitsAfterSubmit: evidence?.timeLimitsAfterSubmit, media: evidence?.media, paste: evidence?.paste }));
+  for (const state of run.siteStates?.states ?? []) add(null, state.id, findNotMeasured(state.spokenByItself, ["spokenByItself"]));
   return [...places.values()].map(({ marks, ...place }) => {
     const reasons = [...new Set(marks.map((mark) => mark.reasonNl))];
     const named = `${reasons.slice(0, REASONS_NAMED).join("; ")}${reasons.length > REASONS_NAMED ? `; en ${reasons.length - REASONS_NAMED} andere redenen` : ""}`;
@@ -147,9 +151,17 @@ export function sweepCoverageGaps(run: RunData): { coverage: SweepCoverageGap[];
   for (const document of (run.documents ?? []).filter((entry) => entry.facts?.status === "failed" && entry.facts.limit !== undefined)) {
     const facts = document.facts!;
     const notHeldNl = `Een uitkomst "voldoet" bij een criterium dat ook voor documenten geldt, geldt niet voor dit document.`;
-    const place = { check: "document-limit", page: document.label, url: document.item.url, state: "default", measured: { limit: facts.limit, reasonNl: facts.reasonNl } };
+    const place = { check: DOCUMENT_LIMIT_CHECK, page: document.label, url: document.item.url, state: "default", measured: { limit: facts.limit, reasonNl: facts.reasonNl } };
     if (facts.limit === "time") coverage.push({ ...place, missingNl: `Het document kwam niet binnen de tijd binnen en is niet ingelezen. Draai documents opnieuw: dat haalt het nog een keer op.`, fixedBy: "sweep", limitationNl: `Het document kwam ook bij een nieuwe poging niet binnen de tijd binnen en is niet ingelezen. ${notHeldNl}` });
+    else if (facts.limit === "space") coverage.push({ ...place, missingNl: `Het document is niet opgehaald (${facts.reasonNl}). Maak ruimte vrij en draai documents opnieuw.`, fixedBy: "sweep", limitationNl: `Het document is niet opgehaald (${facts.reasonNl}). ${notHeldNl}` });
+    else if (facts.limit === "tools") coverage.push({ ...place, missingNl: `Het document is wel opgehaald en niet ingelezen: ${facts.reasonNl}. Installeer dat (just tools) en draai documents opnieuw.`, fixedBy: "sweep", limitationNl: `Het document is wel opgehaald en niet ingelezen: ${facts.reasonNl}. ${notHeldNl}` });
     else limitations.push({ ...place, missingNl: `Het document is te groot voor loep en is niet ingelezen (${facts.reasonNl}). ${notHeldNl}` });
+  }
+
+  // A document that was read for a part: what was read is judged, and a verdict does not reach the rest.
+  for (const document of run.documents ?? []) {
+    const partialNl = document.facts?.status === "read" ? document.facts.partialNl : undefined;
+    if (partialNl) limitations.push({ check: DOCUMENT_LIMIT_CHECK, page: document.label, url: document.item.url, state: "default", measured: { limit: "part", reasonNl: partialNl.join(" ") }, missingNl: `Het document is voor een deel ingelezen. ${partialNl.join(" ")} Een uitkomst "voldoet" bij een criterium dat ook voor documenten geldt, geldt niet voor wat niet is gelezen.` });
   }
 
   // The single keys in the states of the model belong to the interaction probe.

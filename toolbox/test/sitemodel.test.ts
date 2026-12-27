@@ -24,7 +24,9 @@ import type { SendRefusal, SentWrite } from "../src/lib/sendrefusals.ts";
 import { acceptedGapFor, frameStanding, literalSearchTermNl, loadSiteModel, NOT_OPENED_ON_PAGE_TYPE, notOpenedAdviceNl, readSiteModel, REVIEW_MISSING, searchTermForRun, siteDescription, validateSiteModel, type ModelContext, type SiteModel } from "../src/lib/sitemodel.ts";
 import type { WritePermission } from "../src/lib/writes.ts";
 import { Daemon } from "../src/session/daemon.ts";
+import { writeSignedObservation } from "./fixtures/signed-observation.ts";
 import { tempDir } from "./temp-dir.ts";
+import { type SpokenByItself } from "../src/instruments/methods/speech.ts";
 
 // A site with the traps a sweep walks into: a banner over the page, a menu behind a
 // button, a player frame with three controls in the Tab order, and the same captcha frame twice.
@@ -1223,8 +1225,8 @@ test("explore, check-site, the sweep and the gate work together on a site with a
   assert.equal(menu.stillReachedAfterMeasuring, true);
   assert.ok(readFileSync(join(run, menu.files.accessibilityTree!), "utf8").includes("Alles over ons"), "the opened panel is in the captured state");
   // A simulated screen reader listened during the step that opened the menu, and the state names it as simulated; a blocker in place is opened by no step.
-  assert.match(menu.spokenByItself!.reader, /^virtual-screen-reader \d+\.\d+\.\d+ \(nagebootst\)$/);
-  assert.deepEqual([menu.spokenByItself!.spoken, menu.spokenByItself!.notSpoken], [[], []], "opening a menu is no status message");
+  assert.match((menu.spokenByItself as SpokenByItself).reader, /^virtual-screen-reader \d+\.\d+\.\d+ \(nagebootst\)$/);
+  assert.deepEqual([(menu.spokenByItself as SpokenByItself).spoken, (menu.spokenByItself as SpokenByItself).notSpoken], [[], []], "opening a menu is no status message");
   assert.equal(blocker.spokenByItself, undefined);
 
   // The dossier: a legend of states per page, and what was found in each state.
@@ -1471,8 +1473,7 @@ test("explore, check-site, the sweep and the gate work together on a site with a
   writeFileSync(modelPath, modelBefore);
 
   // A search question a judge met that no read request covers.
-  mkdirSync(join(run, "observations", "beoordeel-2.4.5"), { recursive: true });
-  writeFileSync(join(run, "observations", "beoordeel-2.4.5", "0003.json"), JSON.stringify({ id: "beoordeel-2.4.5-0003", blocked: [{ at: "", kind: "method", method: "POST", url: "https://ab12cd34ef.algolia.net/1/indexes/site/query?q=x", resourceType: "fetch", search: ["algolia"] }] }));
+  writeSignedObservation(run, "beoordeel-2.4.5", 3, { blocked: [{ at: "", kind: "method", method: "POST", url: "https://ab12cd34ef.algolia.net/1/indexes/site/query?q=x", resourceType: "fetch", search: ["algolia"] }] });
 
   // A later round: the explorer gets the gaps.
   const again = await explore(run);

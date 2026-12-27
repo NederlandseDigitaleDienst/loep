@@ -549,10 +549,7 @@ export async function colourOnly(page: Page): Promise<ColourOnlyReport> {
   const report: ColourOnlyReport = { groupsCompared: found.groupsCompared, groupsMeasured: 0, groups: [], skipped: { ...found.skipped, notInView: 0, unshaped: 0, photos: 0 } };
   if (found.candidates.length === 0) return report;
   const scroll = await page.evaluate(() => [window.scrollX, window.scrollY] as [number, number]);
-  const emulation = await page
-    .context()
-    .newCDPSession(page)
-    .catch(() => null);
+  const emulation = await page.context().newCDPSession(page);
   try {
     for (const candidate of found.candidates) {
       // The group is brought to the middle of the window. A member outside it, or under something that is not part of its
@@ -595,8 +592,8 @@ export async function colourOnly(page: Page): Promise<ColourOnlyReport> {
       const clip = { x: left, y: top, width: Math.min(size.width, Math.max(...shown.map((entry) => entry.box.x + entry.box.width)) + 2) - left, height: Math.min(size.height, Math.max(...shown.map((entry) => entry.box.y + entry.box.height)) + 2) - top };
       const inClip = shown.map((entry) => ({ ...entry.box, x: entry.box.x - left, y: entry.box.y - top }));
       const painted: { vision: Vision; sides: SideColours[]; image: PNG }[] = [];
-      for (const vision of emulation ? VISIONS : (["normal"] as const)) {
-        if (emulation) await emulation.send("Emulation.setEmulatedVisionDeficiency", { type: vision === "normal" ? "none" : vision });
+      for (const vision of VISIONS) {
+        await emulation.send("Emulation.setEmulatedVisionDeficiency", { type: vision === "normal" ? "none" : vision });
         const image = PNG.sync.read(await page.screenshot({ animations: "disabled", scale: "css", clip }));
         painted.push({ vision, image, sides: inClip.map((box) => sideColours(image, box, box)) });
       }
@@ -671,10 +668,8 @@ export async function colourOnly(page: Page): Promise<ColourOnlyReport> {
       });
     }
   } finally {
-    if (emulation) {
-      await emulation.send("Emulation.setEmulatedVisionDeficiency", { type: "none" }).catch(() => undefined);
-      await emulation.detach().catch(() => undefined);
-    }
+    await emulation.send("Emulation.setEmulatedVisionDeficiency", { type: "none" }).catch(() => undefined);
+    await emulation.detach().catch(() => undefined);
     await page.evaluate(([x, y]) => window.scrollTo({ left: x!, top: y!, behavior: "instant" }), scroll).catch(() => undefined);
   }
   return report;

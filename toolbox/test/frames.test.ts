@@ -107,6 +107,20 @@ test("look and find number the elements inside embedded frames, and say which fr
   assert.match((found.found as string[])[2]!, /"Speler in het omhulsel"/, "also in a frame inside a frame");
 });
 
+test("look says per embedded window what stands further down in it, and whether a visitor can scroll there", async () => {
+  await loep("open", ["/embedded-below.html"]);
+  for (const options of [{}, { full: true }] as Record<string, boolean>[]) {
+    const outline = (await loep("look", [], options)).outline as string[];
+    const line = (title: string): string => outline.find((entry) => entry.includes(`Iframe: ${title}`))!;
+    assert.match(line("Schuift"), /nog 1 buiten beeld in dit venster, te bereiken door erin te scrollen/);
+    for (const title of ["Staat vast", "Kapt af"]) {
+      assert.match(line(title), /1 buiten beeld in dit venster waar een bezoeker niet heen kan scrollen/);
+      assert.doesNotMatch(line(title), /te bereiken door erin te scrollen/);
+    }
+    assert.doesNotMatch(line("Past"), /buiten beeld/, "a button that is really gone is not announced as further down");
+  }
+});
+
 test("every command that takes a number works on an element in a frame of another origin", async () => {
   await loep("open", ["/embedded.html"]);
   const play = await ref("#play", THIRD);

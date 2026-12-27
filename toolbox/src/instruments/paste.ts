@@ -2,6 +2,7 @@ import type { BrowserContext, ElementHandle, Page, Route } from "playwright";
 import { holdSockets, releaseSockets } from "../browser/hold.ts";
 import type { WriteGuard } from "../browser/session.ts";
 import { TEST_VALUES } from "../session/safety.ts";
+import { isNotMeasured, orDocumentGone, type NotMeasured } from "../lib/not-measured.ts";
 
 /**
  * Pasting into a field the way a user does (WCAG 3.3.8): the value goes on the clipboard and the
@@ -118,7 +119,7 @@ export async function watchPasteOn(handle: ElementHandle): Promise<void> {
   });
 }
 
-/** End the watch of `watchPasteOn` and return what it saw. */
+/** End the watch of `watchPasteOn` and return what it saw; null when the page went away or did not answer. */
 export function stopPasteWatch(page: Page): Promise<PasteWatched | null> {
   return page
     .evaluate(() => {
@@ -128,7 +129,7 @@ export function stopPasteWatch(page: Page): Promise<PasteWatched | null> {
       delete scope.__loepPaste;
       return found?.watched ?? null;
     })
-    .catch(() => null);
+    .catch(() => null); // empty: `pasteOutcome` says that the watch was not read
 }
 
 /** Press the paste shortcut, and read what the watch saw right after the key, while this is still the same page: a paste may also submit a form. */
@@ -181,7 +182,9 @@ export function pasteOutcome(before: PasteFieldState, after: PasteFieldState | n
                 ? "de pagina navigeerde bij het plakken"
                 : !after.focused
                   ? "het veld verloor de focus bij het plakken"
-                  : "de waarde staat er niet, zonder dat een handler het plakken tegenhield (mogelijk daarna weggehaald door script)";
+                  : watched === null
+                    ? "de waarde staat er niet; of een handler van de pagina het plakken tegenhield, is niet gemeten"
+                    : "de waarde staat er niet, zonder dat een handler het plakken tegenhield (mogelijk daarna weggehaald door script)";
   return { arrived, prevented, reasonNl };
 }
 
@@ -202,7 +205,7 @@ export interface PasteCandidate {
 export interface PasteField extends PasteCandidate {
   /** The test value that was pasted, by its name (`text` or `number`). Absent when it was not tried. */
   pasted?: string;
-  /** Null when it was not tried; `notTriedNl` then says why. */
+  /** Null when it was not tried (`notTriedNl`) or not read afterwards (`notRead`). */
   arrived: boolean | null;
   prevented: "paste" | "beforeinput" | null;
   reasonNl: string | null;
@@ -210,7 +213,9 @@ export interface PasteField extends PasteCandidate {
   /** Whether the paste event went to the field itself. */
   eventOnField?: boolean;
   /** Whether the field holds what it held before the paste again, read once more after the page had time to put its own value back. */
-  restored?: boolean;
+  restored?: boolean | NotMeasured;
+  /** Set when the paste was done and the field could not be read afterwards: whether the value arrived is then not known. */
+  notRead?: NotMeasured;
 }
 
 export interface PasteProbe {
@@ -289,17 +294,16 @@ export async function pasteCandidates(page: Page): Promise<{ candidate: PasteCan
           return { kind, where, type: type || "text", name, autocomplete, onpaste: input.getAttribute("onpaste"), visible } as const;
         },
         [CODE_FIELD_PATTERN, CARD_FIELD_PATTERN, TEXT_TYPES] as const,
-      )
-      .catch(() => null);
+      );
     if (candidate) found.push({ candidate: { ...candidate }, handle });
     else await handle.dispose().catch(() => undefined);
   }
   // A selector that more fields on the page match (an unnamed password field, an id used twice) gets the place of this field among them.
   for (const entry of found) {
-    const matching = await page.locator(entry.candidate.where).elementHandles().catch(() => []);
+    const matching = await page.locator(entry.candidate.where).elementHandles();
     if (matching.length > 1) {
       for (const [index, other] of matching.entries()) {
-        if (await entry.handle.evaluate((element, that) => element === that, other).catch(() => false)) entry.candidate.where = `${entry.candidate.where} >> nth=${index}`;
+        if (await entry.handle.evaluate((element, that) => element === that, other)) entry.candidate.where = `${entry.candidate.where} >> nth=${index}`;
       }
     }
     await Promise.all(matching.map((other) => other.dispose().catch(() => undefined)));
@@ -335,7 +339,7 @@ async function endWithoutUnload(context: BrowserContext): Promise<void> {
   );
   for (const tab of tabs) {
     if (gone.has(tab) || tab.isClosed()) continue;
-    const cdp = await context.newCDPSession(tab).catch(() => null);
+    const cdp = await context.newCDPSession(tab).catch(() => null); // empty: only Chromium has one; another browser goes to an empty page below
     if (!cdp) {
       await tab.goto("about:blank", { timeout: 5000 }).catch(() => undefined);
       continue;
@@ -396,9 +400,9 @@ export async function pasteProbe(page: Page, guard?: WriteGuard, options: { pass
           notTried("niet geprobeerd: het veld is niet zichtbaar");
           continue;
         }
-        const original = await handle.evaluate((element) => (element as HTMLInputElement).value).catch(() => null);
-        if (original === null) {
-          notTried("niet geprobeerd: het veld is van de pagina verdwenen");
+        const original = await handle.evaluate((element) => (element as HTMLInputElement).value).catch((error: Error) => error);
+        if (original instanceof Error) {
+          notTried(`niet geprobeerd: het veld was niet te lezen (${original.message.split("\n")[0]!.slice(0, 120)})`);
           continue;
         }
         const before = await readPasteField(handle, textValue);
@@ -413,7 +417,7 @@ export async function pasteProbe(page: Page, guard?: WriteGuard, options: { pass
         const kind = candidate.kind === "code" ? CODE_PASTE_KIND : PASTE_KIND;
         const room = before.maxLength !== null && before.maxLength > 0 ? before.maxLength : Infinity;
         const value = candidate.kind === "code" ? codeDigits.slice(0, room) : textValue;
-        const wrote = await fillClipboard(page, value).catch(() => null);
+        const wrote = await fillClipboard(page, value).catch(() => null); // empty: said below, as not tried
         if (!wrote) {
           notTried("niet geprobeerd: het klembord kon in deze pagina niet gevuld worden");
           continue;
@@ -428,11 +432,13 @@ export async function pasteProbe(page: Page, guard?: WriteGuard, options: { pass
         }
         const watched = await pressPaste(page);
         await page.waitForTimeout(SETTLE_MS);
-        const after = navigated ? null : await readPasteField(handle, value).catch(() => null);
-        const outcome = pasteOutcome(focused, after, watched, value);
+        const read = navigated ? null : await orDocumentGone("wat er na het plakken in het veld staat", readPasteField(handle, value));
+        // The page can go away while the field is read: that is a navigation, and no field that could not be read.
+        const after = navigated ? null : read;
+        const outcome = isNotMeasured(after) ? { arrived: null, prevented: null, reasonNl: null, notRead: after } : pasteOutcome(focused, after, watched, value);
         // Back to what the field held, through the setter of the element itself and without an event: no handler of the page sees it.
         // Read again after a while: a component that keeps its own copy of the value can put the pasted one back.
-        let restored = false;
+        let restored: boolean | NotMeasured = false;
         if (!navigated) {
           await handle
             .evaluate((element, earlier) => {
@@ -440,7 +446,8 @@ export async function pasteProbe(page: Page, guard?: WriteGuard, options: { pass
             }, original)
             .catch(() => undefined);
           await page.waitForTimeout(SETTLE_MS);
-          restored = !navigated && (await handle.evaluate((element, earlier) => (element as HTMLInputElement).value === earlier, original).catch(() => false));
+          const back = await orDocumentGone("of het veld zijn oude waarde terugkreeg", handle.evaluate((element, earlier) => (element as HTMLInputElement).value === earlier, original));
+          restored = navigated ? false : (back ?? false);
         }
         fields.push({ ...candidate, pasted: kind, ...outcome, ...(watched ? { eventOnField: watched.paste.onField === true } : {}), restored });
       }

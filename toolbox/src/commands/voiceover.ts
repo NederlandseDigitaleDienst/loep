@@ -180,6 +180,7 @@ async function script(guest: Guest, clock: Clock, name: string, argument: string
  */
 export async function voiceoverSetup(name = VM_NAME(), clock: Clock = realClock): Promise<number> {
   const say = (mark: "klaar" | "zelf doen" | "bezig", text: string): void => void process.stdout.write(`${mark.padEnd(9)} ${text}\n`);
+  // empty: a command that failed gives no output, and each step says what to do then
   const lume = async (args: string[], timeout = 30_000): Promise<string | null> => run("lume", args, { timeout }).then((found) => found.stdout, () => null);
 
   if ((await lume(["--version"])) === null) {
