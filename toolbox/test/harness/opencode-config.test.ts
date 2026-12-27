@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 import { probeEnvOf, regieEnvOf, type Choice } from "../../src/harness/backend.ts";
 import { tempDir } from "../temp-dir.ts";
 import { openDataHome, removeDataHome, USER_DATA_HOME_ENV } from "../../src/harness/opencode-data.ts";
-import { homeOpencodeNl, ownConfigHome, plainJson, readUserProvider, takeoverNl, USER_CONFIG_HOME_ENV, writtenKeyAt } from "../../src/harness/opencode-config.ts";
+import { homeFiles, homeOpencodeNl, ownConfigHome, plainJson, readUserProvider, takeoverNl, USER_CONFIG_HOME_ENV, writtenKeyAt } from "../../src/harness/opencode-config.ts";
 
 /*
  * OpenCode in an audit runs on a configuration of loep (#802). Plugins, MCP servers, agents, instructions and
@@ -231,19 +231,33 @@ test("een sleutel in een bestand naast de configuratie blijft dat bestand vinden
   }
 });
 
-test("loep setup zegt welke provider meegaat, en dat plugins en ~/.opencode niet buiten blijven (#802)", () => {
+test("loep setup zegt welke provider meegaat, en dat ~/.opencode zonder grens niet buiten blijft (#802)", () => {
   const at = place();
   try {
     const said = takeoverNl(VLAM.model, at.source);
     assert.match(said, /provider vlam over/);
     assert.match(said, /240000 tokens context en 32000 tokens antwoord/);
     assert.match(said, /plugins\. Die gaan niet mee/);
-    assert.equal(homeOpencodeNl(at.source), null);
+    const off = { ...at.source, LOEP_AGENT_FENCE: "off" };
+    assert.equal(homeOpencodeNl(off), null);
     mkdirSync(join(at.home, ".opencode", "plugins"), { recursive: true });
     // The installer of OpenCode puts bin there itself; that is no configuration.
     mkdirSync(join(at.home, ".opencode", "bin"), { recursive: true });
-    assert.match(takeoverNl(VLAM.model, at.source), /In ~\/\.opencode staat plugins\./);
+    assert.match(takeoverNl(VLAM.model, off), /In ~\/\.opencode staat plugins\./);
+    assert.doesNotMatch(takeoverNl(VLAM.model, at.source), /\.opencode/, "achter de grens leest OpenCode die map niet");
     assert.match(takeoverNl("anthropic/een-model", at.source), /Provider anthropic staat niet in je configuratie/);
+  } finally {
+    at.done();
+  }
+});
+
+test("een commando van een agent krijgt de thuismap van de gebruiker terug, en een sleutelbestand in ~ blijft vindbaar", async () => {
+  const at = place();
+  try {
+    const env = regieEnvOf(VLAM, at.source, DATA);
+    const inside = { ...env, HOME: "/tmp/home", LOEP_USER_HOME: at.home, XDG_CACHE_HOME: `${at.home}/.cache`, LOEP_USER_XDG_CACHE_HOME: "" };
+    assert.deepEqual(await commandSees(inside, ["HOME", "XDG_CACHE_HOME"]), { HOME: at.home, XDG_CACHE_HOME: "<geen>" });
+    assert.deepEqual(homeFiles({ a: ["{file:~/sleutel}", "{env:X}", "{file:/etc/x}"], b: 1 }, { HOME: at.home }), { a: [`{file:${join(at.home, "sleutel")}}`, "{env:X}", "{file:/etc/x}"], b: 1 });
   } finally {
     at.done();
   }

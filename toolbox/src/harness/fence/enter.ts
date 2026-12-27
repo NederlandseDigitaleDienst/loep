@@ -1,10 +1,10 @@
 import { spawn } from "node:child_process";
-import { rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import type { Server } from "node:net";
-import { constants } from "node:os";
+import { constants, homedir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
 import { homeDir } from "../paths.ts";
-import { USER_CONFIG_HOME_ENV } from "../opencode-config.ts";
+import { USER_CACHE_HOME_ENV, USER_CONFIG_HOME_ENV, USER_HOME_ENV } from "../opencode-config.ts";
 import { USER_DATA_HOME_ENV } from "../opencode-data.ts";
 import { broker } from "./broker.ts";
 import { MARK, OFF_THE_AGENT, POLICY_ENV, SHIMS } from "./fence.ts";
@@ -102,9 +102,21 @@ try {
   fail(`de grens is niet klaar te zetten in ${policy.box}: ${error instanceof Error ? error.message : String(error)}`);
 }
 
+/**
+ * OpenCode reads `~/.opencode` whatever its settings say and follows the links in it, so it gets an empty home.
+ * Its cache stays that of the person. The plugin of loep gives both back to the commands of the agent.
+ */
+function emptyHome(): NodeJS.ProcessEnv {
+  const { HOME, XDG_CACHE_HOME } = process.env;
+  mkdirSync(join(tmp, "home"), { recursive: true, mode: 0o700 });
+  const home = HOME || homedir();
+  return { HOME: join(mac ? realPathOf(tmp) : "/tmp", "home"), [USER_HOME_ENV]: home, XDG_CACHE_HOME: XDG_CACHE_HOME || join(home, ".cache"), [USER_CACHE_HOME_ENV]: XDG_CACHE_HOME ?? "" };
+}
+
 const proxy = `http://127.0.0.1:${String(proxyPort)}`;
 const inner: NodeJS.ProcessEnv = {
   ...process.env,
+  PWD: policy.cwd,
   PATH: path.split(delimiter).map((dir) => (dir === "" ? dir : insidePath(dir))).join(delimiter),
   HTTPS_PROXY: proxy,
   https_proxy: proxy,
@@ -117,7 +129,7 @@ const inner: NodeJS.ProcessEnv = {
   // What an agent remembers would reach the next one through the folder Claude Code writes in.
   ...(policy.agent === "claude" ? { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } : {}),
   // OpenCode keeps locks and small settings there; those of the person can only be read from here. Its list of models it fetches in the probe.
-  ...(policy.agent === "opencode" ? { XDG_STATE_HOME: join(mac ? realPathOf(tmp) : "/tmp", "state"), ...(policy.role === "probe" ? {} : { OPENCODE_DISABLE_MODELS_FETCH: "true" }) } : {}),
+  ...(policy.agent === "opencode" ? { XDG_STATE_HOME: join(mac ? realPathOf(tmp) : "/tmp", "state"), ...(policy.role === "probe" ? {} : { OPENCODE_DISABLE_MODELS_FETCH: "true" }), ...emptyHome() } : {}),
 };
 for (const variable of [POLICY_ENV, "ALL_PROXY", "all_proxy", "TMP", "TEMP", ...OFF_THE_AGENT]) delete inner[variable];
 

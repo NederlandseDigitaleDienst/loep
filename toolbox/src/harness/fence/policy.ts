@@ -37,6 +37,8 @@ export interface Policy {
   keep: string[];
   /** What the agent may not read. */
   hide: string[];
+  /** Folders of the person that have nothing to do with a run: not to be read either, and loep itself never looks whether they are there. */
+  personal: string[];
   /** The origins an inventory may be of; empty when loep does not know the site, and then an inventory is refused. */
   origins: string[];
 }
