@@ -533,3 +533,18 @@ Commit `3164b4a4`: 43 voldoet, 3 afgekeurd en 4 open. Beide vergelijkers noemen 
 - **`aria-modal` past hier niet goed.** De [ARIA Authoring Practices](https://www.w3.org/WAI/ARIA/apg/patterns/dialogmodal/) raden het alleen aan als niemand de pagina erachter kan bedienen en die ook zichtbaar is afgedekt. Dat is een advies en geen eis van WCAG, dus loep schrijft het op als waarneming.
 - **Voorbeeld V8 voor de vergelijkers klopte niet.** Er stond dat een leeg veld volgens de definitie geen invoerfout is. De reden is verbeterd; de klasse is discutabel gebleven, zodat de maat niet tussendoor verschuift.
 - De testsite is niet veranderd. Niet met agents gemeten, en niet in 0.50.0.
+
+## Vierde meting, Lindewaard, 27 december 2026
+
+Commit `3164b4a4`: 90 van de 95 gebreken gevonden, 1 half en 4 gemist, en geen van de 97 bevindingen onterecht. In de derde meting waren het er 92. Twee van de vier gemiste zijn de punten van 3.3.4 die open blijven omdat de run niet mocht versturen.
+
+| Gebrek | Waar het misging | Wat ermee is gedaan |
+|---|---|---|
+| 1.4.10 knop Weigeren op 320 pixels | de verifieerder liet het vervallen: weigeren kan ook via Aanpassen, en de procedure telt een "gelijkwaardige plek" | versie 18: de weg ernaartoe moet op 320 pixels zelf heel in beeld staan. Aanpassen was half afgekapt |
+| 1.3.1 twee tussenkoppen in een uitklapper | ze stonden in het dossier, maar de beoordelaar noemde ze niet, en niemand vroeg ernaar | vette alinea's in wat een knop laat verschijnen, zijn nu een kandidaat (`S-U`) waarover een uitspraak nodig is |
+| 4.1.2 productvenster, half | de verifieerder bevestigde de bevinding, en liet in de eigen tekst de ontbrekende rol van het venster weg | `audit check-verdict` vraagt een reden als een element of plek van de beoordelaar ontbreekt (regelversie 6) |
+
+- **Het komt niet door de strengere regels om iets af te keuren.** Die gelden voor een goedkeuring die wordt omgedraaid en voor een bevinding die een verifieerder zelf toevoegt. Hier keurde de beoordelaar al af. De zin over de gelijkwaardige plek en de eis om bij het vervallen de procedure te citeren, bestonden al voor deze metingen.
+- **Mag een gebrek vervallen omdat er een andere weg is?** Alleen als de procedure dat toestaat, zoals bij 1.4.10. W3C doet dat daar ook: faaltechniek [F102](https://www.w3.org/WAI/WCAG21/Techniques/failures/F102) telt content die anders te bereiken is niet als verlies. De verifieerder moet die weg nu wel zelf bedienen en nagaan of hij hetzelfde gebrek heeft.
+- **Kans op nieuwe onterechte bevindingen is klein.** Geen van de drie maakt van iets goeds een fout: 1.4.10 stelt een eis aan een uitzondering, en de andere twee vragen alleen om een uitspraak of een reden. In de oordelen van deze meting op de vier testsites vraagt de controle dat bij 6 van de 68 bevestigde bevindingen, waaronder deze.
+- Niet met agents gemeten, en niet in 0.50.0.
