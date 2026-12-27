@@ -1057,6 +1057,13 @@ test("procedure 1.2.3 does not take another video for a second version of this o
   assert.match(text, /Een andere video is geen tweede versie, ook niet als die op dezelfde pagina staat/);
 });
 
+test("procedure 4.1.2 lets a layer for the mouse pass only when another control was seen doing the same", () => {
+  const layer = read("procedures/4.1.2.md").split("\n").find((line) => line.includes("Het element is een laag zonder eigen tekst"))!;
+  assert.match(layer, /Bedien het ook, in dezelfde toestand/);
+  assert.match(layer, /`loep focus <ref>` en `loep key Enter`/);
+  assert.match(layer, /door aan 2\.1\.1 in `crossCandidates`/);
+});
+
 test("procedure 2.4.6 asks for the subject or the purpose of a button, as the criterion does", () => {
   const text = read("procedures/2.4.6.md");
   assert.match(text.split("\n").find((line) => line.startsWith("- R3."))!, /beschrijft het onderwerp niet en het doel ook niet/);

@@ -1,0 +1,1 @@
+4.1.2 keurt een klikbare laag achter een paneel alleen nog goed als de beoordelaar zag dat een knop hetzelfde doet. Sluit het paneel alleen met een klik op die laag, dan is dat een bevinding en gaat het ook naar 2.1.1.

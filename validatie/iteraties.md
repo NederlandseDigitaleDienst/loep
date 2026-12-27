@@ -495,3 +495,16 @@ Commit `9248eb4a`: 5 bevindingen (was 8), en geen daarvan is een echt gebrek.
 - **De link `[?]` ging mis in de afmaakronde.** Beoordelaar en verifieerder lieten het punt open, zoals het dossier vraagt. De afmaker mat de link en keurde haar af. Met de oordelen van deze meting weigert de controle alleen die ene bevinding. Aan de procedure van 2.4.4 is niets veranderd, want dat criterium is apart gehouden.
 - **2.1.1 en 4.1.2 bleven open** door hetzelfde voorleesblok. Dat klopt: loep hield het verzoek tegen en zag het onderdeel dus niet.
 - De nieuwe regels zijn niet met agents gemeten.
+
+## Derde meting, Hollerwoude, 27 december 2026
+
+Commit `9248eb4a`: 43 van de 45 gebreken gevonden, 0 van 54 bevindingen onterecht, 3 discutabel en niets open.
+
+| Gemist | Wat er gebeurde | Wat ermee is gedaan |
+|---|---|---|
+| 1.1.1 ontwerptekening | de beoordelaar zag de tekening en schreef dat de link, het bijschrift en de tabel met kenmerken haar beschrijven; de verifieerder noemt haar niet | was na deze commit al aangepast: een beeldbestand achter een link is nu een kandidaat, met de vraag om per deel de tekst te zoeken |
+| 2.1.1 donkere laag | 2.1.1 noemt de laag niet; bij 4.1.2 schreven beoordelaar en verifieerder dat de knop hetzelfde doet, zonder hem in die toestand te bedienen | 4.1.2 v25: bedien de andere knop met het toetsenbord en zie dat hij hetzelfde doet; doet geen knop dat, dan is het een bevinding en gaat het door naar 2.1.1 |
+
+- **Een muisklik had hier misleid.** De laag ligt over de knop. Op Hollerwoude sluit een klik op de plek van de knop het paneel wel, want de klik raakt de laag. Met focus op de knop en Enter blijft het paneel open. Op Vennewaard sluit het paneel met Enter wel, dus daar blijft de laag goed.
+- **Aan de procedure van 2.1.1 is niets veranderd**, want dat criterium is apart gehouden. Of het gebrek daar terugkomt, hangt af van 4.1.2 die het doorgeeft.
+- De nieuwe regels zijn niet met agents gemeten.
