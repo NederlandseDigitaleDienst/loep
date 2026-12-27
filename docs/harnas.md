@@ -244,6 +244,16 @@ Een agent ziet je bureaublad, documenten, downloads, foto's, films, muziek en pr
 
 Staat loep zelf, een onderzoek of het programma van de agent in zo'n map, bijvoorbeeld in `~/Documents`, dan blijft die hele map leesbaar. Bewaar de sleutel van je provider niet in een van deze mappen, want OpenCode kan hem daar niet lezen.
 
+### Een eigen project per site
+
+Een agent neemt de dichtstbijzijnde git-repository boven zijn werkmap als zijn project. Is je thuismap zelf een repository, ook een lege, dan is dat dus je hele thuismap. OpenCode loopt daar bij de start doorheen en bekijkt de namen van alle mappen en bestanden. Claude Code zet de uitvoer van `git status` in de vraag aan het model, met de namen van je mappen.
+
+Daarom maakt loep van elke werkmap een eigen, lege repository (`.git` in `.loep/<site>/`). Dat gebeurt ook als de grens uit staat. Een agent kan er niets in schrijven. Een onderzoek dat buiten de map van loep staat, krijgt zijn werkmap in `.loep/.elders/`.
+
+Valt de map van loep zelf onder een andere repository, dan meldt `loep doctor` dat achter `git`. Loep heeft daar geen last van, maar andere programma's nemen dan wel die hele map als project.
+
+Claude Code leest ook een `CLAUDE.md` in de mappen boven de werkmap, zoals in je thuismap. Dat verandert hier niet door: zet daar niets in wat het model niet mag zien.
+
 ### Nagaan of de grens staat
 
 `loep doctor` start een programma op de plek van een agent. Dat probeert een poort en een socket te bereiken, buiten zijn mappen te schrijven, een waarneming te vervalsen, een inlog te lezen, in een persoonlijke map te kijken en een ander proces te stoppen. Ook kijkt het of een agent nog wel kan werken. Achter `grens` staat daarna `houdt`, of wat er misging.

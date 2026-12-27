@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { after, test } from "node:test";
 import { AGENTS_LOG, readJudgedOn } from "../../src/lib/judged-on.ts";
 import type { Choice } from "../../src/harness/backend.ts";
@@ -65,13 +65,16 @@ test("een antwoord met JSON in een codeblok of met tekst eromheen leest ook", ()
   assert.equal(jsonIn(""), null);
 });
 
-test("de werkmap van een agent is die van de site, ook buiten de vaste map", () => {
+test("de werkmap van een agent is die van de site, en van een run ergens anders een eigen map bij loep", () => {
   const home = tempDir("waves-");
   const before = process.env["LOEP_HOME"];
   process.env["LOEP_HOME"] = home;
   try {
     assert.equal(workDirFor(join(home, "voorbeeld.nl", "2026-11-28")), join(home, ".loep", "voorbeeld.nl"));
-    assert.equal(workDirFor("/elders/site/2026-11-28"), "/elders/site");
+    const elsewhere = workDirFor("/elders/site/2026-11-28");
+    assert.equal(dirname(elsewhere), join(home, ".loep", ".elders"), "niet in de map van iemand anders");
+    assert.notEqual(workDirFor("/anders/site/2026-11-28"), elsewhere, "twee mappen met dezelfde naam");
+    assert.equal(workDirFor("/elders/site/2026-11-29"), elsewhere, "een volgende ronde van dezelfde site");
   } finally {
     if (before === undefined) delete process.env["LOEP_HOME"];
     else process.env["LOEP_HOME"] = before;

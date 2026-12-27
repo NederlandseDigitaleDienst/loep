@@ -8,6 +8,7 @@ import { WORK_DIR } from "../../lib/workdir.ts";
 import { gateDir } from "../model-gate.ts";
 import { ownConfigHome } from "../opencode-config.ts";
 import { userAuthFile } from "../opencode-data.ts";
+import { ownProject } from "../own-project.ts";
 import { homeDir, repoRoot, stateDir } from "../paths.ts";
 import { AGENT_DIRS, realPathOf, within, type Policy, type Role } from "./policy.ts";
 
@@ -137,6 +138,8 @@ function claudeHome(dir: string): string[] {
 
 /** Put the fence in front of the agent that starts with `env`. The caller closes it once that process is gone. */
 export function fence(env: NodeJS.ProcessEnv, options: FenceOptions): Fence {
+  // Here, because every agent passes here, also with the fence off.
+  const project = ownProject(options.cwd);
   if (fenceIsOff(process.env)) return { env: { ...env, PWD: options.cwd, [FENCE_ENV]: "off" }, entered: () => true, close: () => {} };
   const program = programOnPath(options.agent, env);
   const home = env["HOME"] || homedir();
@@ -149,7 +152,8 @@ export function fence(env: NodeJS.ProcessEnv, options: FenceOptions): Fence {
   const loginInKeychain = process.platform === "darwin" && options.agent === "claude" && !env["ANTHROPIC_API_KEY"] && !env["ANTHROPIC_AUTH_TOKEN"];
 
   const write: string[] = [];
-  const keep = keptOf(work);
+  // The regie may write in her work folder, and git runs what a repository says.
+  const keep = [...keptOf(work), project];
   if (work !== null) write.push(work);
   if (run !== null && options.role !== "probe") {
     const own = options.recheck !== undefined ? [join(options.recheck, WORK_DIR)] : options.compares !== undefined ? [options.compares] : AGENT_DIRS.map((name) => join(run, name));
