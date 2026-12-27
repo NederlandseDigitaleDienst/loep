@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { writeAtomic } from "./atomic.ts";
+import { fenceIsOff } from "./fence/fence.ts";
 import { USER_DATA_HOME_ENV, userDataHome } from "./opencode-data.ts";
 import { stateDir } from "./paths.ts";
 import { looksLikeKey } from "./redact.ts";
@@ -23,8 +24,12 @@ import { looksLikeKey } from "./redact.ts";
  * they set that up themselves: its address, its package and the limits of its models. That entry is copied
  * into the file of loep, and only when every key in it is a reference such as `{env:NAME}`.
  *
- * What loep cannot keep out: `~/.opencode` (OpenCode always reads it), the managed configuration of an
- * organisation, and a start script that sets `OPENCODE_CONFIG` itself.
+ * OpenCode also always reads `~/.opencode`, and follows every link in there: a link to a large folder had it walk
+ * the whole home of the person at every start. Behind the fence it therefore gets an empty home (fence/enter.ts),
+ * and the commands of an agent get the home of the person back from the plugin below.
+ *
+ * What loep cannot keep out: the managed configuration of an organisation, a start script that sets
+ * `OPENCODE_CONFIG` itself, and `~/.opencode` when the person left the fence off.
  */
 
 /** The folder that `XDG_CONFIG_HOME` points at for OpenCode. OpenCode adds `opencode` to it. */
@@ -32,6 +37,9 @@ export const ownConfigHome = (): string => join(stateDir(), "opencode", "xdg");
 
 /** The configuration folder of the person, for the commands an agent runs and for a nested loep. */
 export const USER_CONFIG_HOME_ENV = "LOEP_USER_XDG_CONFIG_HOME";
+/** The home of the person and their `XDG_CACHE_HOME`, for those commands, when OpenCode itself has an empty home. */
+export const USER_HOME_ENV = "LOEP_USER_HOME";
+export const USER_CACHE_HOME_ENV = "LOEP_USER_XDG_CACHE_HOME";
 
 /**
  * The variables only hold for OpenCode itself: a command that an agent runs, such as git or a nested loep,
@@ -46,6 +54,10 @@ export const LoepShellEnvironment = async () => ({
   "shell.env": async (_input, output) => {
     output.env.XDG_CONFIG_HOME = process.env.${USER_CONFIG_HOME_ENV} || undefined;
     output.env.XDG_DATA_HOME = process.env.${USER_DATA_HOME_ENV} || undefined;
+    if (process.env.${USER_HOME_ENV}) {
+      output.env.HOME = process.env.${USER_HOME_ENV};
+      output.env.XDG_CACHE_HOME = process.env.${USER_CACHE_HOME_ENV} || undefined;
+    }
   },
 });
 `;
@@ -217,6 +229,14 @@ export interface UserProvider {
   plugins: boolean;
 }
 
+/** A `{file:~/...}` with the home of the person written out, because OpenCode has another one in a run. */
+export function homeFiles<T>(value: T, source: NodeJS.ProcessEnv = process.env): T {
+  const home = source["HOME"] || homedir();
+  if (typeof value === "string") return value.replace(/\{file:~\/([^}]*)\}/g, (_, path: string) => `{file:${join(home, path)}}`) as T;
+  if (Array.isArray(value)) return value.map((item: unknown) => homeFiles(item, source)) as T;
+  return isObject(value) ? (Object.fromEntries(Object.entries(value).map(([key, item]) => [key, homeFiles(item, source)])) as T) : value;
+}
+
 /**
  * The provider of a model in the global configuration of OpenCode of the person. An error when a file cannot
  * be read, or when a key is written in the provider itself. Neither message repeats a value of the file.
@@ -262,11 +282,12 @@ export function readUserProvider(model: string, source: NodeJS.ProcessEnv = proc
   return { id, definition, files, plugins };
 }
 
-/** What a person should know about `~/.opencode`: OpenCode reads it always, and loep cannot keep it out. */
+/** What a person should know about `~/.opencode`: without the fence OpenCode reads it, and loep cannot keep it out. */
 export function homeOpencodeNl(source: NodeJS.ProcessEnv = process.env): string | null {
+  if (!fenceIsOff(source)) return null;
   const dir = join(source["HOME"] || homedir(), ".opencode");
   const found = ["opencode.json", "opencode.jsonc", "plugin", "plugins", "agent", "agents", "command", "commands", "mode", "modes", "skill", "skills"].filter((name) => existsSync(join(dir, name)));
-  return found.length === 0 ? null : `In ~/.opencode staat ${found.join(", ")}. OpenCode leest die map altijd, ook in een onderzoek, en loep kan dat niet tegenhouden. Haal daar weg wat niet in een onderzoek hoort.`;
+  return found.length === 0 ? null : `In ~/.opencode staat ${found.join(", ")}. Zonder grens leest OpenCode die map ook in een onderzoek, en loep kan dat niet tegenhouden. Haal daar weg wat niet in een onderzoek hoort.`;
 }
 
 /** What `loep setup` tells about the provider it takes over, before the model is asked. */

@@ -21,7 +21,7 @@ import { seal } from "../src/commands/verify.ts";
 import { setFixedReads } from "../src/lib/reads.ts";
 import { appendRunLine, writeFileAtomic, writeJson } from "../src/lib/canonical.ts";
 import { IDLE_SESSION_FILE, LOGIN_SESSION_FILE, RUN_SECRETS_FILE, registerSessionSecrets, renewSessionSecrets, SESSION_COOKIE_SOURCE, sessionWithAliases, setRunLogin, writeLoginFile, type LoginSession } from "../src/lib/login.ts";
-import { endContextSecrets, MAX_EVERY_CHARACTER, MAX_PATTERN_COST, MAX_PREVIOUS, MAX_SLOTS, MIN_BINARY_VALUE, maskBytes, maskText, readPrivate, readSecretEvents, readSecretsFile, registerSecret, scanRun, secretLimitationsNl, secretsLinesNl, Shield, shieldForRun, spellings, type RunSecret } from "../src/lib/secrets.ts";
+import { endContextSecrets, MAX_EVERY_CHARACTER, MAX_PATTERN_COST, MAX_PREVIOUS, MAX_SLOTS, MIN_BINARY_VALUE, maskBytes, maskFile, maskText, readPrivate, readSecretEvents, readSecretsFile, registerSecret, scanRun, secretLimitationsNl, secretsLinesNl, Shield, shieldForRun, spellings, type RunSecret } from "../src/lib/secrets.ts";
 import type { ReceivedMail } from "../src/lib/mailbox.ts";
 import { notHashed } from "../src/lib/seal.ts";
 import { cookieFitsHost } from "../src/lib/timelimits.ts";
@@ -2044,6 +2044,37 @@ test("a file that cannot be read is named, and a seal does not pass over it", as
     await assert.rejects(seal(run), /dicht\.txt/);
   } finally {
     chmodSync(join(run, "dicht.txt"), 0o600);
+    rmSync(run, { recursive: true, force: true });
+  }
+});
+
+test("a binary answer is swapped while it arrives, also where a value lies across two pieces, and gives the same bytes as swapped whole", async () => {
+  const MB = 1024 * 1024;
+  const body = randomBytes(20 * MB);
+  // Around the end of each piece, where the end that waits begins, and twice in a row.
+  for (const at of [100, 8 * MB - 20, 8 * MB - 64 * 1024 - 20, 16 * MB - 64 * 1024 - 7, 16 * MB, 20 * MB - 200]) body.write(TOKEN + TOKEN, at, "latin1");
+  body.write("%PDF-1.7", 0, "latin1");
+  const site = await siteWith((_, response) => void response.writeHead(200, { "content-type": "application/pdf" }).end(body));
+  const run = runOn(site.origin);
+  registerSecret(run, TOKEN, { source: "test", origins: [site.origin] });
+  try {
+    const shield = shieldForRun(run)!;
+    const whole = shield.inwardBody(body, "application/pdf").data;
+    assert.ok(!whole.includes(TOKEN) && whole.includes(shield.secrets[0]!.alias));
+    const got = Buffer.from(await (await shieldedFetch(shield, `${site.origin}/groot.pdf`, {})).arrayBuffer());
+    assert.ok(got.equals(whole));
+    // The second layer, for a file that is on disk already.
+    const path = join(run, "groot.pdf");
+    writeFileSync(path, body);
+    maskFile(path);
+    assert.ok(fs.readFileSync(path).equals(whole));
+    assert.deepEqual(readSecretEvents(run).map((event) => event.kind), ["masked"]);
+    const { mtimeMs } = fs.statSync(path);
+    maskFile(path);
+    assert.equal(fs.statSync(path).mtimeMs, mtimeMs, "a file without a value stays as it is");
+    assert.deepEqual(scanRun(run).hits, []);
+  } finally {
+    await site.close();
     rmSync(run, { recursive: true, force: true });
   }
 });

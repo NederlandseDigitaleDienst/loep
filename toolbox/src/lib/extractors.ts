@@ -23,6 +23,7 @@ import { atNewPlace, contentKey, contentKeyAt, domName, elementPath, indexOnLoad
 import { underFixedLineNl, ZOOM200_MIN_WIDTH, type UnderFixedLine } from "../instruments/overflow.ts";
 import { clearsWhenScrolledNl, MINIMUM_TARGET, spacing } from "../instruments/target.ts";
 import { coversContent, type Overlay } from "../session/recipe.ts";
+import { sameRelativeOrder, type OrderVariant } from "./item-order.ts";
 import { darkScreenshot, DARK_SAME_AS_LIGHT_NL } from "./dark-screenshot.ts";
 
 /**
@@ -2137,13 +2138,6 @@ function componentsPerPageType(run: RunData): Record<string, unknown> {
   };
 }
 
-/** Whether the items two lists share stand in the same order in both. */
-function sameRelativeOrder(first: string[], second: string[]): boolean {
-  const shared = new Set(first.filter((item) => second.includes(item)));
-  const only = (list: string[]): string => [...new Set(list.filter((item) => shared.has(item)))].join(" | ");
-  return only(first) === only(second);
-}
-
 /** What each component shows when it is opened, compared between the page types it stands on (WCAG 3.2.3). */
 function openedComponents(run: RunData): Record<string, unknown> {
   const components = reachedStates(run).filter((state) => state.kind === "component" && (state.perPageType ?? []).filter((row) => row.reached).length > 0);
@@ -2760,37 +2754,64 @@ export const targetSize: Extractor = (run) => {
   };
 };
 
-/** Navigation and other repeated blocks, compared across pages. */
-export const consistency: Extractor = (run) => {
-  const regions = new Map<string, Map<string, string[]>>();
+/** The regions whose content comes back on every page: navigation, header and footer. */
+const REPEATED_REGION = /^(nav|navigation|header|banner|footer|contentinfo)/;
+export const isRepeatedRegion = (region: string | null | undefined): boolean => REPEATED_REGION.test(region ?? "");
+
+const itemName = (element: Element): string => axName(element) || element.text.slice(0, 40);
+
+/** Per repeated region the orders of its links and controls, each with the pages it stands on. */
+export function regionOrders(run: Pick<RunData, "pages">): Map<string, OrderVariant[]> {
+  const regions = new Map<string, Map<string, OrderVariant>>();
   for (const page of run.pages) {
     const byRegion = new Map<string, string[]>();
     for (const element of [...page.facts.links, ...page.facts.controls]) {
-      if (!element.visible || !element.region || !/^(nav|navigation|header|banner|footer|contentinfo)/.test(element.region)) continue;
-      byRegion.set(element.region, [...(byRegion.get(element.region) ?? []), axName(element) || element.text.slice(0, 40)]);
+      if (!element.visible || !element.region || !isRepeatedRegion(element.region)) continue;
+      byRegion.set(element.region, [...(byRegion.get(element.region) ?? []), itemName(element)]);
     }
-    for (const [region, names] of byRegion) {
-      const variants = regions.get(region) ?? new Map<string, string[]>();
-      const signature = names.join(" | ");
-      variants.set(signature, [...(variants.get(signature) ?? []), page.label]);
+    for (const [region, items] of byRegion) {
+      const variants = regions.get(region) ?? new Map<string, OrderVariant>();
       regions.set(region, variants);
+      const signature = JSON.stringify(items);
+      const known = variants.get(signature);
+      if (known) known.pages.push(page.label);
+      else variants.set(signature, { items, pages: [page.label] });
     }
   }
-  const HELP = /contact|hulp|help|vraag|chat|veelgestelde|faq|bel ons|telefoon|klantenservice|mailto:|tel:/i;
-  const helpLinks = group(
+  return new Map([...regions].map(([region, variants]) => [region, [...variants.values()]]));
+}
+
+const HELP = /contact|hulp|help|vraag|chat|veelgestelde|faq|bel ons|telefoon|klantenservice|mailto:|tel:/i;
+
+export interface HelpLink {
+  name: string;
+  href: string | null;
+  region: string | null;
+  underHeading: string | null;
+  pages: string[];
+}
+
+/** The visible links and controls that point at contact, chat, help or frequent questions, one per name, address and region (WCAG 3.2.6). */
+export const helpLinksOf = (run: RunData): HelpLink[] =>
+  group(
     run,
     (page) => [...page.facts.links, ...page.facts.controls].filter((element) => element.visible && HELP.test(`${axName(element)} ${element.text} ${(element as { href?: string | null }).href ?? ""}`)),
-    (element) => `${axName(element) || element.text.slice(0, 40)}|${(element as { href?: string | null }).href ?? ""}|${element.region}`,
-  ).map((entry) => ({ name: axName(entry.example) || entry.example.text.slice(0, 60), href: (entry.example as { href?: string | null }).href ?? null, region: entry.example.region, underHeading: (entry.example as { context?: string }).context ?? null, pages: pagesText(entry.pages, run.pages.length) }));
+    (element) => `${itemName(element)}|${(element as { href?: string | null }).href ?? ""}|${element.region}`,
+  ).map((entry) => ({ name: axName(entry.example) || entry.example.text.slice(0, 60), href: (entry.example as { href?: string | null }).href ?? null, region: entry.example.region, underHeading: (entry.example as { context?: string }).context ?? null, pages: entry.pages }));
+
+/** Navigation and other repeated blocks, compared across pages. */
+export const consistency: Extractor = (run) => {
+  const regions = regionOrders(run);
   return {
     pagesExamined: run.pages.length,
-    helpMechanisms: { note: "Links en knoppen die naar contact, chat, hulp of veelgestelde vragen wijzen, met het paginagebied en de kop waaronder ze staan.", rows: helpLinks },
-    method: "Per pagina is de volgorde van links en knoppen in elk navigatie-, kop- en voetgebied vastgelegd en tussen pagina's vergeleken, in het standaardvenster in de begintoestand. Onder `opened` staat dezelfde vergelijking voor wat een onderdeel toont als het open is, per paginatype.",
+    helpMechanisms: { note: "Links en knoppen die naar contact, chat, hulp of veelgestelde vragen wijzen, met het paginagebied en de kop waaronder ze staan.", rows: helpLinksOf(run).map((row) => ({ ...row, pages: pagesText(row.pages, run.pages.length) })) },
+    method: "Per pagina is de volgorde van links en knoppen in elk navigatie-, kop- en voetgebied vastgelegd en tussen pagina's vergeleken, in het standaardvenster in de begintoestand. `sameOrderOnAllPages` is waar als de items die pagina's delen overal dezelfde onderlinge volgorde hebben; er mogen er dus bij komen of wegvallen. Onder `opened` staat dezelfde vergelijking voor wat een onderdeel toont als het open is, per paginatype.",
     opened: openedComponents(run),
     regions: [...regions.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([region, variants]) => ({
       region,
-      identicalOnAllPages: variants.size === 1 && [...variants.values()][0]!.length === run.pages.length,
-      variants: [...variants.entries()].map(([items, pages]) => ({ items: items.split(" | "), pages: pagesText(pages, run.pages.length) })),
+      identicalOnAllPages: variants.length === 1 && variants[0]!.pages.length === run.pages.length,
+      sameOrderOnAllPages: variants.every((one, index) => variants.slice(index + 1).every((other) => sameRelativeOrder(one.items, other.items))),
+      variants: variants.map(({ items, pages }) => ({ items, pages: pagesText(pages, run.pages.length) })),
     })),
   };
 };
@@ -4211,7 +4232,7 @@ function headingsInStates(run: RunData, criterion: string | undefined): Record<s
 
 /** The landmarks that assistive technology gets: those the tree hides behind an open dialog do not count. */
 const landmarksShown = (facts: Facts): string => landmarkSignature({ ...facts, landmarks: facts.landmarks.filter((landmark) => !landmark.ax?.ignored) });
-const landmarkSignature = (facts: Facts): string => facts.landmarks.map((landmark) => `${landmark.ax?.role ?? landmark.tag}${axName(landmark) ? ` "${axName(landmark)}"` : ""}`).join(" | ");
+export const landmarkSignature = (facts: Facts): string => facts.landmarks.map((landmark) => `${landmark.ax?.role ?? landmark.tag}${axName(landmark) ? ` "${axName(landmark)}"` : ""}`).join(" | ");
 
 /** The sets of landmarks of the opened states that differ from the page each was opened on. */
 function landmarksInStates(run: RunData, criterion: string | undefined): Record<string, unknown> | undefined {

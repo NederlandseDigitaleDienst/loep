@@ -486,6 +486,63 @@ function findersOf(secrets: readonly RunSecret[]): Map<RunSecret, ValueMatcher[]
   );
 }
 
+/** How much of a binary body is searched at a time, and how much of the end of it waits for what follows: more than the longest spelling of a value, each character escaped. */
+const BODY_PIECE = 8 * 1024 * 1024;
+export const LONGEST_SPELLING = 64 * 1024;
+
+/** A binary body on its way back, a piece at a time: what comes out is what `inwardBody` gives for the whole, and a file of a gigabyte is never in memory as a whole. */
+export class InwardPieces {
+  private readonly swap: (data: Buffer) => Buffer;
+  private readonly short: { source: string; found: (text: string) => boolean }[];
+  private waiting: Buffer[] = [];
+  private size = 0;
+  /** From this size on the waiting bytes are searched. */
+  private enough = BODY_PIECE;
+  /** Whether a value was swapped. */
+  changed = false;
+  /** The sources of the short values that stand in it: those stay. */
+  readonly shortFound = new Set<string>();
+
+  constructor(swap: (data: Buffer) => Buffer, short: { source: string; found: (text: string) => boolean }[]) {
+    this.swap = swap;
+    this.short = short;
+  }
+
+  /** Take in bytes and give back those that are done, often none. */
+  push(bytes: Uint8Array): Buffer {
+    this.waiting.push(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+    this.size += bytes.length;
+    return this.size < this.enough ? Buffer.alloc(0) : this.search(false);
+  }
+
+  /** The rest, when nothing follows. */
+  end(): Buffer {
+    return this.search(true);
+  }
+
+  private search(last: boolean): Buffer {
+    const data = Buffer.concat(this.waiting);
+    const text = this.short.some((entry) => !this.shortFound.has(entry.source)) ? data.toString("latin1") : "";
+    for (const entry of this.short) if (!this.shortFound.has(entry.source) && entry.found(text)) this.shortFound.add(entry.source);
+    const whole = this.swap(data);
+    if (whole !== data) this.changed = true;
+    if (last) return this.keep(Buffer.alloc(0), whole);
+    // A value that is not complete yet stands in the end that waits. One that is may not be cut in two either.
+    for (let at = data.length - LONGEST_SPELLING; at > 0; at -= LONGEST_SPELLING) {
+      const done = whole === data ? data.subarray(0, at) : this.swap(data.subarray(0, at));
+      if (whole === data || Buffer.concat([done, this.swap(data.subarray(at))]).equals(whole)) return this.keep(data.subarray(at), done);
+    }
+    return this.keep(data, Buffer.alloc(0));
+  }
+
+  private keep(rest: Buffer, done: Buffer): Buffer {
+    this.waiting = rest.length > 0 ? [Buffer.from(rest)] : [];
+    this.size = rest.length;
+    this.enough = rest.length + BODY_PIECE;
+    return done;
+  }
+}
+
 export class Shield {
   readonly secrets: readonly RunSecret[];
   private readonly guarded: Map<string, string>;
@@ -581,6 +638,12 @@ export class Shield {
     const text = data.toString("latin1");
     const shortFound = [...new Set(this.toAlias.filter((entry) => entry.short && entry.pattern.found(text)).map((entry) => entry.source))];
     return { data: this.swapped(data, this.toAlias.filter((entry) => !entry.short)), shortFound };
+  }
+
+  /** The same for a binary body that is too large to hold. */
+  inwardPieces(): InwardPieces {
+    const long = this.toAlias.filter((entry) => !entry.short);
+    return new InwardPieces((data) => this.swapped(data, long), this.toAlias.filter((entry) => entry.short).map((entry) => ({ source: entry.source, found: (text) => entry.pattern.found(text) })));
   }
 
   /** The id of the guarded address at this address, or null when it is none. Two addresses can differ only in their fragment, and a browser does not always name it. */
@@ -1093,12 +1156,45 @@ export function maskBytes(path: string, data: Uint8Array, contentType?: string):
   return safe;
 }
 
-/** The same for a file that is already on disk, such as a download, with the type it came with when that is known. */
+/** The same for a file that is already on disk, such as a download, with the type it came with when that is known. A binary file is read in pieces: it can be a gigabyte. */
 export function maskFile(path: string, contentType?: string): void {
-  if (!maskFor(path)) return;
-  const data = readFileSync(path);
-  const safe = maskBytes(path, data, contentType);
-  if (safe !== data && !Buffer.from(safe).equals(data)) writeFileSync(path, safe);
+  const mask = maskFor(path);
+  if (!mask) return;
+  const type = contentType ?? typeOfFile(path);
+  const file = openSync(path, "r");
+  const start = Buffer.alloc(8192);
+  try {
+    if (!isBinaryBody(type, start.subarray(0, readSync(file, start, 0, start.length, 0)))) {
+      const data = readFileSync(path);
+      const safe = maskBytes(path, data, contentType);
+      if (safe !== data && !Buffer.from(safe).equals(data)) writeFileSync(path, safe);
+      return;
+    }
+    const through = (write: (done: Buffer) => void): boolean => {
+      const pieces = mask.shield.inwardPieces();
+      for (let at = 0; ; ) {
+        const bytes = Buffer.alloc(1024 * 1024);
+        const read = readSync(file, bytes, 0, bytes.length, at);
+        if (read === 0) break;
+        at += read;
+        write(pieces.push(bytes.subarray(0, read)));
+      }
+      write(pieces.end());
+      return pieces.changed;
+    };
+    if (!through(() => undefined)) return;
+    const temporary = `${path}.tmp`;
+    const safe = openSync(temporary, "w");
+    try {
+      through((done) => writeFileSync(safe, done));
+    } finally {
+      closeSync(safe);
+    }
+    renameSync(temporary, path);
+    noteMasked(mask.runDir, mask.where);
+  } finally {
+    closeSync(file);
+  }
 }
 
 // ---- For whoever leads the evaluation --------------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { sweepAtOnce } from "../lib/atonce.ts";
+import { DEFAULT_AT_ONCE, sweepAtOnce } from "../lib/atonce.ts";
 import { CALIBRATION, durationNl, type Estimate, type EstimateBasis, estimate, estimateTextNl, type Progress, type RowId, type Scheduling } from "../lib/estimate.ts";
 import type { PageWork, SweepWork } from "../lib/estimate-sweep.ts";
 import { knownCommit } from "../lib/evaluation.ts";
@@ -19,13 +19,10 @@ import { budgetEmptyNl, isLocalHost, writeBudgetNl, writeBudgets, writesForRun }
 import { isReady, isSetUp, statusNl, type VoiceoverStatus } from "../lib/voiceover.ts";
 import { DEFAULT_DAEMON_LIMITS } from "../session/safety.ts";
 
-/** Agents at the same time when nobody says and no session process runs: what the workflow starts by default. */
-const DEFAULT_AT_ONCE = 3;
-
 export interface EstimateOptions {
   /**
    * Agents at the same time; without it the limit of the session process minus the session of whoever leads, or the default of the workflow.
-   * Given, it is also the number of pages the sweep measures at once (`collect --at-once`); without it the sweep is reckoned one page at a time.
+   * Given, it is also the number of pages the sweep measures at once (`collect --at-once`); without it the sweep is reckoned at its default.
    */
   atOnce?: number | undefined;
   /** Count the phases with agents in groups that each wait for their slowest agent, as the workflow did before it had a pool. */
@@ -182,10 +179,11 @@ export function estimateRun(runDir: string, options: EstimateOptions = {}): RunE
   const limit = sessionLimit(runDir);
   const templates = new Set(inventory.pages.map((page) => page.templateHash).filter(Boolean)).size;
   const running = runningSteps(runDir, steps);
-  // The sweep goes as many at once as it is told; without a number, as many as the step that runs, or the last one that went more than one at once.
-  const sweptAtOnce = Object.values(running).at(-1)?.atOnce ?? steps.findLast((step) => ["collect", "contrast", "states"].includes(step.command) && typeof step.atOnce === "number")?.atOnce;
-  const askedSweep = options.atOnce ?? (typeof sweptAtOnce === "number" ? sweptAtOnce : 1);
-  const sweepTogether = sweepAtOnce(runDir, Math.max(1, Math.floor(askedSweep))).atOnce;
+  // The sweep goes as many at once as it is told; without a number, as the step that runs, or as the last one went. A step from before the number was always written went one at a time.
+  const lastSwept = steps.findLast((step) => ["collect", "contrast", "states"].includes(step.command));
+  const sweptAtOnce = Object.values(running).at(-1)?.atOnce ?? (lastSwept ? (lastSwept.atOnce ?? 1) : undefined);
+  const askedSweep = options.atOnce ?? (typeof sweptAtOnce === "number" ? sweptAtOnce : undefined);
+  const sweepTogether = sweepAtOnce(runDir, askedSweep === undefined ? undefined : Math.max(1, Math.floor(askedSweep))).atOnce;
   const pageTypes = index?.walks ? index.walks.length : site?.pageTypes ? site.pageTypes.length : Math.max(1, templates);
   // Before the explorer, a state per page type stands in for the site model.
   const modelStates = site ? (site.blockers?.length ?? 0) + (site.components?.length ?? 0) + (site.processes?.length ?? 0) : pageTypes;

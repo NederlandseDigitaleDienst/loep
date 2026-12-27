@@ -1,0 +1,20 @@
+[package]
+name = "png-exact"
+version = "1.0.0"
+edition = "2021"
+license = "EUPL-1.2"
+description = "Takes a PNG apart into its pixels and the little that is needed to write the same file again, byte for byte"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+preflate-rs = "=0.7.6"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

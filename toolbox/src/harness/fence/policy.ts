@@ -37,6 +37,8 @@ export interface Policy {
   keep: string[];
   /** What the agent may not read. */
   hide: string[];
+  /** Folders of the person that have nothing to do with a run: not to be read either, and loep itself never looks whether they are there. */
+  personal: string[];
   /** The origins an inventory may be of; empty when loep does not know the site, and then an inventory is refused. */
   origins: string[];
   /** The folder of the earlier audit the person named, which `--previous` may read from; null when there is none. */
@@ -125,7 +127,7 @@ export function endpointsOf(policy: Pick<Policy, "agent" | "model" | "role">, en
 /* The commands of loep. */
 
 /** Steps that are of a person, or that take a run away or outside. The harness does the last ones itself. */
-const NOT_FOR_REGIE = new Set(["login", "sign", "publish", "handout", "pack", "unpack"]);
+const NOT_FOR_REGIE = new Set(["login", "sign", "adjust", "publish", "handout", "pack", "unpack"]);
 const FOR_REGIE = new Set<string>(AUDIT_COMMANDS.filter((command) => !NOT_FOR_REGIE.has(command)));
 const FOR_AGENT = new Set(["check-site", "check-gate", "check-walk", "check-verdict", "check-merge", "check-weigh", "check-summary", "check-reading", "check-recheck", "pending", "tasks", "skip", "estimate", "mail"]);
 

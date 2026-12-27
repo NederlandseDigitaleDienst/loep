@@ -166,6 +166,27 @@ test("find, ax, style, html and crop describe one element", async () => {
   observation(crop.id);
 });
 
+test("crop --at draws a piece of an element enlarged, and refuses a piece that is not on it", async () => {
+  await loep("open", ["/opinions.html"]);
+  const chart = await ref("css:#chart");
+  const whole = PNG.sync.read(readFileSync(join(run, (await loep("crop", [chart], { margin: "0" })).image as string)));
+  const piece = await loep("crop", [chart], { at: "10,10,20,20" });
+  const enlarged = PNG.sync.read(readFileSync(join(run, piece.image as string)));
+  assert.deepEqual([enlarged.width, enlarged.height, piece.times], [160, 160, 8]);
+  const colour = (picture: PNG, x: number, y: number): number[] => [...picture.data.subarray((y * picture.width + x) * 4, (y * picture.width + x) * 4 + 3)];
+  const at = colour(whole, 20, 20);
+  assert.ok(colour(enlarged, 80, 80).every((value, channel) => Math.abs(value - at[channel]!) <= 3), "the middle of the piece is that place in the element");
+  const result = observation(piece.id).result as { at: unknown; inImage?: unknown };
+  assert.deepEqual(result.at, { x: 10, y: 10, width: 20, height: 20 });
+  assert.equal(result.inImage, undefined, "a report does not cut its picture from an enlarged piece");
+  // The part of an element that lies outside the window is brought into it.
+  const body = await ref("css:main");
+  const box = (observation((await loep("crop", [body])).id).result as { box: { width: number; height: number } }).box;
+  const low = await loep("crop", [body], { at: `0,${Math.floor(box.height) - 100},200,100` });
+  assert.deepEqual(low.size, "1000x500");
+  assert.match(JSON.stringify((await raw("crop", [chart], { at: "190,30,20,20" })).print), /valt buiten het element/);
+});
+
 test("find reaches html and head when a tag or a selector asks for them, and html reads what it found (#535)", async () => {
   await loep("open", ["/"]);
   assert.equal((await loep("find", ["tag:html"])).total, 1);
@@ -250,6 +271,36 @@ test("reflow, zoom and spacing measure and put the page back", async () => {
   assert.equal(typeof spacing.newlyClipped, "number");
   const after = await loep("style", [await ref("css:h1"), "letter-spacing"]);
   assert.deepEqual(after.style, { "letter-spacing": "normal" }, "the forced spacing is gone again");
+});
+
+test("reflow says what the change of the window closed, and measures a narrow window as it stands", async () => {
+  await loep("open", ["/tooltip.html"], { width: "320" });
+  const closed = await loep("reflow");
+  assert.equal(closed.scrollWidth, 320);
+  assert.equal(closed.closedByResize, undefined, "nothing was open");
+  assert.equal(closed.asItStands, undefined, "both sizes say the same");
+  await loep("click", [await ref("css:#word")]);
+  const open = await loep("reflow");
+  assert.equal(open.horizontalScroll, false, "the note closed when the window changed");
+  assert.deepEqual(open.closedByResize, ["Een bloktijd is een vast deel van de dag."]);
+  assert.match(open.asItStands as string, /^voor het verkleinen, ook 320 breed: schuift opzij \(inhoud 4\d\d px breed\)$/);
+  assert.match(open.closedNote as string, /geldt `asItStands`/);
+  // From a wide window the narrow layout hides a line by itself, which is not a closed part; what stays away afterwards is.
+  await loep("open", ["/tooltip.html"]);
+  assert.equal((await loep("reflow")).closedByResize, undefined);
+  await loep("click", [await ref("css:#once")]);
+  const wide = await loep("reflow");
+  assert.deepEqual(wide.closedByResize, ["Dit paneel sluit als het venster verandert."]);
+  assert.equal(wide.asItStands, undefined);
+  assert.match(wide.closedNote as string, /--width 320 --state/);
+});
+
+test("leaving a field shows its message and whether a live region says it (4.1.3)", async () => {
+  await loep("open", ["/leave-field.html"]);
+  await loep("type", [await ref("css:#mail"), "invalid-email"]);
+  const left = await loep("key", ["Tab"]);
+  assert.deepEqual(left.appeared, ["Vul een e-mailadres in."]);
+  assert.equal(left.live, undefined, "no live region: the visitor hears nothing");
 });
 
 test("contrast measures the lines and areas of an svg drawing, grouped by colour (#324)", async () => {

@@ -54,15 +54,6 @@
     "issue": 854,
     "why": "NOT_JUDGED"
   },
-  "documents/*/facts.json:pdf.counts": {
-    "children": [
-      "fields",
-      "headings",
-      "tables"
-    ],
-    "issue": 854,
-    "why": "NOT_JUDGED"
-  },
   "documents/*/facts.json:pdf.pageText": {
     "children": [
       "[].notInTextLayer",

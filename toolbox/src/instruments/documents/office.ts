@@ -1,7 +1,8 @@
-import { readFile } from "node:fs/promises";
+import { closeSync, fstatSync, openSync } from "node:fs";
 import { posix } from "node:path";
-import type { DocumentFacts, DocumentHeading, DocumentImage, DocumentKind, DocumentLink, DocumentTable, OfficeFacts } from "../../lib/documents.ts";
-import { allText, child, childrenNamed, descendants, elements, first, openZip, parseXml, type XmlNode, type Zip } from "./zipxml.ts";
+import { readAt } from "./bounds.ts";
+import { BeyondLimit, type DocumentFacts, type DocumentHeading, type DocumentImage, type DocumentKind, type DocumentLink, type DocumentTable, type OfficeFacts } from "../../lib/documents.ts";
+import { allText, child, childrenNamed, descendants, elements, first, MAX_PART_BYTES, openZip, parseXml, type XmlNode, type Zip } from "./zipxml.ts";
 
 /**
  * What can be read from the XML of an office file: OOXML (docx, pptx, xlsx) and ODF (odt,
@@ -10,7 +11,7 @@ import { allText, child, childrenNamed, descendants, elements, first, openZip, p
  */
 
 export interface OfficeMeasurement {
-  facts: Pick<DocumentFacts, "title" | "language" | "pages" | "headings" | "images" | "tables" | "links" | "fields" | "notMeasuredNl"> & { office: OfficeFacts };
+  facts: Pick<DocumentFacts, "title" | "language" | "pages" | "headings" | "images" | "tables" | "links" | "fields" | "notMeasuredNl" | "partialNl"> & { office: OfficeFacts };
   text: string;
 }
 
@@ -389,14 +390,36 @@ function measureOdf(zip: Zip, kind: "odt" | "odp" | "ods"): { out: Collected; la
 
 /** Measure one office file. Throws when the file cannot be opened; the message is Dutch and goes into the facts. */
 export async function measureOffice(file: string, kind: DocumentKind): Promise<OfficeMeasurement> {
-  const zip = openZip(await readFile(file));
+  const fd = openSync(file, "r");
+  try {
+    return measureZip(openZip({ length: fstatSync(fd).size, at: (from, length) => readAt(fd, from, length) }), kind);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** The kind-specific part, with a file whose main part was cut off so early that nothing can be told from it kept apart from a broken one. */
+function measureKind(zip: Zip, kind: DocumentKind) {
+  try {
+    return kind === "docx" ? measureDocx(zip) : kind === "pptx" ? measurePptx(zip) : kind === "xlsx" ? measureXlsx(zip) : kind === "odt" || kind === "odp" || kind === "ods" ? measureOdf(zip, kind) : null;
+  } catch (error) {
+    if (zip.cut.size > 0) throw new BeyondLimit(tooLargeNl([...zip.cut]));
+    throw error;
+  }
+}
+
+const tooLargeNl = (parts: string[]): string => `${parts.length === 1 ? `het onderdeel ${parts[0]} in het bestand is` : `de onderdelen ${parts.join(", ")} in het bestand zijn`} groter dan de ${MAX_PART_BYTES / 1024 / 1024} MB die loep per onderdeel inleest`;
+
+function measureZip(zip: Zip, kind: DocumentKind): OfficeMeasurement {
   const core = coreProperties(zip);
-  const measured = kind === "docx" ? measureDocx(zip) : kind === "pptx" ? measurePptx(zip) : kind === "xlsx" ? measureXlsx(zip) : kind === "odt" || kind === "odp" || kind === "ods" ? measureOdf(zip, kind) : null;
+  const measured = measureKind(zip, kind);
   if (!measured) throw new Error(`de soort ${kind} wordt niet ingelezen`);
   const { out } = measured;
   const cap = <T>(items: T[]): T[] => items.slice(0, MAX_ITEMS);
   const alternatives = out.images.filter((image) => image.alt).map((image) => image.alt!);
   out.notMeasured.push("Gelezen is wat in het bestand staat. Hoe een kantoorpakket het aan hulpsoftware geeft, en hoe het eruitziet, is niet gemeten: er is geen kantoorpakket gebruikt en er is geen beeld van het document.");
+  const partialNl = zip.cut.size > 0 ? [`Van het document is een deel gelezen, want ${tooLargeNl([...zip.cut])}. Daarvan is alleen het begin gelezen: wat verderop staat, ook koppen, afbeeldingen, tabellen en links, is niet gelezen en niet geteld.`] : [];
+  out.notMeasured.push(...partialNl);
   return {
     facts: {
       title: (measured as { title?: string | null }).title ?? core.title,
@@ -408,6 +431,7 @@ export async function measureOffice(file: string, kind: DocumentKind): Promise<O
       links: cap(out.links),
       fields: [],
       notMeasuredNl: out.notMeasured,
+      ...(partialNl.length > 0 ? { partialNl } : {}),
       office: { ...out.office, fakeHeadings: cap(out.office.fakeHeadings) },
     },
     text: `${out.text.join("\n")}\n${alternatives.length > 0 ? `\n=== tekstalternatieven ===\n${alternatives.join("\n")}\n` : ""}`,

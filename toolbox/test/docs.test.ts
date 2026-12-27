@@ -1063,6 +1063,32 @@ test("procedure 3.3.4 leaves a held-back request open only after the decision ru
   assert.match(step, /Pas eerst de beslisregels toe; keurt geen daarvan af, dan blijft het een open punt `versturen niet toegestaan:`/);
 });
 
+test("procedure 1.2.3 does not take another video for a second version of this one", () => {
+  const text = read("procedures/1.2.3.md");
+  assert.match(text.split("\n").find((line) => line.startsWith("- R1."))!, /geen tweede versie van deze video met audiodescriptie \(een andere video telt niet/);
+  assert.match(text, /Een andere video is geen tweede versie, ook niet als die op dezelfde pagina staat/);
+});
+
+test("procedure 4.1.2 lets a layer for the mouse pass only when another control was seen doing the same", () => {
+  const layer = read("procedures/4.1.2.md").split("\n").find((line) => line.includes("Het element is een laag zonder eigen tekst"))!;
+  assert.match(layer, /Bedien het ook, in dezelfde toestand/);
+  assert.match(layer, /`loep focus <ref>` en `loep key Enter`/);
+  assert.match(layer, /door aan 2\.1\.1 in `crossCandidates`/);
+});
+
+test("procedure 2.4.6 asks for the subject or the purpose of a button, as the criterion does", () => {
+  const text = read("procedures/2.4.6.md");
+  assert.match(text.split("\n").find((line) => line.startsWith("- R3."))!, /beschrijft het onderwerp niet en het doel ook niet/);
+  assert.match(text, /het woord "menu" is niet verplicht/);
+});
+
+test("procedure 3.3.4 stays open for a login only when the run did not log in", () => {
+  const rule = (id: string): string => read("procedures/3.3.4.md").split("\n").find((line) => line.startsWith(`- ${id}.`))!;
+  assert.match(rule("R4"), /geen inlog gevonden of de run is ingelogd/);
+  assert.match(rule("R5"), /geen inlog op of de run is ingelogd/);
+  assert.match(rule("R6"), /er is een inlog en de run is niet ingelogd/);
+});
+
 test("procedure 3.3.4 does not fail on a sentence that only says an action cannot be undone", () => {
   const text = read("procedures/3.3.4.md");
   const rules = text.slice(text.indexOf("## Beslisregels"), text.indexOf("## Bewijs bij goedkeuring"));

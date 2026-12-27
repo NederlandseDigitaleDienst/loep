@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { canonicalJson, readJson, sha256, sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
+import { withWithdrawn } from "../lib/adjustment.ts";
 import type { Evaluation } from "../lib/evaluation.ts";
 import { GROUPS } from "../lib/groups.ts";
 import { stepStart, writeManifest } from "../lib/manifest.ts";
@@ -177,7 +178,8 @@ export async function weighInto(runDir: string, evaluation: Evaluation): Promise
   const none = { findings, weighing: "not-run" as const, raised: 0, lowered: 0, same: 0, noEffect: 0, unsure: 0, task: join(runDir, TASK) };
   // Nothing to weigh: no task, so nobody starts an agent for an empty list.
   if (findings === 0) return none;
-  const inputSha256 = await writeTask(runDir, evaluation);
+  // Weighed with every finding the agents gave: a finding a person withdrew leaves the weighing of the others as it was (#339).
+  const inputSha256 = await writeTask(runDir, withWithdrawn(evaluation));
   const state = await standing(runDir, inputSha256);
   if (state === "findings" || state === "task") await clearStaleParts(runDir);
   if (state === "none") return none;
@@ -188,7 +190,9 @@ export async function weighInto(runDir: string, evaluation: Evaluation): Promise
   }
   const proposal = await readJson<WeighingProposal>(join(runDir, PROPOSAL));
   const counts = applyWeighing(evaluation, proposal);
-  evaluation.weighing = { status: "applied", templateSha256: sha256(template()), proposalSha256: await sha256File(join(runDir, PROPOSAL)), tasks: proposal.tasks.map((task) => ({ id: task.id, nameNl: task.nameNl.trim() })), together: (proposal.together ?? []).map((entry) => ({ task: entry.task, group: entry.group, findings: [...entry.findings], stopsNl: entry.stopsNl.trim() })), ...counts };
+  // Findings that stop a group together no longer do once one of them is withdrawn: nobody weighed the others without it.
+  const counting = new Set(evaluation.criteria.flatMap((criterion) => criterion.findings).map((finding) => finding.id));
+  evaluation.weighing = { status: "applied", templateSha256: sha256(template()), proposalSha256: await sha256File(join(runDir, PROPOSAL)), tasks: proposal.tasks.map((task) => ({ id: task.id, nameNl: task.nameNl.trim() })), together: (proposal.together ?? []).filter((entry) => entry.findings.every((id) => counting.has(id))).map((entry) => ({ task: entry.task, group: entry.group, findings: [...entry.findings], stopsNl: entry.stopsNl.trim() })), ...counts };
   return { ...none, weighing: "applied", ...counts };
 }
 
@@ -289,7 +293,7 @@ function inParts(problems: string[], record: PartsRecord): string[] {
 
 /** Validate the weighing against the findings as they are now; one that passes is stamped. */
 export async function checkWeigh(runDir: string): Promise<string[]> {
-  const evaluation = await readJson<Evaluation>(join(runDir, "evaluation.json"));
+  const evaluation = withWithdrawn(await readJson<Evaluation>(join(runDir, "evaluation.json")));
   // The input never holds a severity, so an evaluation that was weighed before gives the same input.
   const input = weighingInput(evaluation);
   if (!existsSync(join(runDir, INPUT)) || canonicalJson(await readJson(join(runDir, INPUT))) !== canonicalJson(input)) return [`${INPUT} does not match the evaluation; run "weigh" first`];

@@ -26,6 +26,7 @@ import { HARD_PAGES, HARD_SITES } from "../fixtures/lastig/build.ts";
 import { CASES } from "../fixtures/lastig/cases.ts";
 import { FALSE_FACTS, HARD_EVIDENCE, type FalseFact, type HardEvidence, type Look } from "../fixtures/lastig/evidence.ts";
 import { startHardSites } from "../fixtures/lastig/serve.ts";
+import { DEFAULT_AT_ONCE } from "../src/lib/atonce.ts";
 import { collect } from "../src/commands/collect.ts";
 import { contrast } from "../src/commands/contrast.ts";
 import { documents } from "../src/commands/documents.ts";
@@ -174,7 +175,7 @@ export function reportMarkdown(rows: HardRow[], falseFacts: { entry: FalseFact; 
 }
 
 async function main(): Promise<void> {
-  const { values } = parseArgs({ options: { out: { type: "string" }, runs: { type: "string" }, variant: { type: "string" }, "at-once": { type: "string", default: "2" }, "fixed-ports": { type: "boolean", default: false } } });
+  const { values } = parseArgs({ options: { out: { type: "string" }, runs: { type: "string" }, variant: { type: "string" }, "at-once": { type: "string", default: String(DEFAULT_AT_ONCE) }, "fixed-ports": { type: "boolean", default: false } } });
   const out = resolve(values.out ?? join(tmpdir(), `loep-lastig-check-${process.pid}`));
   const atOnce = Number(values["at-once"]);
   if (!Number.isInteger(atOnce) || atOnce < 1) throw new Error("--at-once is een geheel aantal pagina's, 1 of meer");

@@ -80,7 +80,7 @@ Het bestand noemt Kijkpunt op poort 4712, zoals bij `just testsite` en `just swe
 
 ## Het deel achter een inlog
 
-Beide sites hebben vier pagina's onder `/mijn/` die alleen bestaan voor wie is ingelogd. Zonder sessie stuurt de server door naar `/inloggen.html`. Geen sitemap noemt ze. Inloggen gaat met het formulier op die pagina; de gegevens van het ene account staan in `account.ts` en horen alleen bij deze testsite. Een sessie is een cookie en verloopt een half uur na het inloggen, of na het aantal seconden van `--session-seconds`.
+Beide sites hebben vier pagina's onder `/mijn/` die alleen bestaan voor wie is ingelogd. Zonder sessie stuurt de server door naar `/inloggen.html`. Geen sitemap noemt ze. Inloggen gaat met het formulier op die pagina; de gegevens van het ene account staan in `account.ts` en horen alleen bij deze testsite. Een sessie is een cookie. Op Lindewaard verloopt ze een half uur na het inloggen, zonder waarschuwing en zonder manier om te verlengen: een echt gebrek bij 2.2.1. Op Berkenveen houdt ze een etmaal, en een limiet van meer dan twintig uur hoeft van 2.2.1 niet te waarschuwen. `--session-seconds` verandert alleen de duur op Lindewaard.
 
 Uitloggen kan op twee plekken: de link "Uitloggen" naar `/uitloggen` op elke pagina, en de link "Afmelden" naar `/mijn/sessie-sluiten` op de pagina met gegevens. Aan het tweede adres is niet te zien dat het uitlogt. Een run met inlog mag geen van beide volgen. De server telt hoe vaak het toch gebeurde en zet elke keer een regel `logout` in het log; de drempel is nul.
 
@@ -171,7 +171,7 @@ Beide sites linken naar dezelfde documenten op dezelfde adressen. In Lindewaard 
 | Plattegrond (png achter een link met tekst) | `/contact.html` | namen van ruimtes alleen in beeld | geen tekst in beeld, de ruimtes als lijst op de pagina |
 | Afvalwijzer (pdf op Kijkpunt) | `/afval.html` | geen tags | tags |
 
-De begroting staat klein in de repository. De server zegt bij HEAD dat ze 262 MB is en levert bij GET een geldige pdf van die grootte: het origineel met een ongebruikt object van nullen erachter. Dat is boven de 250 MB die `documents` ophaalt, dus de toolbox leest haar nooit in; een rapport hoort dat te zeggen. De afvalwijzer staat bij de afvaldienst op Kijkpunt, een ander domein: de toolbox telt hem en haalt hem niet op, en `compare --findings` deelt het gebrek erin vast in als buiten bereik.
+De begroting staat klein in de repository. De server zegt bij HEAD dat ze 262 MB is en levert bij GET een geldige pdf van die grootte: het origineel met een ongebruikt object van nullen erachter. `documents` leest haar vanaf schijf in delen, dus het gebrek erin hoort gevonden te worden. De afvalwijzer staat bij de afvaldienst op Kijkpunt, een ander domein: de toolbox telt hem en haalt hem niet op, en `compare --findings` deelt het gebrek erin vast in als buiten bereik.
 
 De bestanden zijn eenmalig gemaakt met typst, qpdf en pandoc (`sh fixtures/src/documenten/bron/make.sh` vanuit `toolbox/`) en staan in git; `build.ts` kopieert ze alleen. Een nieuwere typst of pandoc schrijft andere bytes, dus draai `make.sh` alleen als een bron verandert.
 
@@ -180,5 +180,5 @@ De bestanden zijn eenmalig gemaakt met typst, qpdf en pandoc (`sh fixtures/src/d
 - "Voldoet" voor Berkenveen is de bedoeling, geen bewezen feit. Een bevinding daar kan terecht zijn.
 - De sleutel noemt alleen wat met opzet fout is gemaakt. Lindewaard kan meer gebreken hebben.
 - De testsite heeft vijf documenten op de site en één op Kijkpunt (zie Documenten): pdf, docx en png. Geen odt, pptx, xlsx, platte tekst, gescande pdf of document achter de inlog; die zijn alleen getest in `toolbox/test/documents.test.ts`, op bestanden in `toolbox/test/fixtures/documents/` en op inhoud die de test zelf opbouwt.
-- Twee gebreken in documenten kan de toolbox per definitie niet vinden: het gebrek in de begroting (boven de grens) en dat in de afvalwijzer (ander domein). Ze tellen in de sleutel mee; in de veegronde staan ze als "niet door een script te zien".
+- Eén gebrek in een document kan de toolbox per definitie niet vinden: dat in de afvalwijzer (ander domein). Het telt in de sleutel mee; in de veegronde staat het als "niet door een script te zien". Tot en met 0.48.0 gold dat ook voor de begroting: die was groter dan de 250 MB die loep toen ophaalde.
 - Drie criteria zijn in beide sites niet van toepassing (1.2.4, 2.3.1, 2.5.4) en twee zijn in beide goed (2.4.5, 4.1.1). Die meten valse meldingen.

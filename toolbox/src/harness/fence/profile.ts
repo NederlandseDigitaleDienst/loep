@@ -62,7 +62,7 @@ export function bwrapArgs(policy: Policy, endpoints: Endpoints): string[] {
   for (const path of needed(policy)) args.push("--ro-bind", path, path);
   for (const path of policy.write) if (existsSync(path)) args.push("--bind", path, path);
   for (const path of policy.keep) if (existsSync(path)) args.push("--ro-bind", path, path);
-  for (const path of policy.hide) {
+  for (const path of [...policy.hide, ...policy.personal]) {
     if (!existsSync(path)) continue;
     if (statSync(path).isDirectory()) args.push("--tmpfs", path);
     else args.push("--ro-bind", "/dev/null", path);
@@ -99,5 +99,7 @@ export function seatbeltProfile(policy: Policy, endpoints: Endpoints, proxyPort:
     ...rule("allow file-write*", [...policy.write, realPathOf(boxTmp(policy)), "/private/tmp"]),
     ...rule("deny file-write*", [...policy.keep, ...needed(policy).filter((path) => path === repoRoot)]),
     ...rule("deny file-read* file-write*", policy.hide),
+    // Always as a folder: looking what it is would be the access that macOS asks the person about.
+    ...(policy.personal.length === 0 ? [] : [`(deny file-read* file-write* ${policy.personal.map((path) => `(subpath ${quoted(path)})`).join(" ")})`]),
   ].join("\n");
 }

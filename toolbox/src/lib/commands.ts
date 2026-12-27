@@ -36,6 +36,7 @@ export const AUDIT_COMMANDS = [
   "check-summary",
   "check-reading",
   "answer",
+  "adjust",
   "render",
   "publish",
   "recheck",
@@ -88,7 +89,7 @@ export const STEPS_WITHOUT_A_SITE = ["inventory", "mail", "voiceover", "gaps", "
  * window of the test account, and the harness knows the login of that site and what to resume afterwards.
  * With `recheck` it also starts the agent, on the model of the run. With `--run` they are the bare step.
  */
-export const HANDED_OVER_COMMANDS = ["login", "answer", "sign", "decide", "statement", "recheck"] as const;
+export const HANDED_OVER_COMMANDS = ["login", "answer", "adjust", "sign", "decide", "statement", "recheck"] as const;
 
 export const NAMESPACES = { audit: AUDIT_COMMANDS, dev: DEV_COMMANDS } as const;
 export type Namespace = keyof typeof NAMESPACES;

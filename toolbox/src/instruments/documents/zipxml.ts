@@ -1,5 +1,4 @@
-import { inflateRawSync } from "node:zlib";
-import { BeyondLimit } from "../../lib/documents.ts";
+import { constants, inflateRawSync } from "node:zlib";
 
 /**
  * Reading office files with what Node has. An OOXML or ODF file is a zip archive of XML
@@ -7,27 +6,43 @@ import { BeyondLimit } from "../../lib/documents.ts";
  * that keeps element names as the file writes them, prefix included ("w:p", "text:h").
  */
 
-/** No part of an office file is unpacked beyond this; a larger one is not read. */
+/** No part of an office file is unpacked whole beyond this; of a larger one the start is read. */
 export const MAX_PART_BYTES = 64 * 1024 * 1024;
+/** The start of a part that is too large: at most this much of it, unpacked. */
+const START_BYTES = 16 * 1024 * 1024;
+
+/** The bytes of an archive, from memory or from disk: a presentation can hold hundreds of megabytes of video that nobody reads here. */
+export interface ArchiveBytes {
+  length: number;
+  at(from: number, length: number): Buffer;
+}
+const inMemory = (bytes: Buffer): ArchiveBytes => ({ length: bytes.length, at: (from, length) => bytes.subarray(from, from + length) });
 
 export interface Zip {
   names: string[];
-  /** The bytes of one part; null when the archive has no such part. Throws on a part that is too large or packed in a way that is not read. */
+  /** The parts of which only the start was read, because they are too large. */
+  cut: Set<string>;
+  /** The bytes of one part, or the start of a part that is too large (then its name is in `cut`); null when the archive has no such part. Throws on a part packed in a way that is not read. */
   read: (name: string) => Buffer | null;
   text: (name: string) => string | null;
 }
 
-export function openZip(bytes: Buffer): Zip {
+export function openZip(source: Buffer | ArchiveBytes): Zip {
+  const archive = Buffer.isBuffer(source) ? inMemory(source) : source;
+  const tail = archive.at(Math.max(0, archive.length - 22 - 65_535), 22 + 65_535);
   let end = -1;
-  for (let at = bytes.length - 22; at >= Math.max(0, bytes.length - 22 - 65_535); at--) {
-    if (bytes.readUInt32LE(at) === 0x06054b50) {
+  for (let at = tail.length - 22; at >= 0; at--) {
+    if (tail.readUInt32LE(at) === 0x06054b50) {
       end = at;
       break;
     }
   }
   if (end < 0) throw new Error("het bestand is geen zip-archief; een kantoorbestand van deze soort hoort dat te zijn");
-  const count = bytes.readUInt16LE(end + 10);
-  let at = bytes.readUInt32LE(end + 16);
+  const count = tail.readUInt16LE(end + 10);
+  // The list of parts, from where the archive says it starts up to its end record.
+  const listed = tail.readUInt32LE(end + 16);
+  const bytes = archive.at(listed, Math.min(MAX_PART_BYTES, Math.max(0, archive.length - tail.length + end - listed)));
+  let at = 0;
   const entries = new Map<string, { method: number; packed: number; size: number; offset: number }>();
   for (let index = 0; index < count && at + 46 <= bytes.length; index++) {
     if (bytes.readUInt32LE(at) !== 0x02014b50) break;
@@ -36,25 +51,38 @@ export function openZip(bytes: Buffer): Zip {
     entries.set(name, { method: bytes.readUInt16LE(at + 10), packed: bytes.readUInt32LE(at + 20), size: bytes.readUInt32LE(at + 24), offset: bytes.readUInt32LE(at + 42) });
     at += 46 + nameLength + bytes.readUInt16LE(at + 30) + bytes.readUInt16LE(at + 32);
   }
+  const cut = new Set<string>();
+  /** The start of a packed part. A tenth of it can unpack to more than all of it may take, so less and less is tried. */
+  const startOfPacked = (packed: Buffer): Buffer => {
+    for (let take = Math.min(packed.length, START_BYTES); take > 0; take = Math.floor(take / 2)) {
+      try {
+        return inflateRawSync(packed.subarray(0, take), { maxOutputLength: START_BYTES, finishFlush: constants.Z_SYNC_FLUSH });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ERR_BUFFER_TOO_LARGE") throw error;
+      }
+    }
+    return Buffer.alloc(0);
+  };
   const read = (name: string): Buffer | null => {
     const entry = entries.get(name);
     if (!entry) return null;
-    const beyondLimit = (): BeyondLimit => new BeyondLimit(`het onderdeel ${name} in het bestand is groter dan de ${MAX_PART_BYTES / 1024 / 1024} MB die loep per onderdeel inleest`);
-    if (entry.size > MAX_PART_BYTES) throw beyondLimit();
-    const start = entry.offset + 30 + bytes.readUInt16LE(entry.offset + 26) + bytes.readUInt16LE(entry.offset + 28);
-    const packed = bytes.subarray(start, start + entry.packed);
-    if (entry.method === 0) return Buffer.from(packed);
-    if (entry.method === 8) {
+    if (entry.method !== 0 && entry.method !== 8) throw new Error(`het onderdeel ${name} is ingepakt op een manier die niet wordt gelezen (methode ${entry.method})`);
+    const header = archive.at(entry.offset, 30);
+    if (header.length < 30) throw new Error(`het onderdeel ${name} staat niet waar het zip-archief zegt: het bestand is niet heel`);
+    const packed = archive.at(entry.offset + 30 + header.readUInt16LE(26) + header.readUInt16LE(28), Math.min(entry.packed, MAX_PART_BYTES));
+    if (entry.size <= MAX_PART_BYTES && entry.packed <= MAX_PART_BYTES) {
+      if (entry.method === 0) return Buffer.from(packed);
       try {
         return inflateRawSync(packed, { maxOutputLength: MAX_PART_BYTES });
       } catch (error) {
         // The archive can give a smaller size than the part has.
-        throw (error as NodeJS.ErrnoException).code === "ERR_BUFFER_TOO_LARGE" ? beyondLimit() : error;
+        if ((error as NodeJS.ErrnoException).code !== "ERR_BUFFER_TOO_LARGE") throw error;
       }
     }
-    throw new Error(`het onderdeel ${name} is ingepakt op een manier die niet wordt gelezen (methode ${entry.method})`);
+    cut.add(name);
+    return entry.method === 0 ? Buffer.from(packed.subarray(0, START_BYTES)) : startOfPacked(packed);
   };
-  return { names: [...entries.keys()], read, text: (name) => read(name)?.toString("utf8") ?? null };
+  return { names: [...entries.keys()], cut, read, text: (name) => read(name)?.toString("utf8") ?? null };
 }
 
 export interface XmlNode {
