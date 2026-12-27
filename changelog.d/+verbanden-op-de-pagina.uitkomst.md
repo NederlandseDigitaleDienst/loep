@@ -1,1 +1,0 @@
-Het dossier geeft bij een link in een geneste lijst de regel erboven (2.4.4), bij een link naar een afbeelding het bijschrift (1.1.1) en bij een tabel het aantal kolommen (1.3.1). Een los blok dat alleen met opmaak een tussenkop is, staat als kandidaat bij 1.3.1.

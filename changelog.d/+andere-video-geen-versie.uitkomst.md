@@ -1,1 +1,0 @@
-1.2.3 keurt een video niet meer goed omdat een andere video op dezelfde pagina dezelfde informatie noemt. Een tweede versie is dezelfde video met een beschrijving erbij, of een versie die de pagina als alternatief aanduidt.

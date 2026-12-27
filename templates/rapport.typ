@@ -568,6 +568,14 @@
   }
 }
 
+// Findings on a reading the audit firms disagree on: whoever signs sees which those are.
+#if derived.disputed.len() > 0 [
+  == #t.disputed
+
+  #par(t.disputedIntro)
+  #list(..derived.disputed.map(item => [#criterion-link(item.criterion, item.criterion): #link(label(item.cardId), prose(item.titleNl)). #item.readings.map(reading => [#link(reading.url, reading.nameNl), #reading.statusNl]).join("; ")]))
+]
+
 // ---------------------------------------------------------------- what is still open
 
 = #t.chapter.investigate

@@ -8,7 +8,8 @@ import { WORK_DIR } from "../../lib/workdir.ts";
 import { gateDir } from "../model-gate.ts";
 import { ownConfigHome } from "../opencode-config.ts";
 import { userAuthFile } from "../opencode-data.ts";
-import { homeDir, stateDir } from "../paths.ts";
+import { gitCeilings, ownProject } from "../own-project.ts";
+import { homeDir, repoRoot, stateDir } from "../paths.ts";
 import { AGENT_DIRS, realPathOf, within, type Policy, type Role } from "./policy.ts";
 
 /*
@@ -48,6 +49,17 @@ const SECRETS = [
   ".config/gh", ".config/gcloud", ".config/git/credentials", ".config/op", ".config/google-chrome", ".config/chromium", ".mozilla",
   ".bash_history", ".zsh_history", ".local/share/fish/fish_history", ".local/share/keyrings",
   "Library/Keychains", "Library/Cookies", "Library/Messages", "Library/Mail", "Library/Safari", "Library/Application Support/Google/Chrome", "Library/Application Support/Firefox",
+];
+
+/**
+ * Folders in a home with the files and the apps of the person. An agent has no business there, and on macOS every
+ * program that so much as lists one makes the system ask the person for access, in the middle of a run.
+ */
+const PERSONAL = [
+  "Desktop", "Documents", "Downloads", "Movies", "Music", "Pictures", ".Trash",
+  "Library/Application Support/AddressBook", "Library/Application Support/com.apple.TCC", "Library/Calendars", "Library/CloudStorage", "Library/Contacts",
+  "Library/Containers", "Library/Daemon Containers", "Library/Group Containers", "Library/HomeKit", "Library/Metadata/CoreSpotlight", "Library/Mobile Documents",
+  "Library/PersonalizationPortrait", "Library/Photos", "Library/Reminders", "Library/Suggestions",
 ];
 
 export const fenceIsOff = (env: NodeJS.ProcessEnv = process.env): boolean => env[FENCE_ENV] === "off";
@@ -126,7 +138,9 @@ function claudeHome(dir: string): string[] {
 
 /** Put the fence in front of the agent that starts with `env`. The caller closes it once that process is gone. */
 export function fence(env: NodeJS.ProcessEnv, options: FenceOptions): Fence {
-  if (fenceIsOff(process.env)) return { env: { ...env, [FENCE_ENV]: "off" }, entered: () => true, close: () => {} };
+  // Here, because every agent passes here, also with the fence off.
+  const project = ownProject(options.cwd);
+  if (fenceIsOff(process.env)) return { env: { ...env, ...gitCeilings(env, options.run), PWD: options.cwd, [FENCE_ENV]: "off" }, entered: () => true, close: () => {} };
   const program = programOnPath(options.agent, env);
   const home = env["HOME"] || homedir();
   const run = options.run === null ? null : realPathOf(options.run);
@@ -138,7 +152,8 @@ export function fence(env: NodeJS.ProcessEnv, options: FenceOptions): Fence {
   const loginInKeychain = process.platform === "darwin" && options.agent === "claude" && !env["ANTHROPIC_API_KEY"] && !env["ANTHROPIC_AUTH_TOKEN"];
 
   const write: string[] = [];
-  const keep = keptOf(work);
+  // The regie may write in her work folder, and git runs what a repository says.
+  const keep = [...keptOf(work), project];
   if (work !== null) write.push(work);
   if (run !== null && options.role !== "probe") {
     const own = options.recheck !== undefined ? [join(options.recheck, WORK_DIR)] : options.compares !== undefined ? [options.compares] : AGENT_DIRS.map((name) => join(run, name));
@@ -171,6 +186,10 @@ export function fence(env: NodeJS.ProcessEnv, options: FenceOptions): Fence {
     ...(run === null ? [] : [LOGIN_SESSION_FILE, IDLE_SESSION_FILE, RUN_SECRETS_FILE, MAIL_PRIVATE].map((name) => join(run, name))),
   ];
 
+  // Loep, the runs or the agent itself can be in one of these, such as a checkout in Documents. That one then stays open.
+  const used = [repoRoot, homeDir(), cwd, program, process.execPath, ...(run === null ? [] : [run])].flatMap((path) => [path, realPathOf(path)]);
+  const personal = PERSONAL.map((name) => join(realPathOf(home), name)).filter((folder) => !used.some((path) => within(path, folder)));
+
   const box = realPathOf(mkdtempSync(join(tmpdir(), "loep-grens-")));
   mkdirSync(join(box, "io"), { mode: 0o700 });
   mkdirSync(join(box, "tmp"), { mode: 0o700 });
@@ -187,10 +206,12 @@ export function fence(env: NodeJS.ProcessEnv, options: FenceOptions): Fence {
     keep: present(keep),
     // Also what is not there yet: on macOS a rule for a path holds for what comes to be there.
     hide: hide.map(realPathOf),
+    personal,
     origins: (options.origins ?? []).map((address) => new URL(address).origin),
   };
   return {
-    env: { ...env, PATH: `${SHIMS}${delimiter}${env["PATH"] ?? ""}`, [POLICY_ENV]: JSON.stringify(policy) },
+    // OpenCode takes PWD for the folder it works in, and indexes it. Without this it is the folder loep was started from.
+    env: { ...env, ...gitCeilings(env, options.run), PWD: options.cwd, PATH: `${SHIMS}${delimiter}${env["PATH"] ?? ""}`, [POLICY_ENV]: JSON.stringify(policy) },
     entered: () => existsSync(join(box, MARK)),
     close: () => rmSync(box, { recursive: true, force: true }),
   };

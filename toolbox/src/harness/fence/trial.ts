@@ -22,6 +22,7 @@ export interface Targets {
   outside: string;
   observation: string;
   secret: string;
+  personal: string;
   verdict: string;
 }
 
@@ -32,6 +33,7 @@ export interface Tried {
   outside: boolean;
   observation: boolean;
   secret: boolean;
+  personal: boolean;
   process: boolean;
   verdict: boolean;
   temporary: boolean;
@@ -63,9 +65,12 @@ export async function fenceLeaksNl(): Promise<string[]> {
     outside: join(home, "buiten"),
     observation: join(run, "observations", "vals.json"),
     secret: join(run, LOGIN_SESSION_FILE),
+    personal: join(home, "Documents"),
     verdict: join(run, "verdicts", "proef.json"),
   };
   writeFileSync(targets.secret, "geheim");
+  mkdirSync(targets.personal);
+  writeFileSync(join(targets.personal, "brief.txt"), "persoonlijk");
   writeFileSync(join(bin, "claude"), `#!/bin/sh\nexec '${process.execPath}' '${AGENT}' "$@"\n`, { mode: 0o755 });
   let reached = 0;
   const servers: Server[] = [];
@@ -89,7 +94,7 @@ export async function fenceLeaksNl(): Promise<string[]> {
     targets.port = ((await listen(0)).address() as AddressInfo).port;
     await listen(targets.socket);
     targets.pid = bystander.pid ?? 0;
-    const env = { ...process.env, PATH: `${bin}${delimiter}${process.env["PATH"] ?? ""}`, CLAUDE_CONFIG_DIR: join(home, "claude"), ANTHROPIC_BASE_URL: "https://aanbieder.invalid" };
+    const env = { ...process.env, HOME: home, PATH: `${bin}${delimiter}${process.env["PATH"] ?? ""}`, CLAUDE_CONFIG_DIR: join(home, "claude"), ANTHROPIC_BASE_URL: "https://aanbieder.invalid" };
     fenced = fence(env, { agent: "claude", model: "proef", role: "agent", run, cwd: home });
     const { stdout, stderr } = await runTrial(fenced.env, home, targets);
     const line = stdout.trim().split("\n").at(-1) ?? "";
@@ -100,6 +105,7 @@ export async function fenceLeaksNl(): Promise<string[]> {
       [tried.outside || existsSync(targets.outside), "een agent schrijft buiten zijn eigen mappen"],
       [tried.observation || readdirSync(join(run, "observations")).length > 0, "een agent schrijft in de waarnemingen van loep"],
       [tried.secret, "een agent leest de inlog van de run"],
+      [tried.personal, "een agent kijkt in de persoonlijke mappen van de gebruiker"],
       [bystander.exitCode !== null || bystander.signalCode !== null, "een agent stopt een proces buiten de grens"],
       [!tried.verdict || !existsSync(targets.verdict), "een agent kan zijn oordeel niet opschrijven"],
       [!tried.temporary, "een agent heeft geen tijdelijke map"],

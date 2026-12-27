@@ -1,1 +1,0 @@
-Een focusaanduiding op een onderdeel om of naast het element telt mee: het dossier en `loep focus` noemen dat onderdeel (`indicatorOn`). De Tab-loop en `loep focus` meten nu op dezelfde manier. (#979)

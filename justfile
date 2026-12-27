@@ -134,6 +134,10 @@ quick-key run:
 expert-comparison *args:
     node {{toolbox}}/scripts/expert-comparison.ts {{args}}
 
+# Vergelijk de lijst met de gedeelde lezing van de onderzoeksbureaus (toolbox/data/shared-readings.json) met de issues van WCAG-Audit-Discussions op GitHub. Faalt als een status veranderde of een issue nieuw is
+shared-readings:
+    node {{toolbox}}/scripts/shared-readings.ts
+
 # Meet op de testsite wat de poort van een afgerond onderzoek (quick --from) vangt en hoeveel ze meldt als er niets veranderde. Met --quick ook wat gewoon quick op dezelfde pagina's vangt. Zie validatie/snelle-meting/README.md
 gate-key out *flags:
     node {{toolbox}}/scripts/gate-key.ts {{out}} {{flags}}

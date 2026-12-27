@@ -23,6 +23,7 @@ path = [
   "**.yaml",
   "**.yml",
   "**.toml",
+  "**.ini",
   "**.py",
   "**.sh",
   "**.applescript",

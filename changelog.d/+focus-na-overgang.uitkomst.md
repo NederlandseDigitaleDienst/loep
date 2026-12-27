@@ -1,1 +1,0 @@
-De focusmeting wacht tot een lopende overgang klaar is, zodat een skiplink die in beeld schuift niet als "buiten beeld" telt. Een item verderop in een menu dat scrolt, heet in een sessie niet meer "bedekt". (#981)

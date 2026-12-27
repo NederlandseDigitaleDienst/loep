@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, statfsSync } from "node:fs";
 import { homedir } from "node:os";
+import { join } from "node:path";
 import { sizeNl } from "../lib/pack.ts";
 import { bytesUnder, dataRoot } from "./opencode-data.ts";
 import { choiceNl, choiceProblemNl, notReadyNl, sameChoice, type Choice } from "./backend.ts";
@@ -9,6 +10,7 @@ import { readBacklog, siteChoice, type Site } from "./backlog.ts";
 import { probeProblemNl } from "./probe.ts";
 import { FENCE_ENV, fenceIsOff } from "./fence/fence.ts";
 import { fenceLeaksNl } from "./fence/trial.ts";
+import { repositoryAbove } from "./own-project.ts";
 import { readSettings, settingsPath } from "./settings.ts";
 import { brokenStateNl, isGone, readStateStrict, regieRuns, standNl, type SiteState } from "./state.ts";
 import { momentNl } from "./time.ts";
@@ -120,6 +122,13 @@ export async function fenceCheck(): Promise<Check> {
   }
 }
 
+/** Says it when the home of loep is in a repository of something else. No agent sees that one, so it is not a failure. */
+export function repositoryCheck(home: string = homeDir()): Check[] {
+  const above = repositoryAbove(home);
+  if (above === null) return [];
+  return [{ labelNl: "git", ok: true, detailNl: `let op: ${home} valt onder de git-repository ${above}. De agents van loep merken daar niets van, want hun werkmap is een eigen project. Andere programma's nemen wel heel ${above} als project. Is dat niet de bedoeling, kijk dan of ${join(above, ".git")} weg kan` }];
+}
+
 export async function doctor(options: DoctorOptions = {}): Promise<Check[]> {
   const checks: Check[] = [];
   const node = process.versions.node;
@@ -132,6 +141,7 @@ export async function doctor(options: DoctorOptions = {}): Promise<Check[]> {
   checks.push({ labelNl: "just", ok: which("just") !== null, detailNl: which("just") ?? "niet gevonden; loep dev meting start de testsites en de taken van de justfile" });
 
   checks.push(await fenceCheck());
+  checks.push(...repositoryCheck());
 
   const free = freeGb(homeDir());
   const floor = freeFloorGb();
