@@ -508,3 +508,43 @@ Commit `9248eb4a`: 43 van de 45 gebreken gevonden, 0 van 54 bevindingen onterech
 - **Een muisklik had hier misleid.** De laag ligt over de knop. Op Hollerwoude sluit een klik op de plek van de knop het paneel wel, want de klik raakt de laag. Met focus op de knop en Enter blijft het paneel open. Op Vennewaard sluit het paneel met Enter wel, dus daar blijft de laag goed.
 - **Aan de procedure van 2.1.1 is niets veranderd**, want dat criterium is apart gehouden. Of het gebrek daar terugkomt, hangt af van 4.1.2 die het doorgeeft.
 - De nieuwe regels zijn niet met agents gemeten.
+
+## Vierde meting, Vennewaard, 27 december 2026
+
+Commit `3164b4a4`: 46 voldoet, 7 niet van toepassing, 1 afgekeurd en 2 open. De vijf criteria met een bevinding uit de derde meting voldoen nu. De ene afkeuring is onterecht: 2.4.3 bij het filterpaneel. De focus blijft na het openen op de knop en de eerste Tab gaat het paneel in.
+
+- **R2 van 2.4.3 was strenger dan de norm.** De regel eiste bij elk venster dat de focus bij het openen naar binnen gaat en bij het sluiten terugkomt op de knop. Faaltechniek [F85](https://www.w3.org/WAI/WCAG22/Techniques/failures/F85) keurt pas af als de focus niet naar binnen gaat én het venster ook niet de volgende stop is, en laat na het sluiten ook een andere logische plek toe. [Understanding 2.4.3](https://www.w3.org/WAI/WCAG22/Understanding/focus-order.html) geeft een niet-modale dialoog direct na de knop als goed voorbeeld. De regel sprak ook stap 7 van dezelfde procedure tegen. Versie 18 volgt W3C; een modale dialoog houdt de strenge eis.
+- **Dit criterium is apart gehouden.** De regel is veranderd omdat hij niet klopte met de norm, niet om deze testsite goed te laten uitkomen. Toch telt een volgende uitkomst van 2.4.3 bij vensters en panelen niet meer als onafhankelijke controle.
+- **Of deze bevinding wegblijft, is niet zeker.** Beoordelaar en verifieerder noemden R1, over focus op verborgen content, en niet R2. De knop en de link onder de doorschijnende laag waren met hun focusrand te zien. R1 is niet veranderd.
+- Hetzelfde paneel op Hollerwoude blijft fout: daar komen na de knop eerst twee links buiten het paneel.
+- Niet met agents gemeten, en niet in 0.50.0.
+
+## Vierde meting, Berkenveen, 27 december 2026
+
+Commit `3164b4a4`: 43 voldoet, 3 afgekeurd en 4 open. Beide vergelijkers noemen de drie bevindingen discutabel, en geen ervan onterecht.
+
+| Bevinding | Is de regel strenger dan WCAG? | Wat ermee is gedaan |
+|---|---|---|
+| 1.2.2 ondertitels noemen de spreker niet | ja. De definitie van ondertiteling vraagt wat nodig is om de video te begrijpen. Er is één stem, en ook wie luistert hoort niet wie het is | versie 13: de spreker is nodig bij een wisseling die niet te zien is; dan is het ontbreken nu uitdrukkelijk een fout |
+| 3.3.1 de chat zegt niets bij een leeg bericht | nee. WCAG rekent vereiste informatie die de gebruiker wegliet tot de invoerfouten | niets aan de regel veranderd |
+| 4.1.2 de chat meldt dat hij modaal is | ja. Het criterium gaat over toestanden die de bezoeker kan veranderen, en modaal zijn is er geen. De regel over een toestand die niet klopt, was daarop toegepast | versie 27: een fout als Tab buiten het venster iets bereikt dat hulpsoftware daardoor mist; de eigen knop van het venster telt niet, als er binnen ook een sluitknop is |
+
+- **4.1.2 is niet de bevinding uit de tweede meting.** Toen ging het om de klikbare video zonder rol in de ingesloten speler, en die komt niet terug. Het chatvenster was toen ook al opgemerkt, maar doorgegeven aan 2.4.3.
+- **`aria-modal` past hier niet goed.** De [ARIA Authoring Practices](https://www.w3.org/WAI/ARIA/apg/patterns/dialogmodal/) raden het alleen aan als niemand de pagina erachter kan bedienen en die ook zichtbaar is afgedekt. Dat is een advies en geen eis van WCAG, dus loep schrijft het op als waarneming.
+- **Voorbeeld V8 voor de vergelijkers klopte niet.** Er stond dat een leeg veld volgens de definitie geen invoerfout is. De reden is verbeterd; de klasse is discutabel gebleven, zodat de maat niet tussendoor verschuift.
+- De testsite is niet veranderd. Niet met agents gemeten, en niet in 0.50.0.
+
+## Vierde meting, Lindewaard, 27 december 2026
+
+Commit `3164b4a4`: 90 van de 95 gebreken gevonden, 1 half en 4 gemist, en geen van de 97 bevindingen onterecht. In de derde meting waren het er 92. Twee van de vier gemiste zijn de punten van 3.3.4 die open blijven omdat de run niet mocht versturen.
+
+| Gebrek | Waar het misging | Wat ermee is gedaan |
+|---|---|---|
+| 1.4.10 knop Weigeren op 320 pixels | de verifieerder liet het vervallen: weigeren kan ook via Aanpassen, en de procedure telt een "gelijkwaardige plek" | versie 18: de weg ernaartoe moet op 320 pixels zelf heel in beeld staan. Aanpassen was half afgekapt |
+| 1.3.1 twee tussenkoppen in een uitklapper | ze stonden in het dossier, maar de beoordelaar noemde ze niet, en niemand vroeg ernaar | vette alinea's in wat een knop laat verschijnen, zijn nu een kandidaat (`S-U`) waarover een uitspraak nodig is |
+| 4.1.2 productvenster, half | de verifieerder bevestigde de bevinding, en liet in de eigen tekst de ontbrekende rol van het venster weg | `audit check-verdict` vraagt een reden als een element of plek van de beoordelaar ontbreekt (regelversie 6) |
+
+- **Het komt niet door de strengere regels om iets af te keuren.** Die gelden voor een goedkeuring die wordt omgedraaid en voor een bevinding die een verifieerder zelf toevoegt. Hier keurde de beoordelaar al af. De zin over de gelijkwaardige plek en de eis om bij het vervallen de procedure te citeren, bestonden al voor deze metingen.
+- **Mag een gebrek vervallen omdat er een andere weg is?** Alleen als de procedure dat toestaat, zoals bij 1.4.10. W3C doet dat daar ook: faaltechniek [F102](https://www.w3.org/WAI/WCAG21/Techniques/failures/F102) telt content die anders te bereiken is niet als verlies. De verifieerder moet die weg nu wel zelf bedienen en nagaan of hij hetzelfde gebrek heeft.
+- **Kans op nieuwe onterechte bevindingen is klein.** Geen van de drie maakt van iets goeds een fout: 1.4.10 stelt een eis aan een uitzondering, en de andere twee vragen alleen om een uitspraak of een reden. In de oordelen van deze meting op de vier testsites vraagt de controle dat bij 6 van de 68 bevestigde bevindingen, waaronder deze.
+- Niet met agents gemeten, en niet in 0.50.0.

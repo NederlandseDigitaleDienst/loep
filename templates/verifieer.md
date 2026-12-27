@@ -47,6 +47,8 @@ Bij `wrongCriterion` en `notSupported` staat de zin letterlijk tussen aanhalings
 
 Waar je op let:
 
+- **Een andere weg heft een gebrek alleen op als de procedure dat zegt.** Bedien die weg dan zelf, in dezelfde toestand en op dezelfde breedte, en kijk of elke stap vrij is van hetzelfde gebrek. Is de knop naar die andere weg zelf ook afgekapt, bedekt of niet te bedienen, dan blijft de bevinding staan.
+- **Een bevinding krimpt niet stilletjes.** Noemt de beoordelaar in één bevinding meer gebreken of plekken, ga ze dan allemaal na. Wat je ook zag, blijft erin staan, ook een gebrek aan het onderdeel als geheel naast een gebrek aan een knop erin. Wat je weglaat, noem je met de reden in `leftOutNl`.
 - **Wat in de code vaststaat, geldt in elke toestand.** Een bevinding over de opmaak in de code (een kop, een rol, een naam, een label) maak je na met `html`, `ax` of `name` op één plek. Ze vervalt niet omdat een andere toestand niet is bekeken.
 - **`pagesAffected` zegt wat gemeten is en wat het dossier telt**, en welke van de twee het is. Klopt het aantal van de beoordelaar niet met wat jij ziet en wat het dossier zegt, pas het dan aan.
 - **Zijn je methoden het oneens over de vraag van dit criterium, kijk dan dichterbij** (`crop`, een tweede toestand, een andere methode). Kun je niet uitmaken wie gelijk heeft, dan is de bevinding niet bevestigd en komt het verschil in `missingNl`.
@@ -169,7 +171,7 @@ Dezelfde vorm als het oordeel van de beoordelaar, door jou opnieuw geschreven, m
   "verification": {
     "judgeOutcome": "failed",
     "findings": [
-      { "key": "F1", "reproduced": true, "evidence": ["{{session}}-0006"] },
+      { "key": "F1", "reproduced": true, "evidence": ["{{session}}-0006"], "leftOutNl": "Alleen als jouw versie minder plekken of onderdelen noemt: welke, en waarom." },
       { "key": "F2", "reproduced": false, "evidence": ["{{session}}-0008"], "dropped": "notReproduced | wrongCriterion | notSupported", "reasonNl": "Waarom de bevinding vervalt, met wat je zelf zag of mat, en bij wrongCriterion of notSupported de zin uit de procedure tussen aanhalingstekens.", "belongsTo": "4.1.2" }
     ],
     "added": [
@@ -183,7 +185,7 @@ Dezelfde vorm als het oordeel van de beoordelaar, door jou opnieuw geschreven, m
 
 - `attempts`: één regel per punt `proef werkte niet:`, `niet bereikbaar:` of `versturen niet toegestaan:` in `missingNl`; `missing` is de plaats van dat punt in `missingNl`, geteld vanaf 1. Een punt `proef werkte niet:` of `niet bereikbaar:` laat je alleen staan na een echte poging in je eigen sessie: minstens twee keer en op meer dan één manier geprobeerd, met minstens twee eigen waarnemingen in `evidence` (een commando dat mislukte telt mee). Bij `niet bereikbaar:` is minstens één van die waarnemingen een poging die mislukte: een `open` die geen pagina gaf (een time-out, een verbinding die mislukte, een lus van doorverwijzingen), een status van 400 of hoger, of een verzoek dat loep tegenhield omdat de site een storing had of weigerde (`blocked` noemt het als `blockade`). Een `open` die loep zelf tegenhield (buiten de afbakening, een uitlogadres) of die een bestand downloadde, telt niet. Voor een venster dat leeg blijft op een pagina die wel laadt, open je het adres van het venster los; laadt het los wel, dan meet je het daar en is het punt niet `niet bereikbaar:`. Een punt `versturen niet toegestaan:` laat je alleen staan als je in je eigen sessie drukte en het gereedschap daarbij een verzoek tegenhield: die waarneming staat in `evidence`. De controle weigert het punt zonder. Laat het veld weg als er geen zo'n punt is.
 
-- `verification.findings`: één regel per bevinding van de beoordelaar, met zijn `key`. `reproduced: true` vraagt minstens één waarneming van een kijk- of meetcommando uit je eigen sessie. `reproduced: false` vraagt `dropped`, `reasonNl` en in `evidence` een kijk- of meetwaarneming uit je eigen sessie op een pagina van de bevinding (alleen bij `notReproduced` naast een punt `budget op:` dat haar noemt, mag die ontbreken); bij `wrongCriterion` ook `belongsTo`.
+- `verification.findings`: één regel per bevinding van de beoordelaar, met zijn `key`. `reproduced: true` vraagt minstens één waarneming van een kijk- of meetcommando uit je eigen sessie. Noemt jouw versie een element of plek van de beoordelaar niet meer, dan vraagt de controle in `leftOutNl` waarom. `reproduced: false` vraagt `dropped`, `reasonNl` en in `evidence` een kijk- of meetwaarneming uit je eigen sessie op een pagina van de bevinding (alleen bij `notReproduced` naast een punt `budget op:` dat haar noemt, mag die ontbreken); bij `wrongCriterion` ook `belongsTo`.
 - `verification.added`: één regel per bevinding die je zelf toevoegde (`V1`), met `first`, `repeated`, `ruleNl` en, na `passed` of `inapplicable`, `answersNl`. Laat het veld weg als er geen is.
 - `findings`: de bevindingen die blijven staan, met hun oude `key` en met jouw waarneming in `evidence`, plus wat je zelf vond (`V1`). Een vervallen bevinding staat er niet meer in.
 - `attackNl` en `attackEvidence`: verplicht als de beoordelaar `passed`, `inapplicable` of `cantTell` zei, en dan met minstens één waarneming van een kijk- of meetcommando uit je eigen sessie; `attackNl` is hooguit 80 woorden. Zei hij `failed`, laat beide dan weg: de controle weigert ze.

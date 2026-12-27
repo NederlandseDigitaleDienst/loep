@@ -288,6 +288,16 @@ test("4.1.2: a button that shows and hides something without another state is on
   assert.deepEqual(found([silent("Meldt", { stateChanged: true } as Partial<DialogState>), silent("Blijft open", {}, false), silent("Niet gemeten", {}, null), silent("Venster", { kind: "dialoog" } as Partial<DialogState>)]), []);
 });
 
+test("1.3.1: paragraphs that are bold as a whole in what a button revealed are one candidate per part", () => {
+  const revealed = (page: string, boldOnly: string[], extra: Partial<DialogState> = {}): DialogState => ({ page, trigger: "Wanneer?", opened: true, screenshot: "states/vraag.png", revealed: { where: "#antwoord", boldOnly, headings: [], images: [] }, ...extra }) as unknown as DialogState;
+  const found = (dialogs: DialogState[]) => sweepCandidates(runWith(dialogs)).filter((candidate) => candidate.criterion === "1.3.1");
+  const [first, ...rest] = found([revealed("P01", ["Papier", "Grofvuil"]), revealed("P01", ["Papier", "Grofvuil"], { viewport: "360x740" } as Partial<DialogState>), revealed("P02", ["Papier", "Grofvuil"])]);
+  assert.deepEqual(rest, []);
+  assert.deepEqual([first!.id, first!.page, first!.where], ["S-U01", "P01", '"Papier", "Grofvuil" in #antwoord, na de knop "Wanneer?"']);
+  assert.deepEqual(first!.places, ["P01: #antwoord", "P02: #antwoord"]);
+  assert.deepEqual(found([revealed("P01", []), revealed("P01", ["Papier"], { revealed: { notMeasured: true, reasonNl: "wat verscheen, is niet gemeten" } } as unknown as Partial<DialogState>)]), []);
+});
+
 test("1.1.1: a picture file a page links to is a candidate at that page, and a pdf or an unread file is not", () => {
   const file = (label: string, kind: string, status = "read", page = "http://site.test/") => ({ label, item: { url: `http://site.test/${label}`, linkedFrom: [{ page: "http://site.test/elders", text: "Tekening" }, { page, text: "Ontwerptekening" }] }, facts: { status, kind, files: { pageImages: [`documents/${label}/page-1.png`] } } });
   const found = (...documents: object[]) => sweepCandidates(runWith([], { documents } as unknown as Partial<RunData>));

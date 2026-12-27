@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
+import { leftOutParts,
   citedObservations,
   failedEngineRules,
   frameFocusProblems,
@@ -176,6 +176,20 @@ test("the verifier reproduces a finding with its own observations", () => {
   assert.match(problems, /a finding needs at least one observation of session "v143"/);
   assert.match(validateVerification({ ...reproduced, verification: undefined }, verifierContext).join(), /verification: the final verdict must say/);
   assert.match(validateVerification({ ...reproduced, verification: { ...reproduced.verification!, findings: [] } }, verifierContext).join(), /every finding of the judge needs exactly one entry/);
+});
+
+test("a reproduced finding does not lose an element or a place of the judge without a reason", () => {
+  const place = finding.locations[0]!;
+  const wide = { ...finding, locations: [{ ...place, where: "venster `div.venster` met kruisje `div.venster-sluit`" }, { ...place, where: "tekst uit beeld/bord.png" }] };
+  const narrow = { ...finding, locations: [{ ...place, where: "kruisje `div.venster-sluit` in het venster" }] };
+  assert.deepEqual(leftOutParts(wide, wide), []);
+  // The longer selector does not stand in for the shorter one, and a file name is no selector.
+  assert.deepEqual(leftOutParts(wide, narrow), ['"div.venster"', `1 of the 2 places on ${place.page}`]);
+  const context = { ...verifierContext, judge: { ...failed, findings: [wide] } };
+  const shrunk = { ...reproduced, findings: [{ ...narrow, evidence: reproduced.findings[0]!.evidence }] };
+  assert.match(validateVerification(shrunk, context).join(), /no longer names "div\.venster".*say in leftOutNl why/);
+  const explained = { ...shrunk, verification: { ...shrunk.verification!, findings: [{ ...shrunk.verification!.findings[0]!, leftOutNl: "Het venster zelf heeft op een verse pagina wel een rol en een naam." }] } };
+  assert.doesNotMatch(validateVerification(explained, context).join(), /no longer names/);
 });
 
 test("a finding that is not reproduced is dropped with a reason, and never becomes a pass", () => {

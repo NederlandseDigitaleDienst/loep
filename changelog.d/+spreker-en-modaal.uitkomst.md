@@ -1,0 +1,1 @@
+1.2.2 vraagt de naam van de spreker in ondertitels alleen nog als dat nodig is om de video te volgen, zoals bij meer sprekers buiten beeld. 4.1.2 keurt `aria-modal` alleen af als er buiten het venster iets te bedienen is dat hulpsoftware daardoor mist.
