@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ariaLabelReplacesText, bypass, colourOnly, contrast, controls, dialogs, engine, focusChanges, formErrors, frameNotLoaded, headingsAsBypass, HIDDEN_INPUT, hover, keyboard, knownPlayer, labelInName, links, pointer, requiredInWords, scrollContainer, settings, singleKeys, textSpacing, uiContrast } from "../src/lib/extractors.ts";
+import { ariaLabelReplacesText, bypass, colourOnly, contrast, controls, dialogs, engine, focusChanges, formErrors, frameNotLoaded, headingsAsBypass, HIDDEN_INPUT, hover, keyboard, labelInName, links, pointer, requiredInWords, scrollContainer, settings, singleKeys, textSpacing, uiContrast } from "../src/lib/extractors.ts";
+import { knownPlayer } from "../src/lib/known-players.ts";
 import type { PageData, RunData } from "../src/lib/rundata.ts";
 
 const box = { x: 0, y: 0, width: 100, height: 20 };

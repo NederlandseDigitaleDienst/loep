@@ -156,6 +156,54 @@ test("a press on play sends nothing and leaves the page where it is, also in a s
   }
 });
 
+/** A page at the address of YouTube's embedded player that gets its film as that player does: it asks for it with a POST once somebody presses play. */
+async function youtubeLike(onPlay: string): Promise<{ page: Page; asked: string[] }> {
+  const context = await browser.newContext();
+  await context.addInitScript({ path: INPAGE_PATH });
+  const asked: string[] = [];
+  const film = readFileSync(join(import.meta.dirname, "..", "fixtures", "src", "kijkpunt", "film", "stalling.webm"));
+  const html = `<!doctype html><html lang="nl"><body><div><video id="film" width="640" height="360"></video><button aria-label="Afspelen">&#9658;</button></div><script>document.querySelector("button").onclick = async () => { ${onPlay} };</script></body></html>`;
+  await context.route(/^https:\/\/([a-z0-9.-]+\.)?(youtube|googlevideo)\.com\//, (route) => {
+    const url = new URL(route.request().url());
+    if (route.request().method() === "POST") asked.push(url.pathname);
+    if (url.pathname === "/videoplayback") return route.fulfill({ body: film, contentType: "video/webm", headers: { "access-control-allow-origin": "*" } });
+    return url.pathname.startsWith("/youtubei/") ? route.fulfill({ json: { stream: "https://rr1---sn-voorbeeld.googlevideo.com/videoplayback" } }) : route.fulfill({ body: html, contentType: "text/html; charset=utf-8" });
+  });
+  const page = await context.newPage();
+  await page.goto("https://www.youtube.com/embed/voorbeeld");
+  return { page, asked };
+}
+
+test("the reads with which YouTube's player gets its film pass while it is recorded, and what it reports does not (#505)", async () => {
+  const { page, asked } = await youtubeLike(`
+    fetch("/youtubei/v1/log_event", { method: "POST", body: "{}" }).catch(() => undefined);
+    const { stream } = await (await fetch("/youtubei/v1/player", { method: "POST", body: "{}" })).json();
+    // A real service takes its time to answer.
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    const film = document.querySelector("video");
+    film.src = URL.createObjectURL(await (await fetch(stream, { method: "POST" })).blob());
+    await film.play();`);
+  try {
+    const recorded = await recordMedia(page, ["#film"], join(root, "youtube.webm"), (index) => join(root, `youtube-${index}.png`), SHORT);
+    assert.ok(recorded.ok, JSON.stringify(recorded));
+    assert.deepEqual(recorded.recording.missedNl, []);
+    assert.deepEqual(asked, ["/youtubei/v1/player", "/videoplayback"]);
+  } finally {
+    await page.context().close();
+  }
+});
+
+test("a player that stays still names what loep held back meanwhile (#505)", async () => {
+  const { page, asked } = await youtubeLike(`await fetch("/youtubei/v1/log_event?key=geheim", { method: "POST", body: "{}" });`);
+  try {
+    const recorded = await recordMedia(page, ["#film"], join(root, "stil.webm"), () => join(root, "stil.png"));
+    assert.match(recorded.ok ? "" : recorded.reason, /ook niet na een druk op afspelen; ondertussen hield loep tegen: POST https:\/\/www\.youtube\.com\/youtubei\/v1\/log_event$/);
+    assert.deepEqual(asked, []);
+  } finally {
+    await page.context().close();
+  }
+});
+
 /** The player of the test site, on its own page, with a film of nine seconds. */
 async function kijkpunt(film = "stalling"): Promise<Page> {
   const context = await browser.newContext();

@@ -23,6 +23,8 @@ export const MOMENT_SECONDS = 9;
 export const SAMPLING = { wholeSeconds: WHOLE_SECONDS, moments: MOMENTS, momentSeconds: MOMENT_SECONDS };
 /** How long a player gets to start, and to go on after a jump. */
 const START_MS = 12_000;
+/** How long a press on play may take to give the player its film: it first asks its service for it. */
+const PRESS_MS = 6000;
 const SEEK_MS = 8000;
 /** After this no next moment is begun; with the last one still running a recording stays within the limit. */
 const LAST_BEGIN_MS = 60_000;
@@ -105,7 +107,7 @@ export const PLAY_NAME = new RegExp(`^\\W*(?:${FILM} (?:afspelen|starten|beluist
 /** Start the player and make the recorder ready. Runs in the page. Nothing is heard: the sound is recorded all the same. */
 function prepare(page: Page, path: string[]): Promise<{ ok: true; filmSeconds: number } | { ok: false; reason: string }> {
   return page.evaluate(
-    async ([chain, startMs, bits, playName]) => {
+    async ([chain, startMs, pressMs, bits, playName]) => {
       type Library = { resolve: (chain: string[]) => HTMLElement | null };
       const shared = window as unknown as { __loep: Library; __loepRecording?: InPage };
       const player = shared.__loep.resolve(chain as string[]) as InPage["player"] | null;
@@ -156,8 +158,10 @@ function prepare(page: Page, path: string[]): Promise<{ ok: true; filmSeconds: n
         }
         const address = location.href;
         for (const target of [...(pressable(player) ? [player as HTMLElement] : []), ...buttons.slice(0, 2)]) {
+          // The press before this one may have made it a button to pause.
+          if (target !== player && !(isPlay.test(nameOf(target)) && pressable(target))) continue;
           target.click();
-          if (await until(() => fed() || location.href !== address, 2500)) break;
+          if (await until(() => fed() || location.href !== address, pressMs as number)) break;
         }
         if (location.href !== address) return giveUp("de druk op afspelen bracht de pagina op een ander adres");
         if (!fed()) return giveUp("de speler gaf het element geen beeld of geluid, ook niet na een druk op afspelen");
@@ -200,7 +204,7 @@ function prepare(page: Page, path: string[]): Promise<{ ok: true; filmSeconds: n
       shared.__loepRecording = state;
       return { ok: true as const, filmSeconds: player.duration };
     },
-    [path, START_MS, VIDEO_BITS_PER_SECOND, PLAY_NAME.source] as const,
+    [path, START_MS, PRESS_MS, VIDEO_BITS_PER_SECOND, PLAY_NAME.source] as const,
   );
 }
 
@@ -382,14 +386,16 @@ export async function recordMedia(page: Page, path: string[], to: string, pictur
     }
     return within ? route.fallback() : route.fulfill({ status: 204, body: "" });
   };
-  return withWritesHeld(context, async () => {
+  return withWritesHeld(context, async (_held, refused) => {
     await context.route("**/*", stay);
     try {
-      return await recordHeld(page, path, to, pictureAt, sampling);
+      const recorded = await recordHeld(page, path, to, pictureAt, sampling);
+      // What loep held back itself may be why the player stayed still: then the reason names it.
+      return recorded.ok || refused().length === 0 ? recorded : { ok: false, reason: `${recorded.reason}; ondertussen hield loep tegen: ${refused().slice(0, 3).join(", ")}${refused().length > 3 ? ` en ${refused().length - 3} andere` : ""}` };
     } finally {
       await context.unroute("**/*", stay).catch(() => undefined);
     }
-  });
+  }, { playerReads: true });
 }
 
 async function recordHeld(page: Page, path: string[], to: string, pictureAt: (index: number) => string, sampling: typeof SAMPLING): Promise<Recorded> {
