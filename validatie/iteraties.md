@@ -518,3 +518,18 @@ Commit `3164b4a4`: 46 voldoet, 7 niet van toepassing, 1 afgekeurd en 2 open. De 
 - **Of deze bevinding wegblijft, is niet zeker.** Beoordelaar en verifieerder noemden R1, over focus op verborgen content, en niet R2. De knop en de link onder de doorschijnende laag waren met hun focusrand te zien. R1 is niet veranderd.
 - Hetzelfde paneel op Hollerwoude blijft fout: daar komen na de knop eerst twee links buiten het paneel.
 - Niet met agents gemeten, en niet in 0.50.0.
+
+## Vierde meting, Berkenveen, 27 december 2026
+
+Commit `3164b4a4`: 43 voldoet, 3 afgekeurd en 4 open. Beide vergelijkers noemen de drie bevindingen discutabel, en geen ervan onterecht.
+
+| Bevinding | Is de regel strenger dan WCAG? | Wat ermee is gedaan |
+|---|---|---|
+| 1.2.2 ondertitels noemen de spreker niet | ja. De definitie van ondertiteling vraagt wat nodig is om de video te begrijpen. Er is één stem, en ook wie luistert hoort niet wie het is | versie 13: de spreker is nodig bij een wisseling die niet te zien is; dan is het ontbreken nu uitdrukkelijk een fout |
+| 3.3.1 de chat zegt niets bij een leeg bericht | nee. WCAG rekent vereiste informatie die de gebruiker wegliet tot de invoerfouten | niets aan de regel veranderd |
+| 4.1.2 de chat meldt dat hij modaal is | ja. Het criterium gaat over toestanden die de bezoeker kan veranderen, en modaal zijn is er geen. De regel over een toestand die niet klopt, was daarop toegepast | versie 27: een fout als Tab buiten het venster iets bereikt dat hulpsoftware daardoor mist; de eigen knop van het venster telt niet, als er binnen ook een sluitknop is |
+
+- **4.1.2 is niet de bevinding uit de tweede meting.** Toen ging het om de klikbare video zonder rol in de ingesloten speler, en die komt niet terug. Het chatvenster was toen ook al opgemerkt, maar doorgegeven aan 2.4.3.
+- **`aria-modal` past hier niet goed.** De [ARIA Authoring Practices](https://www.w3.org/WAI/ARIA/apg/patterns/dialogmodal/) raden het alleen aan als niemand de pagina erachter kan bedienen en die ook zichtbaar is afgedekt. Dat is een advies en geen eis van WCAG, dus loep schrijft het op als waarneming.
+- **Voorbeeld V8 voor de vergelijkers klopte niet.** Er stond dat een leeg veld volgens de definitie geen invoerfout is. De reden is verbeterd; de klasse is discutabel gebleven, zodat de maat niet tussendoor verschuift.
+- De testsite is niet veranderd. Niet met agents gemeten, en niet in 0.50.0.

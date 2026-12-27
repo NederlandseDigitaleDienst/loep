@@ -1057,6 +1057,18 @@ test("procedure 1.2.3 does not take another video for a second version of this o
   assert.match(text, /Een andere video is geen tweede versie, ook niet als die op dezelfde pagina staat/);
 });
 
+test("procedure 1.2.2 asks who speaks only where that is needed to follow the video, as the definition of captions does", () => {
+  const text = read("procedures/1.2.2.md");
+  assert.match(text, /één stem zonder wisseling .*: dat de naam ontbreekt is dan een waarneming/);
+  assert.match(text.split("\n").find((line) => line.startsWith("- R2."))!, /er spreken meer mensen.*geven de wisseling niet aan/);
+});
+
+test("procedure 4.1.2 judges aria-modal by what is hidden from assistive technology, not as a state of the visitor", () => {
+  const lines = read("procedures/4.1.2.md").split("\n");
+  assert.match(lines.find((line) => line.startsWith("- R4."))!, /`aria-modal` is er geen: die beoordeel je met stap 9 en R3/);
+  assert.match(lines.find((line) => line.includes("`dialogName` moet gevuld zijn"))!, /Is het een ander bedieningselement, dan is het te bedienen en tegelijk verborgen voor hulpsoftware: R3/);
+});
+
 test("procedure 2.4.3 fails a dialog on opening only as W3C does: not entered, and not the next stop either (F85)", () => {
   const rule = read("procedures/2.4.3.md").split("\n").find((line) => line.startsWith("- R2."))!;
   assert.match(rule, /modale dialoog gaat de focus niet naar binnen: `failed`/);
