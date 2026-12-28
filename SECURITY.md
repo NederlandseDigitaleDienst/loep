@@ -64,7 +64,7 @@ Een agent kan een oordeel verkeerd opschrijven. Daarvoor zijn de controles van l
 
 ### Het netwerk en de computer van de onderzoeker
 
-Een pagina kan verwijzen naar een adres op het lokale netwerk. Een sessie opent dat niet, zie [Scope en geheimen](#scope-en-geheimen). Een agent kan er ook niet zelf heen: op Linux heeft hij een eigen, leeg netwerk, en op macOS mag hij alleen naar de poorten van loep. Hij bereikt geen programma dat bij zijn start op een socket luistert, zoals Docker, en stopt geen proces van de gebruiker. Test: `harness/fence.test.ts`.
+Een pagina kan verwijzen naar een adres op het lokale netwerk. Een sessie opent dat niet, zie [Scope en geheimen](#scope-en-geheimen). Een agent kan er ook niet zelf heen: op Linux heeft hij een eigen, leeg netwerk, en op macOS mag hij alleen naar de poorten van loep. Hij bereikt geen programma dat bij zijn start op een socket luistert, zoals Docker, en ziet of stopt geen proces van de gebruiker, ook niet de opdrachtregel ervan. Test: `harness/fence.test.ts`.
 
 De browser van de sessie draait buiten de grens, met zijn eigen sandbox. Een lek in de browser zelf valt hier dus buiten.
 

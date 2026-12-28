@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer as createHttp, get as httpGet } from "node:http";
 import { createServer, type AddressInfo, type Server } from "node:net";
@@ -389,11 +390,16 @@ test("een socket op de schijf is geen weg naar buiten", walls, async (t) => {
   assert.equal(reached, 0);
 });
 
-test("een agent ziet en raakt geen proces buiten zijn grens", walls, async () => {
-  const here = place(`ls /proc | grep -c '^[0-9]' ; kill -0 ${String(process.pid)} 2>/dev/null && echo raak; tr '\\0' '\\n' < /proc/${String(process.pid)}/environ 2>/dev/null; exit 0`);
+test("een agent ziet en raakt geen proces buiten zijn grens", walls, async (t) => {
+  const other = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60_000)", "naam-van-een-ander-onderzoek"], { stdio: "ignore" });
+  t.after(() => other.kill("SIGKILL"));
+  await once(other, "spawn");
+  const here = place(`ls /proc | grep -c '^[0-9]' ; cat /proc/[0-9]*/cmdline | tr '\\0' ' '; ps -axww -o args; pgrep -fa node; kill -0 ${String(process.pid)} 2>/dev/null && echo raak; tr '\\0' '\\n' < /proc/${String(process.pid)}/environ 2>/dev/null; exit 0`);
   const { out } = await start(here);
-  assert.ok(Number(out.split("\n")[0]) < 12, out);
-  assert.doesNotMatch(out, /LOEP_HOME/);
+  // Never the output itself in a message: when this fails, it holds the command lines of everything on the machine.
+  assert.ok(Number(out.split("\n")[0]) < 12, "te veel processen");
+  assert.ok(!out.includes("LOEP_HOME"), "de omgeving van een ander proces");
+  assert.ok(!out.includes("naam-van-een-ander"), "de opdrachtregel van een ander proces");
 });
 
 test("een commando van loep draait buiten de grens, met de uitvoer en de afsluitcode terug", walls, async () => {
@@ -663,6 +669,9 @@ test("het profiel van macOS en dat van Linux komen uit hetzelfde beleid", () => 
   assert.ok(mac.indexOf("(deny file-write*)") < mac.indexOf(`(subpath ${JSON.stringify(policy.write[0])})`), "de laatste regel die past, geldt");
   const nested = seatbeltProfile({ ...policy, open: ["/Users/x/onderzoeken/a/1"], closed: ["/Users/x/onderzoeken", "/Users/x", "/Users/x/onderzoeken/a/1/geheim"] }, open, 5000);
   assert.deepEqual([...nested.matchAll(/\((deny|allow) file-read-data \(subpath "([^"]+)"\)\)/g)].map((found) => `${found[1]} ${found[2]}`), ["deny /Users/x", "deny /Users/x/onderzoeken", "allow /Users/x/onderzoeken/a/1", "deny /Users/x/onderzoeken/a/1/geheim"], "de diepste komt het laatst");
+  // Only together do these keep the command lines of other processes away.
+  const processes = ["(deny process-info*)", "(allow process-info* (target self))", "(allow process-info* (target same-sandbox))", '(deny sysctl-read (sysctl-name-prefix "kern.proc"))', '(deny mach-lookup (global-name "com.apple.sysmond"))'];
+  assert.ok(mac.includes(`\n${processes.join("\n")}\n`), "een agent ziet andere processen");
   if (process.platform !== "linux") return;
   const linux = bwrapArgs(policy, open).join(" ");
   assert.match(linux, new RegExp(`--bind ${policy.write[0]} ${policy.write[0]}`));
