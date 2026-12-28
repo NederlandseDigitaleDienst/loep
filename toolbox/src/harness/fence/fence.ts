@@ -46,10 +46,20 @@ export const OFF_THE_AGENT = ["LOEP_IMAP_USER", "LOEP_IMAP_PASSWORD", "LOEP_IMAP
  * other settings in there (reading.ts). It takes away what a manipulated agent would look for first.
  */
 const SECRETS = [
+  // Keys and logins of programs.
   ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".password-store", ".netrc", ".npmrc", ".pypirc", ".git-credentials", ".vault-token",
-  ".config/gh", ".config/gcloud", ".config/git/credentials", ".config/op", ".config/google-chrome", ".config/chromium", ".mozilla",
-  ".bash_history", ".zsh_history", ".local/share/fish/fish_history", ".local/share/keyrings",
-  "Library/Keychains", "Library/Cookies", "Library/Messages", "Library/Mail", "Library/Safari", "Library/Application Support/Google/Chrome", "Library/Application Support/Firefox",
+  ".pgpass", ".my.cnf", ".terraform.d", ".terraformrc", ".cargo/credentials", ".cargo/credentials.toml", ".gem/credentials", ".gradle/gradle.properties",
+  ".m2/settings.xml", ".m2/settings-security.xml", ".local/share/keyrings", ".local/share/uv/credentials",
+  ".config/gh", ".config/glab-cli", ".config/hub", ".config/gcloud", ".config/doctl", ".config/git/credentials", ".config/op", ".config/rclone", ".config/sops", ".config/containers/auth.json",
+  // The agents of the person themselves. Those of loep have a login and a configuration of their own.
+  ".claude.json", ".claude/.credentials.json", ".claude/settings.json", ".claude/settings.local.json", ".codex/auth.json", ".codex/config.toml",
+  ".config/opencode/opencode.json", ".config/opencode/opencode.jsonc", ".config/opencode/config.json",
+  // What the person typed.
+  ".bash_history", ".bash_sessions", ".zsh_history", ".zsh_sessions", ".local/share/fish/fish_history", ".python_history", ".node_repl_history", ".psql_history", ".mysql_history", ".sqlite_history",
+  // Browsers, mail and messages.
+  ".mozilla", ".thunderbird", ".config/google-chrome", ".config/chromium", ".config/BraveSoftware", ".config/microsoft-edge", ".config/vivaldi", ".config/Slack", ".config/Signal", ".config/Claude", ".config/Code",
+  "Library/Keychains", "Library/Cookies", "Library/HTTPStorages", "Library/WebKit", "Library/Messages", "Library/Mail", "Library/Safari", "Library/Thunderbird",
+  ...["Google/Chrome", "Chromium", "Firefox", "BraveSoftware", "Microsoft Edge", "Arc", "Vivaldi", "Slack", "Signal", "Claude", "Code"].map((name) => `Library/Application Support/${name}`),
 ];
 
 /**
@@ -178,8 +188,11 @@ export function fence(env: NodeJS.ProcessEnv, options: FenceOptions): Fence {
       write.push(cache, ownConfigHome());
     }
   }
+  // The desktop app of Claude, for one, can bring the program of the agent, and a person can point the agent at their own settings.
+  const needsIt = (secret: string): boolean =>
+    [program, realPathOf(program)].some((path) => within(path, secret)) || write.some((dir) => within(secret, realPathOf(dir)));
   const hide = [
-    ...SECRETS.filter((name) => !(loginInKeychain && name === "Library/Keychains")).map((name) => join(home, name)),
+    ...SECRETS.map((name) => join(home, name)).filter((path) => !needsIt(realPathOf(path))),
     ...(existsSync(home) ? readdirSync(home) : []).filter((name) => /^\.env(\b|$)/.test(name)).map((name) => join(home, name)),
     join(homeDir(), "secrets"),
     ...(within(cwd, state) ? closedAtWork(options.role, cwd) : []),

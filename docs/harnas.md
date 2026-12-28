@@ -252,7 +252,7 @@ Open is daarbinnen alleen de run waar de agent aan werkt, zijn werkmap, en de pr
 
 Bij een nieuwe ronde van een site noemt loep in de opdracht aan de regie waar de vorige uitkomst staat. Zij geeft dat pad door aan `evaluate --previous`, en loep leest de uitkomst buiten de grens. Dat mag alleen met een ronde van dezelfde site.
 
-Mappen buiten je thuismap blijven leesbaar, zoals een tweede schijf of `/srv`. Zet daar geen uitslagen of antwoordlijsten neer op een computer waarop je meet. Hetzelfde geldt voor mappen in je thuismap waarvan de naam met een punt begint. Dit deel is nog op geen Mac gedraaid; `loep doctor` probeert het.
+Mappen buiten je thuismap blijven leesbaar, zoals een tweede schijf of `/srv`. Zet daar geen uitslagen of antwoordlijsten neer op een computer waarop je meet. Hetzelfde geldt voor mappen in je thuismap waarvan de naam met een punt begint. Daarin zijn alleen bekende plekken met inloggegevens dicht, zoals `~/.ssh`, `~/.config/gh`, `~/.pgpass` en op macOS de gegevens van browsers en chatprogramma's. De hele lijst staat in `toolbox/src/harness/fence/fence.ts`. Wijst je configuratie van OpenCode met `{file:…}` naar zo'n plek, dan kan OpenCode de sleutel daar niet lezen; bewaar hem dan in een eigen bestand. Dit deel is nog op geen Mac gedraaid; `loep doctor` probeert het.
 
 ### Je persoonlijke mappen
 

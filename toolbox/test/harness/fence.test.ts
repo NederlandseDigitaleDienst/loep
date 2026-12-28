@@ -260,6 +260,42 @@ test("een agent leest de inlog van de run en de sleutels van de gebruiker niet",
   assert.match(out, /sleutel-van-het-model/, "zonder zijn sleutel bereikt de agent zijn model niet");
 });
 
+/** Every place where a program keeps a key, a login or a history of the person, by itself: one that opens again fails by its name. */
+const KEPT_SECRETS = [
+  ".aws/credentials", ".gnupg/key", ".netrc", ".npmrc", ".docker/config.json", ".kube/config", ".git-credentials", ".config/gh/hosts.yml", ".config/glab-cli/config.yml",
+  ".config/rclone/rclone.conf", ".config/sops/age/keys.txt", ".terraform.d/credentials.tfrc.json", ".cargo/credentials.toml", ".gem/credentials", ".m2/settings.xml", ".gradle/gradle.properties",
+  ".pgpass", ".my.cnf", ".local/share/uv/credentials/key", ".claude.json", ".claude/.credentials.json", ".claude/settings.json", ".codex/auth.json", ".config/opencode/opencode.json",
+  ".zsh_history", ".zsh_sessions/een.history", ".python_history", ".psql_history",
+  ...["Keychains/login.keychain-db", "Cookies/een", "HTTPStorages/een", "Mail/een"].map((name) => `Library/${name}`),
+  ...["Google/Chrome", "BraveSoftware", "Microsoft Edge", "Arc", "Slack", "Signal", "Claude", "Code"].map((name) => `Library/Application Support/${name}/een`),
+];
+
+test("een agent leest geen inlog, sleutel of geschiedenis uit de instellingen van de gebruiker", walls, async (t) => {
+  const here = place(`while IFS= read -r name; do cat "$HOME/$name" 2>/dev/null; done < "$(dirname "$0")/namen"; exit 0`);
+  for (const name of [...KEPT_SECRETS, ".zshrc"]) {
+    mkdirSync(dirname(join(here.home, name)), { recursive: true });
+    writeFileSync(join(here.home, name), `inhoud van ${name}\n`);
+  }
+  writeFileSync(join(here.bin, "namen"), `${[...KEPT_SECRETS, ".zshrc"].join("\n")}\n`);
+  // On macOS an agent without a key in its environment needs the keychain for its login.
+  const { out } = await start(here, {}, { ANTHROPIC_API_KEY: "sleutel-van-het-model" });
+  const read = out.split("\n").filter((line) => line.startsWith("inhoud van ")).map((line) => line.slice("inhoud van ".length));
+  for (const name of KEPT_SECRETS) await t.test(name, () => assert.ok(!read.includes(name)));
+  assert.deepEqual(read.filter((name) => !KEPT_SECRETS.includes(name)), [".zshrc"], "de shell van een agent leest zijn instellingen nog");
+});
+
+test("een agent houdt zijn eigen inlog en zijn programma, ook op een plek die anders dicht is", walls, async () => {
+  const here = place("exit 0");
+  const own = join(here.home, ".claude");
+  const app = join(here.home, "Library", "Application Support", "Claude", "claude-code");
+  for (const dir of [own, app]) mkdirSync(dir, { recursive: true });
+  writeFileSync(join(own, ".credentials.json"), "eigen-inlog");
+  writeFileSync(join(app, "claude"), `#!/bin/sh\ncat "$HOME/.claude/.credentials.json"\n`, { mode: 0o755 });
+  rmSync(join(here.bin, "claude"));
+  symlinkSync(join(app, "claude"), join(here.bin, "claude"));
+  assert.match((await start(here, {}, { CLAUDE_CONFIG_DIR: own })).out, /eigen-inlog/);
+});
+
 test("een agent ziet de persoonlijke mappen van de gebruiker niet, tenzij loep of de run daar staat", walls, async () => {
   const here = place(`ls "$HOME/Documents" "$HOME/Library/Containers" "$HOME/.Trash"; exit 0`);
   for (const dir of ["Documents", "Library/Containers", ".Trash"]) {
