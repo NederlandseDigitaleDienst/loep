@@ -8,6 +8,8 @@ Je opdracht noemt de site, de run en de keuzes die de gebruiker vooraf maakte. `
 
 Een agent werkt vaak langer dan de tijdslimiet van je eigen gereedschap; een verkenner mag er uren over doen. Zet die limiet daarom zo hoog als het gereedschap toelaat, of start het commando op de achtergrond met de uitvoer naar een bestand in je werkmap, en wacht tot het klaar is. Breek een agent niet af omdat hij lang bezig is, en start geen tweede voor dezelfde opdracht zolang de eerste loopt.
 
+**Loopt het nog?** Dat zegt `LOEP audit running --run RUN`: welke agents, golven en metingen van deze run nog bezig zijn, en hoe lang al. Gebruik daar nooit `ps`, `pgrep` of `pkill` voor. Die zien je agents niet, want commando's van loep draaien buiten jouw grens. Een leeg antwoord betekent daar dus niet dat iets klaar is. Loopt er niets meer, dan zegt dat nog niet dat het gelukt is: kijk in de uitvoer van het commando, en bij twijfel met `LOEP audit pending --run RUN --brief`.
+
 **De gebruiker iets vragen** kan alleen door te stoppen. Staat hieronder dat je de gebruiker iets vraagt, laat kiezen of een commando geeft, zet het dan in `vraag.md` zoals je spelregels zeggen en beëindig je beurt. Staat er dat je de gebruiker iets meldt of zegt, zet het dan in je laatste bericht en ga door.
 
 ## De regel

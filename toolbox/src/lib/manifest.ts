@@ -114,7 +114,7 @@ export const toolboxVersion = (): string => (JSON.parse(readFileSync(join(TOOLBO
  * `pack` and `unpack` move the files of a finished run between the folder and one archive, byte for byte: no step of the
  * run is measured again, and whoever packs a run of another version does not need that version to do it.
  */
-export const MEASURES_NOTHING = ["pending", "estimate", "gaps", "feedback", "contribute", "verify", "procedures", "render", "publish", "handout", "export", "statement", "compare", "decide", "sign", "seal", "recheck", "check-recheck", "weigh", "check-weigh", "summarize", "check-summary", "check-reading", "voiceover", "check-tools", "pack", "unpack"];
+export const MEASURES_NOTHING = ["pending", "estimate", "gaps", "feedback", "contribute", "verify", "procedures", "render", "publish", "handout", "export", "statement", "compare", "decide", "sign", "seal", "recheck", "check-recheck", "weigh", "check-weigh", "summarize", "check-summary", "check-reading", "voiceover", "check-tools", "running", "pack", "unpack"];
 
 /**
  * The commands of the agent phases. They work on the evidence of the sweep and measure nothing of the site, so in a copy

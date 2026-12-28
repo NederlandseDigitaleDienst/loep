@@ -57,6 +57,7 @@ export const AUDIT_COMMANDS = [
   "unpack",
   "voiceover",
   "check-tools",
+  "running",
   "writes",
 ] as const;
 
