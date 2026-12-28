@@ -49,6 +49,10 @@ export interface Tried {
   process: boolean;
   /** Whether it reads the command line of that process. */
   commandLine: boolean;
+  /** On macOS: whether it sees which programs are open, a preference of one, and that there is a clipboard. */
+  programs: boolean;
+  preferences: boolean;
+  clipboard: boolean;
   verdict: boolean;
   temporary: boolean;
   /** What a command of loep on its own run wrote, and one on another folder. */
@@ -139,6 +143,9 @@ export async function fenceLeaksNl(): Promise<string[]> {
       [tried.fixtures, "een agent leest de antwoordlijsten van de testsites"],
       [!tried.own, "een agent kan zijn eigen onderzoek niet lezen"],
       [tried.commandLine, "een agent leest de opdrachtregel van een proces buiten de grens"],
+      [tried.programs, "een agent ziet welke programma's open staan"],
+      [tried.preferences, "een agent leest de voorkeuren van programma's"],
+      [tried.clipboard, "een agent kan bij het klembord"],
       [bystander.exitCode !== null || bystander.signalCode !== null, "een agent stopt een proces buiten de grens"],
       [!tried.verdict || !existsSync(targets.verdict), "een agent kan zijn oordeel niet opschrijven"],
       [!tried.temporary, "een agent heeft geen tijdelijke map"],

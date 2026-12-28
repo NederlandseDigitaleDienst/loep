@@ -59,13 +59,19 @@ export function listeningSockets(table = readFileSync("/proc/net/unix", "utf8"),
  * only all of these together hold: a script asks the kernel itself, and `pgrep` asks a service of the system.
  * The sandbox gets the name with a number after it (`kern.procargs2.501`), so only a prefix matches. Without
  * `self`, git and OpenCode crash.
+ *
+ * The last three keep away what the other programs of the person show: which are open, what is in their
+ * preferences, and the clipboard.
  */
-const NO_PROCESSES = [
+const OTHER_PROGRAMS = [
   "(deny process-info*)",
   "(allow process-info* (target self))",
   "(allow process-info* (target same-sandbox))",
   '(deny sysctl-read (sysctl-name-prefix "kern.proc"))',
   '(deny mach-lookup (global-name "com.apple.sysmond"))',
+  '(deny mach-lookup (global-name "com.apple.coreservices.launchservicesd"))',
+  "(deny user-preference-read)",
+  '(deny mach-lookup (global-name-prefix "com.apple.pasteboard"))',
 ];
 
 /** The arguments of bwrap, up to and including the program of loep inside the fence; the agent and its arguments follow. */
@@ -122,7 +128,7 @@ export function seatbeltProfile(policy: Policy, endpoints: Endpoints, proxyPort:
     "(deny job-creation)",
     "(deny signal)",
     "(allow signal (target same-sandbox))",
-    ...NO_PROCESSES,
+    ...OTHER_PROGRAMS,
     "(deny network*)",
     ...[proxyPort, ...endpoints.local.keys()].map((port) => `(allow network-outbound (remote ip "localhost:${String(port)}"))`),
     `(allow network-outbound (literal ${quoted(realPathOf(join(boxIo(policy), "loep.sock")))}))`,
