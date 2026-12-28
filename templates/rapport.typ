@@ -1,13 +1,13 @@
 // Report template of loep. It reads the evaluation JSON as it is; the few
 // values that need the toolbox's own functions (the evaluation hash, the compliance
-// status, the fixed sentences shared with the Markdown report) arrive as `derived`.
+// status, the fixed sentences shared with the Markdown report) arrive in the file `derived`.
 //
 //   typst compile --root / --font-path templates/fonts --ignore-system-fonts \
 //     --pdf-standard ua-1 --input evaluation=/abs/evaluation.json \
-//     --input derived='{...}' templates/rapport.typ rapport.pdf
+//     --input derived=/abs/derived.json templates/rapport.typ rapport.pdf
 
 #let evaluation = json(sys.inputs.evaluation)
-#let derived = json(bytes(sys.inputs.derived))
+#let derived = json(sys.inputs.derived)
 // "short" is the main part alone: the same report without its appendices. A reference to
 // something in an appendix is then plain text, so the short report has no link that leads nowhere.
 #let short = sys.inputs.at("part", default: "full") == "short"
