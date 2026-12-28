@@ -336,7 +336,8 @@ test("the way back from the guest is an ssh -R that is there before the reading 
 test("the procedures and the tasks of the agents name the command an agent may use", () => {
   const root = fileURLToPath(new URL("../../", import.meta.url));
   for (const folder of ["procedures", "templates"]) {
-    for (const name of readdirSync(join(root, folder)).filter((file) => file.endsWith(".md"))) assert.doesNotMatch(readFileSync(join(root, folder, name), "utf8"), /audit voiceover/, `${folder}/${name}`);
+    // Whoever leads the audit starts and stops the virtual Mac, and nobody but a person reads a page with this command. `just doctor` names it in the line it prints.
+    for (const name of readdirSync(join(root, folder)).filter((file) => file.endsWith(".md"))) assert.doesNotMatch(readFileSync(join(root, folder, name), "utf8"), name === "regie.md" ? /audit voiceover(?! (?:start|status|stop)\b|\)` staat op `aanwezig`)/ : /audit voiceover/, `${folder}/${name}`);
   }
 });
 
