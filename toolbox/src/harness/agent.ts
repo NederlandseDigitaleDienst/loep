@@ -112,14 +112,17 @@ export async function runOneAgent(options: OneAgentOptions): Promise<OneAgentRes
   const cwd = workDirFor(run);
   mkdirSync(cwd, { recursive: true, mode: 0o700 });
   listenForStop(say);
+  // The waves count an agent that failed by itself as an attempt; whoever starts one agent has to hear that it failed.
+  let failedNl: string | null = null;
   try {
     const answer = await runAgent(
       choice,
       workPrompt(task, options.neverOpen ?? []),
-      { label: basename(task), transcript: agentLog.transcript, ...(isRecheckTask(run, task) ? { sessionsIn: dirname(task) } : {}), ...(relative(run, dirname(task)) === COMPARE_DIR ? { compares: dirname(task) } : {}) },
+      { label: basename(task), transcript: agentLog.transcript, ownFailure: (reasonNl) => (failedNl = reasonNl), ...(isRecheckTask(run, task) ? { sessionsIn: dirname(task) } : {}), ...(relative(run, dirname(task)) === COMPARE_DIR ? { compares: dirname(task) } : {}) },
       cwd,
       run,
     );
+    if (failedNl !== null) throw new Error(failedNl);
     agentLog.ended({ answer });
     return { answer, error: null, logFile };
   } catch (error) {

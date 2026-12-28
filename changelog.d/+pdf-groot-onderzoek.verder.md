@@ -1,0 +1,1 @@
+De pdf van een groot onderzoek lukt nu ook op Linux. De gegevens voor het rapport gingen als één argument naar Typst, en Linux weigert een argument boven de 128 kB. Ze gaan nu via een tijdelijk bestand.

@@ -54,6 +54,8 @@ interface AgentOptions {
   effort?: string;
   /** Everything the agent wrote, once its output closed: for the log of the agent in the run (agent-log.ts). */
   transcript?: (stdout: string, stderr: string, code: number | null) => void;
+  /** Hears why an agent that failed by itself has no result; the answer then only says so. */
+  ownFailure?: (reasonNl: string) => void;
   /** The folder the sessions of the agent run in, when that is not the run: a recheck has one of its own. */
   sessionsIn?: string;
   /** The folder of a comparison of two rounds, for an agent that makes one. */
@@ -231,7 +233,10 @@ export async function runAgent(choice: Choice, prompt: string, options: AgentOpt
       if (left.length > 0) log(`${options.label ?? "agent"}: sessie ${left.join(", ")} stond nog open en is gestopt`);
     }
     // A context that ran full or a limit of turns is the agent, not the model: an attempt without a result (#915).
-    if (ended.own !== null) return ownFailureAnswerNl(ended.own);
+    if (ended.own !== null) {
+      options.ownFailure?.(ended.own);
+      return ownFailureAnswerNl(ended.own);
+    }
     if (ended.answer !== null && ended.code === 0) return ended.answer;
     if (ended.busy && restarts < pacing.busyRestarts && !stopping) {
       log(`${options.label ?? "agent"}: ${program} vond zijn database bezet, opnieuw over ${Math.round(pacing.busyPauseMs / 1000)}s (${restarts + 1} van ${pacing.busyRestarts}); dit telt niet als poging`);

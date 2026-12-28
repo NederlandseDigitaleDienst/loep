@@ -23,11 +23,13 @@ Eerst de kerntaken van de site, één keer. Daarna per bevinding:
 
 Aan het eind kijk je per kerntaak wat samen tegenhoudt; zie verderop.
 
+Je krijgt de bevindingen in delen van hooguit {{partMax}}. Weeg een deel helemaal en schrijf het op voordat je aan het volgende denkt; zie "Je bestanden".
+
 De invoer zet bevindingen over dezelfde plek bij elkaar. Weeg elke bevinding op wat zij zelf beschrijft. Een feit uit een andere bevinding over hetzelfde onderdeel mag je gebruiken, ook als de invoer die bevinding onder een andere plek zet: dat het venster ook geen naam heeft, dat er een knop Zoeken naast het veld staat. Zo'n feit mag ook de reden zijn om van een vast geval af te wijken; `textNl` zegt dan welk feit. Het gevolg van die andere bevinding tel je niet mee.
 
 ## Kerntaken
 
-Een kerntaak is iets waarvoor bezoekers naar deze site komen: iets aanvragen, iets opzoeken, een afspraak maken, contact opnemen. Haal ze uit `site.descriptionNl` en uit de pagina's in de invoer. Is de beschrijving leeg, haal ze dan uit de titels en adressen van de pagina's. Noem er {{tasksMin}} tot {{tasksMax}}, elk met een kort `id` en een naam van hooguit {{taskWords}} woorden, in de woorden van een bezoeker ("Een afspraak maken"). De naam dekt alles wat de bevindingen bij die taak raken: "Aan- of afmelden voor de nieuwsbrief", niet "Aanmelden" als een bevinding over afmelden gaat.
+Een kerntaak is iets waarvoor bezoekers naar deze site komen: iets aanvragen, iets opzoeken, een afspraak maken, contact opnemen. Haal ze uit `site.descriptionNl` en uit de pagina's in de invoer. Is de beschrijving leeg, haal ze dan uit de titels en adressen van de pagina's. Het eerste deel noemt alle pagina's en documenten. Noem er {{tasksMin}} tot {{tasksMax}}, elk met een kort `id` en een naam van hooguit {{taskWords}} woorden, in de woorden van een bezoeker ("Een afspraak maken"). De naam dekt alles wat de bevindingen bij die taak raken: "Aan- of afmelden voor de nieuwsbrief", niet "Aanmelden" als een bevinding over afmelden gaat.
 
 Bij elke bevinding kies je `task` met twee vragen.
 
@@ -98,23 +100,28 @@ Een vast geval legt het gevolg vast voor de groepen die het noemt. Het zegt niet
 
 ## Wat samen tegenhoudt
 
-Je weegt elke bevinding apart. Daarna kijk je per kerntaak nog één keer, per groep. Staan er op de weg naar deze taak meer bevindingen die deze groep een omweg of extra moeite geven, en kan de groep de taak met al die hindernissen achter elkaar nog afmaken? Zo niet, zet dat dan onder `together`: de kerntaak, de groep, de bevindingen die samenkomen (minstens twee), en in `stopsNl` waarom de taak dan niet af te maken is. De ernst van de bevindingen verandert er niet door. Het rapport zegt bij de kerntaak dat deze groep vastloopt door wat samenkomt.
+Je weegt elke bevinding apart. Als alle delen zijn gewogen, kijk je per kerntaak nog één keer, per groep, over de bevindingen van alle delen. Staan er op de weg naar deze taak meer bevindingen die deze groep een omweg of extra moeite geven, en kan de groep de taak met al die hindernissen achter elkaar nog afmaken? Zo niet, zet dat dan onder `together`: de kerntaak, de groep, de bevindingen die samenkomen (minstens twee), en in `stopsNl` waarom de taak dan niet af te maken is. De ernst van de bevindingen verandert er niet door. Het rapport zegt bij de kerntaak dat deze groep vastloopt door wat samenkomt.
 
 Wees hier even streng als bij `blocksNl`. Alleen bevindingen die de bezoeker op weg naar de taak na elkaar tegenkomt, tellen: in hetzelfde formulier, of in stappen die achter elkaar komen. Drie keer extra moeite op drie losse pagina's is geen optelsom. Een combinatie telt als de tweede hindernis de omweg om de eerste afsluit, niet als ze die omweg alleen langer maakt. Een tijdslimiet telt alleen mee als de bevinding zegt dat ze niet te verlengen is. Schrijf in `stopsNl` waar de bezoeker na de eerste omweg op stuit en waar de taak strandt. Lukt dat niet zonder te overdrijven, laat `together` dan leeg. Een groep die bij deze taak al iets niet kan, staat al in het rapport en komt hier niet terug.
 
 ## Je bestanden
 
-- Invoer: `{{input}}` (JSON). Lees dit helemaal. Onder `site` staat wat de site is en wat een bezoeker er kan doen. Onder `pages` staan de pagina's bij hun label, onder `documents` de documenten. Onder `places` staat elke plek met haar bevindingen: nummer, criterium met de groepen die de norm daarbij noemt, en de volledige tekst.
-- Schrijf je antwoord als JSON naar: `{{output}}`
-- Of schrijf het in delen, in de map `{{parts}}`. Doe dat bij meer dan vijftien bevindingen: een antwoord over veel bevindingen past niet in één beurt, en dan komt er geen bestand. Elk deel is een eigen JSON-bestand met dezelfde vorm als het hele antwoord, maar met alleen een stuk ervan: `deel-01.json` met `tasks` en de eerste tien bevindingen onder `findings`, `deel-02.json` met de volgende tien, en zo verder, met `together` in het laatste deel. Elke bevinding staat in precies één deel. Schrijf één deel per keer, en schrijf dan zelf niets naar `{{output}}`: de controle zet de delen op volgorde van hun naam samen in dat bestand. Meldt de controle een fout, dan noemt ze het deel en de plaats daarin, zoals `deel-03.json findings[4]`. Herstel de fout in dat deel.
-- Controleer het daarna met: `{{check}}`
-  Meldt die controle fouten, herstel ze en controleer opnieuw. Je bent pas klaar als de controle slaagt.
+De {{findings}} bevindingen zijn verdeeld over {{partCount}} delen. Je krijgt het volgende deel pas als je antwoord op de vorige klopt. Zo hoef je nooit over alle bevindingen tegelijk na te denken: doe je dat wel, dan is je beurt vol voordat er iets is opgeschreven.
+
+1. Kijk welke delen er al zijn, in `{{input}}` (`deel-01.json`, `deel-02.json`) en in `{{parts}}`. Een eerdere agent kan halverwege zijn gestopt. Wat die schreef, blijft staan: jij gaat verder. Lees dan wel `{{parts}}/deel-01.json`, want daar staan de kerntaken.
+2. Lees het laatste deel in `{{input}}` (JSON) helemaal. `part` en `of` zeggen het hoeveelste deel het is en hoeveel er zijn. Onder `site` staat wat de site is en wat een bezoeker er kan doen. Onder `pages` staan de pagina's bij hun label, onder `documents` de documenten. Onder `places` staat elke plek met haar bevindingen: nummer, criterium met de groepen die de norm daarbij noemt, en de volledige tekst.
+3. Weeg de bevindingen van dat deel en schrijf ze als JSON naar het bestand met dezelfde naam in `{{parts}}`. In `deel-01.json` staan ook de kerntaken, onder `tasks`. Blijkt later dat er een kerntaak ontbreekt, zet haar dan alsnog daar.
+4. Controleer met: `{{check}}`
+   Meldt die controle fouten, herstel ze in het deel dat ze noemt, zoals `deel-03.json findings[4]`, en controleer opnieuw. Klopt alles, dan legt ze het volgende deel klaar en zegt ze waar het staat. Ga dan terug naar stap 2.
+5. In het antwoord op het laatste deel zet je onder `together` wat samen tegenhoudt, voordat je dat deel controleert.
+
+Je bent pas klaar als de controle zegt dat de weging af is. Zolang er delen zijn, eindigt ze met een foutcode; dat hoort zo. Lees `evaluation.json` niet om vooruit te kijken. Ben je de opdracht kwijt, lees haar dan opnieuw.
 
 {{workRules}}
 
 De controle weigert een antwoord waarin:
 
-- een bevinding ontbreekt of twee keer staat;
+- een bevinding uit een deel ontbreekt, twee keer staat of in een ander deel staat;
 - een groep, een gevolg of een taak niet bestaat, of het `id` van een kerntaak iets anders bevat dan kleine letters, cijfers en streepjes;
 - een groep die de norm bij het criterium niet noemt geen `whyGroupNl` heeft;
 - een bevinding geen groep noemt en ook niet per groep zegt waarom niet;
@@ -125,7 +132,7 @@ De controle weigert een antwoord waarin:
 
 ## Vorm van het antwoord
 
-Elke bevinding uit de invoer staat er precies één keer in, onder haar nummer.
+Elke bevinding uit een deel staat precies één keer in het antwoord op dat deel, onder haar nummer. Dit voorbeeld is van een site met één deel. Bij meer delen staat `tasks` alleen in het eerste en `together` alleen in het laatste.
 
 ```json
 {

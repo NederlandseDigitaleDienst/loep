@@ -187,7 +187,8 @@ const AUDIT_USAGE = `loep audit <stap> [options]
   weigh --run <run>                      Write the task for the step that records, per finding, which groups of visitors it
                                          hinders, what happens to them and for which core task; apply a weighing that
                                          passed check-weigh, so the severity of each finding follows from those facts
-  check-weigh --run <run>                Validate the weighing of that step; non-zero exit on problems
+  check-weigh --run <run>                Validate the weighing of that step so far and hand out the next part of the findings;
+                                         non-zero exit on problems and as long as parts are left
   summarize --run <run>                  Write the task for the summary for the leadership: one agent reads the report as text
                                          (tasks/samenvatting/rapport.md) and writes a few paragraphs that open the report. Once
                                          that passed check-summary, summarize writes the task of a second reader
@@ -1178,10 +1179,12 @@ async function main(): Promise<void> {
     case "check-weigh": {
       if (!values.run) throw new Error("check-weigh needs --run <run>");
       const { checkWeigh } = await import("./commands/weigh.ts");
-      const problems = await checkWeigh(values.run);
+      const { problems, next } = await checkWeigh(values.run);
       for (const problem of problems) process.stdout.write(`- ${problem}\n`);
-      process.stdout.write(problems.length === 0 ? "OK: de weging voldoet aan de regels\n" : `${problems.length} problemen\n`);
-      process.exitCode = problems.length === 0 ? 0 : 1;
+      if (next !== null) process.stdout.write(`Tot hier goed, maar de weging is nog niet af. Weeg nu deel ${next.number} van ${next.of}: lees ${next.input} en schrijf je antwoord naar ${next.output}${next.number === next.of ? ". Dit is het laatste deel: kijk daarna wat samen tegenhoudt" : ""}. Draai daarna deze controle opnieuw.\n`);
+      else process.stdout.write(problems.length === 0 ? "OK: de weging is af en voldoet aan de regels\n" : `${problems.length} problemen\n`);
+      // Not complete is not a success either: whoever leads the run sees it in the exit code.
+      process.exitCode = problems.length === 0 && next === null ? 0 : 1;
       return;
     }
     case "summarize": {
@@ -1251,7 +1254,11 @@ async function main(): Promise<void> {
       process.stdout.write(`${result.markdown}\n${result.html}\n${result.pdf ?? "(geen pdf)"}\n${result.shortPdf ? `${result.shortPdf}\n` : ""}`);
       for (const problem of result.pdfChecks) process.stdout.write(`- ${problem}\n`);
       // Whoever leads the run sees here whether the summary is in the report that was just written.
-      const summary = (await (await import("./commands/sign.ts")).readEvaluation(join(values.run, "evaluation.json"))).executiveSummary;
+      const evaluation = await (await import("./commands/sign.ts")).readEvaluation(join(values.run, "evaluation.json"));
+      const summary = evaluation.executiveSummary;
+      const { notWeighedNl } = await import("./lib/weighing.ts");
+      const unweighed = notWeighedNl(evaluation);
+      if (unweighed !== null) process.stdout.write(`${unweighed}\n`);
       process.stdout.write(summary?.status === "applied" ? "met de samenvatting voor de leiding\n" : `zonder samenvatting voor de leiding: het rapport opent met de zin van loep${summary ? "; draai summarize om te zien waarom" : ""}\n`);
       for (const note of result.cutoutNotes) process.stdout.write(`- ${note}\n`);
       for (const note of result.readerNotes) process.stdout.write(`LET OP: ${note}\n`);
