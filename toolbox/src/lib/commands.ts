@@ -56,6 +56,7 @@ export const AUDIT_COMMANDS = [
   "pack",
   "unpack",
   "voiceover",
+  "check-tools",
   "writes",
 ] as const;
 
@@ -79,10 +80,10 @@ export const SESSION_SHORT_FORMS: Readonly<Record<string, readonly (readonly str
 
 /**
  * The steps whose first word after them is no site of the backlog: `inventory` takes the address of a new
- * run, `mail` and `voiceover` their own subject, `purpose` the purpose, `gaps` a list of runs. The rest of
+ * run, `mail` and `voiceover` their own subject, `check-tools` nothing, `purpose` the purpose, `gaps` a list of runs. The rest of
  * `audit` takes the site where it takes `--run`: `loep audit tasks voorbeeld.nl`.
  */
-export const STEPS_WITHOUT_A_SITE = ["inventory", "mail", "voiceover", "gaps", "purpose"] as const;
+export const STEPS_WITHOUT_A_SITE = ["inventory", "mail", "voiceover", "check-tools", "gaps", "purpose"] as const;
 
 /**
  * The steps that are more than the bare step when they get a site: `loep audit login <site>` opens the

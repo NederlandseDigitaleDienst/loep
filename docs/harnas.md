@@ -214,7 +214,7 @@ Elke agent die loep start, zit achter een grens: de regie, de agents van de golv
 | Lezen | Zijn eigen run, wat hij van loep nodig heeft, en de programma's en instellingen op je computer. Geen ander onderzoek en niets anders uit je thuismap |
 | Processen | Alleen die van hemzelf |
 
-Een commando van loep dat een agent geeft, draait buiten de grens, want dat heeft de site en de browser nodig. loep kijkt eerst of een agent het mag geven. Het moet over deze run gaan en mag geen ander programma, model of adres kiezen. Een stap van jou, zoals `sign` of `publish`, weigert loep, en ook een uitspraak van jou met `--recorded-via`. De agent leest dan waarom.
+Een commando van loep dat een agent geeft, draait buiten de grens, want dat heeft de site en de browser nodig. Daarom vraagt de regie ook met `loep audit check-tools` welke hulpprogramma's er zijn: `just doctor` zou achter de grens melden dat er van alles ontbreekt. loep kijkt eerst of een agent het mag geven. Het moet over deze run gaan en mag geen ander programma, model of adres kiezen. Een stap van jou, zoals `sign` of `publish`, weigert loep, en ook een uitspraak van jou met `--recorded-via`. De agent leest dan waarom.
 
 Wat de grens tegenhield, staat in het logboek van de agent in regels die met `grens:` beginnen: een adres dat hij probeerde of een commando dat loep weigerde. Een geweigerde schrijfactie ziet de agent zelf, als `Read-only file system` of `Operation not permitted`, en die staat dan in zijn transcript.
 

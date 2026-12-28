@@ -402,7 +402,7 @@ function claudeFlags(run: string, tools: string[]): string[] {
     "acceptEdits",
     "--tools",
     tools.join(","),
-    // Bash is open: the procedure writes commands like `cd … && just doctor | tail -60`, and a permission
+    // Bash is open: the procedure writes commands like `LOEP audit check-tools | tail -60`, and a permission
     // per command refuses those compound forms. The list below stops the common forms and is inherited
     // by every agent, but it is no boundary: `node -e`, `python3` or `/usr/bin/curl` get past it. The
     // boundary is the fence around the process (fence/fence.ts).
