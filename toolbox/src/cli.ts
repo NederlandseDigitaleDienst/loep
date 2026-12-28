@@ -308,6 +308,8 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          second source next to session speak; loep audit voiceover --help
   check-tools                            Which tools, packages and browsers this machine has, and in which version: just doctor, which
                                          an agent behind the fence cannot run itself
+  running --run <run>                    Which commands of loep still work on this run, and for how long: an agent, the waves, the
+                                         sweep. Shows nothing of other runs and other processes
 
 Options:
   --max-pages <n>   Upper bound on pages to visit (default 200)
@@ -586,7 +588,7 @@ async function main(): Promise<void> {
   }
   // `gaps` and `feedback` read the verdicts and the evaluation of finished runs and nothing else of them: they need no permission to write and no login.
   // A recheck only reads the run and writes in a folder of its own; its session runs in that folder, not here.
-  const readsOnly = command === "gaps" || command === "feedback" || command === "contribute" || command === "handout" || command === "recheck" || command === "check-recheck" || command === "timeline";
+  const readsOnly = command === "gaps" || command === "feedback" || command === "contribute" || command === "handout" || command === "recheck" || command === "check-recheck" || command === "timeline" || command === "running";
   // A sealed run is final. A step that measures in it or records a step in its manifest refuses
   // before it starts: no browser, no agent, nothing written. These refuse on any run with a seal,
   // also one that no longer matches: measuring again means opening the seal on purpose. What is
@@ -1463,6 +1465,11 @@ async function main(): Promise<void> {
       else if (target === "setup") process.exitCode = await voiceoverSetup();
       else throw new Error(`voiceover kent start, status, read, stop en setup, niet "${target}"`);
       break;
+    }
+    case "running": {
+      if (!values.run) throw new Error("running vraagt --run <run>");
+      process.stdout.write(`${(await import("./commands/running.ts")).runningLinesNl(values.run).join("\n")}\n`);
+      return;
     }
     case "check-tools": {
       process.exitCode = await (await import("./commands/check-tools.ts")).checkTools();

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer as createHttp, get as httpGet } from "node:http";
 import { createServer, type AddressInfo, type Server } from "node:net";
@@ -17,6 +17,8 @@ import { isolationEnv } from "../../src/harness/opencode-config.ts";
 import { probeProblemNl } from "../../src/harness/probe.ts";
 import { lastErrorLine } from "../../src/harness/run.ts";
 import { repoRoot, toolboxCli } from "../../src/harness/paths.ts";
+import { openStarted } from "../../src/harness/started.ts";
+import { runningLinesNl } from "../../src/commands/running.ts";
 import { tempDir } from "../temp-dir.ts";
 import { SEE } from "./see.ts";
 
@@ -482,6 +484,35 @@ test("de regie ziet met audit check-tools wat er op de computer staat, ook wat v
   const { out, err } = await start(here, { role: "regie" });
   assert.equal(out, `buiten: --justfile ${join(repoRoot, "justfile")} --working-directory ${repoRoot} doctor\nachter de grens\n`, err);
   assert.match((await start(here)).err, /een agent mag loep audit check-tools niet draaien/);
+});
+
+test("de regie ziet met audit running of haar eigen commando's nog lopen, en niets van een ander", walls, async (t) => {
+  const here = place(`node ${toolboxCli} audit running --run "$RUN"`);
+  const busy = (name: string, folder: string): Promise<ChildProcess> => {
+    const script = join(here.home, `${name}.mjs`);
+    writeFileSync(script, `import { enterStarted } from ${JSON.stringify(join(repoRoot, "toolbox", "src", "harness", "started.ts"))};\nenterStarted(${JSON.stringify(name)}, undefined);\nconsole.log("bezig");\nsetInterval(() => {}, 1000);\n`);
+    const child = spawn(process.execPath, [script], { env: { ...process.env, LOEP_STARTED: folder }, stdio: ["ignore", "pipe", "ignore"] });
+    t.after(() => child.kill("SIGKILL"));
+    return new Promise((resolve) => child.stdout.once("data", () => resolve(child)));
+  };
+  const own = openStarted("voorbeeld");
+  const sweep = await busy("sweep", own);
+  await busy("gate", openStarted("andere-site"));
+  const look = async (): Promise<string> => (await start(here, { role: "regie" }, { RUN: here.run, LOEP_STARTED: own })).out;
+  assert.equal(await look(), "loopt: sweep, al minder dan een minuut\n");
+  const gone = new Promise((resolve) => sweep.on("exit", resolve));
+  sweep.kill("SIGKILL");
+  await gone;
+  assert.equal(await look(), "er loopt niets meer van deze run\n");
+});
+
+test("audit running noemt een agent met zijn opdracht en hoe lang hij al bezig is, en een agent die zijn commando overleeft", () => {
+  const now = Date.now();
+  // This process stands for the agent: it runs, and its command line is not one of loep.
+  const agent = { pid: process.ppid, name: "agent", since: now - 125 * 60_000 };
+  assert.deepEqual(runningLinesNl("/run", now, [{ ...agent, name: "waves" }, agent]), ["loopt: waves, al 2 u 5 min"]);
+  assert.match(runningLinesNl("/run", now, [agent]).join("\n"), /een agent waarvan het commando al weg is/);
+  assert.deepEqual(runningLinesNl("/run", now, [{ ...agent, name: "session" }]), ["er loopt niets meer van deze run"]);
 });
 
 test("elk commando dat de procedure van de regie noemt, mag zij ook draaien", () => {

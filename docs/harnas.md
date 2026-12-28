@@ -212,7 +212,7 @@ Elke agent die loep start, zit achter een grens: de regie, de agents van de golv
 | Schrijven in de run | Een agent met één taak: `rondgang/`, `verdicts/`, `gate/` en `werk/`. Een nameting en een vergelijking van twee rondes: alleen hun eigen map. De regie: dezelfde vier mappen. De rest van de run schrijft loep zelf |
 | Schrijven daarbuiten | Een eigen tijdelijke map, die na afloop verdwijnt, en de eigen gegevens van Claude Code of OpenCode. De regie ook in haar werkmap, behalve in het transcript, het log en haar opdracht |
 | Lezen | Zijn eigen run, wat hij van loep nodig heeft, en de programma's en instellingen op je computer. Geen ander onderzoek en niets anders uit je thuismap |
-| Processen | Alleen die van hemzelf |
+| Processen | Alleen die van hemzelf. Of een agent of een meting nog loopt, vraagt de regie met `loep audit running` |
 
 Een commando van loep dat een agent geeft, draait buiten de grens, want dat heeft de site en de browser nodig. Daarom vraagt de regie ook met `loep audit check-tools` welke hulpprogramma's er zijn: `just doctor` zou achter de grens melden dat er van alles ontbreekt. loep kijkt eerst of een agent het mag geven. Het moet over deze run gaan en mag geen ander programma, model of adres kiezen. Een stap van jou, zoals `sign` of `publish`, weigert loep, en ook een uitspraak van jou met `--recorded-via`. De agent leest dan waarom.
 
