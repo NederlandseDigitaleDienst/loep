@@ -545,7 +545,10 @@
 ]
 
 #if cards.len() == 0 { par(t.noDefects) } else {
-  if grouping != none { block(sticky: true, par(t.defectIntro)) }
+  if grouping != none {
+    block(sticky: true, par(t.defectIntro))
+    if grouping.notWeighedNl != none { block(sticky: true, par(grouping.notWeighedNl)) }
+  }
   table(
     columns: (1fr, auto, auto, 24mm, 27mm),
     inset: (x: 5pt, y: 4.5pt),

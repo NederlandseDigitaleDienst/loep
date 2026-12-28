@@ -81,7 +81,12 @@ test("opencode: een volle context of een te lang antwoord is een poging zonder r
 
 test("opencode: een leeg antwoord na werk is een poging, zonder werk niet", () => {
   assert.equal(ownFailureOf("opencode", lines(step, ocTool, { type: "step_finish", part: { reason: "stop" } })), "de agent gaf een leeg antwoord nadat hij werk deed");
-  assert.equal(ownFailureOf("opencode", lines(step, ocTool, { type: "step_finish", part: { reason: "length" } })), "de agent gaf een leeg antwoord nadat hij werk deed");
+  assert.equal(ownFailureOf("opencode", lines(step, ocTool, { type: "step_finish", part: { reason: "length" } })), "de agent dacht na tot zijn antwoord vol was en schreef niets");
+  // Zoals vlam-code-vast het deed: een zin vooraf, werk, en dan een beurt die helemaal aan nadenken opging.
+  const thought = lines(step, { type: "text", part: { text: "I'll read the task file first." } }, ocTool, { type: "step_finish", part: { reason: "tool-calls" } }, step, { type: "step_finish", part: { reason: "length", tokens: { output: 0, reasoning: 32000 } } });
+  assert.equal(ownFailureOf("opencode", thought), "de agent dacht na tot zijn antwoord vol was en schreef niets");
+  // Een antwoord dat wel tekst heeft, blijft een antwoord.
+  assert.equal(ownFailureOf("opencode", lines(step, ocTool, { type: "step_finish", part: { reason: "tool-calls" } }, step, { type: "text", part: { text: "klaar" } }, { type: "step_finish", part: { reason: "length" } })), null);
   assert.equal(ownFailureOf("opencode", lines(step, { type: "step_finish", part: { reason: "stop" } })), null);
 });
 

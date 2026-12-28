@@ -355,6 +355,19 @@ test("status zegt het als de schijf tijdens de run onder de vloer kwam (#783)", 
   assert.match(String(call("status", "voorbeeld.nl").stdout), /de schijf kwam onder de vloer: 9 GB vrij \(vloer 15 GB\); de run gaat door, maar maak ruimte/);
 });
 
+test("status zegt het als de weging van een klare run mislukte", () => {
+  const { home: dir, call } = home();
+  assert.equal(call("run").status, 0);
+  const run = join(dir, "voorbeeld.nl", "gewogen");
+  mkdirSync(run, { recursive: true });
+  updateSite(join(dir, ".loep", "state.json"), "voorbeeld.nl", { run, phase: "klaar" });
+  const weighing = (value: unknown): void => writeFileSync(join(run, "evaluation.json"), JSON.stringify({ criteria: [{ findings: [{}] }], weighing: value }));
+  weighing({ status: "not-run", attempts: 5, partsDone: 0, parts: 12 });
+  assert.match(String(call("status", "voorbeeld.nl").stdout), /weging +Let op: de weging van de bevindingen is mislukt\./);
+  weighing({ status: "applied" });
+  assert.doesNotMatch(String(call("status", "voorbeeld.nl").stdout), /weging/);
+});
+
 test("een breedteschema van één site houdt de run op één site, ook met LOEP_MAX_SITES 8 (#757)", () => {
   const { home: dir, call } = home();
   call("add", "https://www.tweede.nl/", "--agent", "claude", "--model", "proefmodel", "--organisation", "Ministerie van Voorbeeld", "--name", "Tweede");

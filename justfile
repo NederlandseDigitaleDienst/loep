@@ -210,7 +210,7 @@ render run:
       echo "De run is afgetekend: alleen het afgetekende rapport in {{run}}/signed/ is opnieuw gemaakt. Er is niet gewogen en niet verzegeld."
       exit 0
     fi
-    if [ -f "{{run}}/verdicts/weging.json" ]; then {{cli}} audit check-weigh --run "{{run}}"; fi
+    if [ -n "$(ls "{{run}}/verdicts/weging" 2>/dev/null)" ]; then {{cli}} audit check-weigh --run "{{run}}"; fi
     {{cli}} audit weigh --run "{{run}}"
     {{cli}} audit render --run "{{run}}"
     {{cli}} audit seal --run "{{run}}"

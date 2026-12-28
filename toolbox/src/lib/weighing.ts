@@ -119,6 +119,10 @@ export interface WeighingRecord {
   /** Findings that show no consequence for any group. */
   noEffect?: number;
   unsure?: number;
+  /** Only with "not-run": how many agents began on the task, and how many of its parts they finished. */
+  attempts?: number;
+  partsDone?: number;
+  parts?: number;
 }
 
 /**
@@ -231,9 +235,10 @@ const findingsOf = (evaluation: Evaluation): ReportFinding[] => evaluation.crite
  * finding, the groups, what happens to them and the task. It decides nothing about a criterion
  * and no finding leaves the list. Refused: a finding left out or named twice, a group or a
  * consequence that does not exist, a finding without a group and without the account of why
- * no group is hindered, and a sentence that weighs a group away.
+ * no group is hindered, and a sentence that weighs a group away. With `only` the answer is about
+ * those findings alone: the parts of the input the agent has been given so far.
  */
-export function validateWeighing(input: unknown, evaluation: Evaluation): string[] {
+export function validateWeighing(input: unknown, evaluation: Evaluation, only?: ReadonlySet<string>): string[] {
   if (!isObject(input) || !Array.isArray(input.tasks) || !Array.isArray(input.findings)) return ['the weighing must be a JSON object with a list "tasks" and a list "findings"'];
   const problems: string[] = [];
   const tasks = new Set<string>();
@@ -249,7 +254,7 @@ export function validateWeighing(input: unknown, evaluation: Evaluation): string
     tasks.add(task.id);
     if (typeof task.nameNl !== "string" || words(task.nameNl) < 1 || words(task.nameNl) > TASK_WORDS_MAX) problems.push(`${at}: nameNl must say in 1 to ${TASK_WORDS_MAX} words what the visitor comes to do`);
   }
-  const findings = new Map(findingsOf(evaluation).map((finding) => [finding.id, finding]));
+  const findings = new Map(findingsOf(evaluation).filter((finding) => only?.has(finding.id) ?? true).map((finding) => [finding.id, finding]));
   const sources = quotationSources(evaluation);
   const seen = new Map<string, number>();
   /** What each finding came to, for the check on what stops a group together. */
@@ -478,4 +483,47 @@ export function weighingInput(evaluation: Evaluation): Record<string, unknown> {
     documents: Object.fromEntries((evaluation.documents?.items ?? []).map((document) => [document.label, { kind: document.kind, title: document.title, url: document.url }])),
     places,
   };
+}
+
+/** How many findings the step gets at a time. */
+export const PART_MAX = 10;
+
+/**
+ * The input in parts of at most PART_MAX findings, in the order of the defects. A defect stays in one part, unless
+ * it alone has more findings than fit. The first part names every page and document, because the core tasks follow
+ * from them; a later one only those its own findings name.
+ */
+export function weighingParts(evaluation: Evaluation): { findings: string[]; input: Record<string, unknown> }[] {
+  type Place = { findings: { finding: string; pagesAffected: string; where: string[] }[] };
+  const { site, pages, documents, places } = weighingInput(evaluation) as { site: unknown; pages: Record<string, unknown>; documents: Record<string, unknown>; places: Place[] };
+  const parts: Place[][] = [];
+  let room = 0;
+  for (const place of places) {
+    for (let at = 0; at < place.findings.length; at += PART_MAX) {
+      const piece = { ...place, findings: place.findings.slice(at, at + PART_MAX) };
+      if (piece.findings.length > room) {
+        parts.push([]);
+        room = PART_MAX;
+      }
+      parts.at(-1)!.push(piece);
+      room -= piece.findings.length;
+    }
+  }
+  return parts.map((own, index) => {
+    const findings = own.flatMap((place) => place.findings);
+    const text = JSON.stringify(own);
+    const named = (legend: Record<string, unknown>): Record<string, unknown> => (index === 0 ? legend : Object.fromEntries(Object.entries(legend).filter(([label]) => new RegExp(`\\b${label}\\b`).test(text))));
+    return { findings: findings.map((entry) => entry.finding), input: { part: index + 1, of: parts.length, site, pages: named(pages), documents: named(documents), places: own } };
+  });
+}
+
+/**
+ * That no weighing counts, for the list of defects in the report, `render` and `loep status`: the severities are
+ * then those of the judges. Null when one counts, without findings, and for an evaluation from before the step.
+ */
+export function notWeighedNl(evaluation: Pick<Evaluation, "weighing" | "criteria">): string | null {
+  const { weighing } = evaluation;
+  if (!weighing || weighing.status === "applied" || evaluation.criteria.every((criterion) => criterion.findings.length === 0)) return null;
+  const what = weighing.status === "stale" ? "niet toegepast" : weighing.attempts ? "mislukt" : "niet uitgevoerd";
+  return `Let op: de weging van de bevindingen is ${what}. De ernst in het rapport is die van de beoordelaars. Welke bezoekers bij welke kerntaak vastlopen, staat daarom niet in het rapport.`;
 }
