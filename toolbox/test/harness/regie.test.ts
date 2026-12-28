@@ -39,6 +39,13 @@ test("de prompt noemt de site, de run en de procedure, en geen skill", () => {
   assert.ok(text.includes(`\`LOEP\` is \`node ${toolboxCli}\``));
 });
 
+test("een inlog waar niemand iets over zei is geen antwoord: de regie vraagt het als er een wachtwoordveld is", () => {
+  const unsaid = prompt({ login: null });
+  assert.doesNotMatch(unsaid, /de site heeft geen inlog/);
+  assert.match(unsaid, /Inlog: .*wachtwoordveld.*nog niet beantwoord: stop en vraag het/);
+  assert.match(prompt({ login: "geen" }), /Inlog: geen: de site heeft geen inlog die erbij hoort/);
+});
+
 test("wat de gebruiker vooraf koos staat in de prompt, in plaats van een vraag aan niemand", () => {
   const text = prompt({
     purpose: "verantwoorden",

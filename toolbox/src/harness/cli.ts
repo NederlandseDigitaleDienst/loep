@@ -9,7 +9,7 @@ import { HANDED_OVER_COMMANDS } from "../lib/commands.ts";
 import { packedBytes, readPackRecord, sizeNl } from "../lib/pack.ts";
 import { bytesUnder, runDataDir } from "./opencode-data.ts";
 import { BACKENDS, choiceNl, choiceProblemNl, DEFAULT_AGENT, notReadyNl, sameChoice, toChoice, unusableNl, type Backend, type Choice, type RawChoice } from "./backend.ts";
-import { addSite, readBacklog, siteChoice, type Site } from "./backlog.ts";
+import { addSite, NO_LOGIN, readBacklog, siteChoice, type LoginChoice, type Site } from "./backlog.ts";
 import { choiceCheck, doctor, doctorTextNl, freeFloorGb, freeGb, runChecks } from "./doctor.ts";
 import { keyVerdictNl, metingHome, metingSet, prepareBacklog, silent } from "./meting.ts";
 import { backlogPath, cliArgs, homeDir, reportsDir, siteDir, stateDir, statePath, toolboxCli } from "./paths.ts";
@@ -43,7 +43,7 @@ const USAGE = `loep setup|add|run|status|pause|resume|stop|log|watch|doctor: het
             [--allow-sending] [--max-sends <n>] [--sending-to <origin>]...
             [--also-origin <url>]... [--exclude-path <pad>]... [--max-pages <n>] [--urls <bestand>]
             [--chosen <bestand>] [--previous <run|evaluation.json>] [--never-open <host>]...
-            [--login-page <url> --login-role <rol>] [--at-once <n>] [--navigation-delay <s>] [--mailbox <url>]
+            [--login-page <url> --login-role <rol> | --no-login] [--at-once <n>] [--navigation-delay <s>] [--mailbox <url>]
             [--vendor-tag <prefix>]... [--note <tekst>]
                                          Zet een site in de backlog. Wat je weglaat vraagt loep als er een
                                          terminal is, en anders vult het de standaard in.
@@ -129,6 +129,7 @@ const OPTIONS = {
   "never-open": { type: "string", multiple: true },
   "login-page": { type: "string" },
   "login-role": { type: "string" },
+  "no-login": { type: "boolean" },
   "at-once": { type: "string" },
   "navigation-delay": { type: "string" },
   mailbox: { type: "string" },
@@ -261,7 +262,7 @@ interface Added {
   name: string | undefined;
   organisation: string | undefined;
   purpose: string | undefined;
-  login: { page: string; role: string } | null;
+  login: LoginChoice;
 }
 
 /**
@@ -281,7 +282,7 @@ async function completeAdd(given: Added): Promise<Added> {
       const page = (await terminal.question("Staat de site achter een inlog? Zo ja, het adres van de inlogpagina (leeg: nee): ")).trim();
       const role = page === "" ? "" : (await terminal.question("In welke rol test je, bijvoorbeeld aanvrager of beheerder? Geen naam van een persoon: ")).trim();
       login = page === "" ? null : { page, role };
-      if (login !== null) process.stdout.write("Het wachtwoord vraagt loep nooit: loep opent aan het begin van de run een venster waarin je zelf inlogt, en bewaart alleen de sessie.\n");
+      if (page !== "") process.stdout.write("Het wachtwoord vraagt loep nooit: loep opent aan het begin van de run een venster waarin je zelf inlogt, en bewaart alleen de sessie.\n");
     }
     return { name, organisation, purpose, login };
   } finally {
@@ -917,12 +918,13 @@ async function main(argv: string[]): Promise<void> {
     }
     case "add": {
       if (target === undefined) throw new Error("loep add heeft een url nodig: loep add https://www.voorbeeld.nl/");
+      if (values["no-login"] === true && values["login-page"] !== undefined) throw new Error("--no-login en --login-page gaan niet samen: de inlog hoort erbij of niet");
       const choice = await choiceForAdd(values);
       const filled = await completeAdd({
         name: values.name,
         organisation: values.organisation,
         purpose: values.purpose,
-        login: values["login-page"] === undefined ? null : { page: values["login-page"], role: values["login-role"] ?? "" },
+        login: values["no-login"] === true ? NO_LOGIN : values["login-page"] === undefined ? null : { page: values["login-page"], role: values["login-role"] ?? "" },
       });
       const site = addSite(backlogPath(), {
         url: target,
@@ -947,7 +949,7 @@ async function main(argv: string[]): Promise<void> {
         note: values.note ?? "",
       });
       process.stdout.write(`${site.slug} staat in de backlog, op ${choiceNl(siteChoice(site))}.\nStart hem met: loep run\n`);
-      if (site.login !== null) process.stdout.write(`Deze site zit achter een inlog: aan het begin van de run stopt loep daarvoor, en loep audit login ${site.slug} opent het venster.\n`);
+      if (site.login !== null && site.login !== NO_LOGIN) process.stdout.write(`Deze site zit achter een inlog: aan het begin van de run stopt loep daarvoor, en loep audit login ${site.slug} opent het venster.\n`);
       return;
     }
     case "status": {
@@ -1065,7 +1067,7 @@ async function main(argv: string[]): Promise<void> {
       // the test account in it, and only the session that is left over stays in the run.
       if (target === undefined) throw new Error("loep audit login heeft een site nodig; het opent het venster van loep voor het testaccount");
       const site = findSite(readBacklog(backlogPath()).sites, target);
-      if (site.login === null) throw new Error(`${site.slug} heeft geen inlog in de backlog; zet --login-page en --login-role bij de site, of geef de pagina zelf mee: loep audit login --run <run> --url <inlogpagina>`);
+      if (site.login === null || site.login === NO_LOGIN) throw new Error(`${site.slug} heeft geen inlog in de backlog; zet daar login met page en role bij de site, of geef de pagina zelf mee: loep audit login --run <run> --url <inlogpagina>`);
       const known = siteState(readState(statePath()), site.slug);
       if (known.run === null) throw new Error(`${site.slug} heeft nog geen run; een inlog hoort bij een run, en die begint met: loep run --only ${site.slug}`);
       const args = cliArgs(toolboxCli, "login", "--run", known.run, "--url", site.login.page, ...(site.login.role === "" ? [] : ["--role", site.login.role]), ...positionals.slice(2));

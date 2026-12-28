@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Site } from "./backlog.ts";
+import { NO_LOGIN, type Site } from "./backlog.ts";
 import { cliCall, procedureFile, stateDir, toolboxCli, workflowFile } from "./paths.ts";
 
 /*
@@ -68,7 +68,9 @@ function sendingNl(site: Site): string {
 }
 
 function loginNl(site: Site, run: string): string {
-  if (!site.login) return "geen: de site heeft geen inlog die erbij hoort.";
+  if (site.login === NO_LOGIN) return "geen: de site heeft geen inlog die erbij hoort.";
+  // Nobody said anything, and that is no answer: read as one, a part behind a login is left out without anybody deciding it.
+  if (site.login === null) return "de gebruiker gaf er geen op, en zei ook niet dat er geen is. Meldt inventory een wachtwoordveld, dan is dat dus nog niet beantwoord: stop en vraag het, zoals stap 2 zegt.";
   const role = site.login.role === "" ? "de rol van het testaccount" : `"${site.login.role}"`;
   return `de site staat achter een inlog op ${site.login.page}. De gebruiker logt zelf in, twee keer (de meting en de sessieproef), op een machine met een scherm: stop daarvoor en zet de commando's in vraag.md, eerst \`${cliCall(toolboxCli, "login", "--run", run, "--url", site.login.page, "--role", role)}\`, daarna hetzelfde met --idle. Vraag het testaccount en nooit een echt account, en geen wachtwoord. Zegt loep later dat de inlogsessie is verlopen, stop dan weer en zet alleen het eerste commando in vraag.md; draai na het inloggen waves opnieuw.`;
 }

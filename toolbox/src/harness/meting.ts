@@ -1,7 +1,7 @@
 import type { RawChoice } from "./backend.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { addSite, readBacklog } from "./backlog.ts";
+import { addSite, NO_LOGIN, readBacklog } from "./backlog.ts";
 import { readJson } from "../lib/canonical.ts";
 import type { Evaluation } from "../lib/evaluation.ts";
 import { fixturesOf, type Fixture } from "../lib/fixtures.ts";
@@ -79,7 +79,8 @@ export function prepareBacklog(path: string, choose: () => RawChoice | null, fix
       sending: { allow: false, max: null, to: [] },
       alsoOrigins: [],
       neverOpen: [],
-      login: null,
+      // The testwebsites have a login page without an account behind it: without this the regie stops to ask about it.
+      login: NO_LOGIN,
       atOnce: 2,
       mailbox: null,
       vendorTags: [],

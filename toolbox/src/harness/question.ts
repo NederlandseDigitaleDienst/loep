@@ -1,6 +1,6 @@
 import { NAMESPACES, type Namespace } from "../lib/commands.ts";
 import { CLI_OPTIONS } from "../lib/options.ts";
-import type { Site } from "./backlog.ts";
+import { NO_LOGIN, type Site } from "./backlog.ts";
 import { toolboxCli } from "./paths.ts";
 
 /*
@@ -112,7 +112,7 @@ function originOf(value: string, bare: boolean): string | null {
 /** The origins that belong to the run: the site, the origins the backlog adds, also those it may send to, the login page and the mailbox. */
 function runOrigins(site: Pick<Site, "url" | "alsoOrigins" | "login" | "mailbox" | "sending">): Set<string> {
   const known = new Set<string>();
-  for (const value of [site.url, ...site.alsoOrigins, ...site.sending.to, site.login?.page ?? "", site.mailbox ?? ""]) {
+  for (const value of [site.url, ...site.alsoOrigins, ...site.sending.to, site.login === null || site.login === NO_LOGIN ? "" : site.login.page, site.mailbox ?? ""]) {
     const origin = originOf(value, true);
     if (origin !== null) known.add(origin);
   }

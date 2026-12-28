@@ -38,6 +38,10 @@ export interface Login {
   role: string;
 }
 
+/** What `login` holds when a person said that the login of the site is no part of the audit. Null says that nobody said anything. */
+export const NO_LOGIN = "geen";
+export type LoginChoice = Login | typeof NO_LOGIN | null;
+
 export interface Site {
   url: string;
   /** The folder under the home of loep: the host without www, or what the person chose. */
@@ -63,7 +67,7 @@ export interface Site {
   /** Hosts no agent may open, for example a set that is held back for a final test. */
   neverOpen: string[];
   /** Where the test account logs in and in which role; the password never comes near this file. */
-  login: Login | null;
+  login: LoginChoice;
   /** Agents at the same time in the phases with agents; the session process of a run allows one more. */
   atOnce: number;
   /** Seconds between two navigations to the site, or null for whatever loep does by itself. */
@@ -172,15 +176,17 @@ function toSite(raw: unknown, index: number, problems: Problem[]): Site {
     if (host.includes("/")) problems.push({ where, textNl: `never-open: "${host}" is een adres; zet er de host neer, zonder pad` });
   }
   const rawLogin = entry["login"];
-  let login: Login | null = null;
+  let login: LoginChoice = null;
   if (rawLogin !== null && typeof rawLogin === "object" && !Array.isArray(rawLogin)) {
     const page = text((rawLogin as Record<string, unknown>)["page"]);
     const role = text((rawLogin as Record<string, unknown>)["role"]);
     if (page === "") problems.push({ where, textNl: "login.page ontbreekt: zonder de inlogpagina kan niemand inloggen" });
     else login = { page, role };
     if (role === "") problems.push({ where, textNl: "login.role ontbreekt: de rol komt in het manifest en in het rapport, dus geen naam" });
+  } else if (text(rawLogin) === NO_LOGIN) {
+    login = NO_LOGIN;
   } else if (text(rawLogin) !== "") {
-    problems.push({ where, textNl: "login staat er als pad; dat is nu een blok met page en role, want het harnas drukt het inlogcommando voor een mens af" });
+    problems.push({ where, textNl: `login is "${text(rawLogin)}"; dat moet een blok met page en role zijn, of ${NO_LOGIN} als de inlog van de site niet bij het onderzoek hoort` });
   }
   const rawDelay = entry["navigation-delay"];
   const navigationDelay = rawDelay === undefined || rawDelay === null ? null : Number(rawDelay);
@@ -263,7 +269,7 @@ export interface AddInput {
   /** The `evaluation.json` of an earlier audit, or the folder of that run. */
   previous?: string | undefined;
   neverOpen?: string[] | undefined;
-  login?: Login | null | undefined;
+  login?: LoginChoice | undefined;
   atOnce?: number | undefined;
   navigationDelay?: number | null | undefined;
   mailbox?: string | null | undefined;
@@ -307,7 +313,7 @@ export function addSite(path: string, input: AddInput): Site {
   if (!Number.isInteger(atOnce) || atOnce < 1) throw new Error(`--at-once moet een heel getal van 1 of meer zijn`);
   const delay = input.navigationDelay ?? null;
   if (delay !== null && (!Number.isInteger(delay) || delay < 0)) throw new Error(`--navigation-delay moet een heel getal van 0 of meer zijn, in seconden`);
-  if (input.login && input.login.page === "") throw new Error("een inlog heeft de pagina nodig waar de gebruiker inlogt (--login-page)");
+  if (input.login && input.login !== NO_LOGIN && input.login.page === "") throw new Error("een inlog heeft de pagina nodig waar de gebruiker inlogt (--login-page)");
   const site: Site = {
     url: input.url.trim(),
     slug,

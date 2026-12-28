@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import type { RawChoice } from "../../src/harness/backend.ts";
 import { addSite, filesProblemNl, readBacklog, slugFor, siteChoice } from "../../src/harness/backlog.ts";
 import { regiePrompt } from "../../src/harness/regie.ts";
 import { tempDir } from "../temp-dir.ts";
 
 const CHOICE: RawChoice = { agent: "opencode", model: "provider/een-model", command: null, passEnv: [] };
+const cli = fileURLToPath(new URL("../../src/cli.ts", import.meta.url));
 const backlogFile = (): string => join(tempDir("backlog-home-"), "backlog.yaml");
 
 test("de slug is de host zonder www, zodat de runs van een site bij elkaar staan", () => {
@@ -107,6 +110,24 @@ test("een inlog zonder rol is een waarschuwing: de rol komt in het rapport, een 
   const backlog = readBacklog(path);
   assert.deepEqual(backlog.sites[0]?.login, { page: "https://www.example.org/inloggen", role: "" });
   assert.match(backlog.problems.map((problem) => problem.textNl).join("\n"), /login\.role ontbreekt/);
+});
+
+test("login: geen is een antwoord, een leeg veld niet, en een andere tekst is een waarschuwing", () => {
+  const path = backlogFile();
+  writeFileSync(path, "- url: https://a.example.org/\n  organisation: Example\n  login: geen\n- url: https://b.example.org/\n  organisation: Example\n  login: null\n- url: https://c.example.org/\n  organisation: Example\n  login: /inloggen\n");
+  const backlog = readBacklog(path);
+  assert.deepEqual(backlog.sites.map((site) => site.login), ["geen", null, null]);
+  assert.match(backlog.problems.map((problem) => problem.textNl).join("\n"), /login is "\/inloggen"/);
+});
+
+test("--no-login komt als antwoord in de backlog, en gaat niet samen met een inlogpagina", () => {
+  const home = tempDir("loep-geen-inlog-");
+  const add = (...extra: string[]) => spawnSync("node", [cli, "add", "https://www.example.org/", "--agent", "opencode", "--model", "proef/model", "--no-login", ...extra], { env: { ...process.env, LOEP_HOME: home }, encoding: "utf8" });
+  assert.match(add("--login-page", "https://www.example.org/inloggen").stderr, /gaan niet samen/);
+  const added = add();
+  assert.equal(added.status, 0, added.stderr);
+  assert.doesNotMatch(added.stdout, /achter een inlog/);
+  assert.equal(readBacklog(join(home, "backlog.yaml")).sites[0]?.login, "geen");
 });
 
 test("een tempo voor de site komt uit de backlog en gaat mee in de opdracht", () => {

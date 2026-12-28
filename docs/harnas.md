@@ -305,7 +305,7 @@ Wat je weglaat vraagt loep als je aan een terminal zit, ook of de site achter ee
   max-pages: null                # hoeveel pagina's loep hooguit zoekt; null is 200
   previous: null                 # evaluation.json van een eerder onderzoek van deze site
   never-open: []                 # hosts die geen agent mag openen
-  login:                         # null, of waar en in welke rol een testaccount inlogt
+  login:                         # waar en in welke rol een testaccount inlogt, geen, of null
     page: https://www.voorbeeld.nl/inloggen
     role: testgebruiker
   at-once: 2                     # agents tegelijk in de fasen met agents; loep zet het op 2. Hoger kan met de verzoekpoort, zie Meer agents op VLAM
@@ -316,6 +316,8 @@ Wat je weglaat vraagt loep als je aan een terminal zit, ook of de site achter ee
 ```
 
 `loep add` heeft voor elk veld een optie, en maakt van een pad het volledige pad. Verander je de afbakening tijdens een run, bijvoorbeeld omdat de regie daarnaar vroeg, dan zoekt ze na `loep resume` de pagina's opnieuw. Na de verkenning is dat duur, want dan moet alles opnieuw.
+
+Staat er bij `login` niets (`null`) en vindt loep een pagina met een wachtwoordveld, dan stopt de regie en vraagt ze of het deel erachter bij het onderzoek hoort. Weet je al dat het er niet bij hoort, zet er dan `login: geen` neer, of geef `--no-login` mee aan `loep add`. De regie gaat dan door en noemt de pagina's in haar laatste bericht.
 
 Een wachtwoord hoort hier niet in. Wat je met `--login-page` en `--login-role` vastlegt is waar de inlog staat en in welke rol je test, niet hoe je binnenkomt.
 
