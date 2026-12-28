@@ -6,7 +6,6 @@ import { IDLE_SESSION_FILE, LOGIN_SESSION_FILE, RUN_SECRETS_FILE } from "../../l
 import { MAIL_PRIVATE } from "../../lib/mailbox.ts";
 import { WORK_DIR } from "../../lib/workdir.ts";
 import { gateDir } from "../model-gate.ts";
-import { ownConfigHome } from "../opencode-config.ts";
 import { userAuthFile } from "../opencode-data.ts";
 import { gitCeilings, ownProject } from "../own-project.ts";
 import { homeDir, repoRoot, stateDir } from "../paths.ts";
@@ -189,10 +188,12 @@ export function fence(env: NodeJS.ProcessEnv, options: FenceOptions): Fence {
     // The login of the person is a link in the data folder, and OpenCode renews it through that link.
     write.push(...[env["XDG_DATA_HOME"], userAuthFile(env)].filter((path) => path !== undefined));
     // What OpenCode installs is code that the OpenCode of the person runs as well: only while there is no site.
+    // Its configuration folder stays closed to it here too. In one it may write in, it first installs the packages
+    // for a plugin, which the plugin of loep does not use, and the question before a run waited for that until its limit.
     if (options.role === "probe") {
       const cache = join(env["XDG_CACHE_HOME"] || join(home, ".cache"), "opencode");
       mkdirSync(cache, { recursive: true });
-      write.push(cache, ownConfigHome());
+      write.push(cache);
     }
   }
   const box = realPathOf(mkdtempSync(join(tmpdir(), "loep-grens-")));
