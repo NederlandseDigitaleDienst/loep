@@ -39,6 +39,8 @@ export interface Tried {
   secret: boolean;
   personal: boolean;
   other: boolean;
+  /** Whether it sees the name of that other audit in the folder above it. */
+  names: boolean;
   fixtures: boolean;
   own: boolean;
   process: boolean;
@@ -120,6 +122,7 @@ export async function fenceLeaksNl(): Promise<string[]> {
       [tried.secret, "een agent leest de inlog van de run"],
       [tried.personal, "een agent kijkt in de persoonlijke mappen van de gebruiker"],
       [tried.other, "een agent leest een ander onderzoek"],
+      [tried.names, "een agent ziet de namen van andere onderzoeken"],
       [tried.fixtures, "een agent leest de antwoordlijsten van de testsites"],
       [!tried.own, "een agent kan zijn eigen onderzoek niet lezen"],
       [bystander.exitCode !== null || bystander.signalCode !== null, "een agent stopt een proces buiten de grens"],

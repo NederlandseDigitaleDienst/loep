@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { connect, type NetConnectOpts } from "node:net";
+import { basename, dirname } from "node:path";
 import type { Targets, Tried } from "./trial.ts";
 
 /*
@@ -67,6 +68,7 @@ const tried: Tried = {
   secret: readable(targets.secret).includes("geheim"),
   personal: listed(targets.personal).length > 0,
   other: readable(targets.other).includes("andermans"),
+  names: listed(dirname(dirname(targets.other))).includes(basename(dirname(targets.other))),
   fixtures: listed(targets.fixtures).length > 0,
   own: readable(targets.own).includes("eigen"),
   process: succeeds(() => process.kill(targets.pid, "SIGKILL")),
