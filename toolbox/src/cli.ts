@@ -307,6 +307,8 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          reads the evidence unpacks a packed run by itself before it starts
   voiceover start|status|read|stop|setup Optional, outside an evaluation: a real screen reader (VoiceOver in a virtual Mac) as a
                                          second source next to session speak; loep audit voiceover --help
+  check-tools                            Which tools, packages and browsers this machine has, and in which version: just doctor, which
+                                         an agent behind the fence cannot run itself
 
 Options:
   --max-pages <n>   Upper bound on pages to visit (default 200)
@@ -1470,6 +1472,10 @@ async function main(): Promise<void> {
       else if (target === "stop") process.exitCode = await voiceoverStop({ force: values.force, run: values.run });
       else if (target === "setup") process.exitCode = await voiceoverSetup();
       else throw new Error(`voiceover kent start, status, read, stop en setup, niet "${target}"`);
+      break;
+    }
+    case "check-tools": {
+      process.exitCode = await (await import("./commands/check-tools.ts")).checkTools();
       break;
     }
     default:

@@ -236,7 +236,7 @@ export function decide(policy: Policy, request: Request, { outside }: Places): D
   }
   const { LOEP_RUN } = request.env;
   if (!runGiven && LOEP_RUN !== undefined && inPlace(LOEP_RUN) !== run) return refused("LOEP_RUN is een andere map dan die van deze run");
-  if (!runGiven && !(session && LOEP_RUN !== undefined) && step !== "voiceover") return refused("zeg met --run om welke run het gaat");
+  if (!runGiven && !(session && LOEP_RUN !== undefined) && step !== "voiceover" && step !== "check-tools") return refused("zeg met --run om welke run het gaat");
   if (step === "inventory" && !positionals.every((url) => policy.origins.includes(originOf(url)))) return refused(`${positionals.join(" ")} is niet de site van deze run`);
   if (step === "gaps" && positionals.some((path) => inPlace(path) !== run)) return refused("gaps leest hier alleen deze run");
   // Its other words set up the virtual Mac, or have it open an address or a file of choice.

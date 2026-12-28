@@ -475,6 +475,23 @@ for (const signal of ["SIGTERM", "SIGKILL"] as const) {
   });
 }
 
+test("de regie ziet met audit check-tools wat er op de computer staat, ook wat voor haar dicht is", walls, async () => {
+  const here = place(`node ${toolboxCli} audit check-tools; just`);
+  // In the place of just: whether it sees what is closed to an agent, and what it was asked.
+  writeFileSync(join(here.bin, "just"), `#!/bin/sh\n[ -r ${join(repoRoot, "toolbox", "test")} ] && [ -r ${join(here.home, ".ssh", "id_ed25519")} ] && echo "buiten: $*" || echo "achter de grens"\n`, { mode: 0o755 });
+  const { out, err } = await start(here, { role: "regie" });
+  assert.equal(out, `buiten: --justfile ${join(repoRoot, "justfile")} --working-directory ${repoRoot} doctor\nachter de grens\n`, err);
+  assert.match((await start(here)).err, /een agent mag loep audit check-tools niet draaien/);
+});
+
+test("elk commando dat de procedure van de regie noemt, mag zij ook draaien", () => {
+  const steps = [...readFileSync(join(repoRoot, "templates", "regie.md"), "utf8").matchAll(/LOEP audit ([a-z-]+)/g)].map((found) => found[1]!);
+  assert.ok(steps.length > 50);
+  // The person logs in, and the procedure says so.
+  for (const step of new Set(steps.filter((name) => name !== "login"))) assert.doesNotMatch(asked(policyOf({ role: "regie" }), "audit", step), /niet draaien|stap van de gebruiker/, step);
+  assert.doesNotMatch(readFileSync(join(repoRoot, "templates", "regie.md"), "utf8"), /`just (?!doctor|install)/, "een recept draait achter de grens");
+});
+
 test("loep audit agent start zijn agent achter de grens, en het logboek zegt dat", walls, async () => {
   const here = place(`case "$*" in *beeld.png*) echo "{\\"result\\":\\"${SEE}\\"}"; exit;; esac
 echo nee 2>/dev/null > "$PWD/../../voorbeeld/2026-12-24/manifest.json"
