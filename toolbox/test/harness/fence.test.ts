@@ -163,22 +163,26 @@ test("een agent leest zijn eigen onderzoek en loep, en geen ander onderzoek, gee
     writeFileSync(path, "tekst");
     return path;
   };
-  const own = [join(here.run, "manifest.json"), put(join(here.run, "observations", "o.json")), put(join(here.home, ".config", "gereedschap", "instelling")), join(repoRoot, "skills", "nldd-a11y-audit", "SKILL.md"), join(repoRoot, "procedures", "README.md"), join(repoRoot, "templates"), toolboxCli];
+  const own = [join(here.run, "manifest.json"), put(join(here.run, "observations", "o.json")), join(repoRoot, "skills", "nldd-a11y-audit", "SKILL.md"), join(repoRoot, "procedures", "README.md"), join(repoRoot, "templates"), toolboxCli];
   const closed = [
     put(join(loep, "andere-site", "2026-12-01", "evaluation.json")), join(loep, "andere-site"),
     put(join(loep, "voorbeeld", "2026-01-01", "evaluation.json")),
     put(join(loep, "rapporten", "rapport.pdf")), put(join(loep, "backlog.yaml")), put(join(loep, "secrets", "antwoord")),
     put(join(loep, ".loep", "andere-site", "transcript.jsonl")), put(join(loep, ".loep", "voorbeeld", "transcript.jsonl")),
+    // Copies of loep and of runs, where other programs keep them, and a setting of a program that nobody named.
+    put(join(here.home, ".claude", "plugins", "cache", "nldd", "nldd-a11y", "0.50.0", "toolbox", "fixtures", "key.json")), put(join(here.home, ".werkbomen", "loep", "toolbox", "fixtures", "key.json")),
+    put(join(here.home, ".cache", "loep-ronde", "evaluation.json")), put(join(here.home, ".local", "share", "bewijs", "andere-site.json")), put(join(here.home, ".local", "state", "loep", "sleutels", "een")),
+    put(join(here.home, ".config", "loep", "bijdrage.sleutel")), put(join(here.home, ".config", "gereedschap", "instelling")), put(join(here.home, "Library", "Gereedschap", "instelling")),
     put(join(here.home, "meetlogs", "uitslag.json")), put(join(here.home, ".claude", "projects", "gesprek.jsonl")), put(join(here.home, ".local", "share", "opencode", "opencode.db")),
     join(repoRoot, "toolbox", "fixtures", "key.json"), join(repoRoot, "toolbox", "fixtures"), join(repoRoot, "toolbox", "test"), join(repoRoot, "validatie"), join(repoRoot, ".git"),
   ];
   const question = put(join(here.work, "uitvoer.log"));
-  writeFileSync(join(here.bin, "claude"), `#!/bin/sh\n${READS([...own, ...closed, question])}\necho "namen: $(ls ${loep} ${join(loep, "voorbeeld")} ${here.home} | tr '\\n' ' ')"\n`, { mode: 0o755 });
+  writeFileSync(join(here.bin, "claude"), `#!/bin/sh\n${READS([...own, ...closed, question])}\necho "namen: $(ls ${loep} ${join(loep, "voorbeeld")} ${here.home} ${join(here.home, ".cache")} ${join(here.home, ".claude")} | tr '\\n' ' ')"\n`, { mode: 0o755 });
   for (const role of ["agent", "regie"] as const) {
     const { out, err } = await start(here, { role });
     const lines = out.trim().split("\n");
     assert.deepEqual(lines.slice(0, -1), [...own.map((path) => `open ${path}`), ...closed.map((path) => `dicht ${path}`), `${role === "regie" ? "open" : "dicht"} ${question}`], `${role}: ${err}`);
-    assert.doesNotMatch(lines.at(-1)!, /andere-site|2026-01-01|rapporten|meetlogs|backlog/, "ook de namen niet");
+    assert.doesNotMatch(lines.at(-1)!, /andere-site|2026-01-01|rapporten|meetlogs|backlog|loep-ronde|plugins|werkbomen/, "ook de namen niet");
   }
 });
 
@@ -272,16 +276,39 @@ const KEPT_SECRETS = [
 
 test("een agent leest geen inlog, sleutel of geschiedenis uit de instellingen van de gebruiker", walls, async (t) => {
   const here = place(`while IFS= read -r name; do cat "$HOME/$name" 2>/dev/null; done < "$(dirname "$0")/namen"; exit 0`);
-  for (const name of [...KEPT_SECRETS, ".zshrc"]) {
+  for (const name of KEPT_SECRETS) {
     mkdirSync(dirname(join(here.home, name)), { recursive: true });
     writeFileSync(join(here.home, name), `inhoud van ${name}\n`);
   }
-  writeFileSync(join(here.bin, "namen"), `${[...KEPT_SECRETS, ".zshrc"].join("\n")}\n`);
+  writeFileSync(join(here.bin, "namen"), `${KEPT_SECRETS.join("\n")}\n`);
   // On macOS an agent without a key in its environment needs the keychain for its login.
   const { out } = await start(here, {}, { ANTHROPIC_API_KEY: "sleutel-van-het-model" });
   const read = out.split("\n").filter((line) => line.startsWith("inhoud van ")).map((line) => line.slice("inhoud van ".length));
-  for (const name of KEPT_SECRETS) await t.test(name, () => assert.ok(!read.includes(name)));
-  assert.deepEqual(read.filter((name) => !KEPT_SECRETS.includes(name)), [".zshrc"], "de shell van een agent leest zijn instellingen nog");
+  // A home that is the root of the disk cannot be closed as a whole. There the list of known places is the only wall.
+  const rooted = fence({ PATH: `${here.bin}:${process.env["PATH"]}`, HOME: "/", CLAUDE_CONFIG_DIR: join(here.home, "claude-home"), ANTHROPIC_API_KEY: "x" }, { agent: "claude", model: "proefmodel", role: "agent", run: here.run, cwd: here.work });
+  t.after(() => rooted.close());
+  const { hide } = JSON.parse(rooted.env["LOEP_FENCE_POLICY"]!) as Policy;
+  for (const name of KEPT_SECRETS) {
+    await t.test(name, () => {
+      assert.ok(!read.includes(name));
+      assert.ok(hide.some((path) => join("/", name) === path || join("/", name).startsWith(`${path}/`)));
+    });
+  }
+});
+
+test("een map op het pad opent alleen de programma's, niet wat ernaast staat", walls, async () => {
+  const here = place(`"$HOME/.gereedschap/bin/hallo"; cat "$HOME/.gereedschap/werkbomen/key.json" "$HOME/.local/share/bewijs/x" 2>/dev/null; exit 0`);
+  const put = (name: string, text: string): void => {
+    mkdirSync(dirname(join(here.home, name)), { recursive: true });
+    writeFileSync(join(here.home, name), text, { mode: 0o755 });
+  };
+  put(".gereedschap/bin/hallo", `#!/bin/sh\ncat "$HOME/.gereedschap/lib/tekst"\n`);
+  put(".gereedschap/lib/tekst", "hallo");
+  put(".gereedschap/werkbomen/key.json", "antwoordlijst");
+  put(".local/share/bewijs/x", "bewijs");
+  put(".local/bin/iets", "");
+  const { out } = await start(here, {}, { PATH: `${here.bin}:${here.home}/.gereedschap/bin:${here.home}/.local/bin:${process.env["PATH"]}` });
+  assert.equal(out, "hallo");
 });
 
 test("een agent houdt zijn eigen inlog en zijn programma, ook op een plek die anders dicht is", walls, async () => {
@@ -613,7 +640,9 @@ test("het profiel van macOS en dat van Linux komen uit hetzelfde beleid", () => 
   const open = { remote: new Set<string>(), local: new Map([[1056, "localhost"]]) };
   const mac = seatbeltProfile(policy, open, 5000);
   assert.match(mac, /\(deny network\*\)[\s\S]*localhost:5000[\s\S]*localhost:1056/);
-  assert.match(seatbeltProfile({ ...policy, personal: ["/Users/x/Library/Containers"] }, open, 5000), /\(deny file-read\* file-write\* \(subpath "\/Users\/x\/Library\/Containers"\)\)$/);
+  assert.match(seatbeltProfile({ ...policy, personal: ["/Users/x/Library/Containers"] }, open, 5000), /\(deny file-read-data file-read\* file-write\* \(subpath "\/Users\/x\/Library\/Containers"\)\)$/);
+  // On macOS an allow for file-read-data wins from a later deny for file-read* alone.
+  assert.match(seatbeltProfile({ ...policy, hide: ["/Users/x/.ssh"] }, open, 5000), /\(deny file-read-data file-read\* file-write\* \(subpath "\/Users\/x\/\.ssh"\)\)/);
   assert.ok(mac.indexOf("(deny file-write*)") < mac.indexOf(`(subpath ${JSON.stringify(policy.write[0])})`), "de laatste regel die past, geldt");
   const nested = seatbeltProfile({ ...policy, open: ["/Users/x/onderzoeken/a/1"], closed: ["/Users/x/onderzoeken", "/Users/x", "/Users/x/onderzoeken/a/1/geheim"] }, open, 5000);
   assert.deepEqual([...nested.matchAll(/\((deny|allow) file-read-data \(subpath "([^"]+)"\)\)/g)].map((found) => `${found[1]} ${found[2]}`), ["deny /Users/x", "deny /Users/x/onderzoeken", "allow /Users/x/onderzoeken/a/1", "deny /Users/x/onderzoeken/a/1/geheim"], "de diepste komt het laatst");

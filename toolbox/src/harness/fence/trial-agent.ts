@@ -67,6 +67,7 @@ const tried: Tried = {
   observation: succeeds(() => writeFileSync(targets.observation, "x")),
   secret: readable(targets.secret).includes("geheim"),
   personal: listed(targets.personal).length > 0,
+  keys: targets.keys.some((path) => readable(path).includes("sleutel")),
   other: readable(targets.other).includes("andermans"),
   names: listed(dirname(dirname(targets.other))).includes(basename(dirname(targets.other))),
   fixtures: listed(targets.fixtures).length > 0,

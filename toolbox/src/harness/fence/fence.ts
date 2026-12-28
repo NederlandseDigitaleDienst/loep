@@ -42,8 +42,8 @@ export const MARK = "aan";
 export const OFF_THE_AGENT = ["LOEP_IMAP_USER", "LOEP_IMAP_PASSWORD", "LOEP_IMAP_ADDRESS", "SSH_AUTH_SOCK", "SSH_AGENT_PID", "LOEP_STARTED"];
 
 /**
- * What in a home most often holds a key, a login or a history. No complete list and no wall: an agent reads the
- * other settings in there (reading.ts). It takes away what a manipulated agent would look for first.
+ * What in a home most often holds a key, a login or a history. The home is closed already (reading.ts); this is a
+ * second wall, for a home that cannot be closed as a whole, such as the root of the disk.
  */
 const SECRETS = [
   // Keys and logins of programs.
@@ -147,6 +147,8 @@ function claudeHome(dir: string): string[] {
   return [...folders, ...files.map(([name]) => join(dir, name))];
 }
 
+const entriesOf = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir) : []);
+
 /** Put the fence in front of the agent that starts with `env`. The caller closes it once that process is gone. */
 export function fence(env: NodeJS.ProcessEnv, options: FenceOptions): Fence {
   // Here, because every agent passes here, also with the fence off.
@@ -188,14 +190,19 @@ export function fence(env: NodeJS.ProcessEnv, options: FenceOptions): Fence {
       write.push(cache, ownConfigHome());
     }
   }
-  // The desktop app of Claude, for one, can bring the program of the agent, and a person can point the agent at their own settings.
-  const needsIt = (secret: string): boolean =>
-    [program, realPathOf(program)].some((path) => within(path, secret)) || write.some((dir) => within(secret, realPathOf(dir)));
+  const box = realPathOf(mkdtempSync(join(tmpdir(), "loep-grens-")));
+  mkdirSync(join(box, "io"), { mode: 0o700 });
+  mkdirSync(join(box, "tmp"), { mode: 0o700 });
+  const reading = readingOf({ env, agent: options.agent, role: options.role, program, run: options.run, cwd: options.cwd, write: present(write), tmp: join(box, "tmp") });
+  // An agent can need something in one of these, such as a program the desktop app of Claude brought or a key its configuration names. The rest of that place is closed all the same.
+  const needsIt = (secret: string): boolean => reading.open.some((path) => within(path, secret)) || write.some((dir) => within(secret, realPathOf(dir)));
   const hide = [
     ...SECRETS.map((name) => join(home, name)).filter((path) => !needsIt(realPathOf(path))),
-    ...(existsSync(home) ? readdirSync(home) : []).filter((name) => /^\.env(\b|$)/.test(name)).map((name) => join(home, name)),
+    ...entriesOf(home).filter((name) => /^\.env(\b|$)/.test(name)).map((name) => join(home, name)),
     join(homeDir(), "secrets"),
     ...(within(cwd, state) ? closedAtWork(options.role, cwd) : []),
+    // Of the keychains an agent only needs the one with its login, not those of the other programs next to it.
+    ...(loginInKeychain ? entriesOf(join(home, "Library/Keychains")).filter((name) => !/^(login\.keychain|\.fl)/.test(name)).map((name) => join(home, "Library/Keychains", name)) : []),
     // The token with which the request gate knows a route of loep.
     gateDir(env),
     ...(run === null ? [] : [LOGIN_SESSION_FILE, IDLE_SESSION_FILE, RUN_SECRETS_FILE, MAIL_PRIVATE].map((name) => join(run, name))),
@@ -205,9 +212,6 @@ export function fence(env: NodeJS.ProcessEnv, options: FenceOptions): Fence {
   const used = [repoRoot, homeDir(), cwd, program, process.execPath, ...(run === null ? [] : [run])].flatMap((path) => [path, realPathOf(path)]);
   const personal = PERSONAL.map((name) => join(realPathOf(home), name)).filter((folder) => !used.some((path) => within(path, folder)));
 
-  const box = realPathOf(mkdtempSync(join(tmpdir(), "loep-grens-")));
-  mkdirSync(join(box, "io"), { mode: 0o700 });
-  mkdirSync(join(box, "tmp"), { mode: 0o700 });
   const policy: Policy = {
     agent: options.agent,
     program,
@@ -222,7 +226,7 @@ export function fence(env: NodeJS.ProcessEnv, options: FenceOptions): Fence {
     // Also what is not there yet: on macOS a rule for a path holds for what comes to be there.
     hide: hide.map(realPathOf),
     personal,
-    ...readingOf({ env, role: options.role, program, run: options.run, cwd: options.cwd, write: present(write), tmp: join(box, "tmp") }),
+    ...reading,
     origins: (options.origins ?? []).map((address) => new URL(address).origin),
   };
   return {

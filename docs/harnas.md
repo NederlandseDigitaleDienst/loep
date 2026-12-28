@@ -242,17 +242,25 @@ Op macOS gebruikt loep `sandbox-exec`, dat al op je computer staat. Dat profiel 
 
 Een agent die de uitslag van een ander onderzoek leest, oordeelt niet meer alleen op wat er op de pagina staat. Ook stuurt hij wat hij leest naar het model. Daarom zijn deze mappen dicht, ook de namen erin:
 
-- je thuismap, op de instellingen van programma's na (namen die met een punt beginnen, en `~/Library` op macOS)
+- je hele thuismap, ook de instellingen van programma's: namen die met een punt beginnen, en `~/Library` op macOS
+- de thuismappen van anderen op je computer, gedeelde mappen zoals `/Users/Shared`, en andere schijven (`/Volumes`, `/media`, `/mnt` en `/srv`)
 - de map van loep (`LOEP_HOME`), met alle onderzoeken, rapporten, de backlog en `secrets/`
 - de map van loep zelf (de checkout), op de instructies en de code na. Dicht zijn dus `toolbox/fixtures` met de antwoordlijsten van de testsites, de tests, `validatie/` en de geschiedenis van git
-- de gesprekken die Claude Code, OpenCode en Codex van jou bewaren
 - het transcript van de regie, en voor de andere agents ook haar notities
 
-Open is daarbinnen alleen de run waar de agent aan werkt, zijn werkmap, en de programma's op je `PATH`. Op macOS is ook dicht wat er bij de start al in `/tmp` stond.
+Open is daarbinnen alleen wat deze ene agent nodig heeft:
+
+- de run waar hij aan werkt en zijn werkmap
+- de mappen op je `PATH`, met de map `lib` ernaast, en de mappen waarin versiebeheerders zoals nvm en mise hun programma's zetten
+- zijn eigen configuratie en inlog, en de bestanden waar je configuratie van OpenCode met `{file:…}` naar wijst
+- de certificaten die je met een omgevingsvariabele aanwijst
+- op macOS de sleutelhanger met je inlog, als Claude Code die gebruikt
+
+Een agent leest dus ook je `.zshrc` en `.gitconfig` niet. Op macOS is ook dicht wat er bij de start al in `/tmp` stond. Vindt een agent een programma niet dat jij wel hebt, zet de map ervan dan op je `PATH`.
 
 Bij een nieuwe ronde van een site noemt loep in de opdracht aan de regie waar de vorige uitkomst staat. Zij geeft dat pad door aan `evaluate --previous`, en loep leest de uitkomst buiten de grens. Dat mag alleen met een ronde van dezelfde site.
 
-Mappen buiten je thuismap blijven leesbaar, zoals een tweede schijf of `/srv`. Zet daar geen uitslagen of antwoordlijsten neer op een computer waarop je meet. Hetzelfde geldt voor mappen in je thuismap waarvan de naam met een punt begint. Daarin zijn alleen bekende plekken met inloggegevens dicht, zoals `~/.ssh`, `~/.config/gh`, `~/.pgpass` en op macOS de gegevens van browsers en chatprogramma's. De hele lijst staat in `toolbox/src/harness/fence/fence.ts`. Wijst je configuratie van OpenCode met `{file:…}` naar zo'n plek, dan kan OpenCode de sleutel daar niet lezen; bewaar hem dan in een eigen bestand. Dit deel is nog op geen Mac gedraaid; `loep doctor` probeert het.
+Wat verder op de computer staat, blijft leesbaar, zoals `/opt` en `/etc`. Zet daar geen uitslagen, antwoordlijsten of geheimen neer op een computer waarop je onderzoekt. Op macOS probeert `loep doctor` of de mappen dicht zijn.
 
 ### Je persoonlijke mappen
 
