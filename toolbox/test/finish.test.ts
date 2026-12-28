@@ -20,6 +20,7 @@ import { coveredPage, coveredRun } from "./fixtures/covered-run.ts";
 import { exampleEvaluation } from "./fixtures/example-evaluation.ts";
 import { noTerminal, saysYes } from "./fixtures/terminal.ts";
 import { tempDir } from "./temp-dir.ts";
+import { ruleFor } from "./rule-for.ts";
 
 // The finishing round and the answers of a person, on a run as small as task generation allows.
 // Every criterion here ends "cantTell" after the verifier, each for another reason.
@@ -69,7 +70,7 @@ function makeRun(only: string[]) {
   };
   /** Judge and verifier both leave the criterion open with these points. */
   const leaveOpen = async (id: string, points: string[]): Promise<void> => {
-    const open = (session: string): Verdict => ({ criterion: id, outcome: "cantTell", rule: "R9", summaryNl: "Er is geen afwijking gezien, maar niet alles is vastgesteld.", observations: [seen([observe(session, "look")], "open")], findings: [], missingNl: points, ...attemptsFor(session, points) });
+    const open = (session: string): Verdict => ({ criterion: id, outcome: "cantTell", rule: ruleFor(id, "cantTell"), summaryNl: "Er is geen afwijking gezien, maar niet alles is vastgesteld.", observations: [seen([observe(session, "look")], "open")], findings: [], missingNl: points, ...attemptsFor(session, points) });
     write(join("verdicts", id, "oordeel.json"), open(`b-${digits(id)}`));
     if (points.some((point) => point.startsWith("budget op:"))) {
       // A point about the budget is only accepted from a session that extended twice.
@@ -82,7 +83,7 @@ function makeRun(only: string[]) {
     const session = `v-${digits(id)}`;
     const look = observe(session, "look");
     if (points.some((point) => point.startsWith("budget op:"))) extendedTwice(session);
-    write(join("verdicts", id, "final.json"), { criterion: id, outcome: "cantTell", rule: "R9", summaryNl: "Ook bij de controle is niet alles vastgesteld.", observations: [seen([look], "open")], findings: [], missingNl: points, ...attemptsFor(session, points), verification: { judgeOutcome: "cantTell", findings: [], attackNl: "Geprobeerd het open punt te beslechten met een tweede blik op de startpagina.", attackEvidence: [look] } } satisfies Verdict);
+    write(join("verdicts", id, "final.json"), { criterion: id, outcome: "cantTell", rule: ruleFor(id, "cantTell"), summaryNl: "Ook bij de controle is niet alles vastgesteld.", observations: [seen([look], "open")], findings: [], missingNl: points, ...attemptsFor(session, points), verification: { judgeOutcome: "cantTell", findings: [], attackNl: "Geprobeerd het open punt te beslechten met een tweede blik op de startpagina.", attackEvidence: [look] } } satisfies Verdict);
     assert.deepEqual(await checkInstrumentVerdict(dir, id, "final"), [], `final ${id}`);
   };
   /** The observations a pass has to cite for this criterion, made in the given session. */
@@ -102,7 +103,7 @@ test("a run with open criteria of every kind gets a finishing task for what the 
   const points: Record<string, string[]> = { [CRITERIA.sweep]: [SWEEP], [CRITERIA.budget]: [BUDGET], [CRITERIA.probe]: [PROBE], [CRITERIA.mixed]: [PERSON, SWEEP], [CRITERIA.person]: [PERSON, CHOICE] };
   for (const [id, missing] of Object.entries(points)) await flow.leaveOpen(id, missing);
   // One judge passes, and one never gives a valid verdict.
-  flow.write(join("verdicts", CRITERIA.passed, "oordeel.json"), { criterion: CRITERIA.passed, outcome: "passed", rule: "R6", summaryNl: "Randen en pictogrammen steken genoeg af op de bekeken pagina's.", observations: [flow.seen(await flow.passEvidence(CRITERIA.passed, `b-${flow.digits(CRITERIA.passed)}`))], findings: [] });
+  flow.write(join("verdicts", CRITERIA.passed, "oordeel.json"), { criterion: CRITERIA.passed, outcome: "passed", rule: ruleFor(CRITERIA.passed, "passed"), summaryNl: "Randen en pictogrammen steken genoeg af op de bekeken pagina's.", observations: [flow.seen(await flow.passEvidence(CRITERIA.passed, `b-${flow.digits(CRITERIA.passed)}`))], findings: [] });
   assert.deepEqual(await checkInstrumentVerdict(dir, CRITERIA.passed, "judge"), []);
   await skip(dir, { criterion: CRITERIA.none }, "De agent leverde twee keer geen geldig oordeel.");
   assert.equal((await instrumentTasks(dir, flow.options)).finishers, 0, "while a verifier is still out, nobody knows which criteria need the round");
@@ -111,7 +112,7 @@ test("a run with open criteria of every kind gets a finishing task for what the 
 
   for (const [id, missing] of Object.entries(points)) await flow.verifyOpen(id, missing);
   const attack = await flow.passEvidence(CRITERIA.passed, `v-${flow.digits(CRITERIA.passed)}`);
-  flow.write(join("verdicts", CRITERIA.passed, "final.json"), { criterion: CRITERIA.passed, outcome: "passed", rule: "R6", summaryNl: "Ook bij de controle steken randen en pictogrammen genoeg af.", observations: [flow.seen(attack)], findings: [], verification: { judgeOutcome: "passed", findings: [], attackNl: "Gezocht naar een rand die te licht is op de contactpagina; geen gevonden.", attackEvidence: attack } } satisfies Verdict);
+  flow.write(join("verdicts", CRITERIA.passed, "final.json"), { criterion: CRITERIA.passed, outcome: "passed", rule: ruleFor(CRITERIA.passed, "passed"), summaryNl: "Ook bij de controle steken randen en pictogrammen genoeg af.", observations: [flow.seen(attack)], findings: [], verification: { judgeOutcome: "passed", findings: [], attackNl: "Gezocht naar een rand die te licht is op de contactpagina; geen gevonden.", attackEvidence: attack } } satisfies Verdict);
   assert.deepEqual(await checkInstrumentVerdict(dir, CRITERIA.passed, "final"), []);
 
   // Every verifier is in: the phase is the finishing round, and the tasks are not written yet.
@@ -151,7 +152,7 @@ test("a run with open criteria of every kind gets a finishing task for what the 
 test("a finishing verdict that still names missing coverage or a spent budget is refused, and an instrument that did not work needs a real attempt", async () => {
   const session = "a-134";
   const look = flow.observe(session, "look");
-  const still = (missingNl: string[], extra: Partial<Verdict["finish"]> = {}): Verdict => ({ criterion: CRITERIA.sweep, outcome: "cantTell", rule: "R9", summaryNl: "Het menu is opnieuw bekeken, maar niet overal gemeten.", observations: [flow.seen([look], "open")], findings: [], missingNl, finish: { points: [{ point: 1, settled: false, howNl: "Het menu is op één pagina bekeken, niet op de andere.", evidence: [look] }], coverageNl: "Gemeten op 1 van de 2 pagina's, alleen breed.", findings: [], ...extra } });
+  const still = (missingNl: string[], extra: Partial<Verdict["finish"]> = {}): Verdict => ({ criterion: CRITERIA.sweep, outcome: "cantTell", rule: ruleFor(CRITERIA.sweep, "cantTell"), summaryNl: "Het menu is opnieuw bekeken, maar niet overal gemeten.", observations: [flow.seen([look], "open")], findings: [], missingNl, finish: { points: [{ point: 1, settled: false, howNl: "Het menu is op één pagina bekeken, niet op de andere.", evidence: [look] }], coverageNl: "Gemeten op 1 van de 2 pagina's, alleen breed.", findings: [], ...extra } });
   const out = join("verdicts", CRITERIA.sweep, "afmaak.json");
   flow.write(out, still([SWEEP]));
   assert.match((await checkInstrumentVerdict(dir, CRITERIA.sweep, "finish")).join("\n"), /missingNl\[0\]: "veegronde mist:" cannot stay after the finishing round/);
@@ -173,7 +174,7 @@ test("a finishing verdict that still names missing coverage or a spent budget is
   assert.deepEqual(await checkInstrumentVerdict(dir, CRITERIA.sweep, "finish"), []);
   // A pass settles every point, with an observation of the finisher's own session.
   const evidence = await flow.passEvidence(CRITERIA.sweep, session);
-  const passed: Verdict = { criterion: CRITERIA.sweep, outcome: "passed", rule: "R5", summaryNl: "Het geopende menu werkt staand en liggend op beide pagina's.", observations: [flow.seen(evidence)], findings: [], finish: { points: [{ point: 1, settled: false, howNl: "Het menu is op één pagina bekeken, niet op de andere.", evidence }], coverageNl: "Gemeten op 2 van de 2 pagina's, breed en op 320 pixels, met het menu open.", findings: [] } };
+  const passed: Verdict = { criterion: CRITERIA.sweep, outcome: "passed", rule: ruleFor(CRITERIA.sweep, "passed"), summaryNl: "Het geopende menu werkt staand en liggend op beide pagina's.", observations: [flow.seen(evidence)], findings: [], finish: { points: [{ point: 1, settled: false, howNl: "Het menu is op één pagina bekeken, niet op de andere.", evidence }], coverageNl: "Gemeten op 2 van de 2 pagina's, breed en op 320 pixels, met het menu open.", findings: [] } };
   flow.write(out, passed);
   assert.match((await checkInstrumentVerdict(dir, CRITERIA.sweep, "finish")).join("\n"), /a "passed" outcome settles every point that stood open/);
   flow.write(out, { ...passed, finish: { ...passed.finish!, points: [{ point: 1, settled: true, howNl: "Het menu is op beide pagina's geopend op 320 pixels en bekeken.", evidence: [flow.observe("v-134", "look")] }] } });
@@ -193,7 +194,7 @@ test("a finding of the finishing round is shown twice, the second time from a fr
   const session = "a-144";
   const first = flow.observe(session, "zoom");
   const second = flow.observe(session, "zoom");
-  const verdict = (finish: Verdict["finish"]): Verdict => ({ criterion: CRITERIA.budget, outcome: "failed", rule: "R1", summaryNl: "Op de contactpagina valt tekst weg bij 200% vergroting.", observations: [flow.seen([first], "finding", "F1")], findings: [finding([first, second])], finish });
+  const verdict = (finish: Verdict["finish"]): Verdict => ({ criterion: CRITERIA.budget, outcome: "failed", rule: ruleFor(CRITERIA.budget, "failed"), summaryNl: "Op de contactpagina valt tekst weg bij 200% vergroting.", observations: [flow.seen([first], "finding", "F1")], findings: [finding([first, second])], finish });
   const points = [{ point: 1, settled: true, howNl: "De contactpagina is op 200% bekeken en gemeten.", evidence: [first] }];
   const coverageNl = "Gemeten op 2 van de 2 pagina's op 200% vergroting.";
   const out = join("verdicts", CRITERIA.budget, "afmaak.json");
@@ -336,7 +337,7 @@ test("the answer of a person closes a criterion, stands in the report and under 
 
   // After its finishing round a criterion that still asks a person can be answered; a point found failing fails it.
   const look = flow.observe("a-221", "look");
-  flow.write(join("verdicts", CRITERIA.mixed, "afmaak.json"), { criterion: CRITERIA.mixed, outcome: "cantTell", rule: "R9", summaryNl: "Het menu is nu gemeten; wat een schermlezer voorleest blijft open.", observations: [flow.seen([look], "open")], findings: [], missingNl: [PERSON], finish: { points: [{ point: 1, settled: false, howNl: "Geen instrument van de sessie kan dit vaststellen.", evidence: [] }, { point: 2, settled: true, howNl: "Het menu is op 320 pixels geopend en gemeten.", evidence: [look] }], coverageNl: "Gemeten op 2 van de 2 pagina's op 320 pixels.", findings: [] } } satisfies Verdict);
+  flow.write(join("verdicts", CRITERIA.mixed, "afmaak.json"), { criterion: CRITERIA.mixed, outcome: "cantTell", rule: ruleFor(CRITERIA.mixed, "cantTell"), summaryNl: "Het menu is nu gemeten; wat een schermlezer voorleest blijft open.", observations: [flow.seen([look], "open")], findings: [], missingNl: [PERSON], finish: { points: [{ point: 1, settled: false, howNl: "Geen instrument van de sessie kan dit vaststellen.", evidence: [] }, { point: 2, settled: true, howNl: "Het menu is op 320 pixels geopend en gemeten.", evidence: [look] }], coverageNl: "Gemeten op 2 van de 2 pagina's op 320 pixels.", findings: [] } } satisfies Verdict);
   assert.deepEqual(await checkInstrumentVerdict(dir, CRITERIA.mixed, "finish"), []);
   await answer({ run: dir, criterion: CRITERIA.mixed, point: 1, did: "Met NVDA in Firefox het formulier verstuurd; de melding wordt niet voorgelezen.", outcome: "failed", name: PERSON_NAME, role: "Toetser", terminal: saysYes() });
   const failed = await resolved(CRITERIA.mixed);
@@ -451,7 +452,7 @@ test("an answer belongs to the verdict it was given to: after another verdict it
   // The verifier of the criterion writes another final verdict: the answers were given to the earlier one.
   const id = CRITERIA.person;
   const look = flow.observe(`v-${flow.digits(id)}`, "look");
-  flow.write(join("verdicts", id, "final.json"), { criterion: id, outcome: "cantTell", rule: "R9", summaryNl: "Na een tweede controle staat alleen de keuze nog open.", observations: [flow.seen([look], "open")], findings: [], missingNl: [CHOICE], verification: { judgeOutcome: "cantTell", findings: [], attackNl: "Opnieuw gekeken naar de afbeelding in de kop van de startpagina.", attackEvidence: [look] } } satisfies Verdict);
+  flow.write(join("verdicts", id, "final.json"), { criterion: id, outcome: "cantTell", rule: ruleFor(id, "cantTell"), summaryNl: "Na een tweede controle staat alleen de keuze nog open.", observations: [flow.seen([look], "open")], findings: [], missingNl: [CHOICE], verification: { judgeOutcome: "cantTell", findings: [], attackNl: "Opnieuw gekeken naar de afbeelding in de kop van de startpagina.", attackEvidence: [look] } } satisfies Verdict);
   assert.deepEqual(await checkInstrumentVerdict(dir, id, "final"), []);
   const gathered = await gatherVerdicts(dir, await flow.task(id));
   assert.deepEqual(gathered.answers, []);
@@ -466,12 +467,12 @@ test("a run without a criterion that the evaluation left open skips the phase an
   await instrumentTasks(small.dir, small.options);
   await small.leaveOpen(CRITERIA.person, [PERSON]);
   const judged = await small.passEvidence(CRITERIA.passed, "b-1411");
-  small.write(join("verdicts", CRITERIA.passed, "oordeel.json"), { criterion: CRITERIA.passed, outcome: "passed", rule: "R6", summaryNl: "Randen en pictogrammen steken genoeg af op de bekeken pagina's.", observations: [small.seen(judged)], findings: [] });
+  small.write(join("verdicts", CRITERIA.passed, "oordeel.json"), { criterion: CRITERIA.passed, outcome: "passed", rule: ruleFor(CRITERIA.passed, "passed"), summaryNl: "Randen en pictogrammen steken genoeg af op de bekeken pagina's.", observations: [small.seen(judged)], findings: [] });
   assert.deepEqual(await checkInstrumentVerdict(small.dir, CRITERIA.passed, "judge"), []);
   await instrumentTasks(small.dir, small.options);
   await small.verifyOpen(CRITERIA.person, [PERSON]);
   const attack = await small.passEvidence(CRITERIA.passed, "v-1411");
-  small.write(join("verdicts", CRITERIA.passed, "final.json"), { criterion: CRITERIA.passed, outcome: "passed", rule: "R6", summaryNl: "Ook bij de controle steken randen en pictogrammen genoeg af.", observations: [small.seen(attack)], findings: [], verification: { judgeOutcome: "passed", findings: [], attackNl: "Gezocht naar een rand die te licht is op de contactpagina; geen gevonden.", attackEvidence: attack } } satisfies Verdict);
+  small.write(join("verdicts", CRITERIA.passed, "final.json"), { criterion: CRITERIA.passed, outcome: "passed", rule: ruleFor(CRITERIA.passed, "passed"), summaryNl: "Ook bij de controle steken randen en pictogrammen genoeg af.", observations: [small.seen(attack)], findings: [], verification: { judgeOutcome: "passed", findings: [], attackNl: "Gezocht naar een rand die te licht is op de contactpagina; geen gevonden.", attackEvidence: attack } } satisfies Verdict);
   assert.deepEqual(await checkInstrumentVerdict(small.dir, CRITERIA.passed, "final"), []);
 
   assert.deepEqual(await instrumentTasks(small.dir, small.options), { walks: 1, judges: 2, verifiers: 2, finishers: 0 });
@@ -498,7 +499,7 @@ test("what a judge passes on to another criterion counts there: unruled it leave
   // The judge of 1.4.5 sees something that belongs to 1.4.11 and passes it on; the judge of 1.4.11 never gives a verdict.
   const look = cross.observe("b-145", "look");
   const crop = cross.observe("b-145", "crop");
-  cross.write(join("verdicts", CRITERIA.person, "oordeel.json"), { criterion: CRITERIA.person, outcome: "cantTell", rule: "R9", summaryNl: "Er is geen afwijking gezien, maar niet alles is vastgesteld.", observations: [cross.seen([look], "open"), { ...cross.seen([crop]), ruling: "otherCriterion" }], findings: [], missingNl: [PERSON], crossCandidates: [{ criterion: CRITERIA.passed, page: "P1", where: "rand van het zoekveld", evidence: [crop], noteNl: "De rand van het zoekveld is lichtgrijs op wit." }] } satisfies Verdict);
+  cross.write(join("verdicts", CRITERIA.person, "oordeel.json"), { criterion: CRITERIA.person, outcome: "cantTell", rule: ruleFor(CRITERIA.person, "cantTell"), summaryNl: "Er is geen afwijking gezien, maar niet alles is vastgesteld.", observations: [cross.seen([look], "open"), { ...cross.seen([crop]), ruling: "otherCriterion" }], findings: [], missingNl: [PERSON], crossCandidates: [{ criterion: CRITERIA.passed, page: "P1", where: "rand van het zoekveld", evidence: [crop], noteNl: "De rand van het zoekveld is lichtgrijs op wit." }] } satisfies Verdict);
   assert.deepEqual(await checkInstrumentVerdict(cross.dir, CRITERIA.person, "judge"), []);
   await skip(cross.dir, { criterion: CRITERIA.passed }, "De agent leverde twee keer geen geldig oordeel.");
   await instrumentTasks(cross.dir, cross.options);
@@ -509,7 +510,7 @@ test("what a judge passes on to another criterion counts there: unruled it leave
 
   // A verdict that ruled on it says nothing more; one that did not leaves the criterion open, with a point for the finishing round.
   const judged = new Map([[CRITERIA.person, { a: JSON.parse(readFileSync(join(cross.dir, "verdicts", CRITERIA.person, "oordeel.json"), "utf8")) as Verdict }]]);
-  const passed: Verdict = { criterion: CRITERIA.passed, outcome: "passed", rule: "R6", summaryNl: "Randen steken genoeg af.", observations: [cross.seen([look])], findings: [] };
+  const passed: Verdict = { criterion: CRITERIA.passed, outcome: "passed", rule: ruleFor(CRITERIA.passed, "passed"), summaryNl: "Randen steken genoeg af.", observations: [cross.seen([look])], findings: [] };
   const ruled: Verdict = { ...passed, candidates: [{ id: "X145-01", ruling: "noIssue", reasonNl: "Gemeten: de rand is 3,4 op 1.", evidence: [look] }] };
   assert.deepEqual(unruledCrossPoints(judged, CRITERIA.passed, [null, ruled], new Map()), []);
   const points = unruledCrossPoints(judged, CRITERIA.passed, [null, passed], new Map());
@@ -538,16 +539,16 @@ test("what a verifier passes on reaches the finishing round of that criterion, a
   await skip(cross.dir, { pageType: "start" }, "Voor deze test is geen rondgang nodig.");
   await tasks();
   await cross.leaveOpen(CRITERIA.person, [PERSON]);
-  cross.write(join("verdicts", CRITERIA.passed, "oordeel.json"), { criterion: CRITERIA.passed, outcome: "passed", rule: "R6", summaryNl: "Randen steken genoeg af.", observations: [cross.seen(await cross.passEvidence(CRITERIA.passed, "b-1411"))], findings: [] } satisfies Verdict);
+  cross.write(join("verdicts", CRITERIA.passed, "oordeel.json"), { criterion: CRITERIA.passed, outcome: "passed", rule: ruleFor(CRITERIA.passed, "passed"), summaryNl: "Randen steken genoeg af.", observations: [cross.seen(await cross.passEvidence(CRITERIA.passed, "b-1411"))], findings: [] } satisfies Verdict);
   assert.deepEqual(await checkInstrumentVerdict(cross.dir, CRITERIA.passed, "judge"), []);
   await tasks();
   // The verifier of 1.4.5 sees something that belongs to 1.4.11, after the verifier of 1.4.11 was given its candidates.
   const look = cross.observe("v-145", "look");
   const crop = cross.observe("v-145", "crop");
-  cross.write(join("verdicts", CRITERIA.person, "final.json"), { criterion: CRITERIA.person, outcome: "cantTell", rule: "R9", summaryNl: "Ook bij de controle is niet alles vastgesteld.", observations: [cross.seen([look], "open"), { ...cross.seen([crop]), ruling: "otherCriterion" }], findings: [], missingNl: [PERSON], crossCandidates: [{ criterion: CRITERIA.passed, page: "P1", where: "rand van het zoekveld", evidence: [crop], noteNl: "De rand van het zoekveld is lichtgrijs op wit." }], verification: { judgeOutcome: "cantTell", findings: [], attackNl: "Geprobeerd het open punt te beslechten met een tweede blik op de startpagina.", attackEvidence: [look] } } satisfies Verdict);
+  cross.write(join("verdicts", CRITERIA.person, "final.json"), { criterion: CRITERIA.person, outcome: "cantTell", rule: ruleFor(CRITERIA.person, "cantTell"), summaryNl: "Ook bij de controle is niet alles vastgesteld.", observations: [cross.seen([look], "open"), { ...cross.seen([crop]), ruling: "otherCriterion" }], findings: [], missingNl: [PERSON], crossCandidates: [{ criterion: CRITERIA.passed, page: "P1", where: "rand van het zoekveld", evidence: [crop], noteNl: "De rand van het zoekveld is lichtgrijs op wit." }], verification: { judgeOutcome: "cantTell", findings: [], attackNl: "Geprobeerd het open punt te beslechten met een tweede blik op de startpagina.", attackEvidence: [look] } } satisfies Verdict);
   assert.deepEqual(await checkInstrumentVerdict(cross.dir, CRITERIA.person, "final"), []);
   const attack = await cross.passEvidence(CRITERIA.passed, "v-1411");
-  cross.write(join("verdicts", CRITERIA.passed, "final.json"), { criterion: CRITERIA.passed, outcome: "passed", rule: "R6", summaryNl: "Ook bij de controle steken randen genoeg af.", observations: [cross.seen(attack)], findings: [], verification: { judgeOutcome: "passed", findings: [], attackNl: "Gezocht naar een rand die te licht is op de contactpagina; geen gevonden.", attackEvidence: attack } } satisfies Verdict);
+  cross.write(join("verdicts", CRITERIA.passed, "final.json"), { criterion: CRITERIA.passed, outcome: "passed", rule: ruleFor(CRITERIA.passed, "passed"), summaryNl: "Ook bij de controle steken randen genoeg af.", observations: [cross.seen(attack)], findings: [], verification: { judgeOutcome: "passed", findings: [], attackNl: "Gezocht naar een rand die te licht is op de contactpagina; geen gevonden.", attackEvidence: attack } } satisfies Verdict);
   assert.deepEqual(await checkInstrumentVerdict(cross.dir, CRITERIA.passed, "final"), []);
   const resolved = async (id: string): Promise<CriterionResult> => {
     const index = await loadInstrumentIndex(cross.dir);
@@ -574,7 +575,7 @@ test("what a verifier passes on reaches the finishing round of that criterion, a
   const seenFirst = (await cross.passEvidence(CRITERIA.passed, "a-1411"))[0]!;
   cross.observe("a-1411", "open");
   const seenAgain = (await cross.passEvidence(CRITERIA.passed, "a-1411"))[0]!;
-  cross.write(join("verdicts", CRITERIA.passed, "afmaak.json"), { criterion: CRITERIA.passed, outcome: "failed", rule: "R1", summaryNl: "De rand van het zoekveld steekt te weinig af.", observations: [cross.seen([seenFirst], "finding", "F1")], findings: [finding([seenFirst, seenAgain])], candidates: [{ id: "XV145-01", ruling: "finding", finding: "F1", reasonNl: "Gemeten: de rand is 1,6 op 1.", evidence: [seenFirst] }], finish: { points: [{ point: 1, settled: true, howNl: "De rand van het zoekveld gemeten op de startpagina.", evidence: [seenFirst] }], coverageNl: "Gemeten op 2 van de 2 pagina's.", findings: [{ key: "F1", first: [seenFirst], repeated: [seenAgain] }] } } satisfies Verdict);
+  cross.write(join("verdicts", CRITERIA.passed, "afmaak.json"), { criterion: CRITERIA.passed, outcome: "failed", rule: ruleFor(CRITERIA.passed, "failed"), summaryNl: "De rand van het zoekveld steekt te weinig af.", observations: [cross.seen([seenFirst], "finding", "F1")], findings: [finding([seenFirst, seenAgain])], candidates: [{ id: "XV145-01", ruling: "finding", finding: "F1", reasonNl: "Gemeten: de rand is 1,6 op 1.", evidence: [seenFirst] }], finish: { points: [{ point: 1, settled: true, howNl: "De rand van het zoekveld gemeten op de startpagina.", evidence: [seenFirst] }], coverageNl: "Gemeten op 2 van de 2 pagina's.", findings: [{ key: "F1", first: [seenFirst], repeated: [seenAgain] }] } } satisfies Verdict);
   const turned = (await checkInstrumentVerdict(cross.dir, CRITERIA.passed, "finish")).join("\n");
   assert.match(turned, /finish\.findings "F1": ruleNl quotes/);
   assert.match(turned, /finish\.findings "F1": the verdict before yours was "passed"\. answersNl says/);
@@ -582,7 +583,7 @@ test("what a verifier passes on reaches the finishing round of that criterion, a
   // The finishing round of 1.4.11 rules on it, and passes something on to 1.4.5 in turn.
   const evidence = await cross.passEvidence(CRITERIA.passed, "a-1411");
   const button = cross.observe("a-1411", "crop");
-  cross.write(join("verdicts", CRITERIA.passed, "afmaak.json"), { criterion: CRITERIA.passed, outcome: "passed", rule: "R6", summaryNl: "Ook de rand van het zoekveld steekt genoeg af.", observations: [cross.seen(evidence), { ...cross.seen([button]), ruling: "otherCriterion" }], findings: [], candidates: [{ id: "XV145-01", ruling: "noIssue", reasonNl: "Gemeten: de rand van het zoekveld is 3,4 op 1.", evidence: [evidence[0]!] }], crossCandidates: [{ criterion: CRITERIA.person, page: "P2", where: "knop Verzenden", evidence: [button], noteNl: "De tekst op de knop Verzenden is een afbeelding van tekst." }], finish: { points: [{ point: 1, settled: true, howNl: "De rand van het zoekveld gemeten op de startpagina.", evidence }], coverageNl: "Gemeten op 2 van de 2 pagina's.", findings: [] } } satisfies Verdict);
+  cross.write(join("verdicts", CRITERIA.passed, "afmaak.json"), { criterion: CRITERIA.passed, outcome: "passed", rule: ruleFor(CRITERIA.passed, "passed"), summaryNl: "Ook de rand van het zoekveld steekt genoeg af.", observations: [cross.seen(evidence), { ...cross.seen([button]), ruling: "otherCriterion" }], findings: [], candidates: [{ id: "XV145-01", ruling: "noIssue", reasonNl: "Gemeten: de rand van het zoekveld is 3,4 op 1.", evidence: [evidence[0]!] }], crossCandidates: [{ criterion: CRITERIA.person, page: "P2", where: "knop Verzenden", evidence: [button], noteNl: "De tekst op de knop Verzenden is een afbeelding van tekst." }], finish: { points: [{ point: 1, settled: true, howNl: "De rand van het zoekveld gemeten op de startpagina.", evidence }], coverageNl: "Gemeten op 2 van de 2 pagina's.", findings: [] } } satisfies Verdict);
   assert.deepEqual(await checkInstrumentVerdict(cross.dir, CRITERIA.passed, "finish"), []);
   assert.equal((await resolved(CRITERIA.passed)).outcome, "passed");
 
@@ -611,7 +612,7 @@ test("what a verifier passes on reaches the finishing round of that criterion, a
 
 test("what a verifier or finishing round passes on again, after a round before it of the same criterion did, is passed on once", () => {
   const cross = (where: string): NonNullable<Verdict["crossCandidates"]>[number] => ({ criterion: "1.4.11", page: "P1", where, evidence: [], noteNl: "Een rand die te licht is." });
-  const verdict = (passed: string[]): Verdict => ({ criterion: "1.4.5", outcome: "passed", rule: "R6", summaryNl: "Voldoet.", observations: [], findings: [], crossCandidates: passed.map(cross) });
+  const verdict = (passed: string[]): Verdict => ({ criterion: "1.4.5", outcome: "passed", rule: ruleFor("1.4.5", "passed"), summaryNl: "Voldoet.", observations: [], findings: [], crossCandidates: passed.map(cross) });
   const passing = new Map([["1.4.5", { a: verdict(["zoekveld"]), final: verdict(["zoekveld", "knop"]), finish: verdict(["knop", "menu"]) }]]);
   assert.deepEqual(crossCandidates(passing, "1.4.11", ["a", "final", "finish"]).map((candidate) => candidate.id), ["X145-01", "XV145-02", "XA145-02"]);
   assert.deepEqual(crossCandidates(passing, "1.4.11").map((candidate) => candidate.id), ["X145-01"], "the judges' alone, by default");
@@ -638,17 +639,17 @@ test("a candidate two criteria pass on to each other closes the loop: it opens n
   await skip(loop.dir, { pageType: "start" }, "Voor deze test is geen rondgang nodig.");
   await tasks();
   for (const [id, session] of [["2.4.6", "b-246"], ["4.1.2", "b-412"]] as const) {
-    loop.write(join("verdicts", id, "oordeel.json"), { criterion: id, outcome: "passed", rule: "R1", summaryNl: "Voldoet op de bekeken pagina's.", observations: [loop.seen(await loop.passEvidence(id, session))], findings: [] } satisfies Verdict);
+    loop.write(join("verdicts", id, "oordeel.json"), { criterion: id, outcome: "passed", rule: ruleFor(id, "passed"), summaryNl: "Voldoet op de bekeken pagina's.", observations: [loop.seen(await loop.passEvidence(id, session))], findings: [] } satisfies Verdict);
     assert.deepEqual(await checkInstrumentVerdict(loop.dir, id, "judge"), [], `judge ${id}`);
   }
   await tasks();
   // The verifier of 2.4.6 measures the name of the region and passes it on: no visible label, so for 4.1.2.
   const named = measure(loop, "v-246", "name", REGION);
   const attack = await loop.passEvidence("2.4.6", "v-246");
-  loop.write(join("verdicts", "2.4.6", "final.json"), { criterion: "2.4.6", outcome: "passed", rule: "R1", summaryNl: "Ook bij de controle zijn koppen en labels beschrijvend.", observations: [loop.seen(attack), { ...loop.seen([named]), ruling: "otherCriterion" }], findings: [], crossCandidates: [{ criterion: "4.1.2", page: "P1", where: "rij evenementen, div.collection__items[role=region]", evidence: [named], noteNl: NO_LABEL }], verification: { judgeOutcome: "passed", findings: [], attackNl: "Gezocht naar een kop of label dat niet beschrijft; geen gevonden.", attackEvidence: attack } } satisfies Verdict);
+  loop.write(join("verdicts", "2.4.6", "final.json"), { criterion: "2.4.6", outcome: "passed", rule: ruleFor("2.4.6", "passed"), summaryNl: "Ook bij de controle zijn koppen en labels beschrijvend.", observations: [loop.seen(attack), { ...loop.seen([named]), ruling: "otherCriterion" }], findings: [], crossCandidates: [{ criterion: "4.1.2", page: "P1", where: "rij evenementen, div.collection__items[role=region]", evidence: [named], noteNl: NO_LABEL }], verification: { judgeOutcome: "passed", findings: [], attackNl: "Gezocht naar een kop of label dat niet beschrijft; geen gevonden.", attackEvidence: attack } } satisfies Verdict);
   assert.deepEqual(await checkInstrumentVerdict(loop.dir, "2.4.6", "final"), []);
   const verified = await loop.passEvidence("4.1.2", "v-412");
-  loop.write(join("verdicts", "4.1.2", "final.json"), { criterion: "4.1.2", outcome: "passed", rule: "R1", summaryNl: "Ook bij de controle hebben de onderdelen een naam en een rol.", observations: [loop.seen(verified)], findings: [], verification: { judgeOutcome: "passed", findings: [], attackNl: "Gezocht naar een onderdeel zonder naam of rol; geen gevonden.", attackEvidence: verified } } satisfies Verdict);
+  loop.write(join("verdicts", "4.1.2", "final.json"), { criterion: "4.1.2", outcome: "passed", rule: ruleFor("4.1.2", "passed"), summaryNl: "Ook bij de controle hebben de onderdelen een naam en een rol.", observations: [loop.seen(verified)], findings: [], verification: { judgeOutcome: "passed", findings: [], attackNl: "Gezocht naar een onderdeel zonder naam of rol; geen gevonden.", attackEvidence: verified } } satisfies Verdict);
   assert.deepEqual(await checkInstrumentVerdict(loop.dir, "4.1.2", "final"), []);
 
   // One way only, as since #262: 4.1.2 gets a finishing round for what the verifier of 2.4.6 passed on.
@@ -660,7 +661,7 @@ test("a candidate two criteria pass on to each other closes the loop: it opens n
   const again = measure(loop, "a-412", "name", REGION);
   const evidence = await loop.passEvidence("4.1.2", "a-412");
   const back = "Rol region en naam Collectie zijn er; of die naam de rij beschrijft, hoort bij 2.4.6. In de procedure: \"Of een naam duidelijk genoeg is, hoort bij 2.4.4 en 2.4.6.\"";
-  loop.write(join("verdicts", "4.1.2", "afmaak.json"), { criterion: "4.1.2", outcome: "passed", rule: "R1", summaryNl: "Ook het gebied met de evenementen heeft een rol en een naam.", observations: [loop.seen(evidence), { ...loop.seen([again]), ruling: "otherCriterion" }], findings: [], candidates: [{ id: "XV246-01", ruling: "otherCriterion", criterion: "2.4.6", reasonNl: back, evidence: [again] }], crossCandidates: [{ criterion: "2.4.6", page: "P1", where: "het gebied met de evenementen", evidence: [again], noteNl: NAME_ONLY }], finish: { points: [{ point: 1, settled: true, howNl: "De naam van het gebied gemeten: rol region, naam Collectie.", evidence: [again] }], coverageNl: "Gemeten op 2 van de 2 pagina's.", findings: [] } } satisfies Verdict);
+  loop.write(join("verdicts", "4.1.2", "afmaak.json"), { criterion: "4.1.2", outcome: "passed", rule: ruleFor("4.1.2", "passed"), summaryNl: "Ook het gebied met de evenementen heeft een rol en een naam.", observations: [loop.seen(evidence), { ...loop.seen([again]), ruling: "otherCriterion" }], findings: [], candidates: [{ id: "XV246-01", ruling: "otherCriterion", criterion: "2.4.6", reasonNl: back, evidence: [again] }], crossCandidates: [{ criterion: "2.4.6", page: "P1", where: "het gebied met de evenementen", evidence: [again], noteNl: NAME_ONLY }], finish: { points: [{ point: 1, settled: true, howNl: "De naam van het gebied gemeten: rol region, naam Collectie.", evidence: [again] }], coverageNl: "Gemeten op 2 van de 2 pagina's.", findings: [] } } satisfies Verdict);
   assert.deepEqual(await checkInstrumentVerdict(loop.dir, "4.1.2", "finish"), []);
 
   // The loop is closed: 2.4.6 is not opened again, gets no finishing round, and --again refuses it.
@@ -700,7 +701,7 @@ test("a loop is the same candidate: the same property measured on the same eleme
   ]);
   type Cross = NonNullable<Verdict["crossCandidates"]>[number];
   const cross = (criterion: string, evidence: string[], where = "rij evenementen", extra: Partial<Cross> = {}): Cross => ({ criterion, page: "P1", where, evidence, noteNl: NAME_ONLY, ...extra });
-  const verdict = (criterion: string, passed: Cross[]): Verdict => ({ criterion, outcome: "passed", rule: "R1", summaryNl: "Voldoet.", observations: [], findings: [], crossCandidates: passed });
+  const verdict = (criterion: string, passed: Cross[]): Verdict => ({ criterion, outcome: "passed", rule: ruleFor(criterion, "passed"), summaryNl: "Voldoet.", observations: [], findings: [], crossCandidates: passed });
   const passing = (back: Cross[], from: Cross[] = [cross("4.1.2", ["v-246-0001"])]) => new Map([["2.4.6", { final: verdict("2.4.6", from) }], ["4.1.2", { finish: verdict("4.1.2", back) }]]);
   const open = (back: Cross[], criterion = "2.4.6"): string[] => unruledCrossPoints(passing(back), criterion, [null, null], records);
   // The same name of the same region: the loop closes at both.
@@ -732,7 +733,7 @@ test("a criterion that failed only on an old document gets a finishing round for
   await instrumentTasks(small.dir, small.options);
   const id = CRITERIA.passed;
   const onOld = (evidence: string[]): Verdict["findings"][number] => ({ ...finding(evidence), locations: [{ page: "D01", where: "pagina 1", wholePage: true }], pagesAffected: "gemeten op D01" });
-  const failing = (evidence: string[]): Verdict => ({ criterion: id, outcome: "failed", rule: "R1", summaryNl: "Een grafiek in het oude jaarverslag steekt te weinig af.", observations: [small.seen(evidence, "finding", "F1")], findings: [onOld(evidence)] });
+  const failing = (evidence: string[]): Verdict => ({ criterion: id, outcome: "failed", rule: ruleFor(id, "failed"), summaryNl: "Een grafiek in het oude jaarverslag steekt te weinig af.", observations: [small.seen(evidence, "finding", "F1")], findings: [onOld(evidence)] });
   readDossierInFull(small.dir, "b-1411", id);
   small.write(join("verdicts", id, "oordeel.json"), failing([small.observe("b-1411", "look"), small.observe("b-1411", "contrast")]));
   assert.deepEqual(await checkInstrumentVerdict(small.dir, id, "judge"), []);
@@ -756,7 +757,7 @@ test("a criterion that failed only on an old document gets a finishing round for
   small.write(join("verdicts", id, "afmaak.json"), { ...failing([first, again]), finish: { points, coverageNl, findings: [{ key: "F1", first: [first], repeated: [again] }] } } satisfies Verdict);
   assert.match((await checkInstrumentVerdict(small.dir, id, "finish")).join("\n"), /findings\[0\]: it lies only on a document under the exemption/);
   const evidence = await small.passEvidence(id, session);
-  small.write(join("verdicts", id, "afmaak.json"), { criterion: id, outcome: "passed", rule: "R6", summaryNl: "Randen en pictogrammen steken genoeg af op de pagina's.", observations: [small.seen(evidence)], findings: [], finish: { points: [{ ...points[0]!, evidence }], coverageNl, findings: [] } } satisfies Verdict);
+  small.write(join("verdicts", id, "afmaak.json"), { criterion: id, outcome: "passed", rule: ruleFor(id, "passed"), summaryNl: "Randen en pictogrammen steken genoeg af op de pagina's.", observations: [small.seen(evidence)], findings: [], finish: { points: [{ ...points[0]!, evidence }], coverageNl, findings: [] } } satisfies Verdict);
   assert.deepEqual(await checkInstrumentVerdict(small.dir, id, "finish"), []);
   assert.equal((await instrumentPending(small.dir)).phase, "done");
 });
@@ -776,7 +777,7 @@ test("a verifier that turns an approval around on another reading of the same pi
       small.write(file, { ...record, target: { path: [path] }, page: { url: HOME, scheme: "light", viewport: { width: 1280 }, domSha256: "abc" }, result: at ? { at } : {} });
       return ref;
     };
-    small.write(join("verdicts", id, "oordeel.json"), { criterion: id, outcome: "passed", rule: "R6", summaryNl: "Het pictogram klopt.", observations: [small.seen([...(await small.passEvidence(id, "b-1411")), crop("b-1411", "#bord")])], findings: [] } satisfies Verdict);
+    small.write(join("verdicts", id, "oordeel.json"), { criterion: id, outcome: "passed", rule: ruleFor(id, "passed"), summaryNl: "Het pictogram klopt.", observations: [small.seen([...(await small.passEvidence(id, "b-1411")), crop("b-1411", "#bord")])], findings: [] } satisfies Verdict);
     assert.deepEqual(await checkInstrumentVerdict(small.dir, id, "judge"), []);
     await instrumentTasks(small.dir, small.options);
     const procedure = readFileSync(join(small.dir, (await small.task(id)).verify!.prompt), "utf8");
@@ -788,7 +789,7 @@ test("a verifier that turns an approval around on another reading of the same pi
       small.observe("v-1411", "open");
       const again = crop("v-1411", path, { x: 0, y: 0, width: 10, height: 10 });
       small.write(join("verdicts", id, "final.json"), {
-        criterion: id, outcome: "failed", rule: "R1", summaryNl: "Het bord toont iets anders.", observations: [small.seen([first], "finding", "V1")],
+        criterion: id, outcome: "failed", rule: ruleFor(id, "failed"), summaryNl: "Het bord toont iets anders.", observations: [small.seen([first], "finding", "V1")],
         findings: [{ ...finding([first, again]), key: "V1", locations: [{ page: "P1", where: "bord", wholePage: true }], pagesAffected: "gemeten op P1" }],
         verification: { judgeOutcome: "passed", findings: [], attackNl: "De uitsnede van het bord opnieuw bekeken op de startpagina.", attackEvidence: [first], added: [{ key: "V1", first: [first], repeated: [again], ruleNl: `De procedure zegt "${quote}", en dat geldt hier.`, answersNl: "De beoordelaar zag op deze plek geen gebrek; mijn uitsnede laat het wel zien." }] },
       } satisfies Verdict);
@@ -817,7 +818,7 @@ test("a verifier that turns an approval around on another reading of the same pi
 
   // The third reader has to enlarge the picture; then its verdict counts.
   const evidence = await small.passEvidence(id, finish.session);
-  const passes = (look: string): Verdict => ({ criterion: id, outcome: "passed", rule: "R6", summaryNl: "Vergroot bekeken klopt het pictogram.", observations: [small.seen([...evidence, look])], findings: [], finish: { points: [{ point: 1, settled: true, howNl: "Het bord vergroot bekeken op de startpagina: het pictogram klopt.", evidence: [look] }], coverageNl: "Gemeten op 1 van de 1 paginatypen, met het bord vergroot.", findings: [] } });
+  const passes = (look: string): Verdict => ({ criterion: id, outcome: "passed", rule: ruleFor(id, "passed"), summaryNl: "Vergroot bekeken klopt het pictogram.", observations: [small.seen([...evidence, look])], findings: [], finish: { points: [{ point: 1, settled: true, howNl: "Het bord vergroot bekeken op de startpagina: het pictogram klopt.", evidence: [look] }], coverageNl: "Gemeten op 1 van de 1 paginatypen, met het bord vergroot.", findings: [] } });
   small.write(finish.output, passes(crop(finish.session, "#bord")));
   assert.match((await checkInstrumentVerdict(small.dir, id, "finish")).join("\n"), /two agents read this picture differently\. Enlarge the piece/);
   small.write(finish.output, passes(crop(finish.session, "#bord", { x: 0, y: 0, width: 10, height: 10 })));

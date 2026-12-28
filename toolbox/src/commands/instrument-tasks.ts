@@ -69,6 +69,7 @@ import {
   SENDING_BUDGET_OUT,
   NOT_SENT,
   VERDICT_RULES_VERSION,
+  decisionRuleProblems,
 } from "../lib/verdict.ts";
 import { CRITERIA, criterionById } from "../lib/wcag.ts";
 import { agentLoginNl } from "../lib/login.ts";
@@ -2099,7 +2100,7 @@ async function ruleProblems(runDir: string, task: InstrumentTask, round: Round, 
       ...(cannotReceive ? { cannotReceive } : {}),
     });
   }
-  problems.push(...budgetPointProblems(runDir, verdict, part.session));
+  problems.push(...decisionRuleProblems(verdict, procedureOfTask(runDir, part.prompt).procedureText), ...budgetPointProblems(runDir, verdict, part.session));
   // Read only once the verdict has its form: it walks the findings and what they cite.
   if (problems.length === 0) problems.push(...frameFocusProblems(verdict, dossier.legend, observations.records), ...notLoadedProblems(verdict, dossier.legend, observations.records));
   return problems;

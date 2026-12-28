@@ -415,6 +415,10 @@ test("a drop on the norm is checked against the procedure the verifier's task ga
   write(verify.output, dropAs("De datum hoort bij de merknaam in de kop; de procedure zegt: \u201eUitgezonderd zijn tekst in een uitgeschakeld bedieningselement\u201d en \u201etekst in een logo of merknaam\u201d."));
   assert.deepEqual(await checkInstrumentVerdict(dir, "1.4.3", "final"), []);
 
+  // The rule named has to give the outcome, by the same procedure text.
+  write(verify.output, { ...final, rule: "R99" });
+  assert.match((await checkInstrumentVerdict(dir, "1.4.3", "final")).join(), /the procedure has no decision rule R99/);
+
   // Moved to another criterion with the passage that places it there: only to a criterion in the run (#811). One its judge failed
   // takes it too: no round there may decide on it, but the evaluation then keeps it there as a finding (#817).
   const cross = { criterion: "1.4.11", page: "P1", where: "rand om de kop", evidence: [again], noteNl: "De rand om de kop is lichtgrijs op wit." };

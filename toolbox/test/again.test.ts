@@ -14,6 +14,7 @@ import { criterionById } from "../src/lib/wcag.ts";
 import { coveredPage, coveredRun } from "./fixtures/covered-run.ts";
 import { exampleEvaluation } from "./fixtures/example-evaluation.ts";
 import { tempDir } from "./temp-dir.ts";
+import { ruleFor } from "./rule-for.ts";
 
 // A part of the site that did not load during the evaluation, and a new finishing round once it loads again.
 const HOME = "https://www.example.nl/";
@@ -57,14 +58,14 @@ const attemptsFor = (points: string[], session: string): Verdict["attempts"] => 
 async function judgeAndVerify(id: string, outcome: "cantTell" | "passed", points: string[]): Promise<void> {
   const judge = `b-${digitsOf(id)}`;
   const judgeEvidence = outcome === "passed" ? await passEvidence(id, judge) : [observe(judge, "look")];
-  write(join("verdicts", id, "oordeel.json"), { criterion: id, outcome, rule: "R9", summaryNl: "Wat de beoordeling vaststelde op de bekeken pagina's.", observations: [seen(judgeEvidence, outcome === "passed" ? "noIssue" : "open")], findings: [], ...(points.length > 0 ? { missingNl: points, attempts: attemptsFor(points, judge) } : {}) } satisfies Verdict);
+  write(join("verdicts", id, "oordeel.json"), { criterion: id, outcome, rule: ruleFor(id, outcome), summaryNl: "Wat de beoordeling vaststelde op de bekeken pagina's.", observations: [seen(judgeEvidence, outcome === "passed" ? "noIssue" : "open")], findings: [], ...(points.length > 0 ? { missingNl: points, attempts: attemptsFor(points, judge) } : {}) } satisfies Verdict);
   assert.deepEqual(await checkInstrumentVerdict(dir, id, "judge"), [], `judge ${id}`);
 }
 
 async function verify(id: string, outcome: "cantTell" | "passed", points: string[]): Promise<void> {
   const session = `v-${digitsOf(id)}`;
   const evidence = outcome === "passed" ? await passEvidence(id, session) : [observe(session, "look")];
-  write(join("verdicts", id, "final.json"), { criterion: id, outcome, rule: "R9", summaryNl: "Ook bij de controle is dit wat vaststaat.", observations: [seen(evidence, outcome === "passed" ? "noIssue" : "open")], findings: [], ...(points.length > 0 ? { missingNl: points, attempts: attemptsFor(points, session) } : {}), verification: { judgeOutcome: outcome, findings: [], attackNl: "Geprobeerd het oordeel onderuit te halen met een tweede blik op de contactpagina.", attackEvidence: evidence } } satisfies Verdict);
+  write(join("verdicts", id, "final.json"), { criterion: id, outcome, rule: ruleFor(id, outcome), summaryNl: "Ook bij de controle is dit wat vaststaat.", observations: [seen(evidence, outcome === "passed" ? "noIssue" : "open")], findings: [], ...(points.length > 0 ? { missingNl: points, attempts: attemptsFor(points, session) } : {}), verification: { judgeOutcome: outcome, findings: [], attackNl: "Geprobeerd het oordeel onderuit te halen met een tweede blik op de contactpagina.", attackEvidence: evidence } } satisfies Verdict);
   assert.deepEqual(await checkInstrumentVerdict(dir, id, "final"), [], `final ${id}`);
 }
 
@@ -106,7 +107,7 @@ test("a part of the site that did not load gets a finishing round, and stays ope
   const still: Verdict = {
     criterion: CRITERIA.unreachable,
     outcome: "cantTell",
-    rule: "R9",
+    rule: ruleFor(CRITERIA.unreachable, "cantTell"),
     summaryNl: "Het chatvenster laadde ook bij de aanvullende meting niet; de rest is gemeten.",
     observations: [seen([look, failed, later], "open")],
     findings: [],
@@ -214,7 +215,7 @@ test("tasks --again writes a new finishing round after done, with a session of i
   // The part loads again: the new round measures it and passes.
   const session = "a-243-2";
   const evidence = await passEvidence(CRITERIA.unreachable, session);
-  write(join("verdicts", CRITERIA.unreachable, "afmaak.json"), { criterion: CRITERIA.unreachable, outcome: "passed", rule: "R5", summaryNl: "Het chatvenster laadt nu; de volgorde van de focus is daar en op de rest van de site logisch.", observations: [seen(evidence)], findings: [], finish: { points: [{ point: 1, settled: true, howNl: "Het chatvenster op de contactpagina geopend en met Tab doorlopen.", evidence }], coverageNl: "Gemeten op 2 van de 2 pagina's, met het chatvenster open.", findings: [] } } satisfies Verdict);
+  write(join("verdicts", CRITERIA.unreachable, "afmaak.json"), { criterion: CRITERIA.unreachable, outcome: "passed", rule: ruleFor(CRITERIA.unreachable, "passed"), summaryNl: "Het chatvenster laadt nu; de volgorde van de focus is daar en op de rest van de site logisch.", observations: [seen(evidence)], findings: [], finish: { points: [{ point: 1, settled: true, howNl: "Het chatvenster op de contactpagina geopend en met Tab doorlopen.", evidence }], coverageNl: "Gemeten op 2 van de 2 pagina's, met het chatvenster open.", findings: [] } } satisfies Verdict);
   assert.deepEqual(await checkInstrumentVerdict(dir, CRITERIA.unreachable, "finish"), []);
   assert.equal((await instrumentPending(dir)).phase, "done");
   const criterion = await resolved(CRITERIA.unreachable);
@@ -227,7 +228,7 @@ test("tasks --again writes a new finishing round after done, with a session of i
 test("check-verdict refuses a point outside the scope about an address of the run, so one chat does not get two kinds of open point", async () => {
   write("inventory.json", { baseUrl: HOME, origin: "https://www.example.nl", pages: [{ url: HOME }, { url: "https://chat.example.nl/widget" }] });
   const session = "b-145";
-  const verdict = (address: string): Verdict => ({ criterion: CRITERIA.person, outcome: "cantTell", rule: "R9", summaryNl: "Wat de beoordeling vaststelde op de bekeken pagina's.", observations: [seen([observe(session, "look")], "open")], findings: [], missingNl: [PERSON, `buiten de afbakening: de inlogknop op de contactpagina (P2) gaat naar ${address}, en dat adres is niet onderzocht.`] });
+  const verdict = (address: string): Verdict => ({ criterion: CRITERIA.person, outcome: "cantTell", rule: ruleFor(CRITERIA.person, "cantTell"), summaryNl: "Wat de beoordeling vaststelde op de bekeken pagina's.", observations: [seen([observe(session, "look")], "open")], findings: [], missingNl: [PERSON, `buiten de afbakening: de inlogknop op de contactpagina (P2) gaat naar ${address}, en dat adres is niet onderzocht.`] });
   write(join("verdicts", CRITERIA.person, "oordeel.json"), verdict("https://chat.example.nl/widget"));
   assert.match((await checkInstrumentVerdict(dir, CRITERIA.person, "judge")).join("\n"), /https:\/\/chat\.example\.nl\/widget is in the scope of this run/);
   write(join("verdicts", CRITERIA.person, "oordeel.json"), verdict("https://data.example.nl/widget"));
