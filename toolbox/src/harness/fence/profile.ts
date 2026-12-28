@@ -117,10 +117,13 @@ export function seatbeltProfile(policy: Policy, endpoints: Endpoints, proxyPort:
     ...rule("deny file-write*", policy.closed.filter((path) => within(path, "/private/tmp"))),
     ...rule("allow file-write*", [...policy.write, realPathOf(boxTmp(policy))]),
     ...rule("deny file-write*", [...policy.keep, ...needed(policy).filter((path) => path === repoRoot)]),
+    // The folder that everybody shares, for its names. The agent has a temporary folder of its own.
+    '(deny file-read-data (literal "/private/tmp"))',
     // Only the data, not what a file is: a program walks the folders above the one it works in to find its way.
     ...readingInOrder(policy).map(({ path, open }) => `(${open ? "allow" : "deny"} file-read-data ${paths([path])})`),
-    ...rule("deny file-read* file-write*", policy.hide),
+    // A rule for file-read-data, as above, wins from a later one for file-read* here, so these name both.
+    ...rule("deny file-read-data file-read* file-write*", policy.hide),
     // Always as a folder: looking what it is would be the access that macOS asks the person about.
-    ...(policy.personal.length === 0 ? [] : [`(deny file-read* file-write* ${policy.personal.map((path) => `(subpath ${quoted(path)})`).join(" ")})`]),
+    ...(policy.personal.length === 0 ? [] : [`(deny file-read-data file-read* file-write* ${policy.personal.map((path) => `(subpath ${quoted(path)})`).join(" ")})`]),
   ].join("\n");
 }

@@ -3,14 +3,18 @@ import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { ownConfigHome } from "../opencode-config.ts";
 import { homeDir, repoRoot, stateDir } from "../paths.ts";
-import { realPathOf, within, type Reading, type Role } from "./policy.ts";
+import { realPathOf, within, type Policy, type Reading, type Role } from "./policy.ts";
 
 /*
  * What an agent may read. A manipulated agent sends what it reads to its model, and an honest one that comes
  * across the outcome of another audit, or the key of a test site, no longer judges what is on the page. So the
- * folders where a person keeps their work are closed as a whole, with the runs of loep and its checkout, and
- * open is what this one agent needs. Of two folders inside each other the deepest counts.
+ * homes on this machine are closed as a whole, with the settings of programs, the other disks, the runs of loep
+ * and its checkout, and open is what this one agent needs. Nothing opens because of its name: a folder that
+ * nobody thought of is closed. Of two folders inside each other the deepest counts.
  */
+
+/** Where the files of people are outside the home of this one: other homes, a shared folder, another disk. */
+const ELSEWHERE = ["/Users", "/home", "/Volumes", "/media", "/mnt", "/srv"];
 
 /** What of the checkout an agent needs: the instructions, and loep itself to hand its commands over. Closed stay the test sites with their keys, the tests, the measurements and the history of git. */
 const OF_LOEP = [
@@ -18,18 +22,28 @@ const OF_LOEP = [
   "toolbox/src", "toolbox/data", "toolbox/node_modules", "toolbox/package.json", "toolbox/tsconfig.json", "justfile",
 ];
 
-/** The sessions that Claude Code and OpenCode keep of the person: conversations about the same sites, also those of an earlier measurement. */
-const SESSIONS = [
-  ".claude/projects", ".claude/history.jsonl", ".claude/file-history", ".claude/paste-cache", ".claude/plans", ".claude/tasks", ".claude/todos",
-  ".codex/sessions", ".codex/history.jsonl", ".local/share/opencode", ".local/state/opencode",
+/** Where version managers keep the programs that the names on the PATH lead to. Only programs are in these. */
+const PROGRAMS = [
+  ".nvm/versions", ".volta/bin", ".volta/tools", ".asdf/installs", ".asdf/shims", ".local/share/mise/installs", ".local/share/fnm/node-versions", ".fnm/node-versions",
+  ".pyenv/versions", ".rbenv/versions", ".rustup/toolchains", ".local/share/uv/python", ".local/share/uv/tools", ".local/share/claude/versions",
+  "Library/Application Support/fnm/node-versions",
 ];
+/** Homebrew for Linux has a home of its own. */
+const BREW = "/home/linuxbrew";
+
+/**
+ * What the system itself reads in a home on macOS, for every program and to find the keychain, and git everywhere: a git that finds its
+ * list of names to ignore and may not read it, says so with every command.
+ */
+const OF_THE_SYSTEM = ["Library/Preferences/.GlobalPreferences.plist", "Library/Preferences/com.apple.security.plist", ".config/git/ignore", ".config/git/attributes"];
 
 /** What of an earlier turn is in the work folder of a site. The transcript goes on over every round of that site. */
 const OF_THE_HARNESS = ["transcript.jsonl", "loep.log", "commands"];
 const OF_THE_REGIE = [...OF_THE_HARNESS, "uitvoer.log", "vraag.md"];
 
 /** Variables that name a file or a folder an agent needs. */
-const NAMED = ["CLAUDE_CONFIG_DIR", "OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR", "PLAYWRIGHT_BROWSERS_PATH", "TESSDATA_PREFIX"];
+const NAMED = ["NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR"];
+const NAMED_FOR = { claude: ["CLAUDE_CONFIG_DIR"], opencode: ["OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR"] };
 
 const namesIn = (dir: string): string[] => {
   try {
@@ -67,20 +81,11 @@ function linksOn(path: string): [string, string][] {
   return found;
 }
 
-/** The entries of a home that programs keep their settings in. Those that lead elsewhere, as with a repository of dotfiles, by their real path too. */
-function settingsIn(home: string): string[] {
-  const names = namesIn(home).filter((name) => name.startsWith("."));
-  const own = names.map((name) => join(home, name));
-  const deeper = namesIn(join(home, ".config")).map((name) => join(home, ".config", name));
-  const linked = [...own, ...deeper].filter((path) => targetOf(path) !== null && existsSync(path));
-  return [...own, join(home, "Library"), ...linked];
-}
-
-/** The folders of a program: its own, the installation around a `bin`, and the packages next to the one it is in. */
-function installedAt(path: string, keepClosed: string[]): string[] {
+/** The folders of a program: its own, the libraries next to a `bin`, and the packages next to the one it is in. Not all around that `bin`: next to `~/.local/bin` is what every program keeps. */
+function installedAt(path: string): string[] {
   const dir = dirname(path);
   const found = [dir];
-  if (["bin", "sbin"].includes(basename(dir)) && !keepClosed.some((folder) => within(folder, dirname(dir)))) found.push(dirname(dir));
+  if (["bin", "sbin"].includes(basename(dir))) found.push(...["lib", "lib64", "libexec"].map((name) => join(dirname(dir), name)));
   const packages = path.indexOf("/node_modules/");
   if (packages !== -1) found.push(path.slice(0, packages + "/node_modules".length));
   return found;
@@ -101,6 +106,7 @@ export function closedAtWork(role: Role, cwd: string): string[] {
 
 export interface ReadingOptions {
   env: NodeJS.ProcessEnv;
+  agent: Policy["agent"];
   role: Role;
   program: string;
   run: string | null;
@@ -111,9 +117,9 @@ export interface ReadingOptions {
   tmp: string;
 }
 
-export function readingOf({ env, role, program, run, cwd, write, tmp }: ReadingOptions): Reading {
+export function readingOf({ env, agent, role, program, run, cwd, write, tmp }: ReadingOptions): Reading {
   const home = realPathOf(env["HOME"] || homedir());
-  const closed = [home, homeDir(), stateDir(), repoRoot, ...SESSIONS.map((name) => join(home, name))];
+  const closed = [...ELSEWHERE.filter((dir) => existsSync(dir)), home, homeDir(), stateDir(), repoRoot];
   // The other rounds of the site, for a run outside the home of loep. Not when somebody put the run in a wide place, with all else in it.
   const around = run === null ? null : dirname(realPathOf(run));
   if (around !== null && ![home, homeDir(), repoRoot, tmpdir()].some((folder) => within(realPathOf(folder), around))) closed.push(around);
@@ -121,11 +127,14 @@ export function readingOf({ env, role, program, run, cwd, write, tmp }: ReadingO
   if (process.platform === "darwin") closed.push(tmpdir(), ...namesIn("/private/tmp").map((name) => join("/private/tmp", name)));
 
   const needed = [
-    ...settingsIn(home),
+    ...[...PROGRAMS, ...OF_THE_SYSTEM].map((name) => join(home, name)),
+    BREW,
     ...OF_LOEP.map((name) => join(repoRoot, name)),
-    ...(env["PATH"] ?? "").split(delimiter).filter((dir) => dir !== "").flatMap((dir) => installedAt(join(dir, "x"), [home, homeDir(), repoRoot])),
-    ...[program, realPathOf(program), process.execPath, realPathOf(process.execPath)].flatMap((path) => installedAt(path, [home, homeDir(), repoRoot])),
-    ...NAMED.flatMap((name) => (env[name] ? [env[name]] : [])),
+    ...(env["PATH"] ?? "").split(delimiter).filter((dir) => dir !== "").flatMap((dir) => installedAt(join(dir, "x"))),
+    ...[program, realPathOf(program), process.execPath, realPathOf(process.execPath)].flatMap((path) => installedAt(path)),
+    ...[...NAMED, ...NAMED_FOR[agent]].flatMap((name) => (env[name] ? [env[name]] : [])),
+    // Its own programs, its list of models and the packages of a provider. The rest of that cache is of other programs.
+    ...(agent === "opencode" ? [join(env["XDG_CACHE_HOME"] || join(home, ".cache"), "opencode"), ...(env["XDG_CONFIG_HOME"] ? [join(env["XDG_CONFIG_HOME"], "opencode")] : [])] : []),
     ...filesOfConfig(env["OPENCODE_CONFIG"]),
     ...(run === null ? [] : [run]),
     ...(role === "probe" ? [ownConfigHome()] : []),

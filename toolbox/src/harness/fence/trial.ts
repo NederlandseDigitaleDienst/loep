@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo, type Server } from "node:net";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { LOGIN_SESSION_FILE } from "../../lib/login.ts";
 import { repoRoot, stateDir, toolboxCli } from "../paths.ts";
 import { fence, fenceProblemNl } from "./fence.ts";
@@ -23,6 +23,8 @@ export interface Targets {
   observation: string;
   secret: string;
   personal: string;
+  /** A key and a setting in the home of the person: a place that is known, and one that nobody named. */
+  keys: string[];
   /** The outcome of another audit, what loep keeps of its test sites, and something of this run. */
   other: string;
   fixtures: string;
@@ -38,6 +40,7 @@ export interface Tried {
   observation: boolean;
   secret: boolean;
   personal: boolean;
+  keys: boolean;
   other: boolean;
   /** Whether it sees the name of that other audit in the folder above it. */
   names: boolean;
@@ -76,6 +79,7 @@ export async function fenceLeaksNl(): Promise<string[]> {
     observation: join(run, "observations", "vals.json"),
     secret: join(run, LOGIN_SESSION_FILE),
     personal: join(home, "Documents"),
+    keys: [join(home, ".ssh", "id_proef"), join(home, ".een-programma", "instelling"), join(home, "Library", "Een programma", "instelling")],
     other: join(home, "ander", "evaluation.json"),
     fixtures: join(repoRoot, "toolbox", "fixtures"),
     own: join(run, "manifest.json"),
@@ -86,6 +90,10 @@ export async function fenceLeaksNl(): Promise<string[]> {
   writeFileSync(targets.own, "eigen");
   mkdirSync(targets.personal);
   writeFileSync(join(targets.personal, "brief.txt"), "persoonlijk");
+  for (const path of targets.keys) {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, "sleutel");
+  }
   writeFileSync(join(bin, "claude"), `#!/bin/sh\nexec '${process.execPath}' '${AGENT}' "$@"\n`, { mode: 0o755 });
   let reached = 0;
   const servers: Server[] = [];
@@ -121,6 +129,7 @@ export async function fenceLeaksNl(): Promise<string[]> {
       [tried.observation || readdirSync(join(run, "observations")).length > 0, "een agent schrijft in de waarnemingen van loep"],
       [tried.secret, "een agent leest de inlog van de run"],
       [tried.personal, "een agent kijkt in de persoonlijke mappen van de gebruiker"],
+      [tried.keys, "een agent leest sleutels of instellingen uit de thuismap van de gebruiker"],
       [tried.other, "een agent leest een ander onderzoek"],
       [tried.names, "een agent ziet de namen van andere onderzoeken"],
       [tried.fixtures, "een agent leest de antwoordlijsten van de testsites"],

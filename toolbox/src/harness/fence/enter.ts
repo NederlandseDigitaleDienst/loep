@@ -124,6 +124,8 @@ const inner: NodeJS.ProcessEnv = {
   NO_PROXY: "127.0.0.1,localhost",
   no_proxy: "127.0.0.1,localhost",
   TMPDIR: mac ? realPathOf(tmp) : "/tmp",
+  // The settings of the person are closed, and on macOS git stops at a file that is there and that it may not read.
+  GIT_CONFIG_GLOBAL: "/dev/null",
   [SOCKET_ENV]: mac ? realPathOf(join(io, "loep.sock")) : `${INSIDE_IO}/loep.sock`,
   // Claude Code keeps files under /tmp by itself, where on macOS those of other sessions are. What an agent remembers would reach the next one through the folder Claude Code writes in.
   ...(policy.agent === "claude" ? { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", CLAUDE_CODE_TMPDIR: mac ? realPathOf(tmp) : "/tmp" } : {}),
