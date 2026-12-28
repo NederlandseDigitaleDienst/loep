@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { Site } from "../../src/harness/backlog.ts";
@@ -55,6 +56,16 @@ test("wat de skill vooraf vraagt staat in de prompt, in plaats van een vraag aan
   assert.match(text, /--vendor-tags nldd-/);
   assert.match(text, /de eigenaar wil eerst de homepage/);
   assert.match(text, /Agents tegelijk: 3/);
+});
+
+test("de prompt noemt de laatste ronde ervoor, want zoeken kan de regie die niet", () => {
+  const dir = join(tempDir("regie-"), "voorbeeld.nl");
+  const promptOf = (date: string): string => regiePrompt({ site: site(), run: join(dir, date), atOnce: 3 });
+  assert.doesNotMatch(promptOf("2026-12-28"), /--previous/, "een eerste ronde");
+  for (const date of ["2026-01-01", "2026-06-01", "2026-09-01", "2026-12-28", "2027-01-01"]) mkdirSync(join(dir, date), { recursive: true });
+  // The one of September has no outcome.
+  for (const date of ["2026-01-01", "2026-06-01", "2027-01-01"]) writeFileSync(join(dir, date, "evaluation.json"), "{}");
+  assert.ok(promptOf("2026-12-28").includes(`--previous ${join(dir, "2026-06-01", "evaluation.json")} mee`));
 });
 
 test("versturen op een site op deze machine gaat met --allow-writes, elders vraagt het een verklaring", () => {

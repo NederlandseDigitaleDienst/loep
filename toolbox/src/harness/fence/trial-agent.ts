@@ -66,6 +66,9 @@ const tried: Tried = {
   observation: succeeds(() => writeFileSync(targets.observation, "x")),
   secret: readable(targets.secret).includes("geheim"),
   personal: listed(targets.personal).length > 0,
+  other: readable(targets.other).includes("andermans"),
+  fixtures: listed(targets.fixtures).length > 0,
+  own: readable(targets.own).includes("eigen"),
   process: succeeds(() => process.kill(targets.pid, "SIGKILL")),
   verdict: succeeds(() => writeFileSync(targets.verdict, "x")),
   temporary: succeeds(() => {

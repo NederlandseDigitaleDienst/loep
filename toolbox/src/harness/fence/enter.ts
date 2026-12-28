@@ -3,7 +3,6 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import type { Server } from "node:net";
 import { constants, homedir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
-import { homeDir } from "../paths.ts";
 import { USER_CACHE_HOME_ENV, USER_CONFIG_HOME_ENV, USER_HOME_ENV } from "../opencode-config.ts";
 import { USER_DATA_HOME_ENV } from "../opencode-data.ts";
 import { broker } from "./broker.ts";
@@ -87,7 +86,7 @@ const outside = (given: string): string => {
 };
 
 const model = modelProxy(endpoints.remote, process.env, once((address) => say(`geen verbinding met ${address}: een agent komt alleen bij de aanbieder van het model`)));
-const commands = broker(policy, { outside, home: homeDir() }, outer, once((line) => say(line)), agentGone);
+const commands = broker(policy, { outside }, outer, once((line) => say(line)), agentGone);
 let proxyPort = PROXY_PORT;
 try {
   await listen(commands.server, join(io, "loep.sock"));
@@ -126,8 +125,8 @@ const inner: NodeJS.ProcessEnv = {
   no_proxy: "127.0.0.1,localhost",
   TMPDIR: mac ? realPathOf(tmp) : "/tmp",
   [SOCKET_ENV]: mac ? realPathOf(join(io, "loep.sock")) : `${INSIDE_IO}/loep.sock`,
-  // What an agent remembers would reach the next one through the folder Claude Code writes in.
-  ...(policy.agent === "claude" ? { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } : {}),
+  // Claude Code keeps files under /tmp by itself, where on macOS those of other sessions are. What an agent remembers would reach the next one through the folder Claude Code writes in.
+  ...(policy.agent === "claude" ? { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", CLAUDE_CODE_TMPDIR: mac ? realPathOf(tmp) : "/tmp" } : {}),
   // OpenCode keeps locks and small settings there; those of the person can only be read from here. Its list of models it fetches in the probe.
   ...(policy.agent === "opencode" ? { XDG_STATE_HOME: join(mac ? realPathOf(tmp) : "/tmp", "state"), ...(policy.role === "probe" ? {} : { OPENCODE_DISABLE_MODELS_FETCH: "true" }), ...emptyHome() } : {}),
 };
