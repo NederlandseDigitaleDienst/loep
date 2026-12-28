@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -19,7 +19,9 @@ function forTheFence(): string {
   const path = join(dir, "see.mjs");
   const text = stripTypeScriptTypes(readFileSync(import.meta.filename, "utf8")).replace("../../src/harness/picture.ts", pathToFileURL(join(root, "src", "harness", "picture.ts")).href);
   mkdirSync(dir, { recursive: true });
-  writeFileSync(path, text);
+  // In one go: test files run beside each other, and an agent of another one can be reading it.
+  writeFileSync(`${path}.${String(process.pid)}`, text);
+  renameSync(`${path}.${String(process.pid)}`, path);
   return path;
 }
 
