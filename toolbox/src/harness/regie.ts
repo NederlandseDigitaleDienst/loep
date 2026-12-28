@@ -1,5 +1,5 @@
-import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { NO_LOGIN, type Site } from "./backlog.ts";
 import { cliCall, procedureFile, stateDir, toolboxCli, workflowFile } from "./paths.ts";
 
@@ -80,6 +80,17 @@ function mailboxNl(site: Site): string {
   return `de run heeft een mailbox (${site.mailbox}). De gebruiker draait inventory zelf, in een terminal, met --mailbox ${site.mailbox} en bevestigt dat; stop daarvoor. De inloggegevens van de mailbox staan in de omgeving of de sleutelhanger, nooit in het gesprek of een bestand.`;
 }
 
+/**
+ * The evaluation of the last round of this site before this one, or null. The regie cannot look for it: the
+ * fence closes every run but her own, and `evaluate --previous` reads it outside.
+ */
+export function previousEvaluation(run: string): string | null {
+  const site = dirname(run);
+  if (!existsSync(site)) return null;
+  const earlier = readdirSync(site).filter((name) => /^\d{4}-\d{2}-\d{2}/.test(name) && name < basename(run)).sort().reverse();
+  return earlier.map((name) => join(site, name, "evaluation.json")).find((path) => existsSync(path)) ?? null;
+}
+
 /** The prompt the regie gets: the site, what the person decided, and the rules of a headless session. */
 /**
  * What loep says when a regie ended its turn with the run half done. It happens: the agent reports
@@ -118,7 +129,8 @@ export function regiePrompt(options: RegieOptions): string {
   lines.push(`- Model: alle agents draaien op ${site.choice.model}, met ${site.choice.agent}. Geef bij evaluate --model ${site.choice.model} mee, en geef waves geen --agent, --model, --command, --pass-env of --models mee.`);
   if (site.vendorTags.length > 0) lines.push(`- Leverancier: de namen van de elementen beginnen met ${quip(site.vendorTags)}; geef ze aan inventory mee met --vendor-tags ${site.vendorTags.join(",")}.`);
   else lines.push("- Leverancier: onbekend; ga zonder door.");
-  if (site.previous !== null) lines.push(`- Eerder onderzoek van deze site: geef bij evaluate en bij merge --previous ${site.previous} mee, zodat een bevinding op dezelfde plek haar nummer houdt.`);
+  const previous = site.previous ?? previousEvaluation(run);
+  if (previous !== null) lines.push(`- Eerder onderzoek van deze site: geef bij evaluate en bij merge --previous ${previous} mee, zodat een bevinding op dezelfde plek haar nummer houdt. Lezen kun je dat niet, en dat hoeft ook niet: loep leest het.`);
   if (site.note !== "") lines.push(`- Wat de gebruiker verder meegaf: ${site.note}`);
   if (options.resumeNl) {
     lines.push("");

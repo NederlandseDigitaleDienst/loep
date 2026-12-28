@@ -211,7 +211,7 @@ Elke agent die loep start, zit achter een grens: de regie, de agents van de golv
 | Netwerk | Alleen naar de aanbieder van het model, via een proxy van loep. Bij de site komt hij alleen met de commando's van loep |
 | Schrijven in de run | Een agent met één taak: `rondgang/`, `verdicts/`, `gate/` en `werk/`. Een nameting en een vergelijking van twee rondes: alleen hun eigen map. De regie: dezelfde vier mappen. De rest van de run schrijft loep zelf |
 | Schrijven daarbuiten | Een eigen tijdelijke map, die na afloop verdwijnt, en de eigen gegevens van Claude Code of OpenCode. De regie ook in haar werkmap, behalve in het transcript, het log en haar opdracht |
-| Lezen | De schijf, behalve plekken waar vaak geheimen staan, je persoonlijke mappen en de sessiebestanden van de run |
+| Lezen | Zijn eigen run, wat hij van loep nodig heeft, en de programma's en instellingen op je computer. Geen ander onderzoek en niets anders uit je thuismap |
 | Processen | Alleen die van hemzelf |
 
 Een commando van loep dat een agent geeft, draait buiten de grens, want dat heeft de site en de browser nodig. loep kijkt eerst of een agent het mag geven. Het moet over deze run gaan en mag geen ander programma, model of adres kiezen. Een stap van jou, zoals `sign` of `publish`, weigert loep, en ook een uitspraak van jou met `--recorded-via`. De agent leest dan waarom.
@@ -240,11 +240,27 @@ Laad het met `sudo apparmor_parser -r /etc/apparmor.d/bwrap`. Op die computer ka
 
 Op macOS gebruikt loep `sandbox-exec`, dat al op je computer staat. Dat profiel is alleen beproefd met OpenCode, op één Mac (macOS 26.7, Apple silicon), en nog niet met Claude Code. Draai daarom eerst `loep doctor`. Dat de grens persoonlijke mappen afsluit, is op die Mac in een losse proef gezien bij twee mappen: `~/Documents` en `~/Library/Containers`. De andere mappen zijn niet geprobeerd.
 
+### Alleen het eigen onderzoek
+
+Een agent die de uitslag van een ander onderzoek leest, oordeelt niet meer alleen op wat er op de pagina staat. Ook stuurt hij wat hij leest naar het model. Daarom zijn deze mappen dicht, ook de namen erin:
+
+- je thuismap, op de instellingen van programma's na (namen die met een punt beginnen, en `~/Library` op macOS)
+- de map van loep (`LOEP_HOME`), met alle onderzoeken, rapporten, de backlog en `secrets/`
+- de map van loep zelf (de checkout), op de instructies en de code na. Dicht zijn dus `toolbox/fixtures` met de antwoordlijsten van de testsites, de tests, `validatie/` en de geschiedenis van git
+- de gesprekken die Claude Code, OpenCode en Codex van jou bewaren
+- het transcript van de regie, en voor de andere agents ook haar notities
+
+Open is daarbinnen alleen de run waar de agent aan werkt, zijn werkmap, en de programma's op je `PATH`. Op macOS is ook dicht wat er bij de start al in `/tmp` stond.
+
+Bij een nieuwe ronde van een site noemt loep in de opdracht aan de regie waar de vorige uitkomst staat. Zij geeft dat pad door aan `evaluate --previous`, en loep leest de uitkomst buiten de grens. Dat mag alleen met een ronde van dezelfde site, of met het onderzoek dat je zelf als `previous` opgaf.
+
+Mappen buiten je thuismap blijven leesbaar, zoals een tweede schijf of `/srv`. Zet daar geen uitslagen of antwoordlijsten neer op een computer waarop je meet. Hetzelfde geldt voor mappen in je thuismap waarvan de naam met een punt begint. Dit deel is nog op geen Mac gedraaid; `loep doctor` probeert het.
+
 ### Je persoonlijke mappen
 
 Een agent ziet je bureaublad, documenten, downloads, foto's, films, muziek en prullenmand niet. Op macOS ook niet de gegevens van andere apps, zoals je agenda, contacten en herinneringen. macOS vraagt jou anders tijdens een onderzoek of een programma daarbij mag. Vraagt macOS dat toch, kies dan voor niet toestaan. Een onderzoek heeft die toegang niet nodig.
 
-Staat loep zelf, een onderzoek of het programma van de agent in zo'n map, bijvoorbeeld in `~/Documents`, dan blijft die hele map leesbaar. Bewaar de sleutel van je provider niet in een van deze mappen, want OpenCode kan hem daar niet lezen.
+Staat loep zelf, een onderzoek of het programma van de agent in zo'n map, bijvoorbeeld in `~/Documents`, dan is daar alleen open wat de agent nodig heeft. macOS kan dan wel om toegang vragen. Bewaar de sleutel van je provider niet in een van deze mappen, want OpenCode kan hem daar niet lezen.
 
 ### Een eigen project per site
 
@@ -260,7 +276,7 @@ Claude Code leest ook een `CLAUDE.md` in de mappen boven de werkmap, zoals in je
 
 ### Nagaan of de grens staat
 
-`loep doctor` start een programma op de plek van een agent. Dat probeert een poort en een socket te bereiken, buiten zijn mappen te schrijven, een waarneming te vervalsen, een inlog te lezen, in een persoonlijke map te kijken en een ander proces te stoppen. Ook kijkt het of een agent nog wel kan werken. Achter `grens` staat daarna `houdt`, of wat er misging.
+`loep doctor` start een programma op de plek van een agent. Dat probeert een poort en een socket te bereiken, buiten zijn mappen te schrijven, een waarneming te vervalsen, een inlog te lezen, in een persoonlijke map te kijken, een ander onderzoek en de antwoordlijsten van de testsites te lezen, en een ander proces te stoppen. Ook kijkt het of een agent nog wel kan werken. Achter `grens` staat daarna `houdt`, of wat er misging.
 
 Staat de grens niet, dan start er geen agent. Wil je toch zonder, zet dan `LOEP_AGENT_FENCE=off` in je omgeving. Een agent kan dan overal bij waar jij bij kunt. Het log van de run, het logboek van elke agent en `loep doctor` zeggen dat de grens uit staat.
 

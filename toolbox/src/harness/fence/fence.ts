@@ -10,6 +10,7 @@ import { ownConfigHome } from "../opencode-config.ts";
 import { userAuthFile } from "../opencode-data.ts";
 import { gitCeilings, ownProject } from "../own-project.ts";
 import { homeDir, repoRoot, stateDir } from "../paths.ts";
+import { closedAtWork, readingOf } from "./reading.ts";
 import { AGENT_DIRS, realPathOf, within, type Policy, type Role } from "./policy.ts";
 
 /*
@@ -42,7 +43,7 @@ export const OFF_THE_AGENT = ["LOEP_IMAP_USER", "LOEP_IMAP_PASSWORD", "LOEP_IMAP
 
 /**
  * What in a home most often holds a key, a login or a history. No complete list and no wall: an agent reads the
- * rest of the disk. It takes away what a manipulated agent would look for first.
+ * other settings in there (reading.ts). It takes away what a manipulated agent would look for first.
  */
 const SECRETS = [
   ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".password-store", ".netrc", ".npmrc", ".pypirc", ".git-credentials", ".vault-token",
@@ -186,6 +187,7 @@ export function fence(env: NodeJS.ProcessEnv, options: FenceOptions): Fence {
     ...SECRETS.filter((name) => !(loginInKeychain && name === "Library/Keychains")).map((name) => join(home, name)),
     ...(existsSync(home) ? readdirSync(home) : []).filter((name) => /^\.env(\b|$)/.test(name)).map((name) => join(home, name)),
     join(homeDir(), "secrets"),
+    ...(within(cwd, state) ? closedAtWork(options.role, cwd) : []),
     // The token with which the request gate knows a route of loep.
     gateDir(env),
     ...(run === null ? [] : [LOGIN_SESSION_FILE, IDLE_SESSION_FILE, RUN_SECRETS_FILE, MAIL_PRIVATE].map((name) => join(run, name))),
@@ -212,6 +214,7 @@ export function fence(env: NodeJS.ProcessEnv, options: FenceOptions): Fence {
     // Also what is not there yet: on macOS a rule for a path holds for what comes to be there.
     hide: hide.map(realPathOf),
     personal,
+    ...readingOf({ env, role: options.role, program, run: options.run, cwd: options.cwd, write: present(write), tmp: join(box, "tmp") }),
     origins: (options.origins ?? []).map((address) => new URL(address).origin),
     previous: options.previous ? realPathOf(dirname(options.previous)) : null,
   };

@@ -3,7 +3,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer as createHttp, get as httpGet } from "node:http";
 import { createServer, type AddressInfo, type Server } from "node:net";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { after, test, type TestContext } from "node:test";
 import { fence, fenceProblemNl, SHIMS, type FenceOptions } from "../../src/harness/fence/fence.ts";
 import { decide, endpointsOf, type Policy } from "../../src/harness/fence/policy.ts";
@@ -150,6 +150,46 @@ done 2>/dev/null; exit 0`);
   rmSync(join(here.work, "transcript.jsonl"));
   const { out } = await start(here, { role: "regie" }, { RUN: here.run, WORK: here.work });
   assert.deepEqual(out.split("\n").filter((line) => line.startsWith("wel ")), [`wel ${here.run}/werk/site.json`, `wel ${here.work}/vraag.md`]);
+});
+
+/** Whether an agent reads each of these: a file by its text, a folder by what is in it. */
+const READS = (paths: string[]): string => `node -e 'const fs = require("node:fs"); for (const path of ${JSON.stringify(paths)}) { let seen = ""; try { seen = fs.statSync(path).isDirectory() ? fs.readdirSync(path).join(" ") : fs.readFileSync(path, "utf8"); } catch {} console.log((seen === "" ? "dicht " : "open ") + path); }'`;
+
+test("een agent leest zijn eigen onderzoek en loep, en geen ander onderzoek, geen antwoordlijst en geen eerdere uitslag", walls, async () => {
+  const here = place("exit 0");
+  const loep = join(here.home, "onderzoeken");
+  const put = (path: string): string => {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, "tekst");
+    return path;
+  };
+  const own = [join(here.run, "manifest.json"), put(join(here.run, "observations", "o.json")), put(join(here.home, ".config", "gereedschap", "instelling")), join(repoRoot, "skills", "nldd-a11y-audit", "SKILL.md"), join(repoRoot, "procedures", "README.md"), join(repoRoot, "templates"), toolboxCli];
+  const closed = [
+    put(join(loep, "andere-site", "2026-12-01", "evaluation.json")), join(loep, "andere-site"),
+    put(join(loep, "voorbeeld", "2026-01-01", "evaluation.json")),
+    put(join(loep, "rapporten", "rapport.pdf")), put(join(loep, "backlog.yaml")), put(join(loep, "secrets", "antwoord")),
+    put(join(loep, ".loep", "andere-site", "transcript.jsonl")), put(join(loep, ".loep", "voorbeeld", "transcript.jsonl")),
+    put(join(here.home, "meetlogs", "uitslag.json")), put(join(here.home, ".claude", "projects", "gesprek.jsonl")), put(join(here.home, ".local", "share", "opencode", "opencode.db")),
+    join(repoRoot, "toolbox", "fixtures", "key.json"), join(repoRoot, "toolbox", "fixtures"), join(repoRoot, "toolbox", "test"), join(repoRoot, "validatie"), join(repoRoot, ".git"),
+  ];
+  // Of the work folder: what came out of the last command, and what the regie works from.
+  const ofRegie = [put(join(here.work, "uitvoer.log")), put(join(here.work, "opdracht.md"))];
+  writeFileSync(join(here.bin, "claude"), `#!/bin/sh\n${READS([...own, ...closed, ...ofRegie])}\necho "namen: $(ls ${loep} ${join(loep, "voorbeeld")} ${here.home} | tr '\\n' ' ')"\n`, { mode: 0o755 });
+  for (const role of ["agent", "regie"] as const) {
+    const { out, err } = await start(here, { role });
+    const lines = out.trim().split("\n");
+    assert.deepEqual(lines.slice(0, -1), [...own.map((path) => `open ${path}`), ...closed.map((path) => `dicht ${path}`), ...ofRegie.map((path) => `${role === "regie" ? "open" : "dicht"} ${path}`)], `${role}: ${err}`);
+    assert.doesNotMatch(lines.at(-1)!, /andere-site|2026-01-01|rapporten|meetlogs|backlog/, "ook de namen niet");
+  }
+});
+
+test("een agent vindt zijn run door een link in een gesloten map, en kan daar niets kwijt wat verdwijnt", walls, async () => {
+  const here = place(`cat "$RUN/manifest.json"; echo x 2>/dev/null > "$HOME/los.txt" || echo geweigerd`);
+  const link = join(here.home, "link");
+  symlinkSync(join(here.home, "onderzoeken"), link);
+  const run = join(link, "voorbeeld", "2026-12-24");
+  const { out, err } = await start(here, { run }, { RUN: run });
+  assert.equal(out, "{}geweigerd\n", err);
 });
 
 test("git status van een agent zelf noemt niets uit een thuismap die een repository is, ook niet in de map van de run", walls, async () => {
@@ -391,10 +431,10 @@ test("loep doctor probeert de grens op de machine zelf, en laat niets achter", w
 const policyOf = (over: Partial<Policy> = {}): Policy => {
   const run = join(realpathSync(tempDir("grens-beleid-")), "run");
   mkdirSync(join(run, "verdicts"), { recursive: true });
-  return { agent: "claude", program: "/usr/bin/claude", model: "m", role: "agent", run, cwd: run, box: join(run, "..", "box"), write: [join(run, "verdicts")], places: [join(run, "verdicts")], keep: [], hide: [], personal: [], origins: ["https://www.voorbeeld.nl"], previous: null, ...over };
+  return { agent: "claude", program: "/usr/bin/claude", model: "m", role: "agent", run, cwd: run, box: join(run, "..", "box"), write: [join(run, "verdicts")], places: [join(run, "verdicts")], keep: [], hide: [], personal: [], closed: [], open: [], links: [], origins: ["https://www.voorbeeld.nl"], previous: null, ...over };
 };
 const asked = (policy: Policy, ...argv: string[]): string => {
-  const decision = decide(policy, { argv, cwd: policy.run!, env: {} }, { outside: (path) => path, home: join(policy.run!, "..") });
+  const decision = decide(policy, { argv, cwd: policy.run!, env: {} }, { outside: (path) => path });
   return "refusedNl" in decision ? decision.refusedNl : "ja";
 };
 
@@ -445,6 +485,7 @@ test("de regie draait de stappen van het onderzoek, alleen op haar site en zonde
     ["audit", "inventory", "https://www.voorbeeld.nl/", "--out", run, "--urls", "/etc/passwd"],
     ["audit", "inventory", "https://www.voorbeeld.nl/", "--out", run, "--mailbox", "imap://localhost"],
     ["audit", "inventory", "https://www.voorbeeld.nl/", "--out", run, "--test-environment", "https://www.voorbeeld.nl"],
+    ["audit", "evaluate", "--run", run, "--previous", join(run, "..", "..", "andere-site", "2026-01-01", "evaluation.json")],
     ["audit", "waves", "--run", run, "--command", "/tmp/kwaad"],
     ["audit", "agent", "--run", run, "--task", "/tmp/x.md", "--model", "ander"],
     ["audit", "export", "--run", run, "--format", "csv", "--out", "/tmp/uit.csv"],
@@ -543,6 +584,8 @@ test("het profiel van macOS en dat van Linux komen uit hetzelfde beleid", () => 
   assert.match(mac, /\(deny network\*\)[\s\S]*localhost:5000[\s\S]*localhost:1056/);
   assert.match(seatbeltProfile({ ...policy, personal: ["/Users/x/Library/Containers"] }, open, 5000), /\(deny file-read\* file-write\* \(subpath "\/Users\/x\/Library\/Containers"\)\)$/);
   assert.ok(mac.indexOf("(deny file-write*)") < mac.indexOf(`(subpath ${JSON.stringify(policy.write[0])})`), "de laatste regel die past, geldt");
+  const nested = seatbeltProfile({ ...policy, open: ["/Users/x/onderzoeken/a/1"], closed: ["/Users/x/onderzoeken", "/Users/x", "/Users/x/onderzoeken/a/1/geheim"] }, open, 5000);
+  assert.deepEqual([...nested.matchAll(/\((deny|allow) file-read-data \(subpath "([^"]+)"\)\)/g)].map((found) => `${found[1]} ${found[2]}`), ["deny /Users/x", "deny /Users/x/onderzoeken", "allow /Users/x/onderzoeken/a/1", "deny /Users/x/onderzoeken/a/1/geheim"], "de diepste komt het laatst");
   if (process.platform !== "linux") return;
   const linux = bwrapArgs(policy, open).join(" ");
   assert.match(linux, new RegExp(`--bind ${policy.write[0]} ${policy.write[0]}`));

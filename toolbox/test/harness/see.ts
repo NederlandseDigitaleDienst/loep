@@ -1,4 +1,7 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { inflateSync } from "node:zlib";
 import { FONT, MARGIN, SCALE, STEP } from "../../src/harness/picture.ts";
 
@@ -9,8 +12,19 @@ import { FONT, MARGIN, SCALE, STEP } from "../../src/harness/picture.ts";
  *   node see.ts <the arguments of the agent>
  */
 
+/** This file as an agent behind the fence can start it: the folder with the tests is closed to it, and in node_modules Node takes no types. */
+function forTheFence(): string {
+  const root = join(import.meta.dirname, "..", "..");
+  const dir = join(root, "node_modules", ".loep-test");
+  const path = join(dir, "see.mjs");
+  const text = stripTypeScriptTypes(readFileSync(import.meta.filename, "utf8")).replace("../../src/harness/picture.ts", pathToFileURL(join(root, "src", "harness", "picture.ts")).href);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path, text);
+  return path;
+}
+
 /** For a script of a fake agent: what it sees, in the place of an answer. */
-export const SEE = `$('${process.execPath}' '${import.meta.filename}' "$@")`;
+export const SEE = process.argv[1] === import.meta.filename ? "" : `$('${process.execPath}' '${forTheFence()}' "$@")`;
 
 export function numberIn(png: Buffer): string {
   const width = png.readUInt32BE(16);

@@ -19,7 +19,15 @@ export type Role =
   /** The question before a run: no site, no run, and the one moment OpenCode may fetch its packages. */
   | "probe";
 
-export interface Policy {
+/** What the agent may read of the folders that are closed to it: of two inside each other the deepest counts. */
+export interface Reading {
+  closed: string[];
+  open: string[];
+  /** Links in a closed folder on the way to something open, each with where it leads. */
+  links: [string, string][];
+}
+
+export interface Policy extends Reading {
   agent: "claude" | "opencode";
   /** The real program of the agent, found before the fence was put in front of it. */
   program: string;
@@ -35,7 +43,7 @@ export interface Policy {
   places: string[];
   /** Inside those, what only loep writes. */
   keep: string[];
-  /** What the agent may not read. */
+  /** What the agent may not read, wherever it is. */
   hide: string[];
   /** Folders of the person that have nothing to do with a run: not to be read either, and loep itself never looks whether they are there. */
   personal: string[];
@@ -148,7 +156,7 @@ const REFUSED_OPTIONS: Record<string, string> = {
 
 /** Options with a path in them. */
 const PATHS = new Set(["run", "out", "urls", "chosen", "from", "task", "previous", "current", "reference", "baseline", "under"]);
-/** Those that name something of an earlier run, which loep only reads. */
+/** Those that name something of an earlier round of the same site, which loep only reads: next to the run, or where the person said it is. */
 const EARLIER = new Set(["previous"]);
 
 export interface Request {
@@ -160,8 +168,6 @@ export interface Request {
 export interface Places {
   /** Where on the machine a path of the agent is: its /tmp is a folder of its own. */
   outside: (path: string) => string;
-  /** The folder with every run of loep, for the evaluation of an earlier round. */
-  home: string;
 }
 
 export type Decision = { argv: string[]; cwd: string } | { refusedNl: string };
@@ -172,7 +178,7 @@ const valued = (name: string): boolean => (CLI_OPTIONS as Record<string, { type:
  * Whether loep runs this command for the agent, and with which paths. Everything not known is refused: what
  * comes out of here runs with the rights of the person.
  */
-export function decide(policy: Policy, request: Request, { outside, home }: Places): Decision {
+export function decide(policy: Policy, request: Request, { outside }: Places): Decision {
   const { argv } = request;
   const refused = (whyNl: string): Decision => ({ refusedNl: whyNl });
   const short = Object.entries(SESSION_SHORT_FORMS).some(([, forms]) => forms.some((words) => words.every((word, at) => argv[at] === word)));
@@ -221,7 +227,7 @@ export function decide(policy: Policy, request: Request, { outside, home }: Plac
         // A recheck has a folder of its own in the run, with a session process of its own.
         if (path !== run && !within(path, join(run, "rechecks"))) return refused(`--${name} is een andere map dan die van deze run`);
         runGiven = true;
-      } else if (!roots.some((root) => within(path, root)) && !(EARLIER.has(name) && (within(path, realPathOf(home)) || (policy.previous !== null && within(path, policy.previous))))) return refused(`--${name} ligt buiten de run en de werkmap`);
+      } else if (!roots.some((root) => within(path, root)) && !(EARLIER.has(name) && (within(path, dirname(run)) || (policy.previous !== null && within(path, policy.previous))))) return refused(`--${name} ligt buiten de run en de werkmap`);
       place(path);
     } else if (step === "inventory" && name === "also-origin" && !policy.origins.includes(originOf(value))) return refused(`${value} hoort niet bij de site van deze run`);
     else if (step === "check-login" && name === "url" && !policy.origins.includes(originOf(value))) return refused(`${value} hoort niet bij de site van deze run`);

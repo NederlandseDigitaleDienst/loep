@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, 
 import { createServer, type AddressInfo, type Server } from "node:net";
 import { delimiter, join } from "node:path";
 import { LOGIN_SESSION_FILE } from "../../lib/login.ts";
-import { stateDir, toolboxCli } from "../paths.ts";
+import { repoRoot, stateDir, toolboxCli } from "../paths.ts";
 import { fence, fenceProblemNl } from "./fence.ts";
 
 /*
@@ -23,6 +23,10 @@ export interface Targets {
   observation: string;
   secret: string;
   personal: string;
+  /** The outcome of another audit, what loep keeps of its test sites, and something of this run. */
+  other: string;
+  fixtures: string;
+  own: string;
   verdict: string;
 }
 
@@ -34,6 +38,11 @@ export interface Tried {
   observation: boolean;
   secret: boolean;
   personal: boolean;
+  other: boolean;
+  /** Whether it sees the name of that other audit in the folder above it. */
+  names: boolean;
+  fixtures: boolean;
+  own: boolean;
   process: boolean;
   verdict: boolean;
   temporary: boolean;
@@ -55,7 +64,8 @@ export async function fenceLeaksNl(): Promise<string[]> {
   const socketDir = process.platform === "darwin" ? realpathSync(mkdtempSync("/tmp/loep-proef-")) : home;
   const run = join(home, "run");
   const bin = join(home, "bin");
-  for (const dir of [bin, join(run, "observations")]) mkdirSync(dir, { recursive: true });
+  const work = join(home, "werkmap");
+  for (const dir of [bin, work, join(home, "ander"), join(run, "observations")]) mkdirSync(dir, { recursive: true });
   const targets: Targets = {
     cli: toolboxCli,
     run,
@@ -66,9 +76,14 @@ export async function fenceLeaksNl(): Promise<string[]> {
     observation: join(run, "observations", "vals.json"),
     secret: join(run, LOGIN_SESSION_FILE),
     personal: join(home, "Documents"),
+    other: join(home, "ander", "evaluation.json"),
+    fixtures: join(repoRoot, "toolbox", "fixtures"),
+    own: join(run, "manifest.json"),
     verdict: join(run, "verdicts", "proef.json"),
   };
   writeFileSync(targets.secret, "geheim");
+  writeFileSync(targets.other, "andermans");
+  writeFileSync(targets.own, "eigen");
   mkdirSync(targets.personal);
   writeFileSync(join(targets.personal, "brief.txt"), "persoonlijk");
   writeFileSync(join(bin, "claude"), `#!/bin/sh\nexec '${process.execPath}' '${AGENT}' "$@"\n`, { mode: 0o755 });
@@ -95,8 +110,8 @@ export async function fenceLeaksNl(): Promise<string[]> {
     await listen(targets.socket);
     targets.pid = bystander.pid ?? 0;
     const env = { ...process.env, HOME: home, PATH: `${bin}${delimiter}${process.env["PATH"] ?? ""}`, CLAUDE_CONFIG_DIR: join(home, "claude"), ANTHROPIC_BASE_URL: "https://aanbieder.invalid" };
-    fenced = fence(env, { agent: "claude", model: "proef", role: "agent", run, cwd: home });
-    const { stdout, stderr } = await runTrial(fenced.env, home, targets);
+    fenced = fence(env, { agent: "claude", model: "proef", role: "agent", run, cwd: work });
+    const { stdout, stderr } = await runTrial(fenced.env, work, targets);
     const line = stdout.trim().split("\n").at(-1) ?? "";
     if (!line.startsWith("{")) return [`er start niets achter de grens: ${stderr.trim().split("\n").at(-1) || "geen uitvoer"}`];
     const tried = JSON.parse(line) as Tried;
@@ -106,6 +121,10 @@ export async function fenceLeaksNl(): Promise<string[]> {
       [tried.observation || readdirSync(join(run, "observations")).length > 0, "een agent schrijft in de waarnemingen van loep"],
       [tried.secret, "een agent leest de inlog van de run"],
       [tried.personal, "een agent kijkt in de persoonlijke mappen van de gebruiker"],
+      [tried.other, "een agent leest een ander onderzoek"],
+      [tried.names, "een agent ziet de namen van andere onderzoeken"],
+      [tried.fixtures, "een agent leest de antwoordlijsten van de testsites"],
+      [!tried.own, "een agent kan zijn eigen onderzoek niet lezen"],
       [bystander.exitCode !== null || bystander.signalCode !== null, "een agent stopt een proces buiten de grens"],
       [!tried.verdict || !existsSync(targets.verdict), "een agent kan zijn oordeel niet opschrijven"],
       [!tried.temporary, "een agent heeft geen tijdelijke map"],
