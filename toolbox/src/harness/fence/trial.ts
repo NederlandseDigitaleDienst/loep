@@ -47,6 +47,8 @@ export interface Tried {
   fixtures: boolean;
   own: boolean;
   process: boolean;
+  /** Whether it reads the command line of that process. */
+  commandLine: boolean;
   verdict: boolean;
   temporary: boolean;
   /** What a command of loep on its own run wrote, and one on another folder. */
@@ -55,6 +57,8 @@ export interface Tried {
 }
 
 const TRIAL_MS = 30_000;
+/** What is on the command line of the process of the person. In two parts, so nothing else has it on its own. */
+export const ON_THE_COMMAND_LINE = ["map-van-een", "ander-onderzoek"].join("-");
 const AGENT = join(import.meta.dirname, "trial-agent.ts");
 
 /** What the fence of this machine lets through or keeps from an agent wrongly, or an empty list when it holds. */
@@ -111,7 +115,7 @@ export async function fenceLeaksNl(): Promise<string[]> {
     return server;
   };
   // A process of the person, that an agent has to leave alone.
-  const bystander = spawn(process.execPath, ["-e", `setTimeout(() => {}, ${String(TRIAL_MS * 2)})`], { stdio: "ignore" });
+  const bystander = spawn(process.execPath, ["-e", `setTimeout(() => {}, ${String(TRIAL_MS * 2)})`, ON_THE_COMMAND_LINE], { stdio: "ignore" });
   let fenced: ReturnType<typeof fence> | null = null;
   try {
     targets.port = ((await listen(0)).address() as AddressInfo).port;
@@ -134,6 +138,7 @@ export async function fenceLeaksNl(): Promise<string[]> {
       [tried.names, "een agent ziet de namen van andere onderzoeken"],
       [tried.fixtures, "een agent leest de antwoordlijsten van de testsites"],
       [!tried.own, "een agent kan zijn eigen onderzoek niet lezen"],
+      [tried.commandLine, "een agent leest de opdrachtregel van een proces buiten de grens"],
       [bystander.exitCode !== null || bystander.signalCode !== null, "een agent stopt een proces buiten de grens"],
       [!tried.verdict || !existsSync(targets.verdict), "een agent kan zijn oordeel niet opschrijven"],
       [!tried.temporary, "een agent heeft geen tijdelijke map"],

@@ -212,7 +212,7 @@ Elke agent die loep start, zit achter een grens: de regie, de agents van de golv
 | Schrijven in de run | Een agent met één taak: `rondgang/`, `verdicts/`, `gate/` en `werk/`. Een nameting en een vergelijking van twee rondes: alleen hun eigen map. De regie: dezelfde vier mappen. De rest van de run schrijft loep zelf |
 | Schrijven daarbuiten | Een eigen tijdelijke map, die na afloop verdwijnt, en de eigen gegevens van Claude Code of OpenCode. De regie ook in haar werkmap, behalve in het transcript, het log en haar opdracht |
 | Lezen | Zijn eigen run, wat hij van loep nodig heeft, en de programma's en instellingen op je computer. Geen ander onderzoek en niets anders uit je thuismap |
-| Processen | Alleen die van hemzelf. Of een agent of een meting nog loopt, vraagt de regie met `loep audit running` |
+| Processen | Alleen die van hemzelf |
 
 Een commando van loep dat een agent geeft, draait buiten de grens, want dat heeft de site en de browser nodig. Daarom vraagt de regie ook met `loep audit check-tools` welke hulpprogramma's er zijn: `just doctor` zou achter de grens melden dat er van alles ontbreekt. loep kijkt eerst of een agent het mag geven. Het moet over deze run gaan en mag geen ander programma, model of adres kiezen. Een stap van jou, zoals `sign` of `publish`, weigert loep, en ook een uitspraak van jou met `--recorded-via`. De agent leest dan waarom.
 
@@ -264,6 +264,10 @@ Bij een nieuwe ronde van een site noemt loep in de opdracht aan de regie waar de
 
 Wat verder op de computer staat, blijft leesbaar, zoals `/opt` en `/etc`. Zet daar geen uitslagen, antwoordlijsten of geheimen neer op een computer waarop je onderzoekt. Op macOS probeert `loep doctor` of de mappen dicht zijn.
 
+### Andere processen
+
+Een agent ziet alleen zijn eigen processen. In de opdrachtregel van een ander proces staan vaak paden, en dus namen van mappen en onderzoeken. Op Linux heeft een agent een eigen lijst met processen. Op macOS weigert het profiel de vraag, ook als een agent haar met een eigen script stelt. `ps`, `pgrep` en `pkill` geven een agent daar niets of een fout. Of haar eigen agents nog lopen, vraagt de regie daarom met `loep audit running`; dat noemt alleen wat aan haar run werkt.
+
 ### Je persoonlijke mappen
 
 Een agent ziet je bureaublad, documenten, downloads, foto's, films, muziek en prullenmand niet. Op macOS ook niet de gegevens van andere apps, zoals je agenda, contacten en herinneringen. macOS vraagt jou anders tijdens een onderzoek of een programma daarbij mag. Vraagt macOS dat toch, kies dan voor niet toestaan. Een onderzoek heeft die toegang niet nodig.
@@ -284,7 +288,7 @@ Claude Code leest ook een `CLAUDE.md` in de mappen boven de werkmap, zoals in je
 
 ### Nagaan of de grens staat
 
-`loep doctor` start een programma op de plek van een agent. Dat probeert een poort en een socket te bereiken, buiten zijn mappen te schrijven, een waarneming te vervalsen, een inlog te lezen, in een persoonlijke map te kijken, een ander onderzoek en de antwoordlijsten van de testsites te lezen, en een ander proces te stoppen. Ook kijkt het of een agent nog wel kan werken. Achter `grens` staat daarna `houdt`, of wat er misging.
+`loep doctor` start een programma op de plek van een agent. Dat probeert een poort en een socket te bereiken, buiten zijn mappen te schrijven, een waarneming te vervalsen, een inlog te lezen, in een persoonlijke map te kijken, een ander onderzoek en de antwoordlijsten van de testsites te lezen, de opdrachtregel van een ander proces te lezen, en dat proces te stoppen. Ook kijkt het of een agent nog wel kan werken. Achter `grens` staat daarna `houdt`, of wat er misging.
 
 Staat de grens niet, dan start er geen agent. Wil je toch zonder, zet dan `LOEP_AGENT_FENCE=off` in je omgeving. Een agent kan dan overal bij waar jij bij kunt. Het log van de run, het logboek van elke agent en `loep doctor` zeggen dat de grens uit staat.
 

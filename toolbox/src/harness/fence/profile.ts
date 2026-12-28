@@ -53,6 +53,21 @@ export function listeningSockets(table = readFileSync("/proc/net/unix", "utf8"),
   return [...new Set(paths)].filter((path) => existsSync(path) && (shown.some((folder) => within(path, folder)) || !ANEW.some((folder) => within(path, realPathOf(folder)))));
 }
 
+/**
+ * What on macOS keeps the other processes from an agent. A command line holds paths: names in the home of the
+ * person, and of other audits. On Linux the agent has a list of processes of its own. Tried on macOS 26.7, where
+ * only all of these together hold: a script asks the kernel itself, and `pgrep` asks a service of the system.
+ * The sandbox gets the name with a number after it (`kern.procargs2.501`), so only a prefix matches. Without
+ * `self`, git and OpenCode crash.
+ */
+const NO_PROCESSES = [
+  "(deny process-info*)",
+  "(allow process-info* (target self))",
+  "(allow process-info* (target same-sandbox))",
+  '(deny sysctl-read (sysctl-name-prefix "kern.proc"))',
+  '(deny mach-lookup (global-name "com.apple.sysmond"))',
+];
+
 /** The arguments of bwrap, up to and including the program of loep inside the fence; the agent and its arguments follow. */
 export function bwrapArgs(policy: Policy, endpoints: Endpoints): string[] {
   const args = ["--die-with-parent", "--new-session", "--unshare-user", "--unshare-net", "--unshare-pid", "--unshare-ipc", "--cap-drop", "ALL"];
@@ -107,6 +122,7 @@ export function seatbeltProfile(policy: Policy, endpoints: Endpoints, proxyPort:
     "(deny job-creation)",
     "(deny signal)",
     "(allow signal (target same-sandbox))",
+    ...NO_PROCESSES,
     "(deny network*)",
     ...[proxyPort, ...endpoints.local.keys()].map((port) => `(allow network-outbound (remote ip "localhost:${String(port)}"))`),
     `(allow network-outbound (literal ${quoted(realPathOf(join(boxIo(policy), "loep.sock")))}))`,
