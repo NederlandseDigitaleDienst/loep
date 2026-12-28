@@ -9,6 +9,7 @@ import { extendDeclaration, raiseWrites, recordWrites, writesAfterRaises, writes
 import { coveredPage, coveredRun } from "./fixtures/covered-run.ts";
 import { readDossierInFull } from "./fixtures/dossier-reads.ts";
 import { tempDir } from "./temp-dir.ts";
+import { ruleFor } from "./rule-for.ts";
 
 // A person raises the budget for sending after the run is done: that opens no round but the one asked for (#400).
 const HOME = "https://www.example.nl/";
@@ -56,14 +57,14 @@ async function newRun() {
   const judge = async (id: string, points: string[]): Promise<void> => {
     const { session } = (await task(id)).judge;
     const open = points.length > 0;
-    write(join("verdicts", id, "oordeel.json"), { criterion: id, outcome: open ? "cantTell" : "passed", rule: "R9", summaryNl: "Wat de beoordeling vaststelde op de bekeken pagina's.", observations: [seen(open ? [observe(session, "look")] : await passEvidence(id, session), open ? "open" : "noIssue")], findings: [], ...(open ? { missingNl: points, attempts: attempts(points, session) } : {}) } satisfies Verdict);
+    write(join("verdicts", id, "oordeel.json"), { criterion: id, outcome: open ? "cantTell" : "passed", rule: ruleFor(id, open ? "cantTell" : "passed"), summaryNl: "Wat de beoordeling vaststelde op de bekeken pagina's.", observations: [seen(open ? [observe(session, "look")] : await passEvidence(id, session), open ? "open" : "noIssue")], findings: [], ...(open ? { missingNl: points, attempts: attempts(points, session) } : {}) } satisfies Verdict);
     assert.deepEqual(await checkInstrumentVerdict(dir, id, "judge"), [], `judge ${id}`);
   };
   const verify = async (id: string, points: string[]): Promise<void> => {
     const session = `v-${id.replaceAll(".", "")}`;
     const open = points.length > 0;
     const evidence = open ? [observe(session, "look")] : await passEvidence(id, session);
-    write(join("verdicts", id, "final.json"), { criterion: id, outcome: open ? "cantTell" : "passed", rule: "R9", summaryNl: "Ook bij de controle is dit wat vaststaat.", observations: [seen(evidence, open ? "open" : "noIssue")], findings: [], ...(open ? { missingNl: points, attempts: attempts(points, session) } : {}), verification: { judgeOutcome: open ? "cantTell" : "passed", findings: [], attackNl: "Geprobeerd het oordeel onderuit te halen met een tweede blik op de contactpagina.", attackEvidence: evidence } } satisfies Verdict);
+    write(join("verdicts", id, "final.json"), { criterion: id, outcome: open ? "cantTell" : "passed", rule: ruleFor(id, open ? "cantTell" : "passed"), summaryNl: "Ook bij de controle is dit wat vaststaat.", observations: [seen(evidence, open ? "open" : "noIssue")], findings: [], ...(open ? { missingNl: points, attempts: attempts(points, session) } : {}), verification: { judgeOutcome: open ? "cantTell" : "passed", findings: [], attackNl: "Geprobeerd het oordeel onderuit te halen met een tweede blik op de contactpagina.", attackEvidence: evidence } } satisfies Verdict);
     assert.deepEqual(await checkInstrumentVerdict(dir, id, "final"), [], `final ${id}`);
   };
   const sendAll = (): void => {
@@ -88,7 +89,7 @@ async function newRun() {
   const finishProbe = async (): Promise<void> => {
     const session = "a-145";
     const evidence = await passEvidence(CRITERIA.finished, session);
-    write(join("verdicts", CRITERIA.finished, "afmaak.json"), { criterion: CRITERIA.finished, outcome: "passed", rule: "R5", summaryNl: "De proef werkt nu; op de hele site is geen tekst in beeld gevonden.", observations: [seen(evidence, "noIssue")], findings: [], finish: { points: [{ point: 1, settled: true, howNl: "De proef op de contactpagina opnieuw gedraaid.", evidence }], coverageNl: "Gemeten op 1 van de 1 pagina's.", findings: [] } } satisfies Verdict);
+    write(join("verdicts", CRITERIA.finished, "afmaak.json"), { criterion: CRITERIA.finished, outcome: "passed", rule: ruleFor(CRITERIA.finished, "passed"), summaryNl: "De proef werkt nu; op de hele site is geen tekst in beeld gevonden.", observations: [seen(evidence, "noIssue")], findings: [], finish: { points: [{ point: 1, settled: true, howNl: "De proef op de contactpagina opnieuw gedraaid.", evidence }], coverageNl: "Gemeten op 1 van de 1 pagina's.", findings: [] } } satisfies Verdict);
     assert.deepEqual(await checkInstrumentVerdict(dir, CRITERIA.finished, "finish"), []);
   };
   const sessions = async (): Promise<string[]> => (await loadInstrumentIndex(dir)).tasks.flatMap((entry) => [entry.judge.session, entry.verify?.session, entry.finish?.session].filter((name): name is string => Boolean(name)));

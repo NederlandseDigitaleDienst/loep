@@ -548,3 +548,12 @@ Commit `3164b4a4`: 90 van de 95 gebreken gevonden, 1 half en 4 gemist, en geen v
 - **Mag een gebrek vervallen omdat er een andere weg is?** Alleen als de procedure dat toestaat, zoals bij 1.4.10. W3C doet dat daar ook: faaltechniek [F102](https://www.w3.org/WAI/WCAG21/Techniques/failures/F102) telt content die anders te bereiken is niet als verlies. De verifieerder moet die weg nu wel zelf bedienen en nagaan of hij hetzelfde gebrek heeft.
 - **Kans op nieuwe onterechte bevindingen is klein.** Geen van de drie maakt van iets goeds een fout: 1.4.10 stelt een eis aan een uitzondering, en de andere twee vragen alleen om een uitspraak of een reden. In de oordelen van deze meting op de vier testsites vraagt de controle dat bij 6 van de 68 bevestigde bevindingen, waaronder deze.
 - Niet met agents gemeten, en niet in 0.50.0.
+
+## Meting van alleen het harnas, Lindewaard, 28 december 2026
+
+Commit `7a4cb166` (#1030, zonder #1033): 92 van de 95 gebreken gevonden en 1 van de 117 bevindingen onterecht.
+
+- **2.4.5, onterecht.** De verifieerder keurde pagina 2 en 3 van het nieuwsoverzicht af, omdat alleen de paginering ernaartoe gaat. De site heeft een werkend zoekveld en een sitemap, dus R1 geldt niet. In het oordeel stond R2, de regel voor een goedkeuring. `audit check-verdict` weigert dat nu (regelversie 7), en versie 8 van de procedure rekent vervolgpagina's bij het overzicht.
+- **Hetzelfde stond in eerdere oordelen.** Van 230 bewaarde oordelen uit de metingen noemen er 4 een regel die een andere uitkomst geeft: deze, 2.4.5 op Hollerwoude in de derde meting, en 1.2.2 op Berkenveen in de vierde bij de beoordelaar en de verifieerder. De vergelijkers noemden de bevindingen op Hollerwoude en Berkenveen discutabel. Bij geen enkele terechte bevinding slaat de controle aan.
+- **1.2.5 bij de raadsvideo, oneens.** Het gebrek staat terecht in de sleutel. De verifieerder liet het vervallen omdat de speler op dezelfde pagina de agenda en de uitslag wel uitspreekt. De pagina noemt dat "De opening van de vergadering", en de video zelf "Samenvatting van de vergadering". Het is een andere opname en nergens staat dat ze de beschreven versie is. Techniek [G173](https://www.w3.org/WAI/WCAG22/Techniques/general/G173) vraagt een tweede versie van dezelfde video. 1.2.3 zei dit al sinds versie 12, 1.2.5 nog niet; versie 13 zegt het nu ook.
+- Niet met agents gemeten.

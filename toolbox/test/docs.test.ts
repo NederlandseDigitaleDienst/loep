@@ -1069,6 +1069,18 @@ test("procedure 1.2.3 does not take another video for a second version of this o
   assert.match(text, /Een andere video is geen tweede versie, ook niet als die op dezelfde pagina staat/);
 });
 
+test("procedure 1.2.5 does not take another video for a version with audio description either", () => {
+  const text = read("procedures/1.2.5.md");
+  assert.match(text.split("\n").find((line) => line.startsWith("- R1."))!, /geen tweede versie van deze video met audiodescriptie \(een andere video telt niet/);
+  assert.match(text, /Een andere video is geen tweede versie, ook niet als die op dezelfde pagina staat/);
+});
+
+test("procedure 2.4.5 takes the later pages of an overview with its first page, and fails only on R1", () => {
+  const text = read("procedures/2.4.5.md");
+  assert.match(text, /Pagina 2 en verder van een overzicht dat over meer pagina's is verdeeld, zijn delen van dat overzicht/);
+  assert.match(text, /Afkeuren kan alleen met R1, en die vraagt ook dat een werkend zoekveld en een sitemap ontbreken/);
+});
+
 test("procedure 1.4.10 accepts another place for lost content only when the way there is not cut off itself", () => {
   const rule = read("procedures/1.4.10.md").split("\n").find((line) => line.startsWith("- R2."))!;
   assert.match(rule, /de knop of link ernaartoe staat helemaal in beeld/);

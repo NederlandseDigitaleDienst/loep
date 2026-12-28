@@ -859,6 +859,33 @@ export function quotesProcedure(text: string, procedure: string, naming?: string
   });
 }
 
+/** The outcomes each decision rule of a procedure can give, as its text names them. Empty when the text has no decision rules. */
+export function decisionRuleOutcomes(procedure: string): Map<string, Outcome[]> {
+  const section = procedure.split(/^## Beslisregels[ \t]*$/m)[1]?.split(/^## /m)[0] ?? "";
+  return new Map(
+    section
+      .split(/^(?=- R\d+\. )/m)
+      .filter((part) => /^- R\d+\. /.test(part))
+      .map((part) => [part.match(/^- (R\d+)\. /)![1]!, OUTCOMES.filter((outcome) => part.includes(`\`${outcome}\``))]),
+  );
+}
+
+/**
+ * A verdict rests on a decision rule that gives its outcome. Twice, a verifier turned a pass of 2.4.5 into a
+ * failure on the rule for a pass: it was not met, and no rule called what was left a fault.
+ */
+export function decisionRuleProblems(verdict: Partial<Verdict>, procedure: string | undefined): string[] {
+  const rules = decisionRuleOutcomes(procedure ?? "");
+  if (rules.size === 0 || typeof verdict.rule !== "string" || !OUTCOMES.includes(verdict.outcome as Outcome)) return [];
+  const outcomes = rules.get(verdict.rule);
+  if (outcomes === undefined) return [`rule: the procedure has no decision rule ${verdict.rule} (it has ${[...rules.keys()].join(", ")})`];
+  if (outcomes.length === 0 || outcomes.includes(verdict.outcome as Outcome)) return [];
+  const giving = [...rules].filter(([, given]) => given.includes(verdict.outcome as Outcome)).map(([rule]) => rule);
+  return [
+    `rule: ${verdict.rule} gives ${outcomes.map((outcome) => `"${outcome}"`).join(" or ")}, not "${verdict.outcome}". That a rule for another outcome is not met does not make it "${verdict.outcome}". ${giving.length > 0 ? `Lay every condition of ${giving.join(", ")} next to what you saw. Name the rule that holds` : "Name the rule that holds"}; when none of them holds, "${verdict.outcome}" is not the outcome`,
+  ];
+}
+
 /** Whether an open point names a finding: by its key, or by a page of its places. */
 const namesFinding = (point: string, key: string, pages: string[]): boolean => [key, ...pages].some((name) => new RegExp(`(^|[^\\w])${name}(?![\\w])`).test(point));
 
@@ -1997,7 +2024,7 @@ export function validateCandidates(input: unknown, context: CandidateContext): s
  * a rule changes, so a refusal can say that the verdict was accepted under an earlier one. `evaluate` applies
  * the rules again whatever the stamp says, so a version that was not raised lets nothing through.
  */
-export const VERDICT_RULES_VERSION = 6;
+export const VERDICT_RULES_VERSION = 7;
 
 /** Every observation id a verdict leans on, sorted: what a stamp binds the verdict to. */
 export function citedObservations(verdict: Verdict, observations: { has(ref: string): boolean }): string[] {

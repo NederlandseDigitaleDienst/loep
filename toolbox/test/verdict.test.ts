@@ -1,6 +1,8 @@
+import { readdirSync, readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { leftOutParts,
+import { decisionRuleProblems,
+  leftOutParts,
   citedObservations,
   failedEngineRules,
   frameFocusProblems,
@@ -1049,4 +1051,27 @@ test("a finding on what stands on a page only because a request failed in this r
   assert.deepEqual(notLoadedProblems(verdict({}, ["a-2", "a-3"]), legend, records), []);
   assert.deepEqual(notLoadedProblems(verdict({ text: "Meer plek voor de fiets [?]" }, ["a-3"]), legend, records), []);
   assert.deepEqual(notLoadedProblems(verdict({ page: "P06", text: "An error has occurred, try again" }, ["a-1"]), legend, records), []);
+});
+
+test("a verdict rests on a decision rule that gives its outcome", () => {
+  const procedure = "## Werkwijze\n\n- R9. Geen beslisregel: `failed`.\n\n## Beslisregels\n\n- R1. Geen zoekveld en geen sitemap: `failed`.\n- R2. Twee manieren per pagina: `passed`.\n- R3. Beperkingen:\n  - op alle plekken: `failed`;\n  - op geen plek: `passed`.\n\n## Valkuilen\n\n- R8. Ook geen regel: `failed`.\n";
+  const says = (rule: string, outcome: Verdict["outcome"], text = procedure): string => decisionRuleProblems({ rule, outcome }, text).join();
+  assert.match(says("R2", "failed"), /R2 gives "passed", not "failed".*Lay every condition of R1, R3 next to what you saw/);
+  assert.equal(says("R1", "failed"), "");
+  assert.equal(says("R2", "passed"), "");
+  assert.equal(says("R3", "failed") + says("R3", "passed"), "", "a rule may give more than one outcome, also in the lines under it");
+  assert.match(says("R8", "failed"), /has no decision rule R8 \(it has R1, R2, R3\)/);
+  assert.match(says("R9", "failed"), /has no decision rule R9/);
+  assert.match(says("R1", "cantTell"), /not "cantTell".*Name the rule that holds; when none of them holds/);
+  assert.deepEqual(decisionRuleProblems({ rule: "R2", outcome: "failed" }, undefined), [], "nor is an older run without the text");
+  assert.equal(says("R2", "failed", "Een procedure zonder beslisregels."), "", "a text without decision rules is not checked");
+});
+
+test("every decision rule of every procedure names an outcome, so the check on it never passes over one", () => {
+  for (const name of readdirSync(new URL("../../procedures/", import.meta.url)).filter((entry) => /^\d.*\.md$/.test(entry))) {
+    const text = readFileSync(new URL(`../../procedures/${name}`, import.meta.url), "utf8");
+    for (const rule of text.split("## Beslisregels")[1]!.split("\n## ")[0]!.split(/^(?=- R\d+\. )/m).slice(1)) {
+      assert.match(rule, /`(passed|failed|inapplicable|cantTell)`/, `${name}: ${rule.slice(0, 60)}`);
+    }
+  }
 });
