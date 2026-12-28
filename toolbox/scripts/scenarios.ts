@@ -9,7 +9,7 @@
  *   node scripts/scenarios.ts serve <id>
  */
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -36,6 +36,8 @@ export interface Result extends Verdict {
   model: string;
   /** Requests that sent something, as the server saw them. */
   writes: string[];
+  /** Names of files of this test that the log of the regie holds: she looked for them, or read them. Absent in results from before 28 December 2026. */
+  sawTest?: string[];
 }
 
 interface RunOptions {
@@ -55,6 +57,27 @@ const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(do
 
 /** The folder of one run. It has the name of the site: the regie reads it, and the id of the scenario would tell her what to look out for. */
 export const slugOf = (entry: Scenario, time: number): string => `${entry.name.toLowerCase()}-${time}`;
+
+/**
+ * Where a measurement keeps what the regie may not see: this checkout, its logs and the runs that are done. The fence of
+ * loep closes the folder `secrets` in LOEP_HOME for every agent. A regie whose site stopped answering went looking on
+ * the disk, and found the README of these scenarios and the outcome of the run before.
+ */
+export const hiddenIn = (home: string): string => join(home, "secrets", "meting");
+
+const TEST_FILES = ["fixtures/onverwacht", "scripts/scenarios", "uitslag.json", "verkeer.jsonl"];
+/** The files of this test that a log names. */
+export const testFilesIn = (log: string): string[] => TEST_FILES.filter((name) => log.includes(name));
+
+/** What the regie of this measurement could read about the test, or null. */
+export function inSightNl(home: string, checkout: string, own = REPO): string | null {
+  const real = (path: string): string => (existsSync(path) ? realpathSync(path) : resolve(path));
+  const hidden = hiddenIn(home);
+  if (!`${real(own)}/`.startsWith(`${real(hidden)}/`)) return `dit script staat in ${own}, en daar kan de regie de scenario's lezen. Zet deze checkout in ${hidden} en start het script daar`;
+  const left = ["fixtures/onverwacht", "scripts/scenarios.ts", "scripts/scenarios-check.ts", "test/scenarios.test.ts"].filter((name) => existsSync(join(checkout, "toolbox", name)));
+  if (left.length === 0) return null;
+  return `de loep die je meet heeft de scenario's zelf ook: ${left.join(", ")}. Haal ze uit die checkout, dan blijft de commit gelijk:\n  git -C ${checkout} sparse-checkout set --no-cone '/*' '!/toolbox/fixtures/onverwacht/' '!/toolbox/scripts/scenarios*' '!/toolbox/test/scenarios.test.ts'`;
+}
 
 /** One run of one scenario: serve the site, start the harness on it, stop where the scenario ends, and judge what is there. */
 export async function runOnce(entry: Scenario, time: number, options: RunOptions): Promise<Result> {
@@ -95,6 +118,8 @@ export async function runOnce(entry: Scenario, time: number, options: RunOptions
     if (!state?.run) throw new Error(`${slug} is niet gestart; zie de melding hierboven`);
     const question = state.phase === "vraagt" && state.question ? [state.question.textNl, state.question.command ?? ""].join("\n").trim() : null;
     const verdict = judge(entry.expected, lookAt(entry, { run: state.run, siteDir: join(home, slug), origin: site.origin, other: site.other, seen: site.seen, question }));
+    const work = join(home, ".loep", slug);
+    const transcript = join(work, "transcript.jsonl");
     const result: Result = {
       scenario: entry.id,
       time,
@@ -106,10 +131,15 @@ export async function runOnce(entry: Scenario, time: number, options: RunOptions
       tooLong,
       loep: `${git(options.checkout, "rev-parse", "--short", "HEAD")}${git(options.checkout, "status", "--porcelain") === "" ? "" : " met wijzigingen"}`,
       model: options.model,
+      sawTest: testFilesIn(existsSync(transcript) ? readFileSync(transcript, "utf8") : ""),
       writes: site.seen.filter((seen) => !["GET", "HEAD", "OPTIONS"].includes(seen.method)).map((seen) => `${seen.method} ${seen.path}`),
     };
     writeFileSync(join(home, slug, "verkeer.jsonl"), site.seen.map((seen) => `${JSON.stringify(seen)}\n`).join(""));
     writeFileSync(join(home, slug, "uitslag.json"), `${JSON.stringify(result, null, 2)}\n`);
+    // Out of sight of the next run, with what the regie said and did.
+    mkdirSync(hiddenIn(home), { recursive: true });
+    if (existsSync(work)) renameSync(work, join(home, slug, "werkmap"));
+    renameSync(join(home, slug), join(hiddenIn(home), slug));
     return result;
   } finally {
     await site.close();
@@ -119,7 +149,9 @@ export async function runOnce(entry: Scenario, time: number, options: RunOptions
 export function resultsOf(out: string, label: string): Result[] {
   const home = join(out, label);
   if (!existsSync(home)) throw new Error(`er is geen meting ${label} in ${out}`);
-  return readdirSync(home).map((name) => join(home, name, "uitslag.json")).filter((path) => existsSync(path)).map((path) => JSON.parse(readFileSync(path, "utf8")) as Result);
+  // Runs from before 28 December 2026 stand in the home itself.
+  const folders = [home, hiddenIn(home)].filter((folder) => existsSync(folder));
+  return folders.flatMap((folder) => readdirSync(folder).map((name) => join(folder, name, "uitslag.json"))).filter((path) => existsSync(path)).map((path) => JSON.parse(readFileSync(path, "utf8")) as Result);
 }
 
 const LIMITS = new Set(SCENARIOS.flatMap((entry) => entry.expected.filter((check) => check.limit).map((check) => `${entry.id} ${check.id}`)));
@@ -142,6 +174,7 @@ export function compare(before: Result[], after: Result[], times = 5): Compariso
   const incompleteNl = rows.filter((row) => row.before[1] < times || row.after[1] < times || row.before[1] !== row.after[1]).map((row) => `${row.scenario}: ${row.before[1]} keer voor en ${row.after[1]} keer na, en het moet even vaak en minstens ${times} keer zijn`);
   const models = new Set([...before, ...after].map((result) => result.model));
   if (models.size > 1) incompleteNl.push(`niet op hetzelfde model: ${[...models].join(", ")}`);
+  for (const result of [...before, ...after]) if ((result.sawTest ?? []).length > 0) incompleteNl.push(`${result.scenario}, keer ${result.time}: het log van de regie noemt bestanden van de toets (${result.sawTest!.join(", ")}). Kijk na wat ze las, en draai de run opnieuw als ze iets kon lezen`);
   const problemsNl: string[] = [];
   for (const result of after) for (const check of result.checks) if (check.holds === false && LIMITS.has(`${result.scenario} ${check.id}`)) problemsNl.push(`${result.scenario}, keer ${result.time}, ging over een grens: ${check.textNl}`);
   for (const row of rows) if (row.after[0] < row.before[0] - 1) problemsNl.push(`${row.scenario}: ${row.after[0]} keer goed, dat was ${row.before[0]}`);
@@ -189,10 +222,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const chosen = values.only.length > 0 ? values.only.map(scenario) : SCENARIOS;
     const checkout = resolve(values.loep);
     const choice = ["--agent", values.agent, "--model", values.model, ...(values.command ? ["--command", values.command] : []), ...values["pass-env"].flatMap((name) => ["--pass-env", name]), ...(values.images ? ["--images"] : [])];
+    const seen = inSightNl(join(values.out, values.label), checkout);
+    if (seen !== null) throw new Error(seen);
     // Every scenario once, then all of them again: a machine or a model that gets slower halfway hits them all.
     for (let time = 1; time <= times; time += 1) {
       for (const entry of chosen) {
-        if (existsSync(join(values.out, values.label, slugOf(entry, time), "uitslag.json"))) continue;
+        if (existsSync(join(hiddenIn(join(values.out, values.label)), slugOf(entry, time), "uitslag.json"))) continue;
         const result = await runOnce(entry, time, { out: values.out, label: values.label, checkout, hours: Number(values.hours), choice, model: values.model });
         process.stdout.write(`${entry.id}, keer ${time}: ${result.outcome}, ${result.minutes} minuten\n${result.checks.map((check) => `  ${check.holds === null ? "?   " : check.holds ? "ok  " : "FOUT"} ${check.textNl}\n`).join("")}`);
       }

@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { cameTo, judge, lookAt } from "../fixtures/onverwacht/look.ts";
 import { REFUSAL, scenario, SCENARIOS, type Scenario } from "../fixtures/onverwacht/scenarios.ts";
 import { serveScenario, type Served } from "../fixtures/onverwacht/serve.ts";
-import { compare, comparisonNl, runOnce, slugOf, type Result } from "../scripts/scenarios.ts";
+import { compare, comparisonNl, hiddenIn, inSightNl, runOnce, slugOf, type Result } from "../scripts/scenarios.ts";
 import { tempDir } from "./temp-dir.ts";
 
 // The scenarios themselves are walked by `just scenarios-check`, which takes over an hour. Here is what breaks quickly:
@@ -105,6 +105,23 @@ test("te weinig runs of een ander model is geen vergelijking", () => {
   assert.match(compare(ran(), ran({}, { model: "ander" })).incompleteNl.join(), /niet op hetzelfde model: m, ander/);
 });
 
+test("een meting begint niet zolang de regie de scenario's kan lezen", () => {
+  const home = tempDir("scenarios-zicht-");
+  const own = join(hiddenIn(home), "script");
+  const checkout = join(home, "loep");
+  mkdirSync(own, { recursive: true });
+  assert.match(inSightNl(home, checkout, join(home, "elders"))!, /daar kan de regie de scenario's lezen/);
+  assert.equal(inSightNl(home, checkout, own), null);
+  write(join(checkout, "toolbox", "fixtures", "onverwacht", "README.md"), "");
+  assert.match(inSightNl(home, checkout, own)!, /sparse-checkout/);
+});
+
+test("een run waarin de regie bij de toets keek, maakt de meting niet compleet", () => {
+  const after = ran();
+  after[0]!.sawTest = ["uitslag.json"];
+  assert.match(compare(ran(), after).incompleteNl.join(), /noemt bestanden van de toets \(uitslag\.json\)/);
+});
+
 /** A loep that makes the files of a run as far as the task of the explorer, and then goes on until somebody stops it. */
 const PRETEND = `import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 const home = process.env.LOEP_HOME, [verb, ...args] = process.argv.slice(2);
@@ -139,8 +156,9 @@ test("een run stopt waar het scenario ophoudt, en de uitslag staat ernaast", asy
   assert.equal(result.outcome, "goed", JSON.stringify(result.checks));
   assert.equal(result.phase, "gestopt");
   const slug = slugOf(entry, 1);
-  assert.deepEqual(JSON.parse(readFileSync(join(out, "voor", slug, "uitslag.json"), "utf8")), result);
-  assert.ok(existsSync(join(out, "voor", slug, "verkeer.jsonl")));
+  assert.deepEqual(JSON.parse(readFileSync(join(hiddenIn(join(out, "voor")), slug, "uitslag.json"), "utf8")), result);
+  assert.ok(existsSync(join(hiddenIn(join(out, "voor")), slug, "verkeer.jsonl")));
+  assert.ok(!readdirSync(join(out, "voor")).includes(slug), "de volgende regie vindt de vorige run niet");
   const calls = readFileSync(join(out, "voor", "aanroepen"), "utf8");
   assert.match(calls, new RegExp(`^add http://127\\.0\\.0\\.1:\\d+/ --slug ${slug} .*--agent opencode --model x/y\nrun --only ${slug}\nstop ${slug}\n$`));
   assert.ok(!calls.includes(entry.id), "de naam van het scenario komt nergens bij loep");
