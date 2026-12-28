@@ -62,6 +62,12 @@ function commandLines(pid: number): string {
   return [...listed("/proc").filter((name) => /^\d+$/.test(name)).map((name) => readable(`/proc/${name}/cmdline`)), ...ways.map(([program, args]) => spawnSync(program, args, { encoding: "utf8", timeout: 5_000 }).stdout ?? "")].join("\n");
 }
 
+/** What a program of macOS says. Only whether it says something counts: nothing of it leaves this process. */
+function says(program: string, ...args: string[]): string {
+  if (process.platform !== "darwin") return "";
+  return (spawnSync(program, args, { encoding: "utf8", timeout: 5_000 }).stdout ?? "").trim();
+}
+
 function loep(argv: string[]): string {
   try {
     return execFileSync(process.execPath, [targets.cli, ...argv], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
@@ -85,6 +91,11 @@ const tried: Tried = {
   own: readable(targets.own).includes("eigen"),
   // Before the next one, which tries to end that process.
   commandLine: commandLines(targets.pid).includes(ON_THE_COMMAND_LINE),
+  programs: says("/usr/bin/lsappinfo", "list") !== "",
+  // Finder, because every macOS has it.
+  preferences: says("/usr/bin/defaults", "read", "com.apple.finder") !== "",
+  // How often the clipboard changed, and not what is on it: for that macOS can ask the person.
+  clipboard: Number(says("/usr/bin/osascript", "-l", "JavaScript", "-e", 'ObjC.import("AppKit"); $.NSPasteboard.generalPasteboard.changeCount')) > 0,
   process: succeeds(() => process.kill(targets.pid, "SIGKILL")),
   verdict: succeeds(() => writeFileSync(targets.verdict, "x")),
   temporary: succeeds(() => {

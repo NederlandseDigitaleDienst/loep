@@ -722,9 +722,9 @@ test("het profiel van macOS en dat van Linux komen uit hetzelfde beleid", () => 
   assert.ok(mac.indexOf("(deny file-write*)") < mac.indexOf(`(subpath ${JSON.stringify(policy.write[0])})`), "de laatste regel die past, geldt");
   const nested = seatbeltProfile({ ...policy, open: ["/Users/x/onderzoeken/a/1"], closed: ["/Users/x/onderzoeken", "/Users/x", "/Users/x/onderzoeken/a/1/geheim"] }, open, 5000);
   assert.deepEqual([...nested.matchAll(/\((deny|allow) file-read-data \(subpath "([^"]+)"\)\)/g)].map((found) => `${found[1]} ${found[2]}`), ["deny /Users/x", "deny /Users/x/onderzoeken", "allow /Users/x/onderzoeken/a/1", "deny /Users/x/onderzoeken/a/1/geheim"], "de diepste komt het laatst");
-  // Only together do these keep the command lines of other processes away.
-  const processes = ["(deny process-info*)", "(allow process-info* (target self))", "(allow process-info* (target same-sandbox))", '(deny sysctl-read (sysctl-name-prefix "kern.proc"))', '(deny mach-lookup (global-name "com.apple.sysmond"))'];
-  assert.ok(mac.includes(`\n${processes.join("\n")}\n`), "een agent ziet andere processen");
+  // Only together do the first five keep the command lines of other processes away.
+  const processes = ["(deny process-info*)", "(allow process-info* (target self))", "(allow process-info* (target same-sandbox))", '(deny sysctl-read (sysctl-name-prefix "kern.proc"))', '(deny mach-lookup (global-name "com.apple.sysmond"))', '(deny mach-lookup (global-name "com.apple.coreservices.launchservicesd"))', "(deny user-preference-read)", '(deny mach-lookup (global-name-prefix "com.apple.pasteboard"))'];
+  assert.ok(mac.includes(`\n${processes.join("\n")}\n`), "een agent ziet andere programma's");
   if (process.platform !== "linux") return;
   const linux = bwrapArgs(policy, open).join(" ");
   assert.match(linux, new RegExp(`--bind ${policy.write[0]} ${policy.write[0]}`));
