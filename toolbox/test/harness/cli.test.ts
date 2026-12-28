@@ -265,8 +265,8 @@ test("resume zegt de regie wat een mens via de backlog deed", () => {
   call("run");
   updateSite(join(dir, ".loep", "state.json"), "voorbeeld.nl", { phase: "vraagt", humanNl: "De mens legde met answer een antwoord vast. Draai daarna stap 7 opnieuw." });
   call("resume", "voorbeeld.nl");
-  const args = readFileSync(join(dir, ".loep", "voorbeeld.nl", "args.txt"), "utf8");
-  assert.match(args, /legde met answer een antwoord vast/);
+  const brief = readFileSync(join(dir, ".loep", "voorbeeld.nl", "opdracht.md"), "utf8");
+  assert.match(brief, /legde met answer een antwoord vast/);
   assert.equal(readState(join(dir, ".loep", "state.json")).sites["voorbeeld.nl"]?.humanNl, null);
 });
 
@@ -783,7 +783,7 @@ test("een oud ja komt nooit na een nieuw nee (#787)", () => {
   const fake = join(dir, "bin", "claude");
   const answersOnly = readFileSync(fake, "utf8").split('echo "$@" > args.txt')[0]!;
   // Deze regie hoort het eerste antwoord, laat de stand stuk achter en stelt een nieuwe vraag.
-  writeFileSync(fake, `${answersOnly}printf '%s' "$2" > gehoord.txt
+  writeFileSync(fake, `${answersOnly}cp opdracht.md gehoord.txt
 cp ../state.json ../goed.json; cp ../state.json "toen.json"
 if [ -f breek ]; then rm breek; printf '{kapot' > ../state.json; fi
 echo "Nog een vraag?" > vraag.md

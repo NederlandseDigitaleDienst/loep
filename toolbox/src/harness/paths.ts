@@ -3,15 +3,15 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /*
- * Where loep keeps its things. The repository loep lives in is the one that matters: the skill, the
- * toolbox and the workflow of a run all come from this checkout, never from a global install. That is
+ * Where loep keeps its things. The repository loep lives in is the one that matters: the
+ * toolbox, the procedure of the regie and the workflow of a run all come from this checkout, never from a global install. That is
  * why the paths below are derived from the location of this file and not from the working directory.
  *
  * LOEP_HOME moves the backlog, the runs and the state: the tests need that, and a second backlog (a test
  * site, a customer that keeps its own list) is a folder and not a flag.
  */
 
-/** The checkout that holds the toolbox, the skill and loep, without a slash at the end. */
+/** The checkout that holds the toolbox and loep, without a slash at the end. */
 export const repoRoot = dirname(dirname(dirname(dirname(fileURLToPath(import.meta.url)))));
 export const toolboxCli = join(repoRoot, "toolbox", "src", "cli.ts");
 
@@ -21,7 +21,9 @@ export const toolboxCli = join(repoRoot, "toolbox", "src", "cli.ts");
  * from the one the toolbox has.
  */
 export { cliArgs, cliCall } from "../lib/commands.ts";
-export const workflowFile = join(repoRoot, "skills", "nldd-a11y-audit", "onderzoek.workflow.js");
+export const workflowFile = join(repoRoot, "toolbox", "src", "harness", "onderzoek.workflow.js");
+/** How a regie leads an audit, step by step. No other text describes that: the skill of the plugin only calls loep. */
+export const procedureFile = join(repoRoot, "templates", "regie.md");
 export const pluginFile = join(repoRoot, ".claude-plugin", "plugin.json");
 
 /** The folder with the backlog, the runs per site and the state of loep. */

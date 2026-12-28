@@ -1,5 +1,6 @@
-import { existsSync, readFileSync } from "node:fs";
-import { parse, stringify } from "yaml";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { isAbsolute, join, resolve } from "node:path";
+import { parse, parseDocument, stringify } from "yaml";
 import { writeAtomic } from "./atomic.ts";
 import { choiceProblemNl, toChoice, type Choice, type RawChoice } from "./backend.ts";
 import { choiceKeys, readRawChoice, yamlPlaceNl } from "./settings.ts";
@@ -27,6 +28,8 @@ export const PURPOSES_NL: Record<Purpose, string> = {
 export interface Sending {
   allow: boolean;
   max: number | null;
+  /** The origins that may get messages, when that is not just the site itself: a chat, or an API of its own. Empty: the site. */
+  to: string[];
 }
 
 /** The login of a test account: a person logs in, so the file needs the page and the role, never a password. */
@@ -34,6 +37,10 @@ export interface Login {
   page: string;
   role: string;
 }
+
+/** What `login` holds when a person said that the login of the site is no part of the audit. Null says that nobody said anything. */
+export const NO_LOGIN = "geen";
+export type LoginChoice = Login | typeof NO_LOGIN | null;
 
 export interface Site {
   url: string;
@@ -47,10 +54,22 @@ export interface Site {
   sending: Sending;
   /** Origins that belong to the site: a subdomain, the documentation, the portal of the vendor. */
   alsoOrigins: string[];
+  /** Origins a person said are no part of the audit, although a page reads content from them. Any other origin is still a question. */
+  outsideOrigins: string[];
+  /** Parts of the site that stay out of the audit, as paths; a `*` stands for one part of a path. */
+  excludePaths: string[];
+  /** A file with one address per line: the pages the sample is drawn from, instead of what loep finds. */
+  urls: string | null;
+  /** A file with the pages that have to be in the sample. */
+  chosen: string | null;
+  /** How many pages the inventory visits at most, or null for what loep does by itself. */
+  maxPages: number | null;
+  /** The `evaluation.json` of an earlier audit of this site: a finding in the same place keeps its number. */
+  previous: string | null;
   /** Hosts no agent may open, for example a set that is held back for a final test. */
   neverOpen: string[];
   /** Where the test account logs in and in which role; the password never comes near this file. */
-  login: Login | null;
+  login: LoginChoice;
   /** Agents at the same time in the phases with agents; the session process of a run allows one more. */
   atOnce: number;
   /** Seconds between two navigations to the site, or null for whatever loep does by itself. */
@@ -93,6 +112,21 @@ export function slugProblemNl(slug: string): string | null {
   return null;
 }
 
+const isOrigin = (value: string): boolean => URL.canParse(value) && /^https?:$/.test(new URL(value).protocol);
+
+/**
+ * The files a site names, as the person wrote them. A path in the backlog is absolute: the regie works in a
+ * folder of loep, and a relative one would mean another place there than where the person typed it.
+ */
+export function filesProblemNl(site: Pick<Site, "urls" | "chosen" | "previous">): string | null {
+  for (const [key, path] of [["urls", site.urls], ["chosen", site.chosen], ["previous", site.previous]] as const) {
+    if (path === null) continue;
+    if (!isAbsolute(path)) return `${key} is "${path}"; zet daar het volledige pad neer`;
+    if (!existsSync(path) || !statSync(path).isFile()) return `${key}: het bestand ${path} is er niet`;
+  }
+  return null;
+}
+
 const parseUrl = (url: string): URL => {
   let parsed: URL;
   try {
@@ -130,22 +164,35 @@ function toSite(raw: unknown, index: number, problems: Problem[]): Site {
   if (max !== null && (!Number.isInteger(max) || max < 0)) problems.push({ where, textNl: `sending.max is "${String(sending["max"])}"; dat moet een heel getal van 0 of meer zijn, of null voor het budget van loep zelf` });
   const organisation = text(entry["organisation"]);
   if (organisation === "") problems.push({ where, textNl: "organisation ontbreekt; het rapport en de verklaring noemen de eigenaar van de site" });
+  for (const origin of words(entry["outside-origins"])) {
+    if (!isOrigin(origin)) problems.push({ where, textNl: `outside-origins: "${origin}" is geen adres met http of https` });
+    else if (words(entry["also-origins"]).some((also) => isOrigin(also) && new URL(also).origin === new URL(origin).origin)) problems.push({ where, textNl: `"${origin}" staat bij also-origins en bij outside-origins; het hoort erbij of niet` });
+  }
   for (const origin of words(entry["also-origins"])) {
     if (!/^https?:\/\//i.test(origin)) problems.push({ where, textNl: `also-origins: "${origin}" begint niet met http of https` });
   }
+  const sendingTo = words(sending["to"]);
+  for (const origin of sendingTo) {
+    if (!isOrigin(origin)) problems.push({ where, textNl: `sending.to: "${origin}" is geen adres met http of https` });
+  }
+  const rawPages = entry["max-pages"];
+  const maxPages = rawPages === undefined || rawPages === null ? null : Number(rawPages);
+  if (maxPages !== null && (!Number.isInteger(maxPages) || maxPages < 1)) problems.push({ where, textNl: `max-pages is "${String(rawPages)}"; dat moet een heel getal van 1 of meer zijn` });
   for (const host of words(entry["never-open"])) {
     if (host.includes("/")) problems.push({ where, textNl: `never-open: "${host}" is een adres; zet er de host neer, zonder pad` });
   }
   const rawLogin = entry["login"];
-  let login: Login | null = null;
+  let login: LoginChoice = null;
   if (rawLogin !== null && typeof rawLogin === "object" && !Array.isArray(rawLogin)) {
     const page = text((rawLogin as Record<string, unknown>)["page"]);
     const role = text((rawLogin as Record<string, unknown>)["role"]);
     if (page === "") problems.push({ where, textNl: "login.page ontbreekt: zonder de inlogpagina kan niemand inloggen" });
     else login = { page, role };
     if (role === "") problems.push({ where, textNl: "login.role ontbreekt: de rol komt in het manifest en in het rapport, dus geen naam" });
+  } else if (text(rawLogin) === NO_LOGIN) {
+    login = NO_LOGIN;
   } else if (text(rawLogin) !== "") {
-    problems.push({ where, textNl: "login staat er als pad; dat is nu een blok met page en role, want het harnas drukt het inlogcommando voor een mens af" });
+    problems.push({ where, textNl: `login is "${text(rawLogin)}"; dat moet een blok met page en role zijn, of ${NO_LOGIN} als de inlog van de site niet bij het onderzoek hoort` });
   }
   const rawDelay = entry["navigation-delay"];
   const navigationDelay = rawDelay === undefined || rawDelay === null ? null : Number(rawDelay);
@@ -159,8 +206,14 @@ function toSite(raw: unknown, index: number, problems: Problem[]): Site {
     organisation,
     purpose,
     choice,
-    sending: { allow: sending["allow"] === true, max: max !== null && Number.isInteger(max) && max >= 0 ? max : null },
+    sending: { allow: sending["allow"] === true, max: max !== null && Number.isInteger(max) && max >= 0 ? max : null, to: sendingTo.filter(isOrigin) },
     alsoOrigins: words(entry["also-origins"]),
+    outsideOrigins: words(entry["outside-origins"]),
+    excludePaths: words(entry["exclude-paths"]),
+    urls: text(entry["urls"]) || null,
+    chosen: text(entry["chosen"]) || null,
+    maxPages: maxPages !== null && Number.isInteger(maxPages) && maxPages >= 1 ? maxPages : null,
+    previous: text(entry["previous"]) || null,
     neverOpen: words(entry["never-open"]),
     login,
     atOnce: Number.isInteger(atOnce) && atOnce >= 1 ? atOnce : 2,
@@ -216,8 +269,15 @@ export interface AddInput {
   choice: RawChoice;
   sending?: Sending | undefined;
   alsoOrigins?: string[] | undefined;
+  outsideOrigins?: string[] | undefined;
+  excludePaths?: string[] | undefined;
+  urls?: string | undefined;
+  chosen?: string | undefined;
+  maxPages?: number | undefined;
+  /** The `evaluation.json` of an earlier audit, or the folder of that run. */
+  previous?: string | undefined;
   neverOpen?: string[] | undefined;
-  login?: Login | null | undefined;
+  login?: LoginChoice | undefined;
   atOnce?: number | undefined;
   navigationDelay?: number | null | undefined;
   mailbox?: string | null | undefined;
@@ -248,11 +308,21 @@ export function addSite(path: string, input: AddInput): Site {
   if (choiceProblem !== null) throw new Error(choiceProblem);
   const max = input.sending?.max ?? null;
   if (max !== null && (!Number.isInteger(max) || max < 0)) throw new Error(`--max-sends moet een heel getal van 0 of meer zijn`);
+  for (const origin of input.outsideOrigins ?? []) if (!isOrigin(origin)) throw new Error(`--outside-origin: "${origin}" is geen adres met http of https`);
+  for (const origin of input.sending?.to ?? []) if (!isOrigin(origin)) throw new Error(`--sending-to: "${origin}" is geen adres met http of https`);
+  if (input.sending !== undefined && input.sending.to.length > 0 && !input.sending.allow) throw new Error("--sending-to hoort bij --allow-sending: zonder toestemming verstuurt de run niets");
+  const maxPages = input.maxPages ?? null;
+  if (maxPages !== null && (!Number.isInteger(maxPages) || maxPages < 1)) throw new Error("--max-pages moet een heel getal van 1 of meer zijn");
+  const file = (path: string | undefined): string | null => (path === undefined ? null : resolve(path));
+  const earlier = file(input.previous);
+  const files = { urls: file(input.urls), chosen: file(input.chosen), previous: earlier !== null && existsSync(earlier) && statSync(earlier).isDirectory() ? join(earlier, "evaluation.json") : earlier };
+  const fileProblem = filesProblemNl(files);
+  if (fileProblem !== null) throw new Error(fileProblem);
   const atOnce = input.atOnce ?? 2;
   if (!Number.isInteger(atOnce) || atOnce < 1) throw new Error(`--at-once moet een heel getal van 1 of meer zijn`);
   const delay = input.navigationDelay ?? null;
   if (delay !== null && (!Number.isInteger(delay) || delay < 0)) throw new Error(`--navigation-delay moet een heel getal van 0 of meer zijn, in seconden`);
-  if (input.login && input.login.page === "") throw new Error("een inlog heeft de pagina nodig waar de gebruiker inlogt (--login-page)");
+  if (input.login && input.login !== NO_LOGIN && input.login.page === "") throw new Error("een inlog heeft de pagina nodig waar de gebruiker inlogt (--login-page)");
   const site: Site = {
     url: input.url.trim(),
     slug,
@@ -260,8 +330,12 @@ export function addSite(path: string, input: AddInput): Site {
     organisation: input.organisation?.trim() ?? "",
     purpose: purpose as Purpose,
     choice: input.choice,
-    sending: { allow: input.sending?.allow === true, max },
+    sending: { allow: input.sending?.allow === true, max, to: input.sending?.to ?? [] },
     alsoOrigins: input.alsoOrigins ?? [],
+    outsideOrigins: input.outsideOrigins ?? [],
+    excludePaths: input.excludePaths ?? [],
+    ...files,
+    maxPages,
     neverOpen: input.neverOpen ?? [],
     login: input.login ?? null,
     atOnce,
@@ -276,6 +350,17 @@ export function addSite(path: string, input: AddInput): Site {
   return site;
 }
 
+/** Say of a site in the file that its login is no part of the audit, when nobody said anything. The rest of the file stays, with its comments. */
+export function fillNoLogin(path: string, slug: string): boolean {
+  const index = readBacklog(path).sites.findIndex((site) => site.slug === slug);
+  if (index === -1) return false;
+  const document = parseDocument(readFileSync(path, "utf8"));
+  if ((document.toJS() as Record<string, unknown>[])[index]?.["login"]) return false;
+  document.setIn([index, "login"], NO_LOGIN);
+  writeAtomic(path, document.toString());
+  return true;
+}
+
 /** The keys of the file, in the order a person reads them, with what the file should show even when it is empty. */
 function toFileShape(site: Site): Record<string, unknown> {
   return {
@@ -285,8 +370,14 @@ function toFileShape(site: Site): Record<string, unknown> {
     organisation: site.organisation,
     purpose: site.purpose,
     ...choiceKeys(site.choice),
-    sending: { allow: site.sending.allow, max: site.sending.max },
+    sending: { allow: site.sending.allow, max: site.sending.max, to: site.sending.to },
     "also-origins": site.alsoOrigins,
+    "outside-origins": site.outsideOrigins,
+    "exclude-paths": site.excludePaths,
+    urls: site.urls,
+    chosen: site.chosen,
+    "max-pages": site.maxPages,
+    previous: site.previous,
     "never-open": site.neverOpen,
     login: site.login,
     "at-once": site.atOnce,
