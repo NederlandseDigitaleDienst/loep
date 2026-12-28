@@ -287,6 +287,11 @@ function record(page: Page, moment: { from: number; seconds: number }): Promise<
       }
       const atEnd = player.ended && same();
       close();
+      // It stood still, or was on its way, when it was last seen, and is at its end now: it jumped there.
+      if (atEnd && player.currentTime - last.time > 0.5) {
+        skipped += player.currentTime - last.time;
+        last = { at: performance.now(), time: player.currentTime };
+      }
       // What ended may have been an advertisement: then the player goes on by itself.
       if (atEnd) for (const until = performance.now() + 3000; same() && player.ended && performance.now() < until; ) await tick();
       if (!same()) return { parts, reason: elseNl, ended: true };
