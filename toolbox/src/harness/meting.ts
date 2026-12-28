@@ -1,7 +1,7 @@
 import type { RawChoice } from "./backend.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { addSite, NO_LOGIN, readBacklog } from "./backlog.ts";
+import { addSite, fillNoLogin, NO_LOGIN, readBacklog } from "./backlog.ts";
 import { readJson } from "../lib/canonical.ts";
 import type { Evaluation } from "../lib/evaluation.ts";
 import { fixturesOf, type Fixture } from "../lib/fixtures.ts";
@@ -60,12 +60,19 @@ export async function silent(fixtures: Fixture[]): Promise<Fixture[]> {
   return silence;
 }
 
-/** Put the fixtures in the backlog of a meting; one that is already there keeps its settings. */
-export function prepareBacklog(path: string, choose: () => RawChoice | null, fixtures: Fixture[] = fixturesOf("defects")): { added: Fixture[] } {
+/**
+ * Put the fixtures in the backlog of a meting; one that is already there keeps its settings. Only where nothing
+ * is said about the login it is filled in: a testwebsite has a page with a password field, and the regie stops to ask about it.
+ */
+export function prepareBacklog(path: string, choose: () => RawChoice | null, fixtures: Fixture[] = fixturesOf("defects")): { added: Fixture[]; filled: Fixture[] } {
   const known = new Set(readBacklog(path).sites.map((site) => site.slug));
   const added: Fixture[] = [];
+  const filled: Fixture[] = [];
   for (const fixture of fixtures) {
-    if (known.has(fixture.slug)) continue;
+    if (known.has(fixture.slug)) {
+      if (fillNoLogin(path, fixture.slug)) filled.push(fixture);
+      continue;
+    }
     // Only now: whoever has these testwebsites already needs no settings.
     const choice = choose();
     if (choice === null) throw new Error("loep weet nog niet met welke agent en welk model de meting draait; draai eerst loep setup");
@@ -79,7 +86,6 @@ export function prepareBacklog(path: string, choose: () => RawChoice | null, fix
       sending: { allow: false, max: null, to: [] },
       alsoOrigins: [],
       neverOpen: [],
-      // The testwebsites have a login page without an account behind it: without this the regie stops to ask about it.
       login: NO_LOGIN,
       atOnce: 2,
       mailbox: null,
@@ -88,7 +94,7 @@ export function prepareBacklog(path: string, choose: () => RawChoice | null, fix
     });
     added.push(fixture);
   }
-  return { added };
+  return { added, filled };
 }
 
 /**

@@ -41,7 +41,7 @@ const USAGE = `loep setup|add|run|status|pause|resume|stop|log|watch|doctor: het
             [--agent <agent>] [--model <model>] [--command <programma>] [--pass-env <naam>]... [--images]
             [--requests-at-once <n> [--requests-proxy <url>]]
             [--allow-sending] [--max-sends <n>] [--sending-to <origin>]...
-            [--also-origin <url>]... [--exclude-path <pad>]... [--max-pages <n>] [--urls <bestand>]
+            [--also-origin <url>]... [--outside-origin <url>]... [--exclude-path <pad>]... [--max-pages <n>] [--urls <bestand>]
             [--chosen <bestand>] [--previous <run|evaluation.json>] [--never-open <host>]...
             [--login-page <url> --login-role <rol> | --no-login] [--at-once <n>] [--navigation-delay <s>] [--mailbox <url>]
             [--vendor-tag <prefix>]... [--note <tekst>]
@@ -126,6 +126,7 @@ const OPTIONS = {
   chosen: { type: "string" },
   previous: { type: "string" },
   "also-origin": { type: "string", multiple: true },
+  "outside-origin": { type: "string", multiple: true },
   "never-open": { type: "string", multiple: true },
   "login-page": { type: "string" },
   "login-role": { type: "string" },
@@ -935,6 +936,7 @@ async function main(argv: string[]): Promise<void> {
         choice,
         sending: { allow: values["allow-sending"] === true, max: values["max-sends"] === undefined ? null : Number(values["max-sends"]), to: values["sending-to"] ?? [] },
         alsoOrigins: values["also-origin"] ?? [],
+        outsideOrigins: values["outside-origin"] ?? [],
         excludePaths: values["exclude-path"] ?? [],
         maxPages: values["max-pages"] === undefined ? undefined : Number(values["max-pages"]),
         urls: values.urls,
@@ -1160,6 +1162,7 @@ async function main(argv: string[]): Promise<void> {
       }
       const prepared = prepareBacklog(backlogPath(), choose, fixtures);
       for (const fixture of prepared.added) process.stdout.write(`${fixture.slug} staat vanaf nu in de backlog van de meting.\n`);
+      for (const fixture of prepared.filled) process.stdout.write(`${fixture.slug} heeft in de backlog nu login: geen, zodat de regie niet stopt om dat te vragen.\n`);
       process.stdout.write(`De meting van ${fixtures.map((fixture) => fixture.name).join(" en ")} staat in ${metingHome()}.\n`);
       const wanted = values.sites === undefined ? fixtures.length : Number(values.sites);
       if (!Number.isInteger(wanted) || wanted < 1) throw new Error("--sites moet een heel getal van 1 of meer zijn");

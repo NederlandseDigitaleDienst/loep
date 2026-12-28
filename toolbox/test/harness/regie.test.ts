@@ -16,6 +16,7 @@ const site = (overrides: Partial<Site> = {}): Site => ({
   purpose: "verbeteren",
   sending: { allow: false, max: null, to: [] },
   alsoOrigins: [],
+  outsideOrigins: [],
   excludePaths: [], urls: null, chosen: null, maxPages: null, previous: null,
   neverOpen: [],
   login: null,
@@ -44,6 +45,12 @@ test("een inlog waar niemand iets over zei is geen antwoord: de regie vraagt het
   assert.doesNotMatch(unsaid, /de site heeft geen inlog/);
   assert.match(unsaid, /Inlog: .*wachtwoordveld.*nog niet beantwoord: stop en vraag het/);
   assert.match(prompt({ login: "geen" }), /Inlog: geen: de site heeft geen inlog die erbij hoort/);
+});
+
+test("een ander adres waar niemand iets over zei is een vraag, en een adres dat er niet bij hoort niet", () => {
+  assert.match(prompt({}), /Andere adressen: Over adressen buiten de afbakening zei de gebruiker niets\. .*stop en vraag het/);
+  const said = prompt({ outsideOrigins: ["https://kaart.example.org"] });
+  assert.match(said, /"https:\/\/kaart\.example\.org" hoort er niet bij: haalt een pagina daar inhoud op, ga dan door\. Over elk ander adres/);
 });
 
 test("wat de gebruiker vooraf koos staat in de prompt, in plaats van een vraag aan niemand", () => {

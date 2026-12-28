@@ -299,6 +299,7 @@ Wat je weglaat vraagt loep als je aan een terminal zit, ook of de site achter ee
     max: null                    # null: het budget van loep zelf, 5 op een testomgeving en 50 op deze machine
     to: []                       # adressen waar berichten heen mogen, als dat niet alleen de site is, zoals een chat
   also-origins: []               # subdomein of documentatie die erbij hoort
+  outside-origins: []            # adressen die er niet bij horen, ook al haalt een pagina er inhoud op
   exclude-paths: []              # delen die er niet bij horen, zoals /archief; een * staat voor één deel van het pad
   urls: null                     # een bestand met één adres per regel: de lijst waaruit de steekproef komt
   chosen: null                   # een bestand met pagina's die zeker in de steekproef moeten
@@ -317,7 +318,7 @@ Wat je weglaat vraagt loep als je aan een terminal zit, ook of de site achter ee
 
 `loep add` heeft voor elk veld een optie, en maakt van een pad het volledige pad. Verander je de afbakening tijdens een run, bijvoorbeeld omdat de regie daarnaar vroeg, dan zoekt ze na `loep resume` de pagina's opnieuw. Na de verkenning is dat duur, want dan moet alles opnieuw.
 
-Staat er bij `login` niets (`null`) en vindt loep een pagina met een wachtwoordveld, dan stopt de regie en vraagt ze of het deel erachter bij het onderzoek hoort. Weet je al dat het er niet bij hoort, zet er dan `login: geen` neer, of geef `--no-login` mee aan `loep add`. De regie gaat dan door en noemt de pagina's in haar laatste bericht.
+Staat er bij `login` niets (`null`) en vindt loep een pagina met een wachtwoordveld, dan stopt de regie en vraagt ze of het deel erachter bij het onderzoek hoort. Weet je al dat het er niet bij hoort, zet er dan `login: geen` neer, of geef `--no-login` mee aan `loep add`. De regie gaat dan door en noemt de pagina's in haar laatste bericht. Zo gaat het ook met inhoud die een pagina ophaalt van een ander adres: zet dat adres bij `also-origins` als het erbij hoort, en anders bij `outside-origins` (`--outside-origin`). Staat het nergens, dan vraagt de regie ernaar.
 
 Een wachtwoord hoort hier niet in. Wat je met `--login-page` en `--login-role` vastlegt is waar de inlog staat en in welke rol je test, niet hoe je binnenkomt.
 

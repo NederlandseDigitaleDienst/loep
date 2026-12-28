@@ -27,6 +27,7 @@ const site = (overrides: Partial<Site> = {}): Site => ({
   purpose: "verbeteren",
   sending: { allow: false, max: null, to: [] },
   alsoOrigins: [],
+  outsideOrigins: [],
   excludePaths: [], urls: null, chosen: null, maxPages: null, previous: null,
   neverOpen: [],
   login: null,

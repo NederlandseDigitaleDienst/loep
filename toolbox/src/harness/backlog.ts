@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
-import { parse, stringify } from "yaml";
+import { parse, parseDocument, stringify } from "yaml";
 import { writeAtomic } from "./atomic.ts";
 import { choiceProblemNl, toChoice, type Choice, type RawChoice } from "./backend.ts";
 import { choiceKeys, readRawChoice, yamlPlaceNl } from "./settings.ts";
@@ -54,6 +54,8 @@ export interface Site {
   sending: Sending;
   /** Origins that belong to the site: a subdomain, the documentation, the portal of the vendor. */
   alsoOrigins: string[];
+  /** Origins a person said are no part of the audit, although a page reads content from them. Any other origin is still a question. */
+  outsideOrigins: string[];
   /** Parts of the site that stay out of the audit, as paths; a `*` stands for one part of a path. */
   excludePaths: string[];
   /** A file with one address per line: the pages the sample is drawn from, instead of what loep finds. */
@@ -162,6 +164,10 @@ function toSite(raw: unknown, index: number, problems: Problem[]): Site {
   if (max !== null && (!Number.isInteger(max) || max < 0)) problems.push({ where, textNl: `sending.max is "${String(sending["max"])}"; dat moet een heel getal van 0 of meer zijn, of null voor het budget van loep zelf` });
   const organisation = text(entry["organisation"]);
   if (organisation === "") problems.push({ where, textNl: "organisation ontbreekt; het rapport en de verklaring noemen de eigenaar van de site" });
+  for (const origin of words(entry["outside-origins"])) {
+    if (!isOrigin(origin)) problems.push({ where, textNl: `outside-origins: "${origin}" is geen adres met http of https` });
+    else if (words(entry["also-origins"]).some((also) => isOrigin(also) && new URL(also).origin === new URL(origin).origin)) problems.push({ where, textNl: `"${origin}" staat bij also-origins en bij outside-origins; het hoort erbij of niet` });
+  }
   for (const origin of words(entry["also-origins"])) {
     if (!/^https?:\/\//i.test(origin)) problems.push({ where, textNl: `also-origins: "${origin}" begint niet met http of https` });
   }
@@ -202,6 +208,7 @@ function toSite(raw: unknown, index: number, problems: Problem[]): Site {
     choice,
     sending: { allow: sending["allow"] === true, max: max !== null && Number.isInteger(max) && max >= 0 ? max : null, to: sendingTo.filter(isOrigin) },
     alsoOrigins: words(entry["also-origins"]),
+    outsideOrigins: words(entry["outside-origins"]),
     excludePaths: words(entry["exclude-paths"]),
     urls: text(entry["urls"]) || null,
     chosen: text(entry["chosen"]) || null,
@@ -262,6 +269,7 @@ export interface AddInput {
   choice: RawChoice;
   sending?: Sending | undefined;
   alsoOrigins?: string[] | undefined;
+  outsideOrigins?: string[] | undefined;
   excludePaths?: string[] | undefined;
   urls?: string | undefined;
   chosen?: string | undefined;
@@ -300,6 +308,7 @@ export function addSite(path: string, input: AddInput): Site {
   if (choiceProblem !== null) throw new Error(choiceProblem);
   const max = input.sending?.max ?? null;
   if (max !== null && (!Number.isInteger(max) || max < 0)) throw new Error(`--max-sends moet een heel getal van 0 of meer zijn`);
+  for (const origin of input.outsideOrigins ?? []) if (!isOrigin(origin)) throw new Error(`--outside-origin: "${origin}" is geen adres met http of https`);
   for (const origin of input.sending?.to ?? []) if (!isOrigin(origin)) throw new Error(`--sending-to: "${origin}" is geen adres met http of https`);
   if (input.sending !== undefined && input.sending.to.length > 0 && !input.sending.allow) throw new Error("--sending-to hoort bij --allow-sending: zonder toestemming verstuurt de run niets");
   const maxPages = input.maxPages ?? null;
@@ -323,6 +332,7 @@ export function addSite(path: string, input: AddInput): Site {
     choice: input.choice,
     sending: { allow: input.sending?.allow === true, max, to: input.sending?.to ?? [] },
     alsoOrigins: input.alsoOrigins ?? [],
+    outsideOrigins: input.outsideOrigins ?? [],
     excludePaths: input.excludePaths ?? [],
     ...files,
     maxPages,
@@ -340,6 +350,17 @@ export function addSite(path: string, input: AddInput): Site {
   return site;
 }
 
+/** Say of a site in the file that its login is no part of the audit, when nobody said anything. The rest of the file stays, with its comments. */
+export function fillNoLogin(path: string, slug: string): boolean {
+  const index = readBacklog(path).sites.findIndex((site) => site.slug === slug);
+  if (index === -1) return false;
+  const document = parseDocument(readFileSync(path, "utf8"));
+  if ((document.toJS() as Record<string, unknown>[])[index]?.["login"]) return false;
+  document.setIn([index, "login"], NO_LOGIN);
+  writeAtomic(path, document.toString());
+  return true;
+}
+
 /** The keys of the file, in the order a person reads them, with what the file should show even when it is empty. */
 function toFileShape(site: Site): Record<string, unknown> {
   return {
@@ -351,6 +372,7 @@ function toFileShape(site: Site): Record<string, unknown> {
     ...choiceKeys(site.choice),
     sending: { allow: site.sending.allow, max: site.sending.max, to: site.sending.to },
     "also-origins": site.alsoOrigins,
+    "outside-origins": site.outsideOrigins,
     "exclude-paths": site.excludePaths,
     urls: site.urls,
     chosen: site.chosen,

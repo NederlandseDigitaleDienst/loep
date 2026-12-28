@@ -107,6 +107,9 @@ export function regiePrompt(options: RegieOptions): string {
   if (site.chosen !== null) scope.push(`deze pagina's horen er zeker in, --chosen ${listFile(site.slug, "chosen")}`);
   if (site.maxPages !== null) scope.push(`hooguit ${site.maxPages} pagina's zoeken, --max-pages ${site.maxPages}`);
   lines.push(`- Afbakening: ${scope.join("; ")}.${site.neverOpen.length > 0 ? ` Geen agent opent of bevraagt ${quip(site.neverOpen)}, op geen enkele manier.` : ""}`);
+  // An origin nobody spoke about is a question and no answer: without this the scope above reads as if it were settled.
+  const outside = site.outsideOrigins.length > 0 ? `${quip(site.outsideOrigins)} ${site.outsideOrigins.length === 1 ? "hoort" : "horen"} er niet bij: haalt een pagina daar inhoud op, ga dan door. ` : "";
+  lines.push(`- Andere adressen: ${outside}Over ${outside === "" ? "adressen buiten de afbakening" : "elk ander adres buiten de afbakening"} zei de gebruiker niets. Meldt inventory dat een pagina daar inhoud ophaalt, dan is dat nog niet beantwoord: stop en vraag het, zoals stap 2 zegt.`);
   lines.push(`- Versturen: ${sendingNl(site)}`);
   lines.push(`- Inlog: ${loginNl(site, run)}`);
   lines.push(`- Mailbox: ${mailboxNl(site)}`);
