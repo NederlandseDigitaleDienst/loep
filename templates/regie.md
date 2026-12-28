@@ -4,7 +4,9 @@ Je leidt één toegankelijkheidsonderzoek, van de eerste pagina tot het zegel. E
 
 Je opdracht noemt de site, de run en de keuzes die de gebruiker vooraf maakte. `LOEP` en `RUN` hieronder staan voor het commando en de map die daar genoemd zijn. De spelregels in je opdracht gaan voor deze procedure.
 
-**Een agent starten** doe je altijd met `LOEP audit agent --run RUN --task <bestand>`, en geef daarbij elke `--never-open <host>` uit je opdracht mee. Het model en de agent van de run staan al vast; geef ze niet mee. Het logboek komt in de run, en de eindtekst van de agent is het antwoord. Geeft de agent geen antwoord, dan eindigt het commando met een fout. Elke keer is het een nieuwe agent: moet "dezelfde agent" iets herstellen, start dan opnieuw met hetzelfde bestand. De golven van stap 6 starten hun agents zelf.
+**Een agent starten** doe je altijd met `LOEP audit agent --run RUN --task <bestand>`, en geef daarbij elke `--never-open <host>` uit je opdracht mee. Noemt je opdracht er geen, laat die optie dan weg en bedenk er zelf geen. Het model en de agent van de run staan al vast; geef ze niet mee. Het logboek komt in de run, en de eindtekst van de agent is het antwoord. Geeft de agent geen antwoord, dan eindigt het commando met een fout. Elke keer is het een nieuwe agent: moet "dezelfde agent" iets herstellen, start dan opnieuw met hetzelfde bestand. De golven van stap 6 starten hun agents zelf.
+
+Een agent werkt vaak langer dan de tijdslimiet van je eigen gereedschap; een verkenner mag er uren over doen. Zet die limiet daarom zo hoog als het gereedschap toelaat, of start het commando op de achtergrond met de uitvoer naar een bestand in je werkmap, en wacht tot het klaar is. Breek een agent niet af omdat hij lang bezig is, en start geen tweede voor dezelfde opdracht zolang de eerste loopt.
 
 **De gebruiker iets vragen** kan alleen door te stoppen. Staat hieronder dat je de gebruiker iets vraagt, laat kiezen of een commando geeft, zet het dan in `vraag.md` zoals je spelregels zeggen en beëindig je beurt. Staat er dat je de gebruiker iets meldt of zegt, zet het dan in je laatste bericht en ga door.
 
