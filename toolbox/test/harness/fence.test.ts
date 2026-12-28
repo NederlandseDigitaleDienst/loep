@@ -13,6 +13,7 @@ import { isFenceNote } from "../../src/harness/fence/relay.ts";
 import { fenceLeaksNl } from "../../src/harness/fence/trial.ts";
 import { fenceCheck } from "../../src/harness/doctor.ts";
 import { notReadyNl } from "../../src/harness/backend.ts";
+import { isolationEnv } from "../../src/harness/opencode-config.ts";
 import { probeProblemNl } from "../../src/harness/probe.ts";
 import { lastErrorLine } from "../../src/harness/run.ts";
 import { repoRoot, toolboxCli } from "../../src/harness/paths.ts";
@@ -358,6 +359,22 @@ test("OpenCode krijgt een lege thuismap en de map van de run, waar loep ook vand
     assert.equal(fence(env, { agent: "opencode", model: "anthropic/een-model", role: "agent", run: here.run, cwd: here.work }).env["PWD"], here.work, "ook zonder grens");
   } finally {
     delete process.env["LOEP_AGENT_FENCE"];
+  }
+});
+
+test("OpenCode schrijft ook in de vraag vooraf niet in zijn configuratiemap, zodat het daar geen pakketten installeert", walls, async () => {
+  const here = place("exit 0");
+  // As OpenCode does: with a folder it may write in, it installs packages there and waits for them.
+  writeFileSync(join(here.bin, "opencode"), `#!/bin/sh\ndir="$XDG_CONFIG_HOME/opencode"\n[ -e "$dir/.gitignore" ] && echo "gitignore staat er"\n[ -w "$dir" ] && echo "installeert" || echo "installeert niet"\n(echo x > "$XDG_CACHE_HOME/opencode/proef") && echo "cache open"\n`, { mode: 0o755 });
+  const source = { PATH: `${here.bin}:${process.env["PATH"]}`, HOME: here.home, LOEP_HOME: process.env["LOEP_HOME"], ANTHROPIC_API_KEY: "x" };
+  const env = { ...source, ...isolationEnv(source, join(here.home, "gegevens")) };
+  mkdirSync(join(here.home, "gegevens"));
+  const fenced = fence(env, { agent: "opencode", model: "anthropic/een-model", role: "probe", run: null, cwd: here.work });
+  try {
+    const { stdout, stderr } = spawnSync("opencode", [], { cwd: here.work, env: fenced.env, encoding: "utf8" });
+    assert.equal(stdout, "gitignore staat er\ninstalleert niet\ncache open\n", stderr);
+  } finally {
+    fenced.close();
   }
 });
 

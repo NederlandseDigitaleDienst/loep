@@ -1,7 +1,6 @@
 import { existsSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
-import { ownConfigHome } from "../opencode-config.ts";
 import { homeDir, repoRoot, stateDir } from "../paths.ts";
 import { realPathOf, within, type Policy, type Reading, type Role } from "./policy.ts";
 
@@ -137,7 +136,6 @@ export function readingOf({ env, agent, role, program, run, cwd, write, tmp }: R
     ...(agent === "opencode" ? [join(env["XDG_CACHE_HOME"] || join(home, ".cache"), "opencode"), ...(env["XDG_CONFIG_HOME"] ? [join(env["XDG_CONFIG_HOME"], "opencode")] : [])] : []),
     ...filesOfConfig(env["OPENCODE_CONFIG"]),
     ...(run === null ? [] : [run]),
-    ...(role === "probe" ? [ownConfigHome()] : []),
     cwd,
     tmp,
     ...write,
