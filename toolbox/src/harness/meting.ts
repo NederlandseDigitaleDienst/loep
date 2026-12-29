@@ -1,7 +1,7 @@
 import type { RawChoice } from "./backend.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { addSite, readBacklog } from "./backlog.ts";
+import { addSite, fillNoLogin, NO_LOGIN, readBacklog } from "./backlog.ts";
 import { readJson } from "../lib/canonical.ts";
 import type { Evaluation } from "../lib/evaluation.ts";
 import { fixturesOf, type Fixture } from "../lib/fixtures.ts";
@@ -10,7 +10,7 @@ import { homeDir } from "./paths.ts";
 
 /*
  * The measurement before a release: loep on its own test sites, one with built-in defects and one that
- * should stay clean. Those are runs like any other, so they go through the regie and the skill, and a
+ * should stay clean. Those are runs like any other, so they go through the regie and her procedure, and a
  * person reads the reports that come out. What loep adds is a backlog of their own: a real owner's site
  * and a test site in one file would end up in one `loep run`, and the fixtures would turn up in the
  * overview of the sites under audit.
@@ -60,12 +60,19 @@ export async function silent(fixtures: Fixture[]): Promise<Fixture[]> {
   return silence;
 }
 
-/** Put the fixtures in the backlog of a meting; one that is already there keeps its settings. */
-export function prepareBacklog(path: string, choose: () => RawChoice | null, fixtures: Fixture[] = fixturesOf("defects")): { added: Fixture[] } {
+/**
+ * Put the fixtures in the backlog of a meting; one that is already there keeps its settings. Only where nothing
+ * is said about the login it is filled in: a testwebsite has a page with a password field, and the regie stops to ask about it.
+ */
+export function prepareBacklog(path: string, choose: () => RawChoice | null, fixtures: Fixture[] = fixturesOf("defects")): { added: Fixture[]; filled: Fixture[] } {
   const known = new Set(readBacklog(path).sites.map((site) => site.slug));
   const added: Fixture[] = [];
+  const filled: Fixture[] = [];
   for (const fixture of fixtures) {
-    if (known.has(fixture.slug)) continue;
+    if (known.has(fixture.slug)) {
+      if (fillNoLogin(path, fixture.slug)) filled.push(fixture);
+      continue;
+    }
     // Only now: whoever has these testwebsites already needs no settings.
     const choice = choose();
     if (choice === null) throw new Error("loep weet nog niet met welke agent en welk model de meting draait; draai eerst loep setup");
@@ -76,10 +83,10 @@ export function prepareBacklog(path: string, choose: () => RawChoice | null, fix
       name: fixture.name,
       organisation: "Testsite",
       purpose: "verbeteren",
-      sending: { allow: false, max: null },
+      sending: { allow: false, max: null, to: [] },
       alsoOrigins: [],
       neverOpen: [],
-      login: null,
+      login: NO_LOGIN,
       atOnce: 2,
       mailbox: null,
       vendorTags: [],
@@ -87,7 +94,7 @@ export function prepareBacklog(path: string, choose: () => RawChoice | null, fix
     });
     added.push(fixture);
   }
-  return { added };
+  return { added, filled };
 }
 
 /**

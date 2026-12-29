@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline/promises";
@@ -8,7 +9,7 @@ import { HANDED_OVER_COMMANDS } from "../lib/commands.ts";
 import { packedBytes, readPackRecord, sizeNl } from "../lib/pack.ts";
 import { bytesUnder, runDataDir } from "./opencode-data.ts";
 import { BACKENDS, choiceNl, choiceProblemNl, DEFAULT_AGENT, notReadyNl, sameChoice, toChoice, unusableNl, type Backend, type Choice, type RawChoice } from "./backend.ts";
-import { addSite, readBacklog, siteChoice, type Site } from "./backlog.ts";
+import { addSite, NO_LOGIN, readBacklog, siteChoice, type LoginChoice, type Site } from "./backlog.ts";
 import { choiceCheck, doctor, doctorTextNl, freeFloorGb, freeGb, runChecks } from "./doctor.ts";
 import { keyVerdictNl, metingHome, metingSet, prepareBacklog, silent } from "./meting.ts";
 import { backlogPath, cliArgs, homeDir, reportsDir, siteDir, stateDir, statePath, toolboxCli } from "./paths.ts";
@@ -39,13 +40,20 @@ const USAGE = `loep setup|add|run|status|pause|resume|stop|log|watch|doctor: het
   add <url> [--slug <naam>] [--name <naam>] [--organisation <naam>] [--purpose verbeteren|verantwoorden]
             [--agent <agent>] [--model <model>] [--command <programma>] [--pass-env <naam>]... [--images]
             [--requests-at-once <n> [--requests-proxy <url>]]
-            [--allow-sending] [--max-sends <n>] [--also-origin <url>]... [--never-open <host>]...
-            [--login-page <url> --login-role <rol>] [--at-once <n>] [--navigation-delay <s>] [--mailbox <url>]
+            [--allow-sending] [--max-sends <n>] [--sending-to <origin>]...
+            [--also-origin <url>]... [--outside-origin <url>]... [--exclude-path <pad>]... [--max-pages <n>] [--urls <bestand>]
+            [--chosen <bestand>] [--previous <run|evaluation.json>] [--never-open <host>]...
+            [--login-page <url> --login-role <rol> | --no-login] [--at-once <n>] [--navigation-delay <s>] [--mailbox <url>]
             [--vendor-tag <prefix>]... [--note <tekst>]
                                          Zet een site in de backlog. Wat je weglaat vraagt loep als er een
                                          terminal is, en anders vult het de standaard in.
                                          Agent en model komen uit loep setup. Met --agent en --model
-                                         samen geldt voor deze site alleen wat je hier opgeeft
+                                         samen geldt voor deze site alleen wat je hier opgeeft.
+                                         --urls is een lijst waaruit de steekproef komt, --chosen een lijst
+                                         pagina's die er zeker in moeten, elk met één adres per regel.
+                                         --previous is een eerder onderzoek van deze site: een bevinding op
+                                         dezelfde plek houdt haar nummer. --sending-to noemt de adressen
+                                         waar berichten heen mogen, als dat niet alleen de site is
   run [--sites <n>] [--only <site>] [--new]
                                          De backlog afwerken: een regie per site, in de orde van het
                                          bestand. Met --sites <n> lopen er tot n tegelijk, en is er
@@ -71,7 +79,8 @@ const USAGE = `loep setup|add|run|status|pause|resume|stop|log|watch|doctor: het
 
 De menselijke stappen van een run staan onder \`audit\`: \`loep audit login <site>\` opent het venster
 waarin je zelf met het testaccount inlogt, en \`loep audit answer|adjust|sign|decide <site>\` geven de terminal aan
-loep zelf; de verklaring is \`loep statement <site>\`, want die staat op zichzelf. Waar een stap een
+loep zelf. \`loep audit recheck <site> --finding <id>\` meet een bevinding opnieuw op de site van nu,
+met de agent en het model van die run. De verklaring is \`loep statement <site>\`, want die staat op zichzelf. Waar een stap een
 run vraagt, mag ook de site staan.
 
 De backlog staat in ${backlogPath()} en de stand van de backlog in ${stateDir()}.
@@ -81,7 +90,7 @@ De backlog staat in ${backlogPath()} en de stand van de backlog in ${stateDir()}
 const METING_USAGE = `loep dev meting [--set gebreken|lastig] [--sites <n>] [--only <site>] [--new]
                 [--agent <agent>] [--model <model>] [--command <programma>] [--pass-env <naam>]... [--images]
 
-Meet loep op zijn eigen testwebsites, met de regie en de skill, in een backlog apart van die van echte
+Meet loep op zijn eigen testwebsites, met de regie, in een backlog apart van die van echte
 eigenaren. Vereist een draaiende testsite: just testsite, of voor --set lastig: just testsite-lastig.
 
   --set <set>   gebreken (standaard): de testsite met ingebouwde gebreken en de schone tweeling. lastig:
@@ -110,10 +119,18 @@ const OPTIONS = {
   "requests-proxy": { type: "string" },
   "allow-sending": { type: "boolean" },
   "max-sends": { type: "string" },
+  "sending-to": { type: "string", multiple: true },
+  "exclude-path": { type: "string", multiple: true },
+  "max-pages": { type: "string" },
+  urls: { type: "string" },
+  chosen: { type: "string" },
+  previous: { type: "string" },
   "also-origin": { type: "string", multiple: true },
+  "outside-origin": { type: "string", multiple: true },
   "never-open": { type: "string", multiple: true },
   "login-page": { type: "string" },
   "login-role": { type: "string" },
+  "no-login": { type: "boolean" },
   "at-once": { type: "string" },
   "navigation-delay": { type: "string" },
   mailbox: { type: "string" },
@@ -246,7 +263,7 @@ interface Added {
   name: string | undefined;
   organisation: string | undefined;
   purpose: string | undefined;
-  login: { page: string; role: string } | null;
+  login: LoginChoice;
 }
 
 /**
@@ -266,7 +283,7 @@ async function completeAdd(given: Added): Promise<Added> {
       const page = (await terminal.question("Staat de site achter een inlog? Zo ja, het adres van de inlogpagina (leeg: nee): ")).trim();
       const role = page === "" ? "" : (await terminal.question("In welke rol test je, bijvoorbeeld aanvrager of beheerder? Geen naam van een persoon: ")).trim();
       login = page === "" ? null : { page, role };
-      if (login !== null) process.stdout.write("Het wachtwoord vraagt loep nooit: loep opent aan het begin van de run een venster waarin je zelf inlogt, en bewaart alleen de sessie.\n");
+      if (page !== "") process.stdout.write("Het wachtwoord vraagt loep nooit: loep opent aan het begin van de run een venster waarin je zelf inlogt, en bewaart alleen de sessie.\n");
     }
     return { name, organisation, purpose, login };
   } finally {
@@ -823,12 +840,38 @@ const goOnNl = (slug: string, left: Started[]): string =>
 /** What loep needs after a person did something, said to the regie at the next resume. */
 const AFTER_NL: Record<string, string> = {
   login: "De mens logde in met loep audit login; loep bewaarde de sessie in de run.",
-  answer: "De mens legde met answer een antwoord vast. Draai daarna stap 7 opnieuw, in deze volgorde: evaluate, render en seal. Was de run al verzegeld, dan legt seal --again met een aantekening vast welk antwoord erbij kwam, zoals de skill bij stap 9 zegt.",
-  adjust: "De mens liet met adjust een bevinding vervallen of stelde een oordeel bij. Draai daarna stap 7 opnieuw, in deze volgorde: evaluate, render en seal. Was de run al verzegeld, dan legt seal --again met een aantekening vast wat er is bijgesteld, zoals de skill bij stap 9 zegt.",
-  sign: "De mens tekende met sign. Draai render en verify zoals de skill bij stap 10 zegt.",
-  decide: "De mens legde met decide besluiten over gebreken vast. Draai render zoals de skill zegt.",
-  statement: "De mens maakte met statement de toegankelijkheidsverklaring. Ga verder met de skill.",
+  answer: "De mens legde met answer een antwoord vast. Was de run al verzegeld, doe dan wat je procedure zegt onder \"Een run die al verzegeld was\", bij een antwoord. Anders telt het antwoord vanzelf mee bij evaluate.",
+  adjust: "De mens liet met adjust een bevinding vervallen of stelde een oordeel bij. Was de run al verzegeld, doe dan wat je procedure zegt onder \"Een run die al verzegeld was\", bij een bijstelling. Anders telt het vanzelf mee bij evaluate.",
+  sign: "De mens tekende met sign. Draai render en verify, zoals je procedure zegt onder \"Een run die al verzegeld was\".",
+  decide: "De mens legde met decide besluiten over gebreken vast. Draai render, zoals je procedure zegt onder \"Een run die al verzegeld was\".",
+  statement: "De mens maakte met statement de toegankelijkheidsverklaring. Daar hoef je niets voor te doen.",
 };
+
+/**
+ * Measure a finding, or the findings of one criterion, again on the site as it is now: write the task, start
+ * its agent on the model of the run, and put the outcome in the working file and, once the run is signed, in
+ * the report. No regie is needed: there is one agent and nothing to decide.
+ */
+async function recheckSite(site: Site, args: string[]): Promise<void> {
+  const { values } = parseArgs({ args, options: { finding: { type: "string" }, criterion: { type: "string" } } });
+  if ((values.finding === undefined) === (values.criterion === undefined)) throw new Error("loep audit recheck vraagt --finding <id> of --criterion <id>, een van de twee; de nummers staan in het rapport");
+  await withSiteLock(site.slug, async () => {
+    const known = siteState(readStateOrThrow(statePath()), site.slug);
+    if (known.run === null) throw new Error(`${site.slug} heeft nog geen run; er is niets om opnieuw te meten`);
+    if (regieRuns(known)) throw new Error(`de regie van ${site.slug} loopt nog, in proces ${String(known.regiePid)}; opnieuw meten kan als het onderzoek klaar is`);
+    const { checkRecheck, recheck } = await import("../commands/recheck.ts");
+    const written = await recheck(known.run, values);
+    process.stdout.write(`${written.findings.join(", ")}: een agent meet dit opnieuw op ${site.url}. Dat duurt meestal tien tot twintig minuten.\n`);
+    const step = (...rest: string[]): number => spawnSync("node", cliArgs(toolboxCli, rest[0]!, "--run", known.run!, ...rest.slice(1)), { stdio: "inherit" }).status ?? 1;
+    const agent = step("agent", "--task", join(known.run, written.task), ...site.neverOpen.flatMap((host) => ["--never-open", host]));
+    // The agent checks its own outcome, and an agent that stopped halfway did not. Only what holds here counts.
+    const { problems } = await checkRecheck(known.run, (values.finding ?? values.criterion)!, basename(written.dir));
+    if (problems.length > 0) process.stderr.write(`loep: deze nameting telt niet, want er is geen geldige uitkomst:\n${problems.map((problem) => `- ${problem}`).join("\n")}\nProbeer het opnieuw met hetzelfde commando.\n`);
+    const rendered = step("render", "--rechecks");
+    const signed = existsSync(join(known.run, "signed")) ? step("render") : 0;
+    process.exitCode = agent || rendered || signed || (problems.length > 0 ? 1 : 0);
+  });
+}
 
 /** The command line of the backlog, called by loep with the verbs it took off the front: `add`, `run`, `status`. */
 export async function harnessCli(argv: string[]): Promise<number> {
@@ -876,12 +919,13 @@ async function main(argv: string[]): Promise<void> {
     }
     case "add": {
       if (target === undefined) throw new Error("loep add heeft een url nodig: loep add https://www.voorbeeld.nl/");
+      if (values["no-login"] === true && values["login-page"] !== undefined) throw new Error("--no-login en --login-page gaan niet samen: de inlog hoort erbij of niet");
       const choice = await choiceForAdd(values);
       const filled = await completeAdd({
         name: values.name,
         organisation: values.organisation,
         purpose: values.purpose,
-        login: values["login-page"] === undefined ? null : { page: values["login-page"], role: values["login-role"] ?? "" },
+        login: values["no-login"] === true ? NO_LOGIN : values["login-page"] === undefined ? null : { page: values["login-page"], role: values["login-role"] ?? "" },
       });
       const site = addSite(backlogPath(), {
         url: target,
@@ -890,8 +934,14 @@ async function main(argv: string[]): Promise<void> {
         organisation: filled.organisation,
         purpose: filled.purpose,
         choice,
-        sending: { allow: values["allow-sending"] === true, max: values["max-sends"] === undefined ? null : Number(values["max-sends"]) },
+        sending: { allow: values["allow-sending"] === true, max: values["max-sends"] === undefined ? null : Number(values["max-sends"]), to: values["sending-to"] ?? [] },
         alsoOrigins: values["also-origin"] ?? [],
+        outsideOrigins: values["outside-origin"] ?? [],
+        excludePaths: values["exclude-path"] ?? [],
+        maxPages: values["max-pages"] === undefined ? undefined : Number(values["max-pages"]),
+        urls: values.urls,
+        chosen: values.chosen,
+        previous: values.previous,
         neverOpen: values["never-open"] ?? [],
         login: filled.login,
         atOnce: values["at-once"] === undefined ? 2 : Number(values["at-once"]),
@@ -901,7 +951,7 @@ async function main(argv: string[]): Promise<void> {
         note: values.note ?? "",
       });
       process.stdout.write(`${site.slug} staat in de backlog, op ${choiceNl(siteChoice(site))}.\nStart hem met: loep run\n`);
-      if (site.login !== null) process.stdout.write(`Deze site zit achter een inlog: aan het begin van de run stopt loep daarvoor, en loep audit login ${site.slug} opent het venster.\n`);
+      if (site.login !== null && site.login !== NO_LOGIN) process.stdout.write(`Deze site zit achter een inlog: aan het begin van de run stopt loep daarvoor, en loep audit login ${site.slug} opent het venster.\n`);
       return;
     }
     case "status": {
@@ -1019,7 +1069,7 @@ async function main(argv: string[]): Promise<void> {
       // the test account in it, and only the session that is left over stays in the run.
       if (target === undefined) throw new Error("loep audit login heeft een site nodig; het opent het venster van loep voor het testaccount");
       const site = findSite(readBacklog(backlogPath()).sites, target);
-      if (site.login === null) throw new Error(`${site.slug} heeft geen inlog in de backlog; zet --login-page en --login-role bij de site, of geef de pagina zelf mee: loep audit login --run <run> --url <inlogpagina>`);
+      if (site.login === null || site.login === NO_LOGIN) throw new Error(`${site.slug} heeft geen inlog in de backlog; zet daar login met page en role bij de site, of geef de pagina zelf mee: loep audit login --run <run> --url <inlogpagina>`);
       const known = siteState(readState(statePath()), site.slug);
       if (known.run === null) throw new Error(`${site.slug} heeft nog geen run; een inlog hoort bij een run, en die begint met: loep run --only ${site.slug}`);
       const args = cliArgs(toolboxCli, "login", "--run", known.run, "--url", site.login.page, ...(site.login.role === "" ? [] : ["--role", site.login.role]), ...positionals.slice(2));
@@ -1052,6 +1102,12 @@ async function main(argv: string[]): Promise<void> {
       const records = command === "answer" ? args.includes("--point") : command === "adjust" ? args.some((arg) => arg === "--reason" || arg.startsWith("--reason=")) : true;
       if (records) afterPerson(site.slug, command);
       process.stdout.write(`\nDaarna: loep resume ${site.slug}\n`);
+      return;
+    }
+    case "recheck": {
+      if (target === undefined) throw new Error("loep audit recheck heeft een site nodig");
+      const site = findSite(readBacklog(backlogPath()).sites, target);
+      await recheckSite(site, positionals.slice(2));
       return;
     }
     case "watch": {
@@ -1106,6 +1162,7 @@ async function main(argv: string[]): Promise<void> {
       }
       const prepared = prepareBacklog(backlogPath(), choose, fixtures);
       for (const fixture of prepared.added) process.stdout.write(`${fixture.slug} staat vanaf nu in de backlog van de meting.\n`);
+      for (const fixture of prepared.filled) process.stdout.write(`${fixture.slug} heeft in de backlog nu login: geen, zodat de regie niet stopt om dat te vragen.\n`);
       process.stdout.write(`De meting van ${fixtures.map((fixture) => fixture.name).join(" en ")} staat in ${metingHome()}.\n`);
       const wanted = values.sites === undefined ? fixtures.length : Number(values.sites);
       if (!Number.isInteger(wanted) || wanted < 1) throw new Error("--sites moet een heel getal van 1 of meer zijn");

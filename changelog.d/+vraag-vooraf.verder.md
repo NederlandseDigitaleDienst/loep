@@ -1,0 +1,1 @@
+De controle van het model voor een onderzoek met OpenCode duurt veel korter. OpenCode installeerde daarbij eerst pakketten die loep niet gebruikt, en soms was de tijd op voordat de vraag bij het model kwam. Dat geldt niet als je de grens hebt uitgezet.

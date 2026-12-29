@@ -6,7 +6,7 @@ import { repoRoot } from "./paths.ts";
 import type { Version } from "./state.ts";
 
 /*
- * Which checkout a run was started from. The skill, the toolbox and the workflow all come from one
+ * Which checkout a run was started from. The toolbox, the procedure of the regie and the workflow all come from one
  * folder, so a run that continues in a different checkout would mix two versions without anyone
  * noticing. The version is recorded at the start and compared at every resume.
  */

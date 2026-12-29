@@ -9,7 +9,7 @@ metadata:
 
 loep is de toolbox achter deze skills: hij meet en legt bewijs vast, een mens oordeelt en tekent. Twee skills, in deze volgorde:
 
-1. `nldd-a11y-audit`: maakt het onderzoek. Scripts verzamelen het bewijs, een taalmodel beoordeelt elk succescriterium met meetinstrumenten, een tweede beoordeling maakt elke bevinding opnieuw vanaf een verse pagina, en er komt een rapport uit waar een mens voor tekent. Daarna legt de organisatie per gebrek vast wat ze besluit.
+1. `nldd-a11y-audit`: laat loep het onderzoek maken, volgt de run en legt de uitkomst uit. Scripts verzamelen het bewijs, een taalmodel beoordeelt elk succescriterium met meetinstrumenten, een tweede beoordeling maakt elke bevinding opnieuw vanaf een verse pagina, en er komt een rapport uit waar een mens voor tekent. Daarna legt de organisatie per gebrek vast wat ze besluit.
 2. `nldd-a11y-statement`: maakt van een getekend onderzoek de toegankelijkheidsverklaring volgens het model dat sinds 1 oktober 2026 geldt, en het invulblad voor het register.
 
 Daarnaast is er `nldd-a11y-quick`: een snelle meting zonder taalmodel voor in een pipeline, die bij elke release zegt of de site slechter is geworden dan de vorige keer. Dat is geen onderzoek en geen grond voor een verklaring.

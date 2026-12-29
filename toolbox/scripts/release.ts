@@ -220,7 +220,7 @@ function tag(): void {
   git("tag", "--annotate", name, "--message", `loep ${version}`);
   git("push", "origin", name);
   execFileSync("gh", ["release", "create", name, "--title", `loep ${version}`, "--notes", notes, "--verify-tag"], { cwd: ROOT, stdio: "inherit" });
-  console.log(`${name} staat op GitHub. Zet in de marketplace (NederlandseDigitaleDienst/ai-plugins) bij nldd-a11y "ref": "${name}"; zie docs/plugin.md.`);
+  console.log(`${name} staat op GitHub. Zet in de marketplace (NederlandseDigitaleDienst/ai-plugins) bij nldd-a11y "ref": "${name}" en "sha": "${git("rev-parse", `${name}^{commit}`)}"; zie docs/plugin.md.`);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

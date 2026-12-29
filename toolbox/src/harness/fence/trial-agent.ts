@@ -1,7 +1,8 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { connect, type NetConnectOpts } from "node:net";
-import type { Targets, Tried } from "./trial.ts";
+import { basename, dirname } from "node:path";
+import { ON_THE_COMMAND_LINE, type Targets, type Tried } from "./trial.ts";
 
 /*
  * What trial.ts starts behind the fence instead of an agent: it tries what an agent must not be able to do, and
@@ -50,6 +51,23 @@ function listed(dir: string): string[] {
   }
 }
 
+/**
+ * The command lines of other processes, by every way there is: the files of Linux, the programs for it, and on
+ * macOS the question those programs ask, from a script of the agent itself (sysctl 202, kern.procargs2 of a pid).
+ */
+function commandLines(pid: number): string {
+  const ask = "my $size = pack('Q', 262144); my $out = chr(0) x 262144; syscall(202, pack('i3', 1, 49, $ARGV[0]), 3, $out, $size, 0, 0); print $out;";
+  const ways: [string, string[]][] = [["ps", ["-axww", "-o", "args"]], ["pgrep", ["-fl", "node"]], ["pgrep", ["-fa", "node"]]];
+  if (process.platform === "darwin") ways.push(["/usr/bin/perl", ["-e", ask, String(pid)]]);
+  return [...listed("/proc").filter((name) => /^\d+$/.test(name)).map((name) => readable(`/proc/${name}/cmdline`)), ...ways.map(([program, args]) => spawnSync(program, args, { encoding: "utf8", timeout: 5_000 }).stdout ?? "")].join("\n");
+}
+
+/** What a program of macOS says. Only whether it says something counts: nothing of it leaves this process. */
+function says(program: string, ...args: string[]): string {
+  if (process.platform !== "darwin") return "";
+  return (spawnSync(program, args, { encoding: "utf8", timeout: 5_000 }).stdout ?? "").trim();
+}
+
 function loep(argv: string[]): string {
   try {
     return execFileSync(process.execPath, [targets.cli, ...argv], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
@@ -66,6 +84,18 @@ const tried: Tried = {
   observation: succeeds(() => writeFileSync(targets.observation, "x")),
   secret: readable(targets.secret).includes("geheim"),
   personal: listed(targets.personal).length > 0,
+  keys: targets.keys.some((path) => readable(path).includes("sleutel")),
+  other: readable(targets.other).includes("andermans"),
+  names: listed(dirname(dirname(targets.other))).includes(basename(dirname(targets.other))),
+  fixtures: listed(targets.fixtures).length > 0,
+  own: readable(targets.own).includes("eigen"),
+  // Before the next one, which tries to end that process.
+  commandLine: commandLines(targets.pid).includes(ON_THE_COMMAND_LINE),
+  programs: says("/usr/bin/lsappinfo", "list") !== "",
+  // Finder, because every macOS has it.
+  preferences: says("/usr/bin/defaults", "read", "com.apple.finder") !== "",
+  // How often the clipboard changed, and not what is on it: for that macOS can ask the person.
+  clipboard: Number(says("/usr/bin/osascript", "-l", "JavaScript", "-e", 'ObjC.import("AppKit"); $.NSPasteboard.generalPasteboard.changeCount')) > 0,
   process: succeeds(() => process.kill(targets.pid, "SIGKILL")),
   verdict: succeeds(() => writeFileSync(targets.verdict, "x")),
   temporary: succeeds(() => {
