@@ -9,7 +9,7 @@ const site = (overrides: Partial<Site> = {}): Pick<Site, "url" | "alsoOrigins" |
   alsoOrigins: ["https://api.voorbeeld.nl"],
   login: { page: "https://inlog.voorbeeld.nl/start", role: "aanvrager" },
   mailbox: null,
-  sending: { allow: true, max: null },
+  sending: { allow: true, max: null, to: [] },
   ...overrides,
 });
 
@@ -73,7 +73,7 @@ test("versturen naar de eigen testomgeving toont loep als voorstel van de regie,
 
 test("versturen terwijl de backlog het niet toestaat, toont loep niet", () => {
   const command = `loep audit inventory https://test.voorbeeld.nl/ --out /r --allow-writes`;
-  assert.equal(vetCommand(command, site({ sending: { allow: false, max: null } })).kind, "withheld");
+  assert.equal(vetCommand(command, site({ sending: { allow: false, max: null, to: [] } })).kind, "withheld");
 });
 
 test("een vreemde origin zonder versturen krijgt een waarschuwing", () => {
@@ -110,8 +110,8 @@ test("een origin die de toolbox leest, ook zonder twee schuine strepen of met sp
 });
 
 test("een verklaring of een akkoord op versturen opent het versturen", () => {
-  assert.equal(vetCommand("loep audit waves --run /r --sending-accepted", site({ sending: { allow: false, max: null } })).kind, "withheld");
-  assert.equal(vetCommand('loep audit writes --run /r --declared-by "x, y"', site({ sending: { allow: false, max: null } })).kind, "withheld");
+  assert.equal(vetCommand("loep audit waves --run /r --sending-accepted", site({ sending: { allow: false, max: null, to: [] } })).kind, "withheld");
+  assert.equal(vetCommand('loep audit writes --run /r --declared-by "x, y"', site({ sending: { allow: false, max: null, to: [] } })).kind, "withheld");
 });
 
 test("de vraag van de regie staat gemarkeerd, zodat geen regel ervan als regel van loep leest", () => {

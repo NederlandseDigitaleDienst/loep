@@ -1,15 +1,15 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { delimiter, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { IDLE_SESSION_FILE, LOGIN_SESSION_FILE, RUN_SECRETS_FILE } from "../../lib/login.ts";
 import { MAIL_PRIVATE } from "../../lib/mailbox.ts";
 import { WORK_DIR } from "../../lib/workdir.ts";
 import { gateDir } from "../model-gate.ts";
-import { ownConfigHome } from "../opencode-config.ts";
 import { userAuthFile } from "../opencode-data.ts";
 import { gitCeilings, ownProject } from "../own-project.ts";
 import { homeDir, repoRoot, stateDir } from "../paths.ts";
+import { closedAtWork, readingOf } from "./reading.ts";
 import { AGENT_DIRS, realPathOf, within, type Policy, type Role } from "./policy.ts";
 
 /*
@@ -41,14 +41,24 @@ export const MARK = "aan";
 export const OFF_THE_AGENT = ["LOEP_IMAP_USER", "LOEP_IMAP_PASSWORD", "LOEP_IMAP_ADDRESS", "SSH_AUTH_SOCK", "SSH_AGENT_PID", "LOEP_STARTED"];
 
 /**
- * What in a home most often holds a key, a login or a history. No complete list and no wall: an agent reads the
- * rest of the disk. It takes away what a manipulated agent would look for first.
+ * What in a home most often holds a key, a login or a history. The home is closed already (reading.ts); this is a
+ * second wall, for a home that cannot be closed as a whole, such as the root of the disk.
  */
 const SECRETS = [
+  // Keys and logins of programs.
   ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".password-store", ".netrc", ".npmrc", ".pypirc", ".git-credentials", ".vault-token",
-  ".config/gh", ".config/gcloud", ".config/git/credentials", ".config/op", ".config/google-chrome", ".config/chromium", ".mozilla",
-  ".bash_history", ".zsh_history", ".local/share/fish/fish_history", ".local/share/keyrings",
-  "Library/Keychains", "Library/Cookies", "Library/Messages", "Library/Mail", "Library/Safari", "Library/Application Support/Google/Chrome", "Library/Application Support/Firefox",
+  ".pgpass", ".my.cnf", ".terraform.d", ".terraformrc", ".cargo/credentials", ".cargo/credentials.toml", ".gem/credentials", ".gradle/gradle.properties",
+  ".m2/settings.xml", ".m2/settings-security.xml", ".local/share/keyrings", ".local/share/uv/credentials",
+  ".config/gh", ".config/glab-cli", ".config/hub", ".config/gcloud", ".config/doctl", ".config/git/credentials", ".config/op", ".config/rclone", ".config/sops", ".config/containers/auth.json",
+  // The agents of the person themselves. Those of loep have a login and a configuration of their own.
+  ".claude.json", ".claude/.credentials.json", ".claude/settings.json", ".claude/settings.local.json", ".codex/auth.json", ".codex/config.toml",
+  ".config/opencode/opencode.json", ".config/opencode/opencode.jsonc", ".config/opencode/config.json",
+  // What the person typed.
+  ".bash_history", ".bash_sessions", ".zsh_history", ".zsh_sessions", ".local/share/fish/fish_history", ".python_history", ".node_repl_history", ".psql_history", ".mysql_history", ".sqlite_history",
+  // Browsers, mail and messages.
+  ".mozilla", ".thunderbird", ".config/google-chrome", ".config/chromium", ".config/BraveSoftware", ".config/microsoft-edge", ".config/vivaldi", ".config/Slack", ".config/Signal", ".config/Claude", ".config/Code",
+  "Library/Keychains", "Library/Cookies", "Library/HTTPStorages", "Library/WebKit", "Library/Messages", "Library/Mail", "Library/Safari", "Library/Thunderbird",
+  ...["Google/Chrome", "Chromium", "Firefox", "BraveSoftware", "Microsoft Edge", "Arc", "Vivaldi", "Slack", "Signal", "Claude", "Code"].map((name) => `Library/Application Support/${name}`),
 ];
 
 /**
@@ -97,6 +107,8 @@ export interface FenceOptions {
   compares?: string | undefined;
   /** The site of the run, for the regie: the only origins an inventory may be of. */
   origins?: string[] | undefined;
+  /** The evaluation of an earlier audit that the person named, for the regie. */
+  previous?: string | null | undefined;
 }
 
 export interface Fence {
@@ -115,13 +127,16 @@ function programOnPath(name: string, env: NodeJS.ProcessEnv): string {
   throw new Error(`${name} is niet gevonden`);
 }
 
+/** The transcript, the log and the brief: OpenCode reads the brief again at every question, so an agent that could write it could change her own rules. */
+const LOEP_WRITES = ["transcript.jsonl", "loep.log", "opdracht.md"];
+
 /** What only loep writes inside the folders an agent may write: made here, because what is not there cannot be closed. */
 function keptOf(work: string | null): string[] {
   if (work === null) return [];
   // The transcript and the log of the site are in the work folder of the regie, and are what a person reads back.
-  for (const name of ["transcript.jsonl", "loep.log"]) writeFileSync(join(work, name), "", { flag: "a", mode: 0o600 });
+  for (const name of LOEP_WRITES) writeFileSync(join(work, name), "", { flag: "a", mode: 0o600 });
   mkdirSync(join(work, "commands"), { recursive: true, mode: 0o700 });
-  return ["transcript.jsonl", "loep.log", "commands"].map((name) => join(work, name));
+  return [...LOEP_WRITES, "commands"].map((name) => join(work, name));
 }
 
 const present = (paths: string[]): string[] => paths.filter((path) => existsSync(path)).map(realPathOf);
@@ -135,6 +150,8 @@ function claudeHome(dir: string): string[] {
   for (const [name, empty] of files) if (!existsSync(join(dir, name))) writeFileSync(join(dir, name), empty, { mode: 0o600 });
   return [...folders, ...files.map(([name]) => join(dir, name))];
 }
+
+const entriesOf = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir) : []);
 
 /** Put the fence in front of the agent that starts with `env`. The caller closes it once that process is gone. */
 export function fence(env: NodeJS.ProcessEnv, options: FenceOptions): Fence {
@@ -171,16 +188,27 @@ export function fence(env: NodeJS.ProcessEnv, options: FenceOptions): Fence {
     // The login of the person is a link in the data folder, and OpenCode renews it through that link.
     write.push(...[env["XDG_DATA_HOME"], userAuthFile(env)].filter((path) => path !== undefined));
     // What OpenCode installs is code that the OpenCode of the person runs as well: only while there is no site.
+    // Its configuration folder stays closed to it here too. In one it may write in, it first installs the packages
+    // for a plugin, which the plugin of loep does not use, and the question before a run waited for that until its limit.
     if (options.role === "probe") {
       const cache = join(env["XDG_CACHE_HOME"] || join(home, ".cache"), "opencode");
       mkdirSync(cache, { recursive: true });
-      write.push(cache, ownConfigHome());
+      write.push(cache);
     }
   }
+  const box = realPathOf(mkdtempSync(join(tmpdir(), "loep-grens-")));
+  mkdirSync(join(box, "io"), { mode: 0o700 });
+  mkdirSync(join(box, "tmp"), { mode: 0o700 });
+  const reading = readingOf({ env, agent: options.agent, role: options.role, program, run: options.run, cwd: options.cwd, write: present(write), tmp: join(box, "tmp") });
+  // An agent can need something in one of these, such as a program the desktop app of Claude brought or a key its configuration names. The rest of that place is closed all the same.
+  const needsIt = (secret: string): boolean => reading.open.some((path) => within(path, secret)) || write.some((dir) => within(secret, realPathOf(dir)));
   const hide = [
-    ...SECRETS.filter((name) => !(loginInKeychain && name === "Library/Keychains")).map((name) => join(home, name)),
-    ...(existsSync(home) ? readdirSync(home) : []).filter((name) => /^\.env(\b|$)/.test(name)).map((name) => join(home, name)),
+    ...SECRETS.map((name) => join(home, name)).filter((path) => !needsIt(realPathOf(path))),
+    ...entriesOf(home).filter((name) => /^\.env(\b|$)/.test(name)).map((name) => join(home, name)),
     join(homeDir(), "secrets"),
+    ...(within(cwd, state) ? closedAtWork(options.role, cwd) : []),
+    // Of the keychains an agent only needs the one with its login, not those of the other programs next to it.
+    ...(loginInKeychain ? entriesOf(join(home, "Library/Keychains")).filter((name) => !/^(login\.keychain|\.fl)/.test(name)).map((name) => join(home, "Library/Keychains", name)) : []),
     // The token with which the request gate knows a route of loep.
     gateDir(env),
     ...(run === null ? [] : [LOGIN_SESSION_FILE, IDLE_SESSION_FILE, RUN_SECRETS_FILE, MAIL_PRIVATE].map((name) => join(run, name))),
@@ -190,9 +218,6 @@ export function fence(env: NodeJS.ProcessEnv, options: FenceOptions): Fence {
   const used = [repoRoot, homeDir(), cwd, program, process.execPath, ...(run === null ? [] : [run])].flatMap((path) => [path, realPathOf(path)]);
   const personal = PERSONAL.map((name) => join(realPathOf(home), name)).filter((folder) => !used.some((path) => within(path, folder)));
 
-  const box = realPathOf(mkdtempSync(join(tmpdir(), "loep-grens-")));
-  mkdirSync(join(box, "io"), { mode: 0o700 });
-  mkdirSync(join(box, "tmp"), { mode: 0o700 });
   const policy: Policy = {
     agent: options.agent,
     program,
@@ -207,7 +232,9 @@ export function fence(env: NodeJS.ProcessEnv, options: FenceOptions): Fence {
     // Also what is not there yet: on macOS a rule for a path holds for what comes to be there.
     hide: hide.map(realPathOf),
     personal,
+    ...reading,
     origins: (options.origins ?? []).map((address) => new URL(address).origin),
+    previous: options.previous ? realPathOf(dirname(options.previous)) : null,
   };
   return {
     // OpenCode takes PWD for the folder it works in, and indexes it. Without this it is the folder loep was started from.

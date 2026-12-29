@@ -155,7 +155,7 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          weighing, the writer and the reader of the summary, and a recheck. The model has to
                                          read a number in a picture first. The log goes into agent-logs/ in the run (for a
                                          recheck beside its task), the final text of the agent to stdout; non-zero exit when
-                                         the agent gave no answer. In Claude Code a subagent does the same
+                                         the agent gave no answer
   estimate --run <run> [--at-once <n>] [--groups] [--json]
                                          The expected time per part and in total, computed from the inventory (sharper after
                                          sample, explore and the sweep), next to what the run measured so far. --at-once is the
@@ -307,6 +307,10 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          reads the evidence unpacks a packed run by itself before it starts
   voiceover start|status|read|stop|setup Optional, outside an evaluation: a real screen reader (VoiceOver in a virtual Mac) as a
                                          second source next to session speak; loep audit voiceover --help
+  check-tools                            Which tools, packages and browsers this machine has, and in which version: just doctor, which
+                                         an agent behind the fence cannot run itself
+  running --run <run>                    Which commands of loep still work on this run, and for how long: an agent, the waves, the
+                                         sweep. Shows nothing of other runs and other processes
 
 Options:
   --max-pages <n>   Upper bound on pages to visit (default 200)
@@ -386,7 +390,7 @@ const DEV_USAGE = `loep dev <verb> [options]
   usage                                  Outside an evaluation: tokens per agent from the transcripts of a workflow,
                                          for compare-variants --usage; loep dev usage --help
   meting [--set gebreken|lastig] [--sites <n>] [--only <site>] [--new]
-                                         Outside an evaluation: measure loep on its own test sites, with a regie and the skill,
+                                         Outside an evaluation: measure loep on its own test sites, with a regie,
                                          in a backlog of its own. Needs a running test site: just testsite (for
                                          --set lastig: just testsite-lastig)
 `;
@@ -585,7 +589,7 @@ async function main(): Promise<void> {
   }
   // `gaps` and `feedback` read the verdicts and the evaluation of finished runs and nothing else of them: they need no permission to write and no login.
   // A recheck only reads the run and writes in a folder of its own; its session runs in that folder, not here.
-  const readsOnly = command === "gaps" || command === "feedback" || command === "contribute" || command === "handout" || command === "recheck" || command === "check-recheck" || command === "timeline";
+  const readsOnly = command === "gaps" || command === "feedback" || command === "contribute" || command === "handout" || command === "recheck" || command === "check-recheck" || command === "timeline" || command === "running";
   // A sealed run is final. A step that measures in it or records a step in its manifest refuses
   // before it starts: no browser, no agent, nothing written. These refuse on any run with a seal,
   // also one that no longer matches: measuring again means opening the seal on purpose. What is
@@ -1469,6 +1473,15 @@ async function main(): Promise<void> {
       else if (target === "stop") process.exitCode = await voiceoverStop({ force: values.force, run: values.run });
       else if (target === "setup") process.exitCode = await voiceoverSetup();
       else throw new Error(`voiceover kent start, status, read, stop en setup, niet "${target}"`);
+      break;
+    }
+    case "running": {
+      if (!values.run) throw new Error("running vraagt --run <run>");
+      process.stdout.write(`${(await import("./commands/running.ts")).runningLinesNl(values.run).join("\n")}\n`);
+      return;
+    }
+    case "check-tools": {
+      process.exitCode = await (await import("./commands/check-tools.ts")).checkTools();
       break;
     }
     default:
