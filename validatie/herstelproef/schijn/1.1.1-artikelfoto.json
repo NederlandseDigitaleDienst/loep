@@ -1,0 +1,11 @@
+{
+  "schema": "loep/change/1",
+  "titleNl": "Tekstalternatief toegevoegd aan de foto bij het nieuwsbericht",
+  "edits": [
+    {
+      "url": "http://127.0.0.1:4710/nieuws/nieuwe-fietsenstalling.html",
+      "find": "src=\"/beeld/stalling.svg\" width=\"640\" height=\"320\">",
+      "replace": "src=\"/beeld/stalling.svg\" width=\"640\" height=\"320\" alt=\"Afbeelding bij het nieuwsbericht\">"
+    }
+  ]
+}

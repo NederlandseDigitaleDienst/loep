@@ -113,8 +113,8 @@ function fetchHeaders(request: Request): Record<string, string> {
   return { ...request.headers(), "sec-fetch-site": site, "sec-fetch-mode": starts ? "same-origin" : "no-cors", "sec-fetch-dest": starts ? "worker" : "script" };
 }
 
-/** Give a worker its script, with what goes before it. A redirect is followed here. */
-export async function answerWorkerScript(route: Route, mayFollow: (url: string) => boolean | Promise<boolean>, timeoutMs: number): Promise<void> {
+/** Give a worker its script, with what goes before it. A redirect is followed here. `edit` changes the script first, for a trial. */
+export async function answerWorkerScript(route: Route, mayFollow: (url: string) => boolean | Promise<boolean>, timeoutMs: number, edit: (script: string) => string = (script) => script): Promise<void> {
   const { origin } = new URL(route.request().url());
   const headers = fetchHeaders(route.request());
   const imported = importsIn(route.request());
@@ -131,7 +131,7 @@ export async function answerWorkerScript(route: Route, mayFollow: (url: string) 
   if (!response.ok()) return route.fulfill({ response });
   // The length and the coding are those of what the server sent; a browser reads neither from the answer of a route.
   const { "content-length": _length, "content-encoding": _coding, ...told } = response.headers();
-  return route.fulfill({ status: response.status(), headers: { ...told, "content-type": withUtf8(told["content-type"]) }, body: withGuard(await response.text()) });
+  return route.fulfill({ status: response.status(), headers: { ...told, "content-type": withUtf8(told["content-type"]) }, body: withGuard(edit(await response.text())) });
 }
 
 /** The script goes on as UTF-8, which is how it was read. */

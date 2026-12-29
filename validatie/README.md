@@ -6,7 +6,7 @@ De map `ijkset/` is van een andere soort: daar staat hoe vaak de regelsets en de
 
 In `deskundigen/` staat wat er klaarligt voor de vergelijking met onderzoeken van deskundigen: het protocol als concept, de drempels als voorstel en het rekenwerk. Er is nog niet mee gemeten. Zie [deskundigen/README.md](deskundigen/README.md).
 
-De map `weging/` zegt hoe de stap is gemeten die per bevinding vastlegt wie ze hindert en waar de ernst uit volgt: hoe vaak de ernst gelijk uitkomt bij herhaling, en wat daarbij niet is getoetst. Zie [weging/README.md](weging/README.md).
+De map `weging/` zegt hoe de stap is gemeten die per bevinding vastlegt wie ze hindert en waar de ernst uit volgt: hoe vaak de ernst gelijk uitkomt bij herhaling, en wat daarbij niet is getoetst. Zie [weging/README.md](weging/README.md). In `herstelproef/` staat hoe goed `dev try` een oplossing van een schijnoplossing onderscheidt. Zie [herstelproef/README.md](herstelproef/README.md).
 
 De map `versies/` zegt per versie van loep wanneer die het laatst als geheel is gemeten, waartegen en wat daar uitkwam, in een bestand `<versie>.json`:
 
