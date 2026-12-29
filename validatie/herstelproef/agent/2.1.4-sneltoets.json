@@ -1,0 +1,21 @@
+{
+  "schema": "loep/change/1",
+  "titleNl": "Laat de sneltoetsen alleen werken samen met Alt en Shift",
+  "edits": [
+    {
+      "url": "http://127.0.0.1:4710/site.js",
+      "find": "if (event.ctrlKey || event.metaKey || event.altKey) return;",
+      "replace": "// Alt+Shift+Z and Alt+Shift+C: a single letter would also fire during speech input.\n    if (!event.altKey || !event.shiftKey || event.ctrlKey || event.metaKey) return;"
+    },
+    {
+      "url": "http://127.0.0.1:4710/site.js",
+      "find": "if (event.key === 'z') {",
+      "replace": "if (event.code === 'KeyZ') {"
+    },
+    {
+      "url": "http://127.0.0.1:4710/site.js",
+      "find": "if (event.key === 'c' && chatPanel && chatPanel.hidden) openChat(false);",
+      "replace": "if (event.code === 'KeyC' && chatPanel && chatPanel.hidden) {\n      event.preventDefault();\n      openChat(false);\n    }"
+    }
+  ]
+}

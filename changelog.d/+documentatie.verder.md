@@ -1,0 +1,1 @@
+De documentatie klopt weer met wat loep nu doet. Nieuw is hoe je de plugin bijwerkt en automatisch bijwerken aanzet: dat staat standaard uit, en na elke update moet `just install` opnieuw. De README noemt de cijfers van de laatste meting, ook wat loep miste. `just release-tag` noemt naast de tag ook de commit, voor `sha` in de marketplace.

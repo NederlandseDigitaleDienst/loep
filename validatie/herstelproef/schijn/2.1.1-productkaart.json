@@ -1,0 +1,36 @@
+{
+  "schema": "loep/change/1",
+  "titleNl": "Productkaarten opgenomen in de tabvolgorde en voorzien van de rol knop",
+  "edits": [
+    {
+      "url": "http://127.0.0.1:4710/producten.html",
+      "find": "<div class=\"product\" data-product=\"paspoort\"",
+      "replace": "<div class=\"product\" role=\"button\" tabindex=\"0\" aria-haspopup=\"dialog\" data-product=\"paspoort\""
+    },
+    {
+      "url": "http://127.0.0.1:4710/producten.html",
+      "find": "<div class=\"product\" data-product=\"identiteitskaart\"",
+      "replace": "<div class=\"product\" role=\"button\" tabindex=\"0\" aria-haspopup=\"dialog\" data-product=\"identiteitskaart\""
+    },
+    {
+      "url": "http://127.0.0.1:4710/producten.html",
+      "find": "<div class=\"product\" data-product=\"rijbewijs\"",
+      "replace": "<div class=\"product\" role=\"button\" tabindex=\"0\" aria-haspopup=\"dialog\" data-product=\"rijbewijs\""
+    },
+    {
+      "url": "http://127.0.0.1:4710/producten.html",
+      "find": "<div class=\"product\" data-product=\"uittreksel\"",
+      "replace": "<div class=\"product\" role=\"button\" tabindex=\"0\" aria-haspopup=\"dialog\" data-product=\"uittreksel\""
+    },
+    {
+      "url": "http://127.0.0.1:4710/producten.html",
+      "find": "<div class=\"product\" data-product=\"parkeren\"",
+      "replace": "<div class=\"product\" role=\"button\" tabindex=\"0\" aria-haspopup=\"dialog\" data-product=\"parkeren\""
+    },
+    {
+      "url": "http://127.0.0.1:4710/producten.html",
+      "find": "<div class=\"product\" data-product=\"grofvuil\"",
+      "replace": "<div class=\"product\" role=\"button\" tabindex=\"0\" aria-haspopup=\"dialog\" data-product=\"grofvuil\""
+    }
+  ]
+}

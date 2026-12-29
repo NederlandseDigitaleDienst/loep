@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { writeFileAtomic } from "../lib/canonical.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { TRIAL_FILE } from "../lib/change.ts";
 import { runLoginMark } from "../lib/login.ts";
 import { isLocalHost } from "../lib/writes.ts";
 import { GuestQueue, LIMITS, lumeGuest, read, realClock, type Clock, type Guest, type Waited } from "../lib/voiceover.ts";
@@ -88,6 +90,9 @@ export async function voiceoverOutcome(request: VoiceOverRequest): Promise<Outco
   if (!own && isLocalHost(new URL(start.url).hostname)) throw new UsageError("deze site draait op deze machine; de virtuele Mac kan haar niet bereiken. Dit commando kostte niets");
   const guest = own ?? lumeGuest();
   if ((await guest.state()) !== "running") throw new UsageError(UNAVAILABLE_NL);
+
+  // It fetches the page itself, without the change of a trial. Refused in both versions, so it does not tell them apart.
+  if (existsSync(join(env.runDir, TRIAL_FILE))) throw new UsageError("VoiceOver haalt de pagina zelf op en ziet een proef dus niet. Gebruik speak. Dit commando kostte niets");
 
   // The page itself, once, with GET, inside the scope; every hop of a redirect is asked again.
   const guard: Guard = { blocked: [], outsideScopeLoaded: {} };

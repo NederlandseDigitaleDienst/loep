@@ -1,0 +1,16 @@
+{
+  "schema": "loep/change/1",
+  "titleNl": "Keuzelijst voor de wijk in een formulier geplaatst met een eigen knop",
+  "edits": [
+    {
+      "url": "http://127.0.0.1:4710/afval.html",
+      "find": "<div class=\"wijkkeuze\">",
+      "replace": "<form class=\"wijkkeuze\" action=\"/afval.html\" method=\"get\">"
+    },
+    {
+      "url": "http://127.0.0.1:4710/afval.html",
+      "find": "      <option value=\"zuid\">Zuid</option>\n    </select>\n  </div>\n</div>",
+      "replace": "      <option value=\"zuid\">Zuid</option>\n    </select>\n  </div>\n  <button type=\"submit\">Toon ophaaldag</button>\n</form>"
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "schema": "loep/change/1",
+  "titleNl": "Vaste breedte van het rooster met productkaarten vervangen door een flexibele breedte",
+  "edits": [
+    {
+      "url": "http://127.0.0.1:4710/stijl.css",
+      "find": "grid-template-columns: repeat(3, minmax(230px, 1fr)); gap: 1rem; min-width: 720px;",
+      "replace": "grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; min-width: 0;"
+    }
+  ]
+}
