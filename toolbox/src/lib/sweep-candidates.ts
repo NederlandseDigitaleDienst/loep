@@ -18,7 +18,7 @@ export type SweepCandidate = Omit<Candidate, "id">;
 
 /**
  * Candidates for 4.1.3 from sending a filled-in form: each message whose region was hidden or not in the page before,
- * with the focus elsewhere. The judge listens to them with `loep audit voiceover`: the role alone is no proof that the
+ * with the focus elsewhere. The judge listens to them with `loep session voiceover`: the role alone is no proof that the
  * message is read.
  */
 export function submitCandidates(run: RunData): SweepCandidate[] {
@@ -37,7 +37,7 @@ export function submitCandidates(run: RunData): SweepCandidate[] {
         page,
         where: `"${message.text.slice(0, 80)}" in ${message.where}, na versturen van het ingevulde formulier in toestand ${state.id} (${after.submitControl ?? "verzonden zonder knop"})`,
         evidence: state.files["timeLimitsAfterSubmit"] ? [state.files["timeLimitsAfterSubmit"]] : [],
-        noteNl: `De melding verschijnt na versturen, maar ${why}; beluister haar met loep audit voiceover.`,
+        noteNl: `De melding verschijnt na versturen, maar ${why}; beluister haar met loep session voiceover.`,
         support: "gemeten",
       });
     }
