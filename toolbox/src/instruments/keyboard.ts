@@ -20,6 +20,8 @@ export interface TabWalkOptions {
   maxStops?: number;
   /** Selector chain of the element to start after; without it the walk goes on from where focus is. */
   from?: string[];
+  /** With `from`: the element itself is the first stop of the walk, measured as the others are. */
+  startIsStop?: boolean;
   /**
    * Start at the top of the document, also when the page put focus somewhere itself on load,
    * such as in a search field: otherwise everything before that element is never reached.
@@ -281,8 +283,11 @@ async function walkWithTab(page: Page, options: TabWalkOptions): Promise<Record<
   // How a complete walk ended: focus came back to the first stop, or it left the document. A walk
   // that did not start at the top and left the document has only seen the part after its start.
   let completedBy: "back-at-first-stop" | "left-document" | null = null;
+  // The element the walk starts on is its first stop when it took the focus. A key makes the browser draw the focus as it
+  // does for a keyboard user; Shift alone moves nothing. Going back to come onto it with Tab would leave a menu it opened, and close that.
+  const onStart = options.startIsStop === true && startPath !== null && startPath.join(" >>> ") === options.from?.join(" >>> ");
   for (let index = 0; index < maxStops; index++) {
-    await page.keyboard.press("Tab");
+    await page.keyboard.press(index === 0 && onStart ? "Shift" : "Tab");
     if (index === 0) await started?.();
     let state = await call<(Record<string, unknown> & { path: string[] }) | null>(page, "focusState");
     let afterFocusLoss = false;

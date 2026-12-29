@@ -967,31 +967,6 @@ interface Focused {
   text: string;
 }
 
-const focusedNow = (context: Context): Promise<Focused | null> =>
-  context.surface.page.evaluate(() => (window as unknown as { __loep: { focusState: () => Focused | null } }).__loep.focusState()).then((state) => (state ? { path: state.path, tag: state.tag, text: state.text } : null));
-
-/**
- * Where the walk has to start so that its first Tab lands on the element given with --from:
- * on the stop before it ("before"), or at the top when it is the first stop of the page
- * ("top"). When the stop before it does not keep focus there is no such place: the walk then
- * starts after the element and the element is put in front as a stop ("after"). Undefined
- * when the element does not take focus at all; the walk goes on from where focus is.
- */
-async function startOfWalk(context: Context, firstPredicted: string | null): Promise<{ kind: "before"; path: string[] } | { kind: "top" } | { kind: "after" } | undefined> {
-  const { page } = context.surface;
-  const took = await page.evaluate((chain) => {
-    const library = (window as unknown as { __loep: { resolve: (chain: string[]) => HTMLElement | null; deepActiveElement: () => HTMLElement | null } }).__loep;
-    const element = library.resolve(chain);
-    element?.focus();
-    return element !== null && library.deepActiveElement() === element;
-  }, context.target!.path);
-  if (!took) return undefined;
-  await page.keyboard.press("Shift+Tab");
-  const before = await focusedNow(context);
-  if (before && where(before.path) !== where(context.target!.path)) return { kind: "before", path: before.path };
-  return firstPredicted === where(context.target!.path) ? { kind: "top" } : { kind: "after" };
-}
-
 export const taborderWith = (raw: Handler, single: Handler, command: string): Handler => async (context, args, options) => {
   if (!context.services) return single(context, args, options);
   const browsers = browsersOf(context);
@@ -1001,10 +976,8 @@ export const taborderWith = (raw: Handler, single: Handler, command: string): Ha
   const max = Math.min(WALK_CAP, Math.max(1, Number(options.max ?? WALK_CAP) || WALK_CAP));
   await ensureHelpers(page);
   // The prediction is made on the page as it is before any key is pressed.
-  let firstOfPage: string | null = null;
   const predict = async (): Promise<TabOrder> => {
     const order = await predictedOrder(page);
-    firstOfPage = order.stops[0]?.where ?? null;
     if (!from) return order;
     const at = order.stops.findIndex((stop) => stop.where === from);
     if (at >= 0) return { ...order, stops: order.stops.slice(at) };
@@ -1051,25 +1024,11 @@ export const taborderWith = (raw: Handler, single: Handler, command: string): Ha
   ].filter((slow): slow is Slow => slow !== null).map((slow) => ({ ...slow, graceMs: WALK_GRACE_MS }));
   // The second browsers start now and walk while Chromium does.
   await prestart(context, slows);
-  // With --from the walk includes the element itself: it starts one stop earlier.
-  let walkContext = context;
-  let putInFront = false;
-  if (context.target) {
-    const start = await startOfWalk(context, firstOfPage);
-    if (start?.kind === "before") walkContext = { ...context, target: { ...context.target, path: start.path } };
-    else if (start?.kind === "top") walkContext = { ...context, target: null };
-    else if (start?.kind === "after") putInFront = true;
-  }
   const started = Date.now();
-  const walked = await raw(walkContext, args, { ...options, max: String(putInFront ? Math.max(1, max - 1) : max) });
+  const walked = await raw(context, args, { ...options, max: String(max) });
   const result = walked.result as { outcome: string; stops: WalkStop[]; initialFocus?: Focused | null };
   // With --from, what had focus before the first Tab is where the walk was put, not a stop of its own.
   if (context.target) result.initialFocus = null;
-  if (putInFront && context.target) {
-    // The start element could not be reached with Tab from the stop before it; it is a stop all the same, measured by `focus`.
-    const target = context.target;
-    result.stops.unshift({ ref: target.ref, path: target.path, tag: target.tag, role: null, text: target.text, inViewport: true, coveredBy: null, focusPixelShare: null, indicatorRatio: null, focusNotMeasured: `begin van de wandeling; meet met focus ${target.ref}` });
-  }
   await completeWalk(context, result.stops);
   const reached = new Set(result.stops.map((stop) => where(stop.path)));
   const kindList = [...new Set([...reached, ...(predicted.ok ? predicted.value.result.stops.map((stop) => stop.where.split(" | ")[0]!) : [])])];
@@ -1093,6 +1052,19 @@ export const taborderWith = (raw: Handler, single: Handler, command: string): Ha
     const shownAfter = await shownNow();
     if (!again || !shownAfter) swapNotRead = true;
     if (shownAfter) for (const stop of predicted.value.result.stops) if (!reached.has(stop.where) && !shownAfter.has(stop.where) && !kinds.has(stop.where)) kinds.set(stop.where, "changed");
+    // Still in the page and no longer shown: nothing took its place, it closed. A menu that closes when focus is elsewhere does that.
+    const gone = predicted.value.result.stops.map((stop) => stop.where).filter((place) => !reached.has(place) && kinds.get(place) === "changed");
+    const closed = await page.evaluate((places) => {
+      const helpers = (window as unknown as { __loepm: { resolveWhere: (place: string) => Element | null } }).__loepm;
+      return places.map((place) => {
+        const element = helpers.resolveWhere(place);
+        return element !== null && typeof element.checkVisibility === "function" && !element.checkVisibility({ visibilityProperty: true });
+      });
+    }, gone).catch(() => null); // empty: `swapNotRead` says so
+    if (closed === null) swapNotRead = true;
+    gone.forEach((place, index) => {
+      if (closed?.[index]) kinds.set(place, "hidden");
+    });
   }
 
   // "Completed" is only true when focus came round to the start or left the page after the last stop there is.
@@ -1143,15 +1115,19 @@ export const taborderWith = (raw: Handler, single: Handler, command: string): Ha
       ...(result.initialFocus && !reached.has(where(result.initialFocus.path)) ? [`focus stond al op ${short(where(result.initialFocus.path), 60)} voordat Tab werd ingedrukt en kwam er niet op terug; het telt mee als stop`] : []),
       ...(leftOut.length > 0 ? [`tabbable: ${leftOut.length} voorspelde stops niet meegeteld, want ${[...new Set(leftOut.map((stop) => blocked.get(stop.where)))].slice(0, 3).join("; ")}`] : []),
     ];
+    const closed = predicted.ok ? predicted.value.result.stops.filter((stop) => kinds.get(stop.where) === "hidden") : [];
     const covered = result.stops.filter((stop) => stop.coveredWhere).length;
     return {
-      result: { ...measured, orders: comparison.groups, knownDifferences: comparison.known, leftOut: leftOut.map((stop) => ({ where: stop.where, reason: blocked.get(stop.where) })), notReached, ...(lost ? { focusLost: { after: lost.after, next: lost.next.where, throwsAway: lost.throwsAway, remaining: lost.remaining.map((stop) => stop.where) } } : {}) },
+      result: { ...measured, orders: comparison.groups, knownDifferences: comparison.known, leftOut: leftOut.map((stop) => ({ where: stop.where, reason: blocked.get(stop.where) })), notReached, ...(closed.length > 0 ? { closedDuringWalk: closed.map((stop) => stop.where) } : {}), ...(lost ? { focusLost: { after: lost.after, next: lost.next.where, throwsAway: lost.throwsAway, remaining: lost.remaining.map((stop) => stop.where) } } : {}) },
       print: {
         outcome,
         ...(lost
           ? { stopped: `focus verdween na ${short(lost.after, 60)}: de volgende stop volgens de DOM is ref ${lost.nextRef ?? "?"} ${lost.next.tag} "${short(lost.next.text, 30)}"${lost.throwsAway ? ", en die gooit focus weg zodra hij die krijgt" : ""}; daarna zijn nog ${lost.remaining.length - 1} stops niet bereikt. De wandeling is dus niet rond. Ga verder met taborder --from <ref van de stop daarna>` }
           : {}),
         stops: result.stops.map(stopLine),
+        ...(closed.length > 0
+          ? { notMeasured: `${closed.length} stops waren te zien toen de wandeling begon en werden verborgen voordat Tab er kwam: ${closed.slice(0, MAX_NOT_REACHED).map((stop) => `${stop.tag} "${short(stop.text, 28)}"`).join(", ")}${closed.length > MAX_NOT_REACHED ? ` (+${closed.length - MAX_NOT_REACHED})` : ""}. Dit zegt niet dat Tab ze overslaat. Gaat het om een menu of paneel, open dat dan opnieuw, laat de focus op de knop ervan staan en loop vanaf daar: taborder --from <ref van die knop>, of druk zelf op Tab` }
+          : {}),
         ...(result.outcome === "limit-reached" ? { truncated: `afgekapt na ${result.stops.length} stops (--max, hoogstens ${WALK_CAP}); de pagina heeft er meer, en de methoden zijn over deze stops vergeleken` } : {}),
         ...(covered > 0 ? { covered: `${covered} stops liggen onder een ander element; daar zegt "geen verandering" niets over de focusindicator` } : {}),
         images: (walked.print as { images?: string }).images,

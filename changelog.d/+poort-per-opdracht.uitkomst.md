@@ -1,0 +1,1 @@
+Bekijken meer agents de beelden voor de bewijspoort, dan controleert elke agent alleen zijn eigen antwoorden (`audit check-gate --part`). Eerder wachtte de eerste tot de laatste klaar was, soms zes minuten. De regie controleert daarna nog steeds alle antwoorden samen.

@@ -79,7 +79,7 @@ export const COMPARE_EXAMPLES: readonly CompareExample[] = [
     criterion: "3.3.1",
     class: "discutabel",
     situationNl: "In een berichtvenster doet de verzendknop niets als het berichtveld leeg is: geen melding, geen verandering.",
-    reasonNl: "Twee teksten van W3C wijzen elk een kant op. De definitie van invoerfout in WCAG is informatie die de gebruiker gaf en die niet wordt aanvaard, en een leeg veld gaf niets. Techniek G83 noemt een verplicht veld dat niet is ingevuld wel een fout die in tekst moet worden gemeld.",
+    reasonNl: "WCAG rekent informatie die de pagina vereist en die de gebruiker wegliet tot de invoerfouten, en techniek G83 vraagt daar een melding in tekst. Of een leeg bericht zo'n fout is, zegt W3C niet: het veld is niet als verplicht aangeduid, en er is niets ingevuld dat verloren gaat.",
     resembles: [/leeg|lege/i, /niets|geen melding|zegt niets|stil/i],
   },
 ];

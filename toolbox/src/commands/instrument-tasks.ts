@@ -65,10 +65,12 @@ import {
   outsideScopePointProblems,
   sessionOfObservation,
   webOriginOf,
+  passedOnPlace,
   passedOnPointNl,
   SENDING_BUDGET_OUT,
   NOT_SENT,
   VERDICT_RULES_VERSION,
+  decisionRuleProblems,
 } from "../lib/verdict.ts";
 import { CRITERIA, criterionById } from "../lib/wcag.ts";
 import { agentLoginNl } from "../lib/login.ts";
@@ -174,6 +176,11 @@ export interface InstrumentTask {
     earlier?: string[];
     /** Asked for with `--again`: its points stay as they were asked for, and it also gets what other finishing rounds passed on. */
     again?: true;
+    /**
+     * With `again`: what other finishing rounds had passed on when the round was asked for. It stays as it was: read anew
+     * at every `tasks`, two rounds that pass something on to each other each undid the verdict of the other.
+     */
+    handed?: Candidate[];
   }) | null;
   /**
    * The verifier and the finishing round this criterion had, kept while a judge of the run is open again: when their
@@ -783,8 +790,16 @@ async function countingOf(runDir: string, task: InstrumentTask, observations: Re
 async function passingOf(runDir: string, tasks: InstrumentTask[], observations: ReturnType<typeof loadObservations>): Promise<Map<string, PassingVerdicts>> {
   const read = async (task: InstrumentTask, round: Round): Promise<Verdict | null> => ((await instrumentVerdictIsCurrent(runDir, task, round, observations)) ? readJson<Verdict>(join(runDir, partOf(task, round)!.output)) : null);
   const result = new Map<string, PassingVerdicts>();
-  for (const task of tasks) result.set(task.criterion, { a: await read(task, "judge"), final: await read(task, "final"), finish: await read(task, "finish") });
+  for (const task of tasks) {
+    const earlierFinish = await earlierFinishOf(runDir, task);
+    result.set(task.criterion, { a: await read(task, "judge"), final: await read(task, "final"), finish: await read(task, "finish"), ...(earlierFinish.length > 0 ? { earlierFinish } : {}) });
+  }
   return result;
+}
+
+/** The verdicts of the finishing rounds of a criterion that ran again, oldest first; null for one that cannot be read. */
+export function earlierFinishOf(runDir: string, task: InstrumentTask): Promise<(Verdict | null)[]> {
+  return Promise.all((task.finish?.earlier ?? []).map((path) => readJson<Verdict>(join(runDir, path)).catch(() => null))); // empty: its numbers are then not known, and it was set aside
 }
 
 /**
@@ -878,8 +893,10 @@ export interface PassingVerdicts {
   a?: Verdict | null;
   final?: Verdict | null;
   finish?: Verdict | null;
+  /** The finishing rounds before this one, oldest first: what `finish` passes on again keeps its identifier, and something new never gets one that was used. */
+  earlierFinish?: (Verdict | null)[];
 }
-type PassingRound = keyof PassingVerdicts;
+type PassingRound = Exclude<keyof PassingVerdicts, "earlierFinish">;
 
 /** How a candidate's identifier says who passed it on: "X145-01" the judge of 1.4.5, "XV145-01" its verifier, "XA145-01" its finishing round. */
 const PASSED_BY: readonly [PassingRound, string, string][] = [["a", "X", "beoordelaar"], ["final", "XV", "verifieerder"], ["finish", "XA", "afmaakronde"]];
@@ -918,21 +935,42 @@ function findingsPassedOn(source: string, rounds: PassingVerdicts, round: Passin
   });
 }
 
-function passedOn(verdicts: Map<string, PassingVerdicts>, criterion: string, from: readonly PassingRound[]): PassedOn[] {
+/** What the finishing rounds before this one passed on to a criterion, with the numbers it had, and how many numbers are taken. */
+function passedEarlier(source: string, rounds: PassingVerdicts, criterion: string): { count: number; entries: { number: number; cross: CrossCandidate }[] } {
+  const entries: { number: number; cross: CrossCandidate }[] = [];
+  let count = 0;
+  for (const verdict of rounds.earlierFinish ?? []) {
+    const all = [...(verdict?.crossCandidates ?? []).filter((cross) => cross.criterion === criterion), ...findingsPassedOn(source, { ...rounds, finish: verdict }, "finish", criterion)];
+    all.forEach((cross, position) => {
+      if (cross) entries.push({ number: count + position + 1, cross });
+    });
+    count += all.length;
+  }
+  return { count, entries };
+}
+
+function passedOn(verdicts: Map<string, PassingVerdicts>, criterion: string, from: readonly PassingRound[], records: MeasuredRecords): PassedOn[] {
   const result: PassedOn[] = [];
+  // The same place in the same words, or in other words with the same measurement of the same elements.
+  const knownAs = (cross: CrossCandidate, before: CrossCandidate): boolean => (before.page === cross.page && before.where === cross.where) || coveredBy(cross, before, records);
   for (const [source, rounds] of [...verdicts.entries()].sort(([a], [b]) => a.localeCompare(b))) {
-    const earlier: { page: string; where: string }[] = [];
+    const earlier: CrossCandidate[] = [];
     for (const [round, prefix] of PASSED_BY) {
       const passed = (rounds[round]?.crossCandidates ?? []).filter((cross) => cross.criterion === criterion);
+      const before = round === "finish" ? passedEarlier(source, rounds, criterion) : { count: 0, entries: [] };
+      const idOf = (cross: CrossCandidate, position: number): string => {
+        const number = before.entries.find((entry) => knownAs(cross, entry.cross))?.number ?? before.count + position + 1;
+        return `${prefix}${source.replaceAll(".", "")}-${String(number).padStart(2, "0")}`;
+      };
       passed.forEach((cross, position) => {
-        if (!from.includes(round) || earlier.some((entry) => entry.page === cross.page && entry.where === cross.where)) return;
-        result.push({ source, cross, candidate: { id: `${prefix}${source.replaceAll(".", "")}-${String(position + 1).padStart(2, "0")}`, criterion, page: cross.page, where: cross.where, evidence: cross.evidence, noteNl: cross.noteNl, support: "bekeken" } });
+        if (!from.includes(round) || earlier.some((entry) => knownAs(cross, entry))) return;
+        result.push({ source, cross, candidate: { id: idOf(cross, position), criterion, page: cross.page, where: cross.where, evidence: cross.evidence, noteNl: cross.noteNl, support: "bekeken" } });
       });
       const findings = findingsPassedOn(source, rounds, round, criterion);
       findings.forEach((cross, position) => {
         if (!cross || !from.includes(round) || [...earlier, ...passed].some((entry) => entry.page === cross.page && entry.where === cross.where)) return;
         const places = rounds[round]!.findings[position]!.locations.map((location) => `${location.page}: ${location.where}`);
-        result.push({ source, cross, isFinding: true, candidate: { id: `${prefix}${source.replaceAll(".", "")}-${String(passed.length + position + 1).padStart(2, "0")}`, criterion, page: cross.page, where: cross.where, ...(places.length > 1 ? { places } : {}), evidence: cross.evidence, noteNl: cross.noteNl, support: "bekeken", foundUnder: source } });
+        result.push({ source, cross, isFinding: true, candidate: { id: idOf(cross, passed.length + position), criterion, page: cross.page, where: cross.where, ...(places.length > 1 ? { places } : {}), evidence: cross.evidence, noteNl: cross.noteNl, support: "bekeken", foundUnder: source } });
       });
       earlier.push(...passed, ...findings.filter((cross) => cross !== null));
     }
@@ -943,10 +981,10 @@ function passedOn(verdicts: Map<string, PassingVerdicts>, criterion: string, fro
 /**
  * What the rounds in `from` of other criteria passed on to this one, as candidates. What a verifier
  * or finishing round passes on that a round before it of the same criterion already did (the same
- * page and place) is not passed on twice.
+ * page and place, or the same measurement of the same elements) is not passed on twice.
  */
-export function crossCandidates(verdicts: Map<string, PassingVerdicts>, criterion: string, from: readonly PassingRound[] = ["a"]): Candidate[] {
-  return passedOn(verdicts, criterion, from).map((entry) => entry.candidate);
+export function crossCandidates(verdicts: Map<string, PassingVerdicts>, criterion: string, from: readonly PassingRound[] = ["a"], records: MeasuredRecords = new Map()): Candidate[] {
+  return passedOn(verdicts, criterion, from, records).map((entry) => entry.candidate);
 }
 
 /** The part of an observation record that says what was measured where. */
@@ -961,6 +999,15 @@ function measuredBy(cross: CrossCandidate, records: MeasuredRecords): Set<string
     if (record?.page?.url && record.target?.path?.length && (MEASURE_COMMANDS as readonly string[]).includes(command)) measured.add(JSON.stringify([record.page.url, record.target.path, command]));
   }
   return measured;
+}
+
+/**
+ * Whether what is passed on now was passed on before in other words: everything it measured, the earlier one measured too.
+ * One element more is something new, so this asks for all of it and not, like `sameCandidate`, for one.
+ */
+function coveredBy(cross: CrossCandidate, earlier: CrossCandidate, records: MeasuredRecords): boolean {
+  const [now, before] = [measuredBy(cross, records), measuredBy(earlier, records)];
+  return now.size > 0 && [...now].every((key) => before.has(key));
 }
 
 /**
@@ -989,7 +1036,7 @@ export function crossLoops(verdicts: Map<string, PassingVerdicts>, criterion: st
   const loops: { loop: CrossLoop; cross: CrossCandidate }[] = [];
   const own = verdicts.get(criterion);
   const back = PASSED_BY.flatMap(([round]) => own?.[round]?.crossCandidates ?? []);
-  for (const { candidate, source, cross, isFinding } of passedOn(verdicts, criterion, from)) {
+  for (const { candidate, source, cross, isFinding } of passedOn(verdicts, criterion, from, records)) {
     // A finding of a neighbour stands there: that this criterion passes something back does not close it here.
     if (isFinding) continue;
     const returned = back.filter((entry) => entry.criterion === source && sameCandidate(cross, entry, records));
@@ -1014,9 +1061,9 @@ export function crossLoops(verdicts: Map<string, PassingVerdicts>, criterion: st
  * from there to what that criterion passed on, the page has to be the same. A circle in which one of them decided on what
  * it got from another, on that page, is no open point. It asks a person: another round would go round again.
  */
-export function circlePoints(verdicts: Map<string, PassingVerdicts>, criterion: string): string[] {
+export function circlePoints(verdicts: Map<string, PassingVerdicts>, criterion: string, records: MeasuredRecords = new Map()): string[] {
   const all: readonly PassingRound[] = ["a", "final", "finish"];
-  const received = new Map([...verdicts.keys()].map((id) => [id, passedOn(verdicts, id, all).filter((entry) => !entry.isFinding)]));
+  const received = new Map([...verdicts.keys()].map((id) => [id, passedOn(verdicts, id, all, records).filter((entry) => !entry.isFinding)]));
   const rulingsOf = (id: string, candidate: string): CandidateRuling[] => all.flatMap((round) => verdicts.get(id)?.[round]?.candidates ?? []).filter((ruling) => ruling.id === candidate);
   const decided = (members: string[], page: string): boolean =>
     members.some((id) => (received.get(id) ?? []).some((entry) => entry.cross.page === page && members.includes(entry.source) && rulingsOf(id, entry.candidate.id).some((ruling) => ruling.ruling === "finding" || ruling.ruling === "noIssue")));
@@ -1106,14 +1153,14 @@ export function strandedFindings(verdicts: Map<string, PassingVerdicts>, records
       // The candidates that carried it: the same place, or an entry the verifier wrote on its own observations of the move.
       // Only when nothing matches, and the verifier passed on one candidate to that criterion, is that one taken. Never
       // the other candidates at once: a ruling on another defect on another page is no decision on this one.
-      const passed = passedOn(verdicts, to, ["a", "final", "finish"]).filter((entry) => entry.source === from);
+      const passed = passedOn(verdicts, to, ["a", "final", "finish"], records).filter((entry) => entry.source === from);
       const matching = passed.filter((entry) => places.some((place) => sameCandidate(entry.cross, place, records)) || (Array.isArray(entry.cross.evidence) && entry.cross.evidence.some((ref) => evidence.includes(ref))));
       const byVerifier = passed.filter((entry) => entry.candidate.id.startsWith("XV"));
       const carriers = (matching.length > 0 ? matching : byVerifier.length === 1 ? byVerifier : []).map((entry) => entry.candidate.id);
       const rulings = [there?.final, there?.finish].flatMap((verdict) => verdict?.candidates ?? []).filter((ruling) => carriers.includes(ruling.id));
       if (rulings.some((ruling) => ruling.ruling === "finding" || ruling.ruling === "noIssue")) continue;
       // A round of the criterion it was found at that ruled on the same defect handed back to it: that round decided.
-      const returned = passedOn(verdicts, from, ["a", "final", "finish"]).filter((entry) => entry.source === to && places.some((place) => sameCandidate(entry.cross, { ...place, criterion: from }, records)));
+      const returned = passedOn(verdicts, from, ["a", "final", "finish"], records).filter((entry) => entry.source === to && places.some((place) => sameCandidate(entry.cross, { ...place, criterion: from }, records)));
       const ownRulings = [rounds.final, rounds.finish].flatMap((verdict) => verdict?.candidates ?? []).filter((ruling) => returned.some((entry) => entry.candidate.id === ruling.id));
       if (ownRulings.some((ruling) => ruling.ruling === "finding" || ruling.ruling === "noIssue")) continue;
       const { closed } = crossLoops(verdicts, to, records);
@@ -1145,7 +1192,7 @@ const crossSource = (id: string): string => {
 export function unruledCrossPoints(verdicts: Map<string, PassingVerdicts>, criterion: string, rounds: (Verdict | null | undefined)[], records: MeasuredRecords, from: readonly PassingRound[] = ["a", "final", "finish"]): string[] {
   const ruled = new Set(rounds.flatMap((verdict) => (verdict?.candidates ?? []).map((ruling) => ruling.id)));
   const { closed } = crossLoops(verdicts, criterion, records, from);
-  return crossCandidates(verdicts, criterion, from)
+  return crossCandidates(verdicts, criterion, from, records)
     .filter((candidate) => !ruled.has(candidate.id) && !closed.has(candidate.id))
     .map((candidate) => passedOnPointNl({ fromNl: crossSource(candidate.id), page: candidate.page, where: candidate.where, id: candidate.id, noteNl: candidate.noteNl }));
 }
@@ -1490,7 +1537,7 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
       const procedure = procedures.find((entry) => entry.id === task.criterion)!;
       const criterion = criterionById(task.criterion)!;
       const dir = join("tasks", task.criterion);
-      const candidates = [...(await readJson<Candidate[]>(join(runDir, task.judge.candidates))), ...crossCandidates(judged, task.criterion)];
+      const candidates = [...(await readJson<Candidate[]>(join(runDir, task.judge.candidates))), ...crossCandidates(judged, task.criterion, ["a"], observations.records)];
       const dismissed = (verdict.candidates ?? []).filter((ruling) => ruling.ruling === "noIssue").length + candidates.length - (verdict.candidates ?? []).length;
       const budget = BUDGETS.verify;
       const was = earlierVerify.get(task.criterion) ?? null;
@@ -1552,6 +1599,13 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
     // What every round passed on to another criterion. The finishing round comes after every verifier, so it gets what they passed on;
     // what another finishing round passed on reaches only a round that runs again (`--again`), since they run side by side.
     const passing = await passingOf(runDir, tasks.map((task) => ({ ...task, ...(again.has(task.criterion) ? {} : { finish: earlierVerify.get(task.criterion)?.finish }) })), observations);
+    // What the finishing rounds had passed on before any of them is set aside below: two rounds asked for at once each get what the other passed on.
+    const atHand = again.size === 0 ? passing : await passingOf(runDir, tasks.map((task) => ({ ...task, finish: earlierVerify.get(task.criterion)?.finish })), observations);
+    const handedTo = (criterion: string): Candidate[] => {
+      const verdicts = beforeOwnFinish(atHand, criterion);
+      const { closed } = crossLoops(verdicts, criterion, observations.records, ["finish"]);
+      return crossCandidates(verdicts, criterion, ["finish"], observations.records).filter((candidate) => !closed.has(candidate.id));
+    };
     for (const task of tasks) {
       const standing = await standingVerdict(runDir, task, observations);
       const was = earlierVerify.get(task.criterion) ?? null;
@@ -1576,9 +1630,10 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
       const listed = await readJson<Candidate[]>(join(runDir, (task.verify ?? task.judge).candidates));
       // Nobody else was given what verifiers passed on, nor without a verifier what judges did: this round is, and when it runs again also what other finishing rounds passed on.
       // Not what closes a loop: this criterion passed it back, so it was looked at here already.
-      const from: PassingRound[] = ranAgain ? ["a", "final", "finish"] : ["a", "final"];
+      const from: PassingRound[] = ["a", "final"];
       const { closed } = crossLoops(beforeOwnFinish(passing, task.criterion), task.criterion, observations.records, from);
-      const given = crossCandidates(passing, task.criterion, from).filter((candidate) => !closed.has(candidate.id));
+      const handed = !ranAgain ? [] : again.has(task.criterion) ? handedTo(task.criterion) : (was?.finish?.handed ?? handedTo(task.criterion));
+      const given = [...crossCandidates(passing, task.criterion, from, observations.records).filter((candidate) => !closed.has(candidate.id)), ...handed];
       const all = [...listed, ...given.filter((candidate) => !listed.some((entry) => entry.id === candidate.id))];
       const ruled = new Set(standing.round === "final" ? (standing.verdict!.candidates ?? []).filter((ruling) => ruling.ruling !== "open").map((ruling) => ruling.id) : []);
       const finishCandidates = all.filter((candidate) => !ruled.has(candidate.id));
@@ -1589,7 +1644,7 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
         continue;
       }
       const finishLimits = finishBudget(BUDGETS.finish, { commands: task.judge.maxCommands, minutes: task.judge.maxMinutes }, BUDGETS.judge);
-      const finish: NonNullable<InstrumentTask["finish"]> = { prompt: TASK_FILES.finishers(task.criterion), output: join("verdicts", task.criterion, "afmaak.json"), candidates: join(dir, "kandidaten-afmaak.json"), session: was?.finish?.session ?? SESSION_BASE.finishers(task.criterion), maxCommands: finishLimits.commands, maxMinutes: finishLimits.minutes, basisSha256, points, ...(earlierRounds.length > 0 ? { earlier: earlierRounds } : {}), ...(ranAgain ? { again: true as const } : {}), ...raisesOf(was?.finish) };
+      const finish: NonNullable<InstrumentTask["finish"]> = { prompt: TASK_FILES.finishers(task.criterion), output: join("verdicts", task.criterion, "afmaak.json"), candidates: join(dir, "kandidaten-afmaak.json"), session: was?.finish?.session ?? SESSION_BASE.finishers(task.criterion), maxCommands: finishLimits.commands, maxMinutes: finishLimits.minutes, basisSha256, points, ...(earlierRounds.length > 0 ? { earlier: earlierRounds } : {}), ...(ranAgain ? { again: true as const, handed } : {}), ...raisesOf(was?.finish) };
       await writeJson(join(runDir, finish.candidates), finishCandidates);
       const standingNl =
         standing.round === "final"
@@ -1602,7 +1657,9 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
       // A round that runs again starts from the verdict of the round before it, which stays in the run.
       const earlierNl =
         earlierRounds.length > 0
-          ? `Een eerdere afmaakronde liet dit criterium open. Haar oordeel blijft bewaard: \`${join(absoluteRun, earlierRounds.at(-1)!)}\`. De punten hierboven komen daaruit. Ze bleven open omdat een deel van de site niet bereikbaar was of een instrument niet werkte. Open dat deel eerst opnieuw: laadt het nu, of werkt het instrument nu, meet dan wat ontbrak. Laadt het nog steeds niet, dan blijft het punt open, met jouw eigen poging in \`finish.attempts\`. ${standingNl}`
+          ? points.every((point) => passedOnPlace(point) !== null)
+            ? `Er was al een afmaakronde. Haar oordeel blijft bewaard: \`${join(absoluteRun, earlierRounds.at(-1)!)}\`. Sindsdien gaf een ander criterium nog iets door: dat zijn de punten hierboven. Beslis daarover; wat die ronde al vaststelde, hoef je niet over te doen. ${standingNl}`
+            : `Een eerdere afmaakronde liet dit criterium open. Haar oordeel blijft bewaard: \`${join(absoluteRun, earlierRounds.at(-1)!)}\`. De punten hierboven komen daaruit. Ze bleven open omdat een deel van de site niet bereikbaar was of een instrument niet werkte. Open dat deel eerst opnieuw: laadt het nu, of werkt het instrument nu, meet dan wat ontbrak. Laadt het nog steeds niet, dan blijft het punt open, met jouw eigen poging in \`finish.attempts\`. ${standingNl}`
           : standingNl;
       const writeFinish = async (): Promise<void> => writeFileAtomic(
         join(runDir, finish.prompt),
@@ -2099,7 +2156,7 @@ async function ruleProblems(runDir: string, task: InstrumentTask, round: Round, 
       ...(cannotReceive ? { cannotReceive } : {}),
     });
   }
-  problems.push(...budgetPointProblems(runDir, verdict, part.session));
+  problems.push(...decisionRuleProblems(verdict, procedureOfTask(runDir, part.prompt).procedureText), ...budgetPointProblems(runDir, verdict, part.session));
   // Read only once the verdict has its form: it walks the findings and what they cite.
   if (problems.length === 0) problems.push(...frameFocusProblems(verdict, dossier.legend, observations.records), ...notLoadedProblems(verdict, dossier.legend, observations.records));
   return problems;

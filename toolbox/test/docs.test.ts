@@ -1069,6 +1069,43 @@ test("procedure 1.2.3 does not take another video for a second version of this o
   assert.match(text, /Een andere video is geen tweede versie, ook niet als die op dezelfde pagina staat/);
 });
 
+test("procedure 1.2.5 does not take another video for a version with audio description either", () => {
+  const text = read("procedures/1.2.5.md");
+  assert.match(text.split("\n").find((line) => line.startsWith("- R1."))!, /geen tweede versie van deze video met audiodescriptie \(een andere video telt niet/);
+  assert.match(text, /Een andere video is geen tweede versie, ook niet als die op dezelfde pagina staat/);
+});
+
+test("procedure 2.4.5 takes the later pages of an overview with its first page, and fails only on R1", () => {
+  const text = read("procedures/2.4.5.md");
+  assert.match(text, /Pagina 2 en verder van een overzicht dat over meer pagina's is verdeeld, zijn delen van dat overzicht/);
+  assert.match(text, /Afkeuren kan alleen met R1, en die vraagt ook dat een werkend zoekveld en een sitemap ontbreken/);
+});
+
+test("procedure 1.4.10 accepts another place for lost content only when the way there is not cut off itself", () => {
+  const rule = read("procedures/1.4.10.md").split("\n").find((line) => line.startsWith("- R2."))!;
+  assert.match(rule, /de knop of link ernaartoe staat helemaal in beeld/);
+  assert.match(rule, /Is de knop ernaartoe ook afgekapt of bedekt, dan is het geen gelijkwaardige plek/);
+});
+
+test("procedure 1.2.2 asks who speaks only where that is needed to follow the video, as the definition of captions does", () => {
+  const text = read("procedures/1.2.2.md");
+  assert.match(text, /één stem zonder wisseling .*: dat de naam ontbreekt is dan een waarneming/);
+  assert.match(text.split("\n").find((line) => line.startsWith("- R2."))!, /er spreken meer mensen.*geven de wisseling niet aan/);
+});
+
+test("procedure 4.1.2 judges aria-modal by what is hidden from assistive technology, not as a state of the visitor", () => {
+  const lines = read("procedures/4.1.2.md").split("\n");
+  assert.match(lines.find((line) => line.startsWith("- R4."))!, /`aria-modal` is er geen: die beoordeel je met stap 9 en R3/);
+  assert.match(lines.find((line) => line.includes("`dialogName` moet gevuld zijn"))!, /Is het een ander bedieningselement, dan is het te bedienen en tegelijk verborgen voor hulpsoftware: R3/);
+});
+
+test("procedure 2.4.3 fails a dialog on opening only as W3C does: not entered, and not the next stop either (F85)", () => {
+  const rule = read("procedures/2.4.3.md").split("\n").find((line) => line.startsWith("- R2."))!;
+  assert.match(rule, /modale dialoog gaat de focus niet naar binnen: `failed`/);
+  assert.match(rule, /niet naar binnen en de eerstvolgende Tab brengt hem er ook niet in/);
+  assert.match(rule, /niet op een andere plek die logisch volgt/);
+});
+
 test("procedure 4.1.2 lets a layer for the mouse pass only when another control was seen doing the same", () => {
   const layer = read("procedures/4.1.2.md").split("\n").find((line) => line.includes("Het element is een laag zonder eigen tekst"))!;
   assert.match(layer, /Bedien het ook, in dezelfde toestand/);

@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="nl">
+<head><meta charset="utf-8"><title>Menu dat dichtgaat - Testsite sessie</title><link rel="stylesheet" href="/site.css"><style>[hidden] { display: none !important } :focus-visible { outline: 4px solid #000 }</style></head>
+<body>
+<header><p><a id="logo" href="/">Start</a></p>
+<nav aria-label="Hoofdmenu"><button type="button" id="menu-button" aria-expanded="false" aria-controls="menu">Menu</button>
+<ul id="menu" hidden><li><a id="menu-one" href="/form.html">Eerste in het menu</a></li><li><a id="menu-two" href="/radios.html">Tweede in het menu</a></li></ul></nav></header>
+<main><h1>Een menu dat dichtgaat als de focus eruit gaat</h1><p><a id="after" href="/form.html">Link erna</a></p></main>
+<script>
+const button = document.getElementById("menu-button"), menu = document.getElementById("menu");
+const show = (open) => { menu.hidden = !open; button.setAttribute("aria-expanded", String(open)); };
+button.addEventListener("click", () => show(menu.hidden));
+button.parentNode.addEventListener("focusout", (event) => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) show(false); });
+</script>
+</body>
+</html>

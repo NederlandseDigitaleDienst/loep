@@ -112,3 +112,9 @@ test("typing free text into a postcode field gives a hint for the postcode, and 
     assert.ok(kind && kind in TEST_VALUES, words);
   }
 });
+
+test("a phone number tries a number field beyond its bound, where a number is fitted into it (3.3.2)", () => {
+  const people = field({ type: "number", min: "1", max: "40" });
+  assert.equal(fittingTestValue("phone", TEST_VALUES, people), TEST_VALUES["phone"]);
+  assert.ok(Number(fittingTestValue("number", TEST_VALUES, people)) <= 40);
+});
