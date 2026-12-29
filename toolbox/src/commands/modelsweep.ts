@@ -32,7 +32,7 @@ import { blockersKey, engineRetryReason, missedNl, missedResources, readStamp, s
 import { writeOriginsOf, writesForRun } from "../lib/writes.ts";
 import { spokenByItself, type SpokenByItself } from "../instruments/methods/speech.ts";
 import type { LastStepSpeech, Recipe } from "../session/daemon.ts";
-import { adoptPage, frameAt, holds, installReplay, loadRecipes, onceMoreAfterTimeout, overlays, replayEnv, replayFromClean, replaySteps, type Overlay } from "../session/recipe.ts";
+import { blockerParts, callUpBlocker, adoptPage, frameAt, holds, installReplay, loadRecipes, onceMoreAfterTimeout, overlays, replayEnv, replayFromClean, replaySteps, type Overlay } from "../session/recipe.ts";
 import { throwIfSiteUnavailable } from "../session/blockade.ts";
 import { watchRedirectsOn, type Guard } from "../session/safety.ts";
 import { openSurface, type Env, type Surface } from "../session/surface.ts";
@@ -697,7 +697,7 @@ export class ModelSweep {
   private async seed(): Promise<void> {
     for (const blocker of this.model.blockers) {
       const closed = await tryPages(PAGE_LIMITS_MS.state, async () => {
-        const replay = await replayFromClean(this.env, this.recipes[blocker.recipe]!, blocker.postcondition);
+        const replay = await replayFromClean(this.env, this.recipes[blocker.recipe]!, blocker.postcondition, {}, undefined, undefined, { triggerSteps: blocker.triggerSteps });
         if (!replay.ok || !replay.surface) return { reasonNl: replay.reasonNl, state: null };
         const state = await replay.surface.context.storageState();
         // After the cookies were read: a Tab can set something off.
@@ -830,8 +830,7 @@ export class ModelSweep {
         await this.watchRedirects(page);
       }
       // A recipe that went on to another page did so after the blocker was closed; only the steps before that belong here.
-      const steps = this.recipes[blocker.recipe]!.steps;
-      const own = steps.slice(0, steps.findIndex((step) => step.command === "goto") === -1 ? steps.length : steps.findIndex((step) => step.command === "goto"));
+      const own = blockerParts(this.recipes[blocker.recipe]!.steps, blocker.triggerSteps).closing;
       const refused = this.boundary.blocked.length;
       const replay = await replaySteps(this.env, surface, own, blocker.postcondition);
       // A step that ends outside the scope leaves the blocker closed on a page that is not the page: say so, or the record blames the site (#739, review).
@@ -1275,7 +1274,7 @@ export class ModelSweep {
           primary: variant.suffix === "",
           ownScheme: true,
           startUrl: url,
-          key: stateKey({ id: `blocker-${blocker.id}${variant.suffix}`, kind: "blocker", startUrl: url }, blocker.postcondition, this.recipes[blocker.recipe]),
+          key: stateKey({ id: `blocker-${blocker.id}${variant.suffix}`, kind: "blocker", startUrl: url }, blocker.postcondition, this.recipes[blocker.recipe], blocker.triggerSteps),
           open: async (how = {}) => {
             // A clean context: nothing seeded, so the blocker comes up as it does for a first visit.
             let surface: Surface;
@@ -1284,6 +1283,11 @@ export class ModelSweep {
             } catch (error) {
               // An origin the run is not asking now: the state is not reached, and the reason says why.
               return { surface: null, reached: false, reasonNl: (error as Error).message.split("\n")[0]!, post: null };
+            }
+            // A notice that waits for the visitor is called up as its recipe does it.
+            if (blocker.triggerSteps !== undefined && (await holds(surface.page, blocker.postcondition)).holds) {
+              const missing = await callUpBlocker(this.env, surface, blockerParts(this.recipes[blocker.recipe]!.steps, blocker.triggerSteps).trigger, blocker.postcondition);
+              if (missing !== null) return { surface, reached: false, reasonNl: `de blokkade is op deze pagina niet op te roepen: ${missing}`, post: null };
             }
             const gone = await holds(surface.page, blocker.postcondition);
             return { surface, reached: !gone.holds, reasonNl: gone.holds ? `de blokkade staat niet op deze pagina (${gone.detail})` : null, post: null };
