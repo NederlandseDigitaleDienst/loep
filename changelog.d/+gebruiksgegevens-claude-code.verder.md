@@ -1,0 +1,1 @@
+Claude Code stuurt in een onderzoek geen gebruiksgegevens, foutrapporten of feedback meer naar Anthropic, en controleert niet op updates. loep zet dat uit bij elke Claude Code die het zelf start. Gebruik je Claude Code alleen via loep, dan werk je het zelf bij. (#194)

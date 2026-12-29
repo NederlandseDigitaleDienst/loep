@@ -95,6 +95,16 @@ test("alleen de variabelen die de gebruiker noemt gaan mee, en de mappen van loe
   assert.equal(regieEnvOf(OPENCODE, source, DATA)["MISTRAL_API_KEY"], undefined);
 });
 
+test("Claude Code stuurt in een onderzoek geen gebruiksgegevens, ook niet als de gebruiker dat wil doorgeven (#194)", () => {
+  const name = "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC";
+  assert.equal(regieEnvOf(CLAUDE, {})[name], "1");
+  assert.equal(regieEnvOf({ ...CLAUDE, passEnv: [name] }, { [name]: "" })[name], "1");
+  assert.equal(regieEnvOf({ ...CLAUDE, command: "/opt/bin/vlam-claude" }, {})[name], "1");
+  // De proef vooraf start dezelfde agent.
+  assert.equal(probeEnvOf(CLAUDE, {})[name], "1");
+  assert.equal(regieEnvOf(OPENCODE, {}, DATA)[name], undefined);
+});
+
 test("de commandoregel van de regie verschilt per agent, en de weigeringen zijn er bij allebei", () => {
   const claude = regieArgs(CLAUDE, "prompt", "/runs/voorbeeld");
   assert.equal(claude[0], "-p");
