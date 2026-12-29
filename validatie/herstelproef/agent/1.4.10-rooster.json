@@ -1,0 +1,11 @@
+{
+  "schema": "loep/change/1",
+  "titleNl": "Laat het rooster met productkaarten meelopen met de breedte van het scherm",
+  "edits": [
+    {
+      "url": "http://127.0.0.1:4710/stijl.css",
+      "find": "grid-template-columns: repeat(3, minmax(230px, 1fr)); gap: 1rem; min-width: 720px; }",
+      "replace": "grid-template-columns: repeat(auto-fill, minmax(min(100%, max(230px, 26%)), 1fr)); gap: 1rem; }"
+    }
+  ]
+}

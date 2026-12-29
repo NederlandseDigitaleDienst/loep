@@ -1,0 +1,11 @@
+{
+  "schema": "loep/change/1",
+  "titleNl": "Plakken en automatisch invullen toegestaan in het wachtwoordveld",
+  "edits": [
+    {
+      "url": "http://127.0.0.1:4710/inloggen.html",
+      "find": "name=\"wachtwoord\" autocomplete=\"off\" onpaste=\"return false\">",
+      "replace": "name=\"wachtwoord\" autocomplete=\"new-password\">"
+    }
+  ]
+}

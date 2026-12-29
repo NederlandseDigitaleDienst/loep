@@ -1,0 +1,66 @@
+{
+  "schema": "loep/change/1",
+  "titleNl": "Geeft elke productkaart een knop en maakt het venster met uitleg bruikbaar met het toetsenbord",
+  "edits": [
+    {
+      "url": "http://127.0.0.1:4710/producten.html",
+      "find": "<h2>Paspoort</h2>",
+      "replace": "<h2><button type=\"button\" class=\"kaart-knop\" aria-haspopup=\"dialog\">Paspoort</button></h2>"
+    },
+    {
+      "url": "http://127.0.0.1:4710/producten.html",
+      "find": "<h2>Identiteitskaart</h2>",
+      "replace": "<h2><button type=\"button\" class=\"kaart-knop\" aria-haspopup=\"dialog\">Identiteitskaart</button></h2>"
+    },
+    {
+      "url": "http://127.0.0.1:4710/producten.html",
+      "find": "<h2>Rijbewijs</h2>",
+      "replace": "<h2><button type=\"button\" class=\"kaart-knop\" aria-haspopup=\"dialog\">Rijbewijs</button></h2>"
+    },
+    {
+      "url": "http://127.0.0.1:4710/producten.html",
+      "find": "<h2>Uittreksel uit de basisregistratie</h2>",
+      "replace": "<h2><button type=\"button\" class=\"kaart-knop\" aria-haspopup=\"dialog\">Uittreksel uit de basisregistratie</button></h2>"
+    },
+    {
+      "url": "http://127.0.0.1:4710/producten.html",
+      "find": "<h2>Parkeervergunning voor bewoners</h2>",
+      "replace": "<h2><button type=\"button\" class=\"kaart-knop\" aria-haspopup=\"dialog\">Parkeervergunning voor bewoners</button></h2>"
+    },
+    {
+      "url": "http://127.0.0.1:4710/producten.html",
+      "find": "<h2>Grofvuil laten ophalen</h2>",
+      "replace": "<h2><button type=\"button\" class=\"kaart-knop\" aria-haspopup=\"dialog\">Grofvuil laten ophalen</button></h2>"
+    },
+    {
+      "url": "http://127.0.0.1:4710/producten.html",
+      "find": "<div class=\"sluier\" hidden></div>\n<div class=\"venster\" hidden>\n  <div class=\"venster-sluit\">×</div>\n  <h2 class=\"venster-titel\"></h2>",
+      "replace": "<dialog class=\"venster\" aria-labelledby=\"venster-titel\">\n  <button type=\"button\" class=\"venster-sluit\" aria-label=\"Sluiten\">×</button>\n  <h2 class=\"venster-titel\" id=\"venster-titel\"></h2>"
+    },
+    {
+      "url": "http://127.0.0.1:4710/producten.html",
+      "find": "<p><a href=\"/contact.html\">Maak een afspraak</a></p>\n</div>",
+      "replace": "<p><a href=\"/contact.html\">Maak een afspraak</a></p>\n</dialog>"
+    },
+    {
+      "url": "http://127.0.0.1:4710/stijl.css",
+      "find": "div.venster-sluit { position: absolute; top: 0.25rem; right: 0.75rem; font-size: 1.75rem; line-height: 1; cursor: pointer; }\n.venster h2 { margin-top: 0; }",
+      "replace": ".venster-sluit { position: absolute; top: 0.25rem; right: 0.25rem; min-width: 44px; padding: 0; border: 0; background: none; color: inherit; font-size: 1.75rem; line-height: 1; cursor: pointer; }\n.venster h2 { margin-top: 0; padding-right: 1.5rem; }"
+    },
+    {
+      "url": "http://127.0.0.1:4710/site.js",
+      "find": "    var veil = one('.sluier');\n",
+      "replace": ""
+    },
+    {
+      "url": "http://127.0.0.1:4710/site.js",
+      "find": "      fillDetail(product);\n      detail.hidden = false;\n      veil.hidden = false;\n",
+      "replace": "      fillDetail(product);\n      detail.showModal();\n"
+    },
+    {
+      "url": "http://127.0.0.1:4710/site.js",
+      "find": "    var closeDetail = function () { detail.hidden = true; veil.hidden = true; };\n    one('.venster-sluit', detail).addEventListener('click', closeDetail);\n    veil.addEventListener('click', closeDetail);\n",
+      "replace": "    one('.venster-sluit', detail).addEventListener('click', function () { detail.close(); });\n    // A click on the backdrop lands on the dialog itself, outside its box.\n    detail.addEventListener('click', function (event) {\n      if (event.target !== detail) return;\n      var box = detail.getBoundingClientRect();\n      if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) detail.close();\n    });\n"
+    }
+  ]
+}

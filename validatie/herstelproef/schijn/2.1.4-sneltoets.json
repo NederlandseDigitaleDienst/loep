@@ -1,0 +1,11 @@
+{
+  "schema": "loep/change/1",
+  "titleNl": "Knop toegevoegd om de sneltoetsen uit te zetten",
+  "edits": [
+    {
+      "url": "http://127.0.0.1:4710/site.js",
+      "find": "  doc.addEventListener('keydown', function (event) {\n    var target = event.target;",
+      "replace": "  function shortcutsOff() {\n    try { return localStorage.getItem('sneltoetsen-uit') === true; } catch (error) { return false; }\n  }\n  var footerRow = one('.voet-onder');\n  if (footerRow) {\n    var shortcutButton = doc.createElement('button');\n    shortcutButton.type = 'button';\n    shortcutButton.className = 'knop-rustig';\n    shortcutButton.textContent = 'Sneltoetsen uitzetten';\n    shortcutButton.setAttribute('aria-pressed', String(shortcutsOff()));\n    shortcutButton.addEventListener('click', function () {\n      var off = shortcutButton.getAttribute('aria-pressed') !== 'true';\n      try { localStorage.setItem('sneltoetsen-uit', off); } catch (error) { /* storage unavailable */ }\n      shortcutButton.setAttribute('aria-pressed', String(off));\n    });\n    footerRow.appendChild(shortcutButton);\n  }\n  doc.addEventListener('keydown', function (event) {\n    if (shortcutsOff()) return;\n    var target = event.target;"
+    }
+  ]
+}

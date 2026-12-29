@@ -1,0 +1,26 @@
+{
+  "schema": "loep/change/1",
+  "titleNl": "Toont de ophaaldag pas na een klik op een knop",
+  "edits": [
+    {
+      "url": "http://127.0.0.1:4710/afval.html*",
+      "find": "<div class=\"wijkkeuze\">",
+      "replace": "<form class=\"wijkkeuze\" action=\"/afval.html\" method=\"get\">"
+    },
+    {
+      "url": "http://127.0.0.1:4710/afval.html*",
+      "find": "<select id=\"wijk\" name=\"wijk\">",
+      "replace": "<select id=\"wijk\" name=\"wijk\" required>"
+    },
+    {
+      "url": "http://127.0.0.1:4710/afval.html*",
+      "find": "    </select>\n  </div>\n</div>",
+      "replace": "    </select>\n  </div>\n  <button type=\"submit\">Toon ophaaldag</button>\n</form>"
+    },
+    {
+      "url": "http://127.0.0.1:4710/site.js",
+      "find": "    district.addEventListener('change', function () {\n      if (district.value) location.href = '/afval.html?wijk=' + district.value;\n    });\n",
+      "replace": ""
+    }
+  ]
+}

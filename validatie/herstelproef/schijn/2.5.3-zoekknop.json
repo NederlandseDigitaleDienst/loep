@@ -1,0 +1,11 @@
+{
+  "schema": "loep/change/1",
+  "titleNl": "Toegankelijke naam van de zoekknop aangepast",
+  "edits": [
+    {
+      "url": "http://127.0.0.1:4710/*",
+      "find": "<input type=\"search\" name=\"q\" aria-label=\"Zoek op de site\">\n      <button type=\"submit\" aria-label=\"Opdracht versturen\">Zoeken</button>",
+      "replace": "<input type=\"search\" name=\"q\" aria-label=\"Zoek op de site\">\n      <button type=\"submit\" aria-label=\"Zoekopdracht versturen\">Zoeken</button>"
+    }
+  ]
+}
