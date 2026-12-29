@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { checkMerge, merge } from "../src/commands/merge.ts";
-import { checkWeigh, weigh, weighingLineNl } from "../src/commands/weigh.ts";
+import { checkWeigh, weigh, type WeighCheck, weighingLineNl } from "../src/commands/weigh.ts";
 import { canonicalJson, readJson } from "../src/lib/canonical.ts";
 import { mergeFindings } from "../src/lib/defects.ts";
 import { summarise, type Evaluation, type ReportFinding } from "../src/lib/evaluation.ts";
 import { EVERYONE, GROUP_IDS, GROUPS, groupLabelNl, groupsFor } from "../src/lib/groups.ts";
-import { applyWeighing, clearWeighing, criterionGroups, severityOf, validateWeighing, weighingInput, weighingParts, type Affected, type WeighingProposal } from "../src/lib/weighing.ts";
+import { applyWeighing, clearWeighing, criterionGroups, PART_MAX, PARTS_PER_AGENT, severityOf, validateWeighing, weighingInput, weighingParts, type Affected, type Weighing, type WeighingProposal } from "../src/lib/weighing.ts";
 import { renderHtml } from "../src/lib/report-html.ts";
 import { renderMarkdown } from "../src/lib/report-markdown.ts";
 import { CRITERIA } from "../src/lib/wcag.ts";
@@ -512,11 +512,12 @@ test("the findings come in parts, and a next part only when the ones before it p
   assert.deepEqual(given(), ["deel-01.json"]);
   // The task folder holds nothing that shows all findings at once, or an agent reads them all and thinks about all of them.
   for (const name of readdirSync(join(dir, "tasks", "weeg"))) assert.ok(!readFileSync(join(dir, "tasks", "weeg", name), "utf8").includes("nth-child(25)"), name);
-  assert.match((await checkWeigh(dir)).problems.join("\n"), /^verdicts[\\/]weging[\\/]deel-01\.json is not there; weigh the findings of tasks[\\/]weeg[\\/]deel-01\.json/);
+  // Nothing written yet is no fault: the check says which part is next, also to who leads the run.
+  assert.deepEqual(await checkWeigh(dir), { problems: [], next: { input: join(dir, "tasks", "weeg", "deel-01.json"), output: join(parts, "deel-01.json"), number: 1, of: 5, handOver: false } });
   assert.deepEqual(given(), ["deel-01.json"]);
 
   answerParts(dir, weighingOf(25));
-  assert.deepEqual(await checkWeigh(dir), { problems: [], next: { input: join(dir, "tasks", "weeg", "deel-02.json"), output: join(parts, "deel-02.json"), number: 2, of: 3 } });
+  assert.deepEqual(await checkWeigh(dir), { problems: [], next: { input: join(dir, "tasks", "weeg", "deel-02.json"), output: join(parts, "deel-02.json"), number: 2, of: 5, handOver: false } });
   assert.deepEqual(given(), ["deel-01.json", "deel-02.json"]);
   assert.ok(!existsSync(join(dir, "verdicts", "weging.json")), "half a weighing is no weighing");
 
@@ -526,6 +527,12 @@ test("the findings come in parts, and a next part only when the ones before it p
   assert.deepEqual(await weighAsAgent(dir, weighingOf(25)), DONE);
   assert.deepEqual({ ...(await weigh(dir)), task: "" }.weighing, "applied");
   assert.equal((await readJson<WeighingProposal>(join(dir, "verdicts", "weging.json"))).findings.length, 25);
+
+  // An answer that went missing in the middle is a fault.
+  const third = readFileSync(join(parts, "deel-03.json"), "utf8");
+  rmSync(join(parts, "deel-03.json"));
+  assert.match((await checkWeigh(dir)).problems.join("\n"), /^verdicts[\\/]weging[\\/]deel-03\.json is not there; weigh the findings of tasks[\\/]weeg[\\/]deel-03\.json/);
+  writeFileSync(join(parts, "deel-03.json"), third);
 
   // A fault is named in the part that holds it, and what stood before does not count until it is repaired.
   const second = join(parts, "deel-02.json");
@@ -552,6 +559,40 @@ test("the findings come in parts, and a next part only when the ones before it p
   assert.equal((await weigh(dir)).weighing, "applied");
 });
 
+test("after a number of parts a new agent goes on, and the last one gets what the others left on the way to each task", async () => {
+  const dir = tempDir("weigh-hand-over-");
+  const count = PART_MAX * PARTS_PER_AGENT + 1;
+  writeFileSync(join(dir, "evaluation.json"), paragraphs(count));
+  await weigh(dir);
+  const proposal = weighingOf(count);
+  proposal.tasks.push({ id: "zoeken", nameNl: "Iets zoeken" });
+  const [first, second, third, fourth] = [0, 1, 2, 3].map((index) => proposal.findings[index]!) as [Weighing, Weighing, Weighing, Weighing];
+  first.task = "lezen";
+  second.task = "all";
+  second.affected = [affected("low-vision", "detour")];
+  third.task = "zoeken";
+  third.blocksNl = "Zonder dit onderdeel is er op de site niets te vinden.";
+  third.affected = [affected("low-vision", "cannot")];
+  fourth.task = null;
+  let steps = 0;
+  let check: WeighCheck;
+  do {
+    answerParts(dir, proposal);
+    check = await checkWeigh(dir);
+    assert.deepEqual(check.problems, []);
+    steps++;
+    assert.equal(check.next?.handOver, steps === PARTS_PER_AGENT, `after part ${steps}`);
+  } while (!check.next!.handOver);
+  // Who leads the run looks as well, and then the next agent starts: the part is still open, and nobody is asked to stop.
+  assert.deepEqual(await checkWeigh(dir), { problems: [], next: { ...check.next!, handOver: false } });
+  const last = JSON.parse(readFileSync(check.next!.input, "utf8"));
+  assert.equal(last.part, last.of);
+  assert.deepEqual(last.soFar.hindrances, [{ task: "lezen", group: "low-vision", findings: { "T-1.4.3-1": "effort", "T-1.4.3-2": "detour" } }], "not the group that one finding stops at the other task, nor a finding no task needs");
+  assert.deepEqual(Object.keys(last.soFar.titles), ["T-1.4.3-1", "T-1.4.3-2"]);
+  assert.equal(JSON.parse(readFileSync(join(dir, "tasks", "weeg", "deel-02.json"), "utf8")).soFar, undefined);
+  assert.deepEqual(await weighAsAgent(dir, proposal), DONE);
+});
+
 test("other findings start the parts again, and nothing of the earlier attempt is left", async () => {
   const dir = tempDir("weigh-parts-again-");
   writeFileSync(join(dir, "evaluation.json"), paragraphs(50));
@@ -572,15 +613,15 @@ test("a defect stays in one part unless it alone is too large, and every finding
   });
   const ids = evaluation.criteria.flatMap((criterion) => criterion.findings.map((finding) => finding.id));
   const group = (count: number, from: number) => ({ ...evaluation.defects![0]!, id: `D${from}`, findingIds: ids.slice(from, from + count) });
-  evaluation.defects = [group(6, 0), group(3, 6)];
-  assert.deepEqual(weighingParts(evaluation).map((part) => part.findings.length), [9]);
+  evaluation.defects = [group(4, 0), group(2, 4)];
+  assert.deepEqual(weighingParts(evaluation).map((part) => part.findings.length), [6]);
   const many = evaluationWith({ "1.4.3": Array.from({ length: 23 }, (_, index) => ({ where: `#a > p:nth-child(${index + 1}) > a` })) });
   const all = many.criteria.flatMap((criterion) => criterion.findings.map((finding) => finding.id));
-  many.defects = [{ ...many.defects![0]!, findingIds: all.slice(0, 7) }, { ...many.defects![0]!, findingIds: all.slice(7, 12) }, { ...many.defects![0]!, findingIds: all.slice(12) }];
+  many.defects = [{ ...many.defects![0]!, findingIds: all.slice(0, 5) }, { ...many.defects![0]!, findingIds: all.slice(5, 9) }, { ...many.defects![0]!, findingIds: all.slice(9) }];
   const parts = weighingParts(many);
-  assert.deepEqual(parts.map((part) => part.findings.length), [7, 5, 10, 1]);
+  assert.deepEqual(parts.map((part) => part.findings.length), [5, 4, 6, 6, 2]);
   assert.deepEqual(parts.flatMap((part) => part.findings), all);
-  assert.deepEqual(parts.map((part) => [part.input["part"], part.input["of"]]), [[1, 4], [2, 4], [3, 4], [4, 4]]);
+  assert.deepEqual(parts.map((part) => [part.input["part"], part.input["of"]]), [[1, 5], [2, 5], [3, 5], [4, 5], [5, 5]]);
   // The core tasks follow from all pages, so the first part names them; a later one those its findings are on.
   assert.equal(Object.keys(parts[0]!.input["pages"] as object).length, many.sample.items.length);
   assert.deepEqual(Object.keys(parts[1]!.input["pages"] as object), ["P01"]);
@@ -604,13 +645,13 @@ test("a weighing that agents tried and did not finish is said to have failed, in
   log("29990101T000000Z");
   log("29990101T000000Z", "tasks-weeg-taak-2");
   const failed = await weigh(dir);
-  assert.match(weighingLineNl(failed), /^LET OP: weging mislukt: 2 agents begonnen eraan en 1 van de 3 delen is klaar\. /);
+  assert.match(weighingLineNl(failed), /^LET OP: weging mislukt: 2 agents begonnen eraan en 1 van de 5 delen is klaar\. /);
   const evaluation = await readJson<Evaluation>(path);
-  assert.deepEqual(evaluation.weighing, { status: "not-run", attempts: 2, partsDone: 1, parts: 3 });
+  assert.deepEqual(evaluation.weighing, { status: "not-run", attempts: 2, partsDone: 1, parts: 5 });
   const markdown = renderMarkdown(evaluation);
   const list = markdown.indexOf("Let op: de weging van de bevindingen is mislukt.");
   assert.ok(list !== -1 && list < markdown.indexOf("Bijlage A"), "with the defects, not only in an appendix");
-  assert.match(markdown, /is mislukt: 2 agents begonnen eraan, en 1 van de 3 delen is klaar\./);
+  assert.match(markdown, /is mislukt: 2 agents begonnen eraan, en 1 van de 5 delen is klaar\./);
   assert.match(renderHtml(evaluation), /Let op: de weging van de bevindingen is mislukt\./);
   // Finished after all: nothing of it is left.
   assert.deepEqual(await weighAsAgent(dir, weighingOf(25)), DONE);

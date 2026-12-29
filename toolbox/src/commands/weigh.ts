@@ -7,7 +7,7 @@ import type { Evaluation } from "../lib/evaluation.ts";
 import { GROUPS } from "../lib/groups.ts";
 import { stepStart, writeManifest } from "../lib/manifest.ts";
 import { readTemplate } from "../lib/templates.ts";
-import { applyWeighing, clearWeighing, PART_MAX, type StaleReason, TASK_WORDS_MAX, TASKS_MAX, TASKS_MIN, TEXT_WORDS_MAX, validateWeighing, weighingInput, weighingParts, WORDS_MAX, WORDS_MIN, type WeighingProposal } from "../lib/weighing.ts";
+import { applyWeighing, clearWeighing, onTheWaySoFar, PART_MAX, PARTS_PER_AGENT, type StaleReason, TASK_WORDS_MAX, TASKS_MAX, TASKS_MIN, TEXT_WORDS_MAX, validateWeighing, weighingInput, weighingParts, WORDS_MAX, WORDS_MIN, type WeighingProposal } from "../lib/weighing.ts";
 import { makeWorkDir } from "../lib/workdir.ts";
 import { readEvaluation, signatureIsCurrent, writeEvaluation } from "./sign.ts";
 import { cliCall } from "../lib/commands.ts";
@@ -29,7 +29,8 @@ const OLDER = [join(TASK_DIR, "invoer.json"), join("verdicts", "weging.delen.jso
  * before it passes. A model that has all findings in front of it thinks about all of them in one turn: with 56 to
  * 117 findings vlam-code-vast spent the 32,000 tokens of its answer on thinking nine times in a row and wrote
  * nothing, although the task told it to write its answer in parts. What is not there yet it cannot think about,
- * and an agent that stops halfway leaves its parts for the next one.
+ * and an agent that stops halfway leaves its parts for the next one. After PARTS_PER_AGENT parts it is asked to stop,
+ * because its conversation grows with every part.
  */
 interface Division {
   inputSha256: string;
@@ -55,7 +56,11 @@ function givenParts(runDir: string, division: Division): number {
   return given;
 }
 
-const givePart = (runDir: string, evaluation: Evaluation, index: number): Promise<string> => writeJson(join(runDir, inputPath(index)), weighingParts(evaluation)[index]!.input);
+/** The last part also gets what the parts before it leave on the way to each task: `before` is their weighing. */
+function givePart(runDir: string, evaluation: Evaluation, index: number, before?: WeighingProposal): Promise<string> {
+  const parts = weighingParts(evaluation);
+  return writeJson(join(runDir, inputPath(index)), { ...parts[index]!.input, ...(before && index === parts.length - 1 ? { soFar: onTheWaySoFar(evaluation, before) } : {}) });
+}
 
 /** The work folder of the agent that weighs the findings. */
 const WEIGH_WORK = "weeg";
@@ -152,6 +157,7 @@ async function writeTask(runDir: string, evaluation: Evaluation): Promise<Divisi
     parts: join(absoluteRun, PARTS),
     partCount: String(parts.length),
     partMax: String(PART_MAX),
+    partsPerAgent: String(PARTS_PER_AGENT),
     check: cliCall(cli, "check-weigh", "--run", absoluteRun),
     findings: String(evaluation.criteria.reduce((total, criterion) => total + criterion.findings.length, 0)),
     groups: GROUPS.map((group) => `- **${group.id}**: ${group.labelNl}. ${group.howNl}`).join("\n"),
@@ -320,7 +326,7 @@ function inParts(problems: string[], origin: ({ path: string } & Record<PartKey,
 export interface WeighCheck {
   problems: string[];
   /** The next part to weigh, when everything so far passes and the weighing is not complete. */
-  next: { input: string; output: string; number: number; of: number } | null;
+  next: { input: string; output: string; number: number; of: number; /** The agent that got here stops, and a new one weighs this part. */ handOver: boolean } | null;
 }
 
 /**
@@ -335,15 +341,21 @@ export async function checkWeigh(runDir: string): Promise<WeighCheck> {
   if (division === undefined || division.inputSha256 !== inputSha256) return { problems: [`${TASK} does not match the evaluation; run "weigh" first`], next: null };
   // Whatever stood before was about answers that may have changed since.
   await rm(join(runDir, STAMP), { force: true });
+  if (canonicalJson(division.parts) !== canonicalJson(weighingParts(evaluation).map((part) => part.findings))) return { problems: [`${DIVISION} was made by another version of loep; run "weigh" first`], next: null };
   const given = givenParts(runDir, division);
-  const { problems, whole, origin } = await readAnswers(runDir, division, given);
+  // The last part given is still to be weighed: that is no fault, and a new agent starts there.
+  const open = given > 0 && !existsSync(join(runDir, answerPath(given - 1)));
+  const answered = open ? given - 1 : given;
+  const { problems, whole, origin } = await readAnswers(runDir, division, answered);
   if (problems.length > 0) return { problems, next: null };
   const proposal = { tasks: whole.tasks, findings: whole.findings, ...(whole.together.length > 0 ? { together: whole.together } : {}) };
-  const wrong = validateWeighing(proposal, evaluation, new Set(division.parts.slice(0, given).flat()));
+  const wrong = answered === 0 ? [] : validateWeighing(proposal, evaluation, new Set(division.parts.slice(0, answered).flat()));
   if (wrong.length > 0) return { problems: inParts(wrong, origin), next: null };
-  if (given < division.parts.length) {
-    await givePart(runDir, evaluation, given);
-    return { problems: [], next: { input: resolve(runDir, inputPath(given)), output: resolve(runDir, answerPath(given)), number: given + 1, of: division.parts.length } };
+  if (answered < division.parts.length) {
+    // Also when it was given before: an answer to an earlier part may have changed since.
+    await givePart(runDir, evaluation, answered, proposal as WeighingProposal);
+    const next = { input: resolve(runDir, inputPath(answered)), output: resolve(runDir, answerPath(answered)), number: answered + 1, of: division.parts.length };
+    return { problems: [], next: { ...next, handOver: !open && answered % PARTS_PER_AGENT === 0 } };
   }
   await writeJson(join(runDir, PROPOSAL), proposal);
   await writeJson(join(runDir, STAMP), { ...(await currentStamp(runDir, inputSha256)), stampedAt: new Date().toISOString() });

@@ -100,7 +100,7 @@ Een vast geval legt het gevolg vast voor de groepen die het noemt. Het zegt niet
 
 ## Wat samen tegenhoudt
 
-Je weegt elke bevinding apart. Als alle delen zijn gewogen, kijk je per kerntaak nog één keer, per groep, over de bevindingen van alle delen. Staan er op de weg naar deze taak meer bevindingen die deze groep een omweg of extra moeite geven, en kan de groep de taak met al die hindernissen achter elkaar nog afmaken? Zo niet, zet dat dan onder `together`: de kerntaak, de groep, de bevindingen die samenkomen (minstens twee), en in `stopsNl` waarom de taak dan niet af te maken is. De ernst van de bevindingen verandert er niet door. Het rapport zegt bij de kerntaak dat deze groep vastloopt door wat samenkomt.
+Je weegt elke bevinding apart. Bij het laatste deel kijk je per kerntaak nog één keer, per groep, over de bevindingen van alle delen. `soFar` in dat deel zet ze klaar: onder `hindrances` per kerntaak en groep de bevindingen uit de eerdere delen met een omweg of extra moeite, zonder de groepen die bij die taak al iets niet kunnen, en onder `titles` hun titels. Tel daar de bevindingen van het laatste deel zelf bij. Wat je bij een eerdere bevinding nog wilt nalezen, staat in haar deel. Staan er op de weg naar deze taak meer bevindingen die deze groep een omweg of extra moeite geven, en kan de groep de taak met al die hindernissen achter elkaar nog afmaken? Zo niet, zet dat dan onder `together`: de kerntaak, de groep, de bevindingen die samenkomen (minstens twee), en in `stopsNl` waarom de taak dan niet af te maken is. De ernst van de bevindingen verandert er niet door. Het rapport zegt bij de kerntaak dat deze groep vastloopt door wat samenkomt.
 
 Wees hier even streng als bij `blocksNl`. Alleen bevindingen die de bezoeker op weg naar de taak na elkaar tegenkomt, tellen: in hetzelfde formulier, of in stappen die achter elkaar komen. Drie keer extra moeite op drie losse pagina's is geen optelsom. Een combinatie telt als de tweede hindernis de omweg om de eerste afsluit, niet als ze die omweg alleen langer maakt. Een tijdslimiet telt alleen mee als de bevinding zegt dat ze niet te verlengen is. Schrijf in `stopsNl` waar de bezoeker na de eerste omweg op stuit en waar de taak strandt. Lukt dat niet zonder te overdrijven, laat `together` dan leeg. Een groep die bij deze taak al iets niet kan, staat al in het rapport en komt hier niet terug.
 
@@ -112,10 +112,10 @@ De {{findings}} bevindingen zijn verdeeld over {{partCount}} delen. Je krijgt he
 2. Lees het laatste deel in `{{input}}` (JSON) helemaal. `part` en `of` zeggen het hoeveelste deel het is en hoeveel er zijn. Onder `site` staat wat de site is en wat een bezoeker er kan doen. Onder `pages` staan de pagina's bij hun label, onder `documents` de documenten. Onder `places` staat elke plek met haar bevindingen: nummer, criterium met de groepen die de norm daarbij noemt, en de volledige tekst.
 3. Weeg de bevindingen van dat deel en schrijf ze als JSON naar het bestand met dezelfde naam in `{{parts}}`. In `deel-01.json` staan ook de kerntaken, onder `tasks`. Blijkt later dat er een kerntaak ontbreekt, zet haar dan alsnog daar.
 4. Controleer met: `{{check}}`
-   Meldt die controle fouten, herstel ze in het deel dat ze noemt, zoals `deel-03.json findings[4]`, en controleer opnieuw. Klopt alles, dan legt ze het volgende deel klaar en zegt ze waar het staat. Ga dan terug naar stap 2.
+   Meldt die controle fouten, herstel ze in het deel dat ze noemt, zoals `deel-03.json findings[4]`, en controleer opnieuw. Klopt alles, dan legt ze het volgende deel klaar en zegt ze waar het staat. Ga dan terug naar stap 2. Na elke {{partsPerAgent}} delen zegt ze dat je moet stoppen: een nieuwe agent gaat dan verder, en jouw werk is klaar.
 5. In het antwoord op het laatste deel zet je onder `together` wat samen tegenhoudt, voordat je dat deel controleert.
 
-Je bent pas klaar als de controle zegt dat de weging af is. Zolang er delen zijn, eindigt ze met een foutcode; dat hoort zo. Lees `evaluation.json` niet om vooruit te kijken. Ben je de opdracht kwijt, lees haar dan opnieuw.
+Je bent pas klaar als de controle zegt dat de weging af is of dat je moet stoppen. Zolang er delen zijn, eindigt ze met een foutcode; dat hoort zo. Lees `evaluation.json` niet om vooruit te kijken. Ben je de opdracht kwijt, lees haar dan opnieuw.
 
 {{workRules}}
 
