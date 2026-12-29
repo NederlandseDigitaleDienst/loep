@@ -572,9 +572,11 @@ Commit `150ecba3` (main met #1030, #1031, #1033, #1034, #1039 en #1041): 5 crite
 
 ## Vijfde meting, Berkenveen, 29 december 2026
 
-Commit `150ecba3`: 2 criteria afgekeurd, 43 voldoen, 6 niet van toepassing en 4 open. Voorlopig, de blinde vergelijking volgt nog.
+Commit `150ecba3`: 2 criteria afgekeurd, 43 voldoen, 6 niet van toepassing en 4 open. Twee blinde vergelijkers noemen beide bevindingen discutabel en geen van de twee onterecht.
 
 - **1.2.2 en 4.1.2 zijn niet meer afgekeurd.** Dat was het doel van het herstel na de vierde meting.
-- **2.4.6, nieuw.** Twee adressen op één pagina hebben dezelfde labels, en boven het tweede staat een kop die zegt dat het om de rekening gaat. Regel R3 keurde gelijke labels altijd af, ook met zo'n kop. Bij koppen telde een bovenliggende kop al mee. Versie 17 doet dat nu ook bij labels.
-- **1.2.1 en 1.2.2 gaven elkaar punten door in de afmaakrondes.** Dat kost een extra ronde. In de vierde meting gaf 1.2.2 het geluidsfragment ook door aan 1.2.1, zonder dat er iets mis mee was. Bij een steekproef van de doorgegeven punten uit eerdere metingen ging verder elk punt over een mogelijk gebrek. De opdracht zegt nu dat alleen een mogelijk gebrek wordt doorgegeven.
+- **2.4.6, discutabel. Dit is een keuze.** Twee adressen op één pagina hebben dezelfde labels, elk in een eigen stap, en boven het tweede staat "Stap 2: adres voor de rekening". Regel R3 keurde gelijke labels altijd af. De bureaus zijn het er niet over eens (NL-BE #67). Versie 17 kiest: noemt een zichtbare kop of groepsnaam het verschil, dan is het geen fout. Het criterium vraagt een label dat het onderwerp of doel beschrijft, niet een uniek label, en bij koppen telde een bovenliggende kop al mee. Gelijke labels zonder zo'n kop blijven een fout.
+- **3.3.1, discutabel, niet gewijzigd.** De chat doet niets bij een leeg bericht. Ertegen pleit dat het veld niet als verplicht is aangeduid en dat er niets verloren gaat. Ervoor pleit dat WCAG weggelaten vereiste informatie een invoerfout noemt, en dat de chat zonder tekst weigert en dat niet zegt. loep houdt het bij een bevinding.
+- **1.2.1 en 1.2.2 maakten elkaars oordeel ongeldig, fout in loep.** De twee afmaakrondes gaven elkaar het geluidsfragment en de video's door en kregen daarom allebei een nieuwe ronde. Elke keer dat `audit tasks` draaide, las loep opnieuw wat de ander doorgaf. Een nieuw oordeel van de een veranderde zo de opdracht van de ander, en diens geldige oordeel verviel. De controle van de agent zei steeds OK, en toch telde loep twee pogingen zonder geldig resultaat. Wat een ronde doorgegeven krijgt, ligt nu vast vanaf het moment dat ze wordt aangevraagd.
+- **De eerste extra ronde was ook niet nodig.** Dezelfde meting van dezelfde video in andere woorden telde als iets nieuws. loep herkent dat nu, zoals het dat bij een lus al deed. En de opdracht zegt dat alleen een mogelijk gebrek wordt doorgegeven, geen onderwerp.
 - Niet met agents gemeten.

@@ -41,7 +41,7 @@ import { weighInto, weighingLineNl } from "./weigh.ts";
 import { neededDocuments } from "../lib/exemption.ts";
 import { adjustmentsFile, standingAdjustments, storedAdjustments, withdrawnFindings, withWithdrawn, type Adjustments, findingFingerprint } from "../lib/adjustment.ts";
 import { countingVerdict, loadAnswers } from "./answer.ts";
-import { verdictStanding, isInstrumentRun, loadInstrumentIndex, circlePoints, crossLoops, loadObservations, NO_TASKS_NL, skippedForOutage, strandedFindings, unruledCrossPoints, type InstrumentTask, type MeasuredRecords } from "./instrument-tasks.ts";
+import { earlierFinishOf, verdictStanding, isInstrumentRun, loadInstrumentIndex, circlePoints, crossLoops, loadObservations, NO_TASKS_NL, skippedForOutage, strandedFindings, unruledCrossPoints, type InstrumentTask, type MeasuredRecords } from "./instrument-tasks.ts";
 
 export interface EvaluateOptions {
   run: string;
@@ -219,7 +219,7 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
   const gatheredAll = new Map<string, GatheredVerdicts>();
   for (const task of instrumentTasks) gatheredAll.set(task.criterion, await gatherVerdicts(options.run, task, observations));
   // What each round saw that belongs to another criterion: the verdicts there have to have ruled on it.
-  const passing = new Map([...gatheredAll].map(([id, gathered]) => [id, gathered.verdicts]));
+  const passing = new Map(await Promise.all(instrumentTasks.map(async (task) => [task.criterion, { ...gatheredAll.get(task.criterion)!.verdicts, earlierFinish: await earlierFinishOf(options.run, task) }] as const)));
   // What each criterion is judged on, before the moved findings: whether a criterion fails decides where those stand (#817).
   const inputs = allCriteriaSorted().map((criterion) => {
     const procedure = procedures.find((entry) => entry.id === criterion.id);
@@ -240,7 +240,7 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
       procedure: procedure ? { version: procedure.version, sha256: procedure.sha256, class: procedure.class, limitsNl: procedure.limitsNl === null ? null : runLimitsNl(procedure.limitsNl, { screenReader: [instrumentTask?.judge.session, instrumentTask?.verify?.session, instrumentTask?.finish?.session].some((session) => session !== undefined && readAloud.has(session)), loggedIn: Boolean(run.login) }) } : null,
       provenance: { dossierSha256: instrumentTask?.dossierSha256 ?? null, verdictSha256: hashes },
       // Also for a criterion outside the run (`tasks --only`): what was passed on to it stays an open point.
-      unruledNl: [...unruledCrossPoints(passing, criterion.id, [verdicts.final, verdicts.finish], observations.records), ...circlePoints(passing, criterion.id)],
+      unruledNl: [...unruledCrossPoints(passing, criterion.id, [verdicts.final, verdicts.finish], observations.records), ...circlePoints(passing, criterion.id, observations.records)],
       // What this criterion and another passed on to each other: looked at by both, and open at neither.
       loops: crossLoops(passing, criterion.id, observations.records).loops,
       outage: instrumentTask !== undefined && !verdicts.finish && skippedForOutage(options.run, instrumentTask),
