@@ -15,6 +15,8 @@ Installeer de plugin uit de marketplace van NLDD en draai één keer de installa
 
 Daarna, in de map van de plugin: `just install` voor de pakketten en browsers, en `just doctor` om te zien welke hulpprogramma's ontbreken. Ontbreekt er een, dan werkt de rest gewoon. Het criterium dat die meting nodig had, blijft dan open. Vraag je de assistent om een onderzoek op een machine waar dit nog niet is gebeurd, dan doet de assistent het als eerste stap zelf. Op Linux is ook bubblewrap nodig, voor de [grens om een agent](harnas.md#de-grens-om-een-agent); `loep doctor` zegt of die houdt.
 
+Heb je de plugin al, kijk dan eerst of je de laatste versie hebt; zie [De plugin bijwerken](#de-plugin-bijwerken).
+
 Het onderzoek draait niet in het gesprek met je assistent. loep start er zelf een agent voor, het [harnas](harnas.md), en je assistent bedient loep. Je hebt daarom altijd [OpenCode](https://opencode.ai/docs/) nodig, met een provider waar je toegang toe hebt. Claude Code op de opdrachtregel kan ook, en vraagt een eigen inlog voor loep. Je kunt je keuze één keer vastleggen, in een terminal en in de map van de plugin:
 
 ```
@@ -25,6 +27,21 @@ node toolbox/src/cli.ts setup
 `loep setup` in de rest van deze uitleg is hetzelfde commando. De korte naam `loep` krijg je met `npm link` in de map `toolbox/`. Zie [harnas.md](harnas.md#agent-en-model) voor alle mogelijkheden, ook voor Claude Code en VLAM.
 
 Reken op een middag. Voor een site elders met 30 pagina's en vier paginatypen, met drie agents tegelijk, komt de formule achter `estimate` op ruim drie en een half uur, met een marge van bijna drie tot ruim vijf uur. Blijven er na de verificatie criteria open, dan komt daar een afmaakronde bij, bij acht open criteria ongeveer een uur. Een onderzoek van ongeveer 30 pagina's met alle criteria kost in de orde van 150 tot 250 dollar aan prijzen van de API: in de nulmeting van 19 oktober 2026 gebruikten 134 agents ongeveer 526 miljoen tokens, waarvan 97 procent uit de cache, voor ongeveer 184 dollar ([validatie/verbruik/README.md](../validatie/verbruik/README.md)). Op een abonnement kan zo'n run een groot deel van de weeklimiet gebruiken; die limiet verschilt per abonnement. `estimate` noemt tokens en kosten voor jouw run. Hoe die getallen tot stand komen, staat in [methode.md](methode.md#hoe-lang-een-onderzoek-duurt). Houd de machine wakker zolang het loopt. De run gaat door als je het gesprek met de assistent sluit, tenzij jouw omgeving dan ook stopt wat de assistent startte; start `loep run` in dat geval zelf in een terminal.
+
+## De plugin bijwerken
+
+Na het installeren blijf je op dezelfde versie tot je zelf bijwerkt. Voor de marketplace van NLDD staat automatisch bijwerken standaard uit. Welke versie je hebt, zegt `claude plugin list`; de nieuwste staat bij de [releases](https://github.com/NederlandseDigitaleDienst/loep/releases/latest).
+
+Maak een onderzoek dat loopt eerst af. Een run hoort bij de versie waarmee hij begon, en loep gaat er met een andere versie niet mee verder. Geef daarna in een terminal:
+
+```
+claude plugin marketplace update nldd
+claude plugin update nldd-a11y@nldd
+```
+
+Het eerste commando haalt alleen de lijst met versies op, het tweede de nieuwe versie zelf. Start Claude Code daarna opnieuw. Elke versie krijgt een eigen map, zonder pakketten en browsers. Draai dus na elke update weer `just install` in de nieuwe map, die `claude plugin list --json` noemt onder `installPath`. Had je `npm link` gebruikt voor de korte naam `loep`, doe dat dan ook opnieuw, want die naam wijst nog naar de oude map.
+
+Wil je automatisch bijwerken, typ dan `/plugin` in Claude Code, ga naar het tabblad Marketplaces, kies `nldd` en zet auto-update aan. Claude Code kijkt dan bij de start van een sessie of er een nieuwe versie is. Ook dan moet `just install` nog een keer.
 
 ## Vijf skills
 

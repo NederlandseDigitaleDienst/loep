@@ -4,9 +4,11 @@
 
 Wat loep is en hoe het werkt, in het kort: [toon.rijks.app/nldd/loep](https://toon.rijks.app/nldd/loep/).
 
+Deze pagina beschrijft `main`, en die kan voorlopen op de [laatste versie](https://github.com/NederlandseDigitaleDienst/loep/releases/latest). Wie de plugin installeert, krijgt de laatste versie en niet `main`.
+
 loep neemt een website onder de loep: het maakt een toegankelijkheidsonderzoek en de toegankelijkheidsverklaring die erop steunt. Het instrument meet en legt bewijs vast; het oordeel is van de mens die het rapport aftekent. Het onderzoek toetst op WCAG 2.2 en WCAG 2.1, niveau A en AA, volgens WCAG-EM. Scripts verzamelen het bewijs, een taalmodel beoordeelt elk succescriterium volgens een vaste procedure en met meetinstrumenten, en één mens tekent voor de uitkomst.
 
-De status is een werkend concept. De laatste meting van een hele versie is die van 0.35.0, op 18 november 2026 ([validatie/testsite/2026-11-17-meting-0.35.0/](validatie/testsite/2026-11-17-meting-0.35.0/uitkomst.md)). Op de testsite met 79 ingebouwde gebreken vond loep in twee runs alle 79, met dezelfde uitkomst bij alle 56 criteria. Op de schone tweeling keurde loep eerst 1.3.1 onterecht af, op een kop boven een lege lijst met zoekresultaten; na een aanpassing van die regel is 1.3.1 opnieuw gemeten en voldoet het. Drie andere afkeuringen op de tweeling noemen de vergelijkers discutabel, en drie criteria bleven open. Versies tussen twee metingen zijn uitgebracht zonder meting met agents; [CHANGELOG.md](CHANGELOG.md) zegt per versie waarom. De cijfers en wat ze niet zeggen staan in [validatie/iteraties.md](validatie/iteraties.md). Gemeten is steeds tegen de sleutel van de eigen testsite, niet tegen het oordeel van een menselijke deskundige; de vergelijking met bestaande onderzoeken van andere sites is alleen met een eerdere keten gedaan. Geen toezichthouder heeft zich over de methode uitgesproken. Lees [docs/methode.md](docs/methode.md) voordat je een rapport ergens voor gebruikt. In [voorbeelden/](voorbeelden/LEESMIJ.md) staat een conceptrapport van 11 oktober 2026 over nerds.digitaledienst.overheid.nl, niet afgetekend en niet nagelopen door het team van die site. Het is gemaakt met code van vóór de eerste versie (0.0.1, 14 oktober 2026); een rapport van nu ziet er op veel plekken anders uit.
+De status is een werkend concept. De laatste meting van een hele versie is die van 0.50.0, op 27 december 2026, met één run per testsite ([validatie/versies/0.50.0.json](validatie/versies/0.50.0.json)). Op de testsite met 95 ingebouwde gebreken die meetellen vond loep er 90 en nog 1 half, evenveel als bij 0.48.0. Gemist zijn twee gebreken bij het versturen van een formulier (loep mocht in deze meting niets versturen), twee vette tussenkoppen in een uitklapper en een cookieknop die op een smal scherm buiten beeld valt. Geen van de 97 bevindingen was onterecht. Op een tweede testsite, met moeilijker pagina's, vond loep alle 46 gebreken. Bij elke testsite hoort een schone tweeling zonder gebreken. Op de eerste keurde loep drie criteria af, volgens de vergelijkers alle drie discutabel, en bleven er vier open. Op de tweede keurde loep 2.4.3 onterecht af en bleven er twee open. Niet elke versie is gemeten; [CHANGELOG.md](CHANGELOG.md) zegt per versie waarom. Uitkomsten van eerdere metingen en wat ze niet zeggen staan in [validatie/iteraties.md](validatie/iteraties.md). Gemeten is steeds tegen de sleutel van de eigen testsite, niet tegen het oordeel van een menselijke deskundige; de vergelijking met bestaande onderzoeken van andere sites is alleen met een eerdere keten gedaan. Geen toezichthouder heeft zich over de methode uitgesproken. Lees [docs/methode.md](docs/methode.md) voordat je een rapport ergens voor gebruikt. In [voorbeelden/](voorbeelden/LEESMIJ.md) staat een conceptrapport van 11 oktober 2026 over nerds.digitaledienst.overheid.nl, niet afgetekend en niet nagelopen door het team van die site. Het is gemaakt met code van vóór de eerste versie (0.0.1, 14 oktober 2026); een rapport van nu ziet er op veel plekken anders uit.
 
 ## Waarom
 
@@ -16,12 +18,14 @@ Deze toolbox draait het onderzoek zo vaak als je wilt, op alle pagina's van een 
 
 ## Gebruik met een AI-assistent
 
-loep is gemaakt om door een AI-assistent te worden bediend. Je vraagt in gewone taal om een onderzoek; de assistent stelt een paar vragen, draait de stappen, start de agents en geeft je het rapport. In Claude Code haal je de skills binnen via de [marketplace van NLDD](https://github.com/NederlandseDigitaleDienst/ai-plugins):
+loep is gemaakt om door een AI-assistent te worden bediend. Je vraagt in gewone taal om een onderzoek; de assistent stelt een paar vragen, zet loep aan het werk, volgt de run en legt de uitkomst uit. De stappen en de agents start loep zelf. In Claude Code haal je de skills binnen via de [marketplace van NLDD](https://github.com/NederlandseDigitaleDienst/ai-plugins):
 
 ```
 /plugin marketplace add NederlandseDigitaleDienst/ai-plugins
 /plugin install nldd-a11y@nldd
 ```
+
+De plugin werkt zichzelf niet bij; hoe je een nieuwe versie krijgt, staat in [docs/gebruik.md](docs/gebruik.md#de-plugin-bijwerken).
 
 De plugin bevat de hele repository, ook de toolbox. De agent die de skill gebruikt runt het volgende om benodigde tools/pakketten/browsers/... te installeren op je machine.
 
