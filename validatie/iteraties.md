@@ -569,3 +569,12 @@ Commit `150ecba3` (main met #1030, #1031, #1033, #1034, #1039 en #1041): 5 crite
 - **3.3.2, versie 13.** De verifieerder keurde een veld af op `max="40"`, terwijl het formulier 120 gewoon aanneemt. Regel R4 vraagt nu dat de weigering is gezien. De gebreken in de sleutel van Lindewaard raakt dit niet: de velden zonder label vallen onder R1, en de datum zonder vorm geeft een melding die in het bewijs staat.
 - **1.4.12, terecht.** Met ruimere tekstafstand valt de uitleg bij "bloktijd" op 320 pixels deels links buiten beeld. Het gebrek was niet bedoeld in de testsite.
 - Niet met agents gemeten.
+
+## Vijfde meting, Berkenveen, 29 december 2026
+
+Commit `150ecba3`: 2 criteria afgekeurd, 43 voldoen, 6 niet van toepassing en 4 open. Voorlopig, de blinde vergelijking volgt nog.
+
+- **1.2.2 en 4.1.2 zijn niet meer afgekeurd.** Dat was het doel van het herstel na de vierde meting.
+- **2.4.6, nieuw.** Twee adressen op één pagina hebben dezelfde labels, en boven het tweede staat een kop die zegt dat het om de rekening gaat. Regel R3 keurde gelijke labels altijd af, ook met zo'n kop. Bij koppen telde een bovenliggende kop al mee. Versie 17 doet dat nu ook bij labels.
+- **1.2.1 en 1.2.2 gaven elkaar punten door in de afmaakrondes.** Dat kost een extra ronde. In de vierde meting gaf 1.2.2 het geluidsfragment ook door aan 1.2.1, zonder dat er iets mis mee was. Bij een steekproef van de doorgegeven punten uit eerdere metingen ging verder elk punt over een mogelijk gebrek. De opdracht zegt nu dat alleen een mogelijk gebrek wordt doorgegeven.
+- Niet met agents gemeten.
