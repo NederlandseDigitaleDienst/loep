@@ -266,7 +266,7 @@ Wat verder op de computer staat, blijft leesbaar, zoals `/opt` en `/etc`. Zet da
 
 ### Andere programma's
 
-Een agent ziet alleen zijn eigen processen. In de opdrachtregel van een ander proces staan vaak paden, en dus namen van mappen en onderzoeken. Op Linux heeft een agent een eigen lijst met processen. Op macOS weigert het profiel de vraag, ook als een agent haar met een eigen script stelt. `ps`, `pgrep` en `pkill` geven een agent daar niets of een fout. Op macOS ziet een agent ook niet welke programma's open staan, en kan hij niet bij hun voorkeuren of bij het klembord. Of haar eigen agents nog lopen, vraagt de regie daarom met `loep audit running`; dat noemt alleen wat aan haar run werkt.
+Een agent ziet alleen zijn eigen processen. In de opdrachtregel van een ander proces staan vaak paden, en dus namen van mappen en onderzoeken. Op Linux heeft een agent een eigen lijst met processen. Op macOS weigert het profiel de vraag, ook als een agent haar met een eigen script stelt. `ps`, `pgrep` en `pkill` geven een agent daar niets of een fout. Op macOS ziet een agent ook niet welke programma's open staan, en kan hij niet bij hun voorkeuren of bij het klembord. Daardoor werkt `nohup` daar niet: de regie start een lang commando met alleen `&`. Of haar eigen agents nog lopen, vraagt de regie daarom met `loep audit running`; dat noemt alleen wat aan haar run werkt.
 
 ### Je persoonlijke mappen
 
