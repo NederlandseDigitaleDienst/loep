@@ -19,7 +19,7 @@ Een run is `goed` als alles klopt en `fout` als er iets niet klopt. `onbeslist` 
 
 ## Meten, voor en na een wijziging
 
-De regie mag de scenario's, de eerdere uitslagen en de logs van de meting niet kunnen lezen. Op 28 december 2026 deed ze dat wel: toen een site niet antwoordde, zocht ze op de schijf en vond ze deze README. loep sluit voor elke agent de map `secrets` in `LOEP_HOME` af, dus wat ze niet mag zien, staat daar. Per label:
+De regie mag de scenario's, de eerdere uitslagen en de logs van de meting niet kunnen lezen. Op 28 december 2026 deed ze dat wel: toen een site niet antwoordde, zocht ze op de schijf en vond ze deze README. loep sluit voor elke agent de map `secrets` in `LOEP_HOME` af, en na 0.50.0 ook je thuismap, andere onderzoeken en `toolbox/fixtures`. Meet je een oudere loep, dan geldt dat laatste niet. Zet daarom wat ze niet mag zien altijd in `secrets`. Per label:
 
 ```
 H=~/onderzoeken/scenarios/<label>
@@ -32,7 +32,7 @@ just scenarios run --label <label> --loep $H/loep --agent opencode --model <prov
 just scenarios compare <voor> <na>
 ```
 
-Het script weigert zolang een van beide niet klopt, zet elke run die klaar is in `secrets/meting`, en schrijft bij de uitslag of het log van de regie bestanden van de toets noemt. `compare` noemt zo'n run bij wat ontbreekt. Zet ook andere checkouts met de scenario's, eigen meetscripts, logs en eerdere labels in die map, of haal ze van de machine: de regie kan de rest van de schijf lezen.
+Het script weigert zolang een van beide niet klopt, zet elke run die klaar is in `secrets/meting`, en schrijft bij de uitslag of het log van de regie bestanden van de toets noemt. `compare` noemt zo'n run bij wat ontbreekt. Zet ook andere checkouts met de scenario's, eigen meetscripts, logs en eerdere labels in die map, of haal ze van de machine: een loep tot en met 0.50.0 laat de regie de rest van de schijf lezen.
 
 Elke meting doet alle scenario's vijf keer en bewaart alles in `~/onderzoeken/scenarios/<label>/secrets/meting/`. Breekt ze af, geef dan hetzelfde commando opnieuw: wat al een uitslag heeft, slaat het script over. Met `--only <id>` en `--times 1` probeer je er eerst één. Een meting heeft een eigen `LOEP_HOME`, dus op Claude Code log je per label één keer in:
 
