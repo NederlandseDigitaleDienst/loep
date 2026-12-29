@@ -561,11 +561,13 @@ const heldWrites = new WeakMap<BrowserContext, { holds: number; held: number }>(
  * `work` runs, whatever the run may send: for a step that never needs to write, such as closing a dialog. A held
  * navigation is answered with "no content", so the page stays; any other request is aborted. `held` counts what was
  * held back since the hold began. The route is registered last, so it goes before every other route of the context.
+ * With `playerReads` a fixed read rule of loep holds here too: YouTube's player asks for its film with a POST, so without
+ * it no film starts. Such a request goes on to the filter of the run, which decides as it does outside a hold.
  */
-export async function withWritesHeld<T>(context: BrowserContext, work: (held: () => number) => Promise<T>): Promise<T> {
-  const hold = await startHold(context);
+export async function withWritesHeld<T>(context: BrowserContext, work: (held: () => number, refused: () => string[]) => Promise<T>, options: { playerReads?: boolean } = {}): Promise<T> {
+  const hold = await startHold(context, options.playerReads === true);
   try {
-    return await work(hold.held);
+    return await work(hold.held, hold.refused);
   } finally {
     await hold.release();
   }
@@ -603,14 +605,17 @@ export function environmentFollow(context: BrowserContext, request: Request, rul
 }
 
 /** Start a hold as `withWritesHeld` does; it lasts until `release`. Holds nest: writes pass again when the last one ends. */
-async function startHold(context: BrowserContext): Promise<{ held: () => number; release: () => Promise<void> }> {
+async function startHold(context: BrowserContext, playerReads = false): Promise<{ held: () => number; refused: () => string[]; release: () => Promise<void> }> {
   const state = heldWrites.get(context) ?? { holds: 0, held: 0 };
   heldWrites.set(context, state);
   const start = state.held;
+  const refused = new Set<string>();
   const route = (entry: Route): Promise<void> => {
     const request = entry.request();
     if (["GET", "HEAD", "OPTIONS"].includes(request.method())) return entry.fallback();
+    if (playerReads && !request.isNavigationRequest() && fixedReadFor(request.method(), request.url(), request.headers()) !== null) return entry.fallback();
     state.held++;
+    refused.add(`${request.method()} ${request.url().split(/[?#]/)[0]!}`);
     markRefused(request);
     return request.isNavigationRequest() ? entry.fulfill({ status: 204, body: "" }) : entry.abort("blockedbyclient");
   };
@@ -619,6 +624,7 @@ async function startHold(context: BrowserContext): Promise<{ held: () => number;
   let released = false;
   return {
     held: () => state.held - start,
+    refused: () => [...refused],
     release: async () => {
       if (released) return;
       released = true;
