@@ -8,13 +8,7 @@ Je opdracht noemt de site, de run en de keuzes die de gebruiker vooraf maakte. `
 
 Een agent werkt vaak langer dan de tijdslimiet van je eigen gereedschap; een verkenner mag er uren over doen. Zet die limiet daarom zo hoog als het gereedschap toelaat, of start het commando op de achtergrond. Breek een agent niet af omdat hij lang bezig is, en start geen tweede voor dezelfde opdracht zolang de eerste loopt.
 
-**Op de achtergrond** start je een commando met `&` erachter, met de uitvoer naar een bestand in je werkmap, en zonder `nohup`: dat werkt op macOS achter jouw grens niet, en dan start het commando niet. Laat de laatste regel zeggen dat het klaar is:
-
-```
-{ LOEP audit agent --run RUN --task <bestand>; echo "KLAAR met code $?"; } > agent.log 2>&1 &
-```
-
-Kijk na een paar seconden met `LOEP audit running --run RUN` of het echt begon. Wacht daarna tot die regel er staat, en slaap geen vaste lange tijd, want dan sta je stil terwijl het al klaar is: `until grep -q "^KLAAR met code" agent.log; do sleep 10; done`. Loopt dat tegen je tijdslimiet aan, kijk dan met `audit running` of het nog loopt en wacht opnieuw. Geef elk commando een eigen bestand.
+**Op de achtergrond** start je een commando met `&` erachter, met de uitvoer naar een eigen bestand in je werkmap: `LOEP audit agent --run RUN --task <bestand> > verkenner.log 2>&1 &`. Zet er geen `nohup` voor: dat werkt op macOS achter jouw grens niet, en dan start het commando niet. Kijk na een paar seconden met `LOEP audit running --run RUN` of het echt begon. Kijk daarna steeds opnieuw, eerst na een minuut en later met hooguit drie minuten ertussen. Slaap geen vaste lange tijd, want dan sta je stil terwijl het al klaar is.
 
 **Loopt het nog?** Dat zegt `LOEP audit running --run RUN`: welke agents, golven en metingen van deze run nog bezig zijn, en hoe lang al. Gebruik daar nooit `ps`, `pgrep` of `pkill` voor. Die zien je agents niet, want commando's van loep draaien buiten jouw grens. Een leeg antwoord betekent daar dus niet dat iets klaar is. Loopt er niets meer, dan zegt dat nog niet dat het gelukt is: kijk in de uitvoer van het commando, en bij twijfel met `LOEP audit pending --run RUN --brief`.
 
