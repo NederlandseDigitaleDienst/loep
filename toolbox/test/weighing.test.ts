@@ -566,7 +566,8 @@ test("after a number of parts a new agent goes on, and the last one gets what th
   await weigh(dir);
   const proposal = weighingOf(count);
   proposal.tasks.push({ id: "zoeken", nameNl: "Iets zoeken" });
-  const [first, second, third, fourth] = [0, 1, 2, 3].map((index) => proposal.findings[index]!) as [Weighing, Weighing, Weighing, Weighing];
+  const at = (index: number): Weighing => proposal.findings[index]!;
+  const [first, second, third, fourth] = [at(0), at(1), at(2), at(3)] as const;
   first.task = "lezen";
   second.task = "all";
   second.affected = [affected("low-vision", "detour")];
