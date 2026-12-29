@@ -1,0 +1,1 @@
+Minder onterechte bevindingen: 2.4.6 keurt een uitklapknop niet meer af omdat zijn tekst gelijk blijft als hij open is, 3.3.2 vraagt dat het formulier de invoer echt weigert, en wie een bevinding controleert, gaat eerst na wat de procedure geen fout noemt.

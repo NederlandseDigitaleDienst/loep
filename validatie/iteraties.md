@@ -557,3 +557,15 @@ Commit `7a4cb166` (#1030, zonder #1033): 92 van de 95 gebreken gevonden en 1 van
 - **Hetzelfde stond in eerdere oordelen.** Van 230 bewaarde oordelen uit de metingen noemen er 4 een regel die een andere uitkomst geeft: deze, 2.4.5 op Hollerwoude in de derde meting, en 1.2.2 op Berkenveen in de vierde bij de beoordelaar en de verifieerder. De vergelijkers noemden de bevindingen op Hollerwoude en Berkenveen discutabel. Bij geen enkele terechte bevinding slaat de controle aan.
 - **1.2.5 bij de raadsvideo, oneens.** Het gebrek staat terecht in de sleutel. De verifieerder liet het vervallen omdat de speler op dezelfde pagina de agenda en de uitslag wel uitspreekt. De pagina noemt dat "De opening van de vergadering", en de video zelf "Samenvatting van de vergadering". Het is een andere opname en nergens staat dat ze de beschreven versie is. Techniek [G173](https://www.w3.org/WAI/WCAG22/Techniques/general/G173) vraagt een tweede versie van dezelfde video. 1.2.3 zei dit al sinds versie 12, 1.2.5 nog niet; versie 13 zegt het nu ook.
 - Niet met agents gemeten.
+
+## Vijfde meting, Vennewaard, 29 december 2026
+
+Commit `150ecba3` (main met #1030, #1031, #1033, #1034, #1039 en #1041): 5 criteria afgekeurd, waarvan 4 onterecht. In de vierde meting was dat 1 van 1.
+
+- **Geen van de vier komt uit een gewijzigde procedure.** De teksten van 2.1.1, 2.4.4, 2.4.6 en 3.3.2 zijn gelijk aan die van de vierde meting, en `taborder` ook. In de vierde keurden de agents dezelfde links en dezelfde knop goed. Of iets anders in deze commit hun gedrag veranderde, is met één meting niet te zeggen.
+- **2.1.1, fout in loep.** `taborder --from` drukte eerst op Shift+Tab om met Tab op de knop te komen. Daardoor ging de focus uit het open menu, klapte het menu dicht en kwam geen enkele link aan de beurt. Het verschil heette ook nog "de pagina heeft dit element zelf vervangen". De loop begint nu op het element zelf, en onderdelen die tijdens de loop verdwijnen heten niet gemeten. Nagegaan op de testsite: alle zeven links van het menu worden bereikt.
+- **2.4.4.** De procedure noemt dit geval al geen fout: de vraag erboven geeft de context, en een link naar de verkeerde pagina is een inhoudsfout. Het criterium is apart gehouden, dus de tekst blijft zoals hij is. De verifieerder kreeg voor alle criteria de opdracht eerst na te gaan wat de procedure bij de genoemde regel geen fout noemt.
+- **2.4.6, versie 17.** Een uitklapknop die "Toon de feestdagen" blijft heten als de lijst open is, noemt het onderwerp nog. Dat is geen fout onder dit criterium. Een tekst die iets anders zegt dan wat er staat of gebeurt, blijft er wel een.
+- **3.3.2, versie 13.** De verifieerder keurde een veld af op `max="40"`, terwijl het formulier 120 gewoon aanneemt. Regel R4 vraagt nu dat de weigering is gezien. De gebreken in de sleutel van Lindewaard raakt dit niet: de velden zonder label vallen onder R1, en de datum zonder vorm geeft een melding die in het bewijs staat.
+- **1.4.12, terecht.** Met ruimere tekstafstand valt de uitleg bij "bloktijd" op 320 pixels deels links buiten beeld. Het gebrek was niet bedoeld in de testsite.
+- Niet met agents gemeten.
