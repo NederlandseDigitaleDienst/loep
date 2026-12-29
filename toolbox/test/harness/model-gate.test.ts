@@ -685,7 +685,8 @@ test("runs die tegelijk voor het eerst een token vragen, krijgen hetzelfde token
       const child = spawn(process.execPath, [script, dir], { stdio: ["ignore", "pipe", "inherit"] });
       let out = "";
       child.stdout.on("data", (chunk: Buffer) => (out += chunk.toString()));
-      child.on("exit", (code) => (code === 0 ? resolve(out.trim()) : reject(new Error(`exit ${String(code)}`))));
+      // At "exit" the output can still be on its way; at "close" it is all in.
+      child.on("close", (code) => (code === 0 ? resolve(out.trim()) : reject(new Error(`exit ${String(code)}`))));
     });
   try {
     let mismatches = 0;
