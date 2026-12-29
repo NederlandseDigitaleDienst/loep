@@ -1,0 +1,1 @@
+`taborder --from` begint op het element zelf. Eerst drukte loep daarvoor op Shift+Tab, waardoor een open menu kon dichtklappen en de links erin onterecht als onbereikbaar golden. Verdwijnen onderdelen tijdens het lopen, dan zegt het antwoord dat ze niet gemeten zijn.

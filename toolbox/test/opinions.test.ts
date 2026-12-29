@@ -311,6 +311,28 @@ test("taborder starts on the element given with --from, or where focus is", asyn
   assert.match((await raw("taborder", [], { from: "focus" })).print.error as string, /^--from focus: er heeft nu geen element focus/);
 });
 
+test("taborder --from walks into a menu that closes when focus leaves it, and says so when the walk itself closed it", async () => {
+  const names = (order: Record<string, unknown>): string[] => (order.stops as string[]).map((line) => line.split(" | ")[0]!.replace(/^(?:\[\d+\] )?\d+ \w+: /, ""));
+  await loep("open", ["/menu-closes.html"]);
+  await loep("click", ["css:#menu-button"]);
+  // Before, the walk went back with Shift+Tab to come onto the button with Tab. That left the menu, which closed it.
+  const from = await loep("taborder", [], { from: "css:#menu-button" });
+  assert.deepEqual(names(from).slice(0, 4), ["Menu", "Eerste in het menu", "Tweede in het menu", "Link erna"]);
+  assert.equal(from.notMeasured, undefined);
+  // The button is a stop like the others: its focus ring is measured, also when the mouse put focus there.
+  const button = (observation(from.id).result as unknown as { orders: unknown; methods: { result: { stops: { focusPixelShare: number | null }[] } }[] }).methods[0]!.result.stops[0]!;
+  assert.ok(button.focusPixelShare! > 0);
+  // From the top of the page focus lands outside the menu first. The links are then not skipped by Tab, they are gone.
+  await loep("open", ["/menu-closes.html"]);
+  await loep("click", ["css:#menu-button"]);
+  const top = await loep("taborder");
+  assert.deepEqual(names(top), ["Start", "Menu", "Link erna"]);
+  assert.match(top.notMeasured as string, /^2 stops waren te zien .*"Eerste in het menu", a "Tweede in het menu"\. Dit zegt niet dat Tab ze overslaat.*taborder --from/);
+  assert.match((top.knownDifferences as string[]).join(), /met #menu-one, #menu-two; bekend verschil, dit deel van de pagina was te zien en werd verborgen/);
+  assert.doesNotMatch((top.knownDifferences as string[]).join(), /zelf vervangen/);
+  assert.deepEqual((observation(top.id).result as { closedDuringWalk?: string[] }).closedDuringWalk, ["#menu-one", "#menu-two"]);
+});
+
 test("taborder does not say completed when focus got lost on the way", async () => {
   await loep("open", ["/thrown.html"]);
   const order = await loep("taborder");
