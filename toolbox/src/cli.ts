@@ -102,7 +102,9 @@ const AUDIT_USAGE = `loep audit <stap> [options]
   gate --run <run> [--out <dir>]         Decide whether the evidence is fit to judge on; exit 1 when it is not, 2 when
                                          the agent's look at the pictures is due, 3 when a new sweep can close the gaps (a
                                          measurement failed or is missing). --out leaves the run untouched
-  check-gate --run <run>                 Validate the agent's answers for the gate; non-zero exit on problems
+  check-gate --run <run> [--part <n>]    Validate the agents' answers for the gate; non-zero exit on problems. --part checks
+                                         the answers of one task only, for the agent that wrote them; the gate takes the
+                                         answers after a check of all tasks, without --part
   tasks --run <run> [--only <ids>] [--page-types <ids>] [--again <ids>] [--reopen | --reopen-all] [--attempted <phase>:<id>,...] [--stop-sessions]
                                          Write the task files of the phase the run is in (walks, judges, verifiers, and a
                                          finishing round for what the evaluation itself left open), with a dossier per
@@ -885,9 +887,11 @@ async function main(): Promise<void> {
     case "check-gate": {
       if (!values.run) throw new Error("check-gate needs --run <run>");
       const { checkGate } = await import("./commands/gate.ts");
-      const problems = await checkGate(values.run);
+      const part = values.part === undefined ? undefined : Number(values.part);
+      if (part !== undefined && (!Number.isInteger(part) || part < 1)) throw new Error("check-gate: --part is het nummer van de opdracht, vanaf 1");
+      const problems = await checkGate(values.run, part);
       for (const problem of problems) process.stdout.write(`- ${problem}\n`);
-      process.stdout.write(problems.length === 0 ? "OK: de antwoorden voldoen aan de vorm\n" : `${problems.length} problemen\n`);
+      process.stdout.write(problems.length === 0 ? `OK: de antwoorden ${part === undefined ? "" : `van opdracht ${part} `}voldoen aan de vorm\n` : `${problems.length} problemen\n`);
       process.exitCode = problems.length === 0 ? 0 : 1;
       return;
     }
