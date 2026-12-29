@@ -280,7 +280,7 @@ export function passwordPagesNl(pages: Pick<InventoryPage, "url" | "counts">[], 
   const found = pages.filter((entry) => typeof entry.counts.passwordFields === "number" && entry.counts.passwordFields > 0).map((entry) => entry.url);
   if (found.length === 0) return null;
   const named = found.length === 1 ? found[0] : `${found[0]} en ${found.length - 1} meer`;
-  return `let op: ${found.length === 1 ? "één pagina toont" : `${found.length} pagina's tonen`} een wachtwoordveld (${named}), en er is niet ingelogd. Staat een deel van de site achter een inlog, dan wordt dat deel niet onderzocht. Hoort het erbij, laat dan een mens inloggen met loep audit login en begin opnieuw met inventory, in een nieuwe map`;
+  return `let op: ${found.length === 1 ? "één pagina toont" : `${found.length} pagina's tonen`} een wachtwoordveld (${named}), en er is niet ingelogd. Staat een deel van de site achter een inlog, dan wordt dat deel niet onderzocht. Of het erbij hoort, kiest de gebruiker: is dat nog niet gevraagd, vraag het dan voordat je verdergaat. Hoort het erbij, laat dan een mens inloggen met loep audit login en begin opnieuw met inventory, in een nieuwe map`;
 }
 
 /**
@@ -335,7 +335,8 @@ export function readsOutsideRunNl(reads: readonly ReadOutsideRun[] | undefined):
     `let op: ${pages === 1 ? "één pagina haalt" : `${pages} pagina's halen`} met GET inhoud op van een adres buiten de run: ${listed.join(", ")}. ` +
     `Een sessie zonder --strict en de veegronde laten die verzoeken door, dus wat zo in de pagina komt, wordt mee gemeten. ` +
     `Dat adres hoort daarmee niet bij de run: loep opent er geen pagina, verstuurt er niets heen en neemt het niet op in de steekproef. ` +
-    `Hoort die partij bij het onderzoek, zodat loep er pagina's opent of iets heen verstuurt, begin dan opnieuw met inventory, in een nieuwe map, met ${flags}. Zo niet, dan valt ze verder buiten de afbakening`
+    `Of die partij bij het onderzoek hoort, kiest de gebruiker: is dat nog niet gevraagd, vraag het dan voordat je verdergaat. ` +
+    `Hoort ze erbij, zodat loep er pagina's opent of iets heen verstuurt, begin dan opnieuw met inventory, in een nieuwe map, met ${flags}. Zo niet, dan valt ze verder buiten de afbakening`
   );
 }
 

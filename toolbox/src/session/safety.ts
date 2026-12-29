@@ -42,7 +42,7 @@ export interface SessionLimits {
   maxMinutes: number;
 }
 
-// The workflow next to the audit skill starts one agent fewer at a time than `maxSessions`: the last place is the session of whoever leads the audit. A test holds the two together.
+// The workflow of the harness starts one agent fewer at a time than `maxSessions`: the last place is the session of whoever leads the audit. A test holds the two together.
 export const DEFAULT_DAEMON_LIMITS: DaemonLimits = { maxSessions: 4, navigationDelayMs: 1000, commandTimeoutMs: 90_000, idleTimeoutMs: 30 * 60_000, secondBrowsers: true };
 export const DEFAULT_SESSION_LIMITS: SessionLimits = { maxCommands: 300, maxMinutes: 45 };
 

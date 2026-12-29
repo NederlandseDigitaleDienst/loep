@@ -60,6 +60,7 @@ test("inventory says when pages show a password field and nobody logged in", () 
   assert.equal(passwordPagesNl([page(1)], false), null, "no password field, nothing to say");
   assert.equal(passwordPagesNl([page(1), withField], true), null, "a run with a login has password fields on purpose");
   const one = passwordPagesNl([page(1), withField], false);
+  assert.match(one!, /is dat nog niet gevraagd, vraag het dan voordat je verdergaat/, "a regie that read only a fact went on without asking");
   assert.match(one!, /één pagina toont een wachtwoordveld \(https:\/\/a\.nl\/p002\)/);
   assert.match(one!, /loep audit login/);
   assert.match(passwordPagesNl([withField, { ...page(3), counts: { passwordFields: 2 } }], false)!, /2 pagina's tonen een wachtwoordveld \(https:\/\/a\.nl\/p002 en 1 meer\)/);
@@ -108,6 +109,7 @@ test("inventory says which origins outside the run pages read content from, and 
   assert.match(two, /laten die verzoeken door, dus wat zo in de pagina komt, wordt mee gemeten/);
   assert.match(two, /loep opent er geen pagina, verstuurt er niets heen en neemt het niet op in de steekproef/);
   assert.match(two, /met --also-origin https:\/\/agenda\.a\.nl --also-origin https:\/\/api\.b\.nl\. Zo niet, dan valt ze verder buiten de afbakening$/);
+  assert.match(two!, /is dat nog niet gevraagd, vraag het dan voordat je verdergaat/);
   const many = readsOutsideRunNl(["a", "b", "c", "d", "e", "f"].map((name) => ({ origin: `https://${name}.c.nl`, pages: ["https://a.nl/"], requests: 1 })))!;
   assert.match(many, /https:\/\/e\.c\.nl \(https:\/\/a\.nl\/\), en 1 meer\./);
   assert.match(many, /--also-origin <origin> voor elk adres dat erbij hoort/);

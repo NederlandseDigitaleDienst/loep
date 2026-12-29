@@ -56,6 +56,8 @@ export const AUDIT_COMMANDS = [
   "pack",
   "unpack",
   "voiceover",
+  "check-tools",
+  "running",
   "writes",
 ] as const;
 
@@ -79,16 +81,17 @@ export const SESSION_SHORT_FORMS: Readonly<Record<string, readonly (readonly str
 
 /**
  * The steps whose first word after them is no site of the backlog: `inventory` takes the address of a new
- * run, `mail` and `voiceover` their own subject, `purpose` the purpose, `gaps` a list of runs. The rest of
+ * run, `mail` and `voiceover` their own subject, `check-tools` nothing, `purpose` the purpose, `gaps` a list of runs. The rest of
  * `audit` takes the site where it takes `--run`: `loep audit tasks voorbeeld.nl`.
  */
-export const STEPS_WITHOUT_A_SITE = ["inventory", "mail", "voiceover", "gaps", "purpose"] as const;
+export const STEPS_WITHOUT_A_SITE = ["inventory", "mail", "voiceover", "check-tools", "gaps", "purpose"] as const;
 
 /**
- * The steps a person does, from the backlog: `loep audit login <site>` opens the window of the test
- * account, and the harness knows the login of that site and what to resume afterwards.
+ * The steps that are more than the bare step when they get a site: `loep audit login <site>` opens the
+ * window of the test account, and the harness knows the login of that site and what to resume afterwards.
+ * With `recheck` it also starts the agent, on the model of the run. With `--run` they are the bare step.
  */
-export const HANDED_OVER_COMMANDS = ["login", "answer", "adjust", "sign", "decide", "statement"] as const;
+export const HANDED_OVER_COMMANDS = ["login", "answer", "adjust", "sign", "decide", "statement", "recheck"] as const;
 
 export const NAMESPACES = { audit: AUDIT_COMMANDS, dev: DEV_COMMANDS } as const;
 export type Namespace = keyof typeof NAMESPACES;

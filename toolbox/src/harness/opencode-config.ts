@@ -64,6 +64,9 @@ export const LoepShellEnvironment = async () => ({
 
 const written = new Set<string>();
 
+/** OpenCode writes this file at every start when it is not there, and stops when it may not. */
+const IGNORED = "node_modules\npackage.json\npackage-lock.json\nbun.lock\n.gitignore\n";
+
 /** Put the plugin in the folder of loep, once per process unless someone removed it. */
 function ensureOwnConfigHome(): string {
   const home = ownConfigHome();
@@ -75,8 +78,10 @@ function ensureOwnConfigHome(): string {
       return null;
     }
   };
-  if (written.has(plugin) && existsSync(plugin)) return home;
+  const ignore = join(home, "opencode", ".gitignore");
+  if (written.has(plugin) && existsSync(plugin) && existsSync(ignore)) return home;
   if (current() !== SHELL_PLUGIN) writeAtomic(plugin, SHELL_PLUGIN, 0o644);
+  if (!existsSync(ignore)) writeAtomic(ignore, IGNORED, 0o644);
   written.add(plugin);
   return home;
 }
@@ -103,7 +108,7 @@ export function isolationEnv(source: NodeJS.ProcessEnv, dataHome: string): Recor
     OPENCODE_DISABLE_PROJECT_CONFIG: "1",
     // ~/.claude/CLAUDE.md as an instruction for every agent, and the skills in ~/.claude/skills.
     OPENCODE_DISABLE_CLAUDE_CODE: "1",
-    // The skills in ~/.agents/skills. The skills of loep come from the file of loep and stay.
+    // The skills in ~/.agents/skills. No agent of an audit has a skill.
     OPENCODE_DISABLE_EXTERNAL_SKILLS: "1",
   };
 }

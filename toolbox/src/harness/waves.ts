@@ -19,7 +19,7 @@ import { readStateOrThrow } from "./state.ts";
 
 /*
  * The waves of an audit, started by loep and not by the agent: the workflow in
- * `skills/nldd-a11y-audit/onderzoek.workflow.js` is the source of truth for the rounds, the attempts and
+ * `onderzoek.workflow.js`, next to this file, is the source of truth for the rounds, the attempts and
  * the pauses, and this file gives it the four things its runtime needs (`args`, `agent`, `parallel`,
  * `log`) on top of the agent and the model of the run.
  *
