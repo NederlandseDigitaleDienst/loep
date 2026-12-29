@@ -580,3 +580,13 @@ Commit `150ecba3`: 2 criteria afgekeurd, 43 voldoen, 6 niet van toepassing en 4 
 - **1.2.1 en 1.2.2 maakten elkaars oordeel ongeldig, fout in loep.** De twee afmaakrondes gaven elkaar het geluidsfragment en de video's door en kregen daarom allebei een nieuwe ronde. Elke keer dat `audit tasks` draaide, las loep opnieuw wat de ander doorgaf. Een nieuw oordeel van de een veranderde zo de opdracht van de ander, en diens geldige oordeel verviel. De controle van de agent zei steeds OK, en toch telde loep twee pogingen zonder geldig resultaat. Wat een ronde doorgegeven krijgt, ligt nu vast vanaf het moment dat ze wordt aangevraagd.
 - **De eerste extra ronde was ook niet nodig.** Dezelfde meting van dezelfde video in andere woorden telde als iets nieuws. loep herkent dat nu, zoals het dat bij een lus al deed. En de opdracht zegt dat alleen een mogelijk gebrek wordt doorgegeven, geen onderwerp.
 - Niet met agents gemeten.
+
+## Vijfde meting, Hollerwoude, 29 december 2026
+
+Commit `150ecba3`: 46 van 46 gebreken gevonden en 0 van 54 bevindingen onterecht, net als in de vierde meting. De soepelere tekst van 2.4.3 en 4.1.2 kostte hier geen gebrek.
+
+- **1.4.1, "Toon de feestdagen", staat niet in de sleutel. Niet gewijzigd.** De regel is alleen aan zijn kleur te herkennen als iets waar je op kunt klikken, met een contrast van 1,2:1 met de tekst eromheen. Het criterium vraagt dat kleur niet het enige middel is om een actie aan te geven, dus de bevinding past bij de norm. De beslisregel zelf noemt alleen een link in lopende tekst en zegt niets over een los bedieningselement. Dat is een gat in de procedure. 1.4.1 is apart gehouden, dus de tekst blijft zoals hij is. Voor de uitkomst maakt het hier niet uit: een andere link op de site zakt al onder dezelfde regel.
+- **1.3.2 is nu goedgekeurd.** De volgorde van de routelijst draagt geen betekenis. Het gebrek met de tabvolgorde staat onder 2.4.3.
+- **3.3.4 ging van voldoet naar niet van toepassing, en dat klopt.** Het reserveringsformulier is gratis, verstuurt niets en bewaart de keuze alleen op het apparaat. Zonder verplichting, betaling of gegevens van de gebruiker die worden gewijzigd, geldt regel R5.
+- **2.2.2: `check-verdict` weigerde één keer een beslisregel die niet bij de uitkomst paste.** De verificateur herstelde dat. Zo is de controle bedoeld.
+- **De poort liet de ene agent op de andere wachten, fout in loep.** `check-gate` eiste van elke agent de antwoorden van alle opdrachten. Dat kostte 6 en ruim 3 minuten. Een agent controleert nu alleen zijn eigen opdracht, en de regie daarna alle samen.
