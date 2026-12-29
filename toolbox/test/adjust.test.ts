@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { checkMerge, merge, mergeInto } from "../src/commands/merge.ts";
-import { checkWeigh, weigh } from "../src/commands/weigh.ts";
+import { weigh } from "../src/commands/weigh.ts";
 import { writeEvaluation } from "../src/commands/sign.ts";
 import { findingFingerprint, NOTHING_LEFT_NL, standingAdjustments, withWithdrawn, type AdjustedBy, type Adjustments, type StoredAdjustment } from "../src/lib/adjustment.ts";
 import { criterionBasis } from "../src/lib/basis.ts";
@@ -14,7 +14,7 @@ import { resolveCriterion, summarise, type CriterionInput, type CriterionResult,
 import type { Finding, Outcome, Verdict } from "../src/lib/verdict.ts";
 import { criterionById } from "../src/lib/wcag.ts";
 import { exampleEvaluation } from "./fixtures/example-evaluation.ts";
-import { weighed } from "./fixtures/weighed.ts";
+import { weighAsAgent, weighed } from "./fixtures/weighed.ts";
 import { tempDir } from "./temp-dir.ts";
 
 // What a withdrawn finding and an adjusted outcome do to a criterion, and to the grouping and the
@@ -127,9 +127,8 @@ test("the grouping and the weighing hold after a withdrawal, without an agent do
   await merge(dir);
   const whole = weighed(read());
   const entries = whole.criteria.flatMap((criterion) => criterion.findings).map((entry) => ({ finding: entry.id, ...entry.weighing! }));
-  writeFileSync(join(dir, "verdicts", "weging.json"), JSON.stringify({ tasks: whole.weighing!.tasks, findings: entries, together: whole.weighing!.together }));
   await weigh(dir);
-  assert.deepEqual(await checkWeigh(dir), []);
+  assert.deepEqual(await weighAsAgent(dir, { tasks: whole.weighing!.tasks!, findings: entries, together: whole.weighing!.together! }), { problems: [], next: null });
   assert.equal((await weigh(dir)).weighing, "applied");
   const before = read();
   assert.equal(before.merge!.proposal.status, "applied");

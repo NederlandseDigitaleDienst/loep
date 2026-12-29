@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { HANDED_OVER_COMMANDS } from "../lib/commands.ts";
+import type { Evaluation } from "../lib/evaluation.ts";
+import { notWeighedNl } from "../lib/weighing.ts";
 import { packedBytes, readPackRecord, sizeNl } from "../lib/pack.ts";
 import { bytesUnder, runDataDir } from "./opencode-data.ts";
 import { BACKENDS, choiceNl, choiceProblemNl, DEFAULT_AGENT, notReadyNl, sameChoice, toChoice, unusableNl, type Backend, type Choice, type RawChoice } from "./backend.ts";
@@ -192,6 +194,15 @@ function agentNl(site: Site, site_: SiteState): string {
   return problem === null && sameChoice(begun, site.choice) ? backlogNl : `${choiceNl(begun)}; in de backlog: ${backlogNl}`;
 }
 
+/** That the findings of a finished run were not weighed, or null. A packed run has no evaluation to read. */
+function weighingProblemNl(run: string): string | null {
+  try {
+    return notWeighedNl(JSON.parse(readFileSync(join(run, "evaluation.json"), "utf8")) as Evaluation);
+  } catch {
+    return null;
+  }
+}
+
 /** Everything about one site: the file, the run, the question, and what to do next. */
 function statusTextNl(site: Site, site_: SiteState, words: string[] = []): string {
   const lines: string[] = [`${site.slug}  ${standNl(site_)}`];
@@ -228,6 +239,8 @@ function statusTextNl(site: Site, site_: SiteState, words: string[] = []): strin
   }
   if (site.sending.allow) field("versturen", site.sending.max === null ? "ja, met het budget van loep" : `ja, hooguit ${site.sending.max}`);
   for (const file of site_.handouts) field("rapport", file);
+  // Read from the run, as the pack above: a weighing that failed is also in the report, but nobody opens that to see how a run went.
+  if (site_.phase === "klaar" && site_.run !== null) field("weging", weighingProblemNl(site_.run));
   if (site_.question) {
     // Every line of the question is marked as the words of the regie, so none of them passes for a line of loep (#913).
     lines.push("", "  Vraag van de regie:", ...quotedNl(site_.question.textNl, "  "));
