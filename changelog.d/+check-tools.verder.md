@@ -1,0 +1,1 @@
+`loep audit check-tools` zegt welke hulpprogramma's, pakketten en browsers er zijn, zoals `just doctor`. De regie gebruikt het, want achter de grens zou `just doctor` zelf ten onrechte melden dat er iets ontbreekt.

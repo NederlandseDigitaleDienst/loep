@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -41,6 +41,17 @@ test("beide testwebsites komen één keer in de backlog van de meting, met hun e
   // Een tweede keer voegt niets toe: wat er staat blijft zoals het staat.
   assert.deepEqual(prepareBacklog(path, () => CHOICE).added, []);
   assert.equal(readBacklog(path).sites.length, 2);
+});
+
+test("een testwebsite die er al stond krijgt login: geen, maar alleen als er niets stond", () => {
+  const path = join(tempDir("backlog-meting-"), "backlog.yaml");
+  writeFileSync(path, "# van mij\n- url: http://127.0.0.1:4710/\n  slug: lindewaard\n  organisation: Testsite\n  login: # het testaccount\n    page: http://127.0.0.1:4710/inloggen.html\n    role: testaccount\n- url: http://127.0.0.1:4711/\n  slug: berkenveen\n  organisation: Testsite\n  login: null\n");
+  assert.deepEqual(prepareBacklog(path, () => CHOICE).filled.map((fixture) => fixture.slug), ["berkenveen"]);
+  const [lindewaard, berkenveen] = readBacklog(path).sites;
+  assert.deepEqual(lindewaard?.login, { page: "http://127.0.0.1:4710/inloggen.html", role: "testaccount" });
+  assert.equal(berkenveen?.login, "geen");
+  assert.match(readFileSync(path, "utf8"), /# van mij[^]*# het testaccount/);
+  assert.deepEqual(prepareBacklog(path, () => CHOICE).filled, []);
 });
 
 test("loep weet of de testsite antwoordt, voordat er een agent begint", async () => {

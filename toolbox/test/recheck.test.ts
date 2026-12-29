@@ -1,5 +1,6 @@
+import "./harness/no-fence.ts";
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -20,6 +21,8 @@ import { guardContext, scopeForRun } from "../src/session/safety.ts";
 import { launchBrowser, newContext, setTestEnvironment, testEnvironmentOf } from "../src/browser/session.ts";
 import { exampleEvaluation } from "./fixtures/example-evaluation.ts";
 import { writesForRun } from "../src/lib/writes.ts";
+import { SEE } from "./harness/see.ts";
+import { updateSite } from "../src/harness/state.ts";
 import { tempDir } from "./temp-dir.ts";
 
 // A finding of the test site, measured again after the evaluation. Lindewaard still has the
@@ -357,4 +360,34 @@ test("a recheck carries the extra fixed read rules of the run, so its session on
   const written = await recheck(run, { finding: FINDING });
   assert.equal(readFileSync(join(run, written.dir, EXTRA_FIXED_READS_FILE), "utf8"), rules);
   rmSync(run, { recursive: true, force: true });
+});
+
+test("met een site uit de backlog start loep zelf de agent van een nameting, en zonder geldige uitkomst telt ze niet", async () => {
+  const run = await sealedRun(fixture.origins.defect);
+  const home = tempDir("recheck-home-");
+  mkdirSync(join(home, "bin"));
+  // An agent that reads the number of the question in advance and then stops without writing an outcome.
+  writeFileSync(join(home, "bin", "claude"), `#!/bin/sh
+case "$2" in "Open met Read dit bestand:"*) echo "{\\"type\\":\\"result\\",\\"result\\":\\"${SEE}\\"}"; exit 0 ;; esac
+echo "$@" > "${home}/args.txt"
+echo '{"type":"result","result":"gestopt"}'
+`, { mode: 0o755 });
+  const env = { ...process.env, LOEP_HOME: home, PATH: `${join(home, "bin")}:${process.env["PATH"]}` };
+  const loep = (...args: string[]) => spawnSync("node", [fileURLToPath(new URL("../src/cli.ts", import.meta.url)), ...args], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const added = loep("add", `${fixture.origins.defect}/`, "--slug", "proef", "--agent", "claude", "--model", "proefmodel", "--organisation", "Voorbeeld", "--never-open", "archief.voorbeeld.nl");
+  assert.equal(added.status, 0, added.stderr);
+  assert.match(loep("audit", "recheck", "proef", "--finding", FINDING).stderr, /nog geen run/);
+  mkdirSync(join(home, ".loep"), { recursive: true });
+  updateSite(join(home, ".loep", "state.json"), "proef", { phase: "klaar", run, choice: { agent: "claude", model: "proefmodel", command: null, passEnv: [] } });
+
+  assert.match(loep("audit", "recheck", "proef").stderr, /--finding <id> of --criterion <id>/);
+  const done = loep("audit", "recheck", "proef", "--finding", FINDING);
+  const args = readFileSync(join(home, "args.txt"), "utf8");
+  assert.match(args, new RegExp(`rechecks/${FINDING}/[^/ ]+/opdracht\\.md`));
+  assert.match(args, /archief\.voorbeeld\.nl/);
+  assert.match(args, /--model proefmodel/);
+  assert.equal(done.status, 1);
+  assert.match(done.stderr, /deze nameting telt niet/);
+  assert.ok(existsSync(join(run, "rechecks", "nametingen.md")));
+  assert.equal(await verify(run), true, "een nameting raakt het zegel niet");
 });

@@ -3,7 +3,7 @@ import { createHash, randomInt, randomUUID } from "node:crypto";
 import { homedir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { familyOf, isZombie, signalTree } from "./process.ts";
-import { siteDir } from "./paths.ts";
+import { homeDir, siteDir } from "./paths.ts";
 import { alive, processStart, stillRuns } from "./state.ts";
 
 /*
@@ -28,6 +28,11 @@ export interface Started {
   name: string;
 }
 
+/** The same, with when it put itself down. */
+export interface Running extends Started {
+  since: number;
+}
+
 const rootOf = (slug: string): string => join(siteDir(slug), "commands");
 
 /** What a folder holds; nothing when it is not there. Any other problem is said: it must not read as "nothing runs". */
@@ -50,14 +55,14 @@ function put(dir: string, pid: number, name: string): { file: string; leave: () 
 }
 
 /** The process a file stands for, when it still runs. */
-function runningOf(file: string): Started | null {
+function runningOf(file: string): Running | null {
   const [, pid, since, name] = /^(\d+)_(\d+)_(.*)$/.exec(file) ?? [];
   if (pid === undefined || since === undefined) return null;
-  return stillRuns(Number(pid), new Date(Number(since)).toISOString()) && !isZombie(Number(pid)) ? { pid: Number(pid), name: name ?? "" } : null;
+  return stillRuns(Number(pid), new Date(Number(since)).toISOString()) && !isZombie(Number(pid)) ? { pid: Number(pid), name: name ?? "", since: Number(since) } : null;
 }
 
-function runningIn(dir: string): Started[] {
-  const found = new Map<number, Started>();
+function runningIn(dir: string): Running[] {
+  const found = new Map<number, Running>();
   for (const file of namesIn(dir)) {
     const started = found.has(Number(file.split("_")[0])) ? null : runningOf(file);
     if (started !== null) found.set(started.pid, started);
@@ -220,6 +225,16 @@ function tidy(dir: string, leave: () => void): void {
   } catch {
     // A file of a process that is gone holds nothing up.
   }
+}
+
+/**
+ * What runs on this run: what its regie started, and waves that somebody started without one. Outside a regie the
+ * first is found by the place of the run, in the folder of its site in the home of loep.
+ */
+export function runningOn(run: string): Running[] {
+  const regie = process.env[STARTED_ENV];
+  const own = regie ? runningIn(regie) : dirname(dirname(run)) === homeDir() ? foldersOf(basename(dirname(run))).flatMap(runningIn) : [];
+  return [...new Map([...runningIn(wavesFolder(run)), ...own].map((one) => [one.pid, one])).values()];
 }
 
 /** How often two starts that met may try again, each after another wait. */

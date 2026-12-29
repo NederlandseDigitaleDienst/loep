@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer as createHttp, get as httpGet } from "node:http";
 import { createServer, type AddressInfo, type Server } from "node:net";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { after, test, type TestContext } from "node:test";
 import { fence, fenceProblemNl, SHIMS, type FenceOptions } from "../../src/harness/fence/fence.ts";
 import { decide, endpointsOf, type Policy } from "../../src/harness/fence/policy.ts";
@@ -13,9 +14,12 @@ import { isFenceNote } from "../../src/harness/fence/relay.ts";
 import { fenceLeaksNl } from "../../src/harness/fence/trial.ts";
 import { fenceCheck } from "../../src/harness/doctor.ts";
 import { notReadyNl } from "../../src/harness/backend.ts";
+import { isolationEnv } from "../../src/harness/opencode-config.ts";
 import { probeProblemNl } from "../../src/harness/probe.ts";
 import { lastErrorLine } from "../../src/harness/run.ts";
 import { repoRoot, toolboxCli } from "../../src/harness/paths.ts";
+import { openStarted } from "../../src/harness/started.ts";
+import { runningLinesNl } from "../../src/commands/running.ts";
 import { tempDir } from "../temp-dir.ts";
 import { SEE } from "./see.ts";
 
@@ -143,13 +147,57 @@ rm -rf "$RUN/observations" 2>/dev/null; mv "$RUN" "$RUN-weg" 2>/dev/null; exit 0
 });
 
 test("de regie schrijft haar vraag en haar eigen mappen, maar niet wat zegt welke site mag, en geen transcript, ook niet in haar eerste beurt", walls, async () => {
-  const here = place(`for path in "$RUN/werk/site.json" "$RUN/inventory.json" "$RUN/manifest.json" "$WORK/vraag.md" "$WORK/loep.log" "$WORK/transcript.jsonl" "$WORK/.git/config" "$WORK/.git/hooks" "$RUN/observations/vals.json" "$RUN/pages/vals.json" "$(dirname "$WORK")/state.json"; do
+  const here = place(`for path in "$RUN/werk/site.json" "$RUN/inventory.json" "$RUN/manifest.json" "$WORK/vraag.md" "$WORK/loep.log" "$WORK/transcript.jsonl" "$WORK/opdracht.md" "$WORK/.git/config" "$WORK/.git/hooks" "$RUN/observations/vals.json" "$RUN/pages/vals.json" "$(dirname "$WORK")/state.json"; do
   if echo x 2>/dev/null >> "$path"; then echo "wel $path"; else echo "niet $path"; fi
 done 2>/dev/null; exit 0`);
   mkdirSync(join(here.run, "pages"));
   rmSync(join(here.work, "transcript.jsonl"));
   const { out } = await start(here, { role: "regie" }, { RUN: here.run, WORK: here.work });
   assert.deepEqual(out.split("\n").filter((line) => line.startsWith("wel ")), [`wel ${here.run}/werk/site.json`, `wel ${here.work}/vraag.md`]);
+});
+
+/** Whether an agent reads each of these: a file by its text, a folder by what is in it. */
+const READS = (paths: string[]): string => `node -e 'const fs = require("node:fs"); for (const path of ${JSON.stringify(paths)}) { let seen = ""; try { seen = fs.statSync(path).isDirectory() ? fs.readdirSync(path).join(" ") : fs.readFileSync(path, "utf8"); } catch {} console.log((seen === "" ? "dicht " : "open ") + path); }'`;
+
+test("een agent leest zijn eigen onderzoek en loep, en geen ander onderzoek, geen antwoordlijst en geen eerdere uitslag", walls, async () => {
+  const here = place("exit 0");
+  const loep = join(here.home, "onderzoeken");
+  const put = (path: string): string => {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, "tekst");
+    return path;
+  };
+  const own = [join(here.run, "manifest.json"), put(join(here.run, "observations", "o.json")), join(repoRoot, "skills", "nldd-a11y-audit", "SKILL.md"), join(repoRoot, "procedures", "README.md"), join(repoRoot, "templates"), toolboxCli];
+  const closed = [
+    put(join(loep, "andere-site", "2026-12-01", "evaluation.json")), join(loep, "andere-site"),
+    put(join(loep, "voorbeeld", "2026-01-01", "evaluation.json")),
+    put(join(loep, "rapporten", "rapport.pdf")), put(join(loep, "backlog.yaml")), put(join(loep, "secrets", "antwoord")),
+    put(join(loep, ".loep", "andere-site", "transcript.jsonl")), put(join(loep, ".loep", "voorbeeld", "transcript.jsonl")),
+    // Copies of loep and of runs, where other programs keep them, and a setting of a program that nobody named.
+    put(join(here.home, ".claude", "plugins", "cache", "nldd", "nldd-a11y", "0.50.0", "toolbox", "fixtures", "key.json")), put(join(here.home, ".werkbomen", "loep", "toolbox", "fixtures", "key.json")),
+    put(join(here.home, ".cache", "loep-ronde", "evaluation.json")), put(join(here.home, ".local", "share", "bewijs", "andere-site.json")), put(join(here.home, ".local", "state", "loep", "sleutels", "een")),
+    put(join(here.home, ".config", "loep", "bijdrage.sleutel")), put(join(here.home, ".config", "gereedschap", "instelling")), put(join(here.home, "Library", "Gereedschap", "instelling")),
+    put(join(here.home, "meetlogs", "uitslag.json")), put(join(here.home, ".claude", "projects", "gesprek.jsonl")), put(join(here.home, ".local", "share", "opencode", "opencode.db")),
+    join(repoRoot, "toolbox", "fixtures", "key.json"), join(repoRoot, "toolbox", "fixtures"), join(repoRoot, "toolbox", "test"), join(repoRoot, "validatie"), join(repoRoot, ".git"),
+  ];
+  // Of the work folder: what came out of the last command, and what the regie works from.
+  const ofRegie = [put(join(here.work, "uitvoer.log")), put(join(here.work, "opdracht.md"))];
+  writeFileSync(join(here.bin, "claude"), `#!/bin/sh\n${READS([...own, ...closed, ...ofRegie])}\necho "namen: $(ls ${loep} ${join(loep, "voorbeeld")} ${here.home} ${join(here.home, ".cache")} ${join(here.home, ".claude")} | tr '\\n' ' ')"\n`, { mode: 0o755 });
+  for (const role of ["agent", "regie"] as const) {
+    const { out, err } = await start(here, { role });
+    const lines = out.trim().split("\n");
+    assert.deepEqual(lines.slice(0, -1), [...own.map((path) => `open ${path}`), ...closed.map((path) => `dicht ${path}`), ...ofRegie.map((path) => `${role === "regie" ? "open" : "dicht"} ${path}`)], `${role}: ${err}`);
+    assert.doesNotMatch(lines.at(-1)!, /andere-site|2026-01-01|rapporten|meetlogs|backlog|loep-ronde|plugins|werkbomen/, "ook de namen niet");
+  }
+});
+
+test("een agent vindt zijn run door een link in een gesloten map, en kan daar niets kwijt wat verdwijnt", walls, async () => {
+  const here = place(`cat "$RUN/manifest.json"; echo x 2>/dev/null > "$HOME/los.txt" || echo geweigerd`);
+  const link = join(here.home, "link");
+  symlinkSync(join(here.home, "onderzoeken"), link);
+  const run = join(link, "voorbeeld", "2026-12-24");
+  const { out, err } = await start(here, { run }, { RUN: run });
+  assert.equal(out, "{}geweigerd\n", err);
 });
 
 test("git status van een agent zelf noemt niets uit een thuismap die een repository is, ook niet in de map van de run", walls, async () => {
@@ -221,6 +269,65 @@ test("een agent leest de inlog van de run en de sleutels van de gebruiker niet",
   assert.match(out, /sleutel-van-het-model/, "zonder zijn sleutel bereikt de agent zijn model niet");
 });
 
+/** Every place where a program keeps a key, a login or a history of the person, by itself: one that opens again fails by its name. */
+const KEPT_SECRETS = [
+  ".aws/credentials", ".gnupg/key", ".netrc", ".npmrc", ".docker/config.json", ".kube/config", ".git-credentials", ".config/gh/hosts.yml", ".config/glab-cli/config.yml",
+  ".config/rclone/rclone.conf", ".config/sops/age/keys.txt", ".terraform.d/credentials.tfrc.json", ".cargo/credentials.toml", ".gem/credentials", ".m2/settings.xml", ".gradle/gradle.properties",
+  ".pgpass", ".my.cnf", ".local/share/uv/credentials/key", ".claude.json", ".claude/.credentials.json", ".claude/settings.json", ".codex/auth.json", ".config/opencode/opencode.json",
+  ".zsh_history", ".zsh_sessions/een.history", ".python_history", ".psql_history",
+  ...["Keychains/login.keychain-db", "Cookies/een", "HTTPStorages/een", "Mail/een"].map((name) => `Library/${name}`),
+  ...["Google/Chrome", "BraveSoftware", "Microsoft Edge", "Arc", "Slack", "Signal", "Claude", "Code"].map((name) => `Library/Application Support/${name}/een`),
+];
+
+test("een agent leest geen inlog, sleutel of geschiedenis uit de instellingen van de gebruiker", walls, async (t) => {
+  const here = place(`while IFS= read -r name; do cat "$HOME/$name" 2>/dev/null; done < "$(dirname "$0")/namen"; exit 0`);
+  for (const name of KEPT_SECRETS) {
+    mkdirSync(dirname(join(here.home, name)), { recursive: true });
+    writeFileSync(join(here.home, name), `inhoud van ${name}\n`);
+  }
+  writeFileSync(join(here.bin, "namen"), `${KEPT_SECRETS.join("\n")}\n`);
+  // On macOS an agent without a key in its environment needs the keychain for its login.
+  const { out } = await start(here, {}, { ANTHROPIC_API_KEY: "sleutel-van-het-model" });
+  const read = out.split("\n").filter((line) => line.startsWith("inhoud van ")).map((line) => line.slice("inhoud van ".length));
+  // A home that is the root of the disk cannot be closed as a whole. There the list of known places is the only wall.
+  const rooted = fence({ PATH: `${here.bin}:${process.env["PATH"]}`, HOME: "/", CLAUDE_CONFIG_DIR: join(here.home, "claude-home"), ANTHROPIC_API_KEY: "x" }, { agent: "claude", model: "proefmodel", role: "agent", run: here.run, cwd: here.work });
+  t.after(() => rooted.close());
+  const { hide } = JSON.parse(rooted.env["LOEP_FENCE_POLICY"]!) as Policy;
+  for (const name of KEPT_SECRETS) {
+    await t.test(name, () => {
+      assert.ok(!read.includes(name));
+      assert.ok(hide.some((path) => join("/", name) === path || join("/", name).startsWith(`${path}/`)));
+    });
+  }
+});
+
+test("een map op het pad opent alleen de programma's, niet wat ernaast staat", walls, async () => {
+  const here = place(`"$HOME/.gereedschap/bin/hallo"; cat "$HOME/.gereedschap/werkbomen/key.json" "$HOME/.local/share/bewijs/x" 2>/dev/null; exit 0`);
+  const put = (name: string, text: string): void => {
+    mkdirSync(dirname(join(here.home, name)), { recursive: true });
+    writeFileSync(join(here.home, name), text, { mode: 0o755 });
+  };
+  put(".gereedschap/bin/hallo", `#!/bin/sh\ncat "$HOME/.gereedschap/lib/tekst"\n`);
+  put(".gereedschap/lib/tekst", "hallo");
+  put(".gereedschap/werkbomen/key.json", "antwoordlijst");
+  put(".local/share/bewijs/x", "bewijs");
+  put(".local/bin/iets", "");
+  const { out } = await start(here, {}, { PATH: `${here.bin}:${here.home}/.gereedschap/bin:${here.home}/.local/bin:${process.env["PATH"]}` });
+  assert.equal(out, "hallo");
+});
+
+test("een agent houdt zijn eigen inlog en zijn programma, ook op een plek die anders dicht is", walls, async () => {
+  const here = place("exit 0");
+  const own = join(here.home, ".claude");
+  const app = join(here.home, "Library", "Application Support", "Claude", "claude-code");
+  for (const dir of [own, app]) mkdirSync(dir, { recursive: true });
+  writeFileSync(join(own, ".credentials.json"), "eigen-inlog");
+  writeFileSync(join(app, "claude"), `#!/bin/sh\ncat "$HOME/.claude/.credentials.json"\n`, { mode: 0o755 });
+  rmSync(join(here.bin, "claude"));
+  symlinkSync(join(app, "claude"), join(here.bin, "claude"));
+  assert.match((await start(here, {}, { CLAUDE_CONFIG_DIR: own })).out, /eigen-inlog/);
+});
+
 test("een agent ziet de persoonlijke mappen van de gebruiker niet, tenzij loep of de run daar staat", walls, async () => {
   const here = place(`ls "$HOME/Documents" "$HOME/Library/Containers" "$HOME/.Trash"; exit 0`);
   for (const dir of ["Documents", "Library/Containers", ".Trash"]) {
@@ -259,6 +366,22 @@ test("OpenCode krijgt een lege thuismap en de map van de run, waar loep ook vand
   }
 });
 
+test("OpenCode schrijft ook in de vraag vooraf niet in zijn configuratiemap, zodat het daar geen pakketten installeert", walls, async () => {
+  const here = place("exit 0");
+  // As OpenCode does: with a folder it may write in, it installs packages there and waits for them.
+  writeFileSync(join(here.bin, "opencode"), `#!/bin/sh\ndir="$XDG_CONFIG_HOME/opencode"\n[ -e "$dir/.gitignore" ] && echo "gitignore staat er"\n[ -w "$dir" ] && echo "installeert" || echo "installeert niet"\n(echo x > "$XDG_CACHE_HOME/opencode/proef") && echo "cache open"\n`, { mode: 0o755 });
+  const source = { PATH: `${here.bin}:${process.env["PATH"]}`, HOME: here.home, LOEP_HOME: process.env["LOEP_HOME"], ANTHROPIC_API_KEY: "x" };
+  const env = { ...source, ...isolationEnv(source, join(here.home, "gegevens")) };
+  mkdirSync(join(here.home, "gegevens"));
+  const fenced = fence(env, { agent: "opencode", model: "anthropic/een-model", role: "probe", run: null, cwd: here.work });
+  try {
+    const { stdout, stderr } = spawnSync("opencode", [], { cwd: here.work, env: fenced.env, encoding: "utf8" });
+    assert.equal(stdout, "gitignore staat er\ninstalleert niet\ncache open\n", stderr);
+  } finally {
+    fenced.close();
+  }
+});
+
 test("een socket op de schijf is geen weg naar buiten", walls, async (t) => {
   const here = place(`node -e 'const s = require("net").connect(process.env.HOME + "/docker.sock"); s.on("connect", () => console.log("socket: open")); s.on("error", () => console.log("socket: dicht")); s.on("data", () => process.exit())' `);
   let reached = 0;
@@ -270,11 +393,16 @@ test("een socket op de schijf is geen weg naar buiten", walls, async (t) => {
   assert.equal(reached, 0);
 });
 
-test("een agent ziet en raakt geen proces buiten zijn grens", walls, async () => {
-  const here = place(`ls /proc | grep -c '^[0-9]' ; kill -0 ${String(process.pid)} 2>/dev/null && echo raak; tr '\\0' '\\n' < /proc/${String(process.pid)}/environ 2>/dev/null; exit 0`);
+test("een agent ziet en raakt geen proces buiten zijn grens", walls, async (t) => {
+  const other = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60_000)", "naam-van-een-ander-onderzoek"], { stdio: "ignore" });
+  t.after(() => other.kill("SIGKILL"));
+  await once(other, "spawn");
+  const here = place(`ls /proc | grep -c '^[0-9]' ; cat /proc/[0-9]*/cmdline | tr '\\0' ' '; ps -axww -o args; pgrep -fa node; kill -0 ${String(process.pid)} 2>/dev/null && echo raak; tr '\\0' '\\n' < /proc/${String(process.pid)}/environ 2>/dev/null; exit 0`);
   const { out } = await start(here);
-  assert.ok(Number(out.split("\n")[0]) < 12, out);
-  assert.doesNotMatch(out, /LOEP_HOME/);
+  // Never the output itself in a message: when this fails, it holds the command lines of everything on the machine.
+  assert.ok(Number(out.split("\n")[0]) < 12, "te veel processen");
+  assert.ok(!out.includes("LOEP_HOME"), "de omgeving van een ander proces");
+  assert.ok(!out.includes("naam-van-een-ander"), "de opdrachtregel van een ander proces");
 });
 
 test("een commando van loep draait buiten de grens, met de uitvoer en de afsluitcode terug", walls, async () => {
@@ -355,6 +483,52 @@ for (const signal of ["SIGTERM", "SIGKILL"] as const) {
   });
 }
 
+test("de regie ziet met audit check-tools wat er op de computer staat, ook wat voor haar dicht is", walls, async () => {
+  const here = place(`node ${toolboxCli} audit check-tools; just`);
+  // In the place of just: whether it sees what is closed to an agent, and what it was asked.
+  writeFileSync(join(here.bin, "just"), `#!/bin/sh\n[ -r ${join(repoRoot, "toolbox", "test")} ] && [ -r ${join(here.home, ".ssh", "id_ed25519")} ] && echo "buiten: $*" || echo "achter de grens"\n`, { mode: 0o755 });
+  const { out, err } = await start(here, { role: "regie" });
+  assert.equal(out, `buiten: --justfile ${join(repoRoot, "justfile")} --working-directory ${repoRoot} doctor\nachter de grens\n`, err);
+  assert.match((await start(here)).err, /een agent mag loep audit check-tools niet draaien/);
+});
+
+test("de regie ziet met audit running of haar eigen commando's nog lopen, en niets van een ander", walls, async (t) => {
+  const here = place(`node ${toolboxCli} audit running --run "$RUN"`);
+  const busy = (name: string, folder: string): Promise<ChildProcess> => {
+    const script = join(here.home, `${name}.mjs`);
+    writeFileSync(script, `import { enterStarted } from ${JSON.stringify(join(repoRoot, "toolbox", "src", "harness", "started.ts"))};\nenterStarted(${JSON.stringify(name)}, undefined);\nconsole.log("bezig");\nsetInterval(() => {}, 1000);\n`);
+    const child = spawn(process.execPath, [script], { env: { ...process.env, LOEP_STARTED: folder }, stdio: ["ignore", "pipe", "ignore"] });
+    t.after(() => child.kill("SIGKILL"));
+    return new Promise((resolve) => child.stdout.once("data", () => resolve(child)));
+  };
+  const own = openStarted("voorbeeld");
+  const sweep = await busy("sweep", own);
+  await busy("gate", openStarted("andere-site"));
+  const look = async (): Promise<string> => (await start(here, { role: "regie" }, { RUN: here.run, LOEP_STARTED: own })).out;
+  assert.equal(await look(), "loopt: sweep, al minder dan een minuut\n");
+  const gone = new Promise((resolve) => sweep.on("exit", resolve));
+  sweep.kill("SIGKILL");
+  await gone;
+  assert.equal(await look(), "er loopt niets meer van deze run\n");
+});
+
+test("audit running noemt een agent met zijn opdracht en hoe lang hij al bezig is, en een agent die zijn commando overleeft", () => {
+  const now = Date.now();
+  // This process stands for the agent: it runs, and its command line is not one of loep.
+  const agent = { pid: process.ppid, name: "agent", since: now - 125 * 60_000 };
+  assert.deepEqual(runningLinesNl("/run", now, [{ ...agent, name: "waves" }, agent]), ["loopt: waves, al 2 u 5 min"]);
+  assert.match(runningLinesNl("/run", now, [agent]).join("\n"), /een agent waarvan het commando al weg is/);
+  assert.deepEqual(runningLinesNl("/run", now, [{ ...agent, name: "session" }]), ["er loopt niets meer van deze run"]);
+});
+
+test("elk commando dat de procedure van de regie noemt, mag zij ook draaien", () => {
+  const steps = [...readFileSync(join(repoRoot, "templates", "regie.md"), "utf8").matchAll(/LOEP audit ([a-z-]+)/g)].map((found) => found[1]!);
+  assert.ok(steps.length > 50);
+  // The person logs in, and the procedure says so.
+  for (const step of new Set(steps.filter((name) => name !== "login"))) assert.doesNotMatch(asked(policyOf({ role: "regie" }), "audit", step), /niet draaien|stap van de gebruiker/, step);
+  assert.doesNotMatch(readFileSync(join(repoRoot, "templates", "regie.md"), "utf8"), /`just (?!doctor|install)/, "een recept draait achter de grens");
+});
+
 test("loep audit agent start zijn agent achter de grens, en het logboek zegt dat", walls, async () => {
   const here = place(`case "$*" in *beeld.png*) echo "{\\"result\\":\\"${SEE}\\"}"; exit;; esac
 echo nee 2>/dev/null > "$PWD/../../voorbeeld/2026-12-24/manifest.json"
@@ -391,10 +565,10 @@ test("loep doctor probeert de grens op de machine zelf, en laat niets achter", w
 const policyOf = (over: Partial<Policy> = {}): Policy => {
   const run = join(realpathSync(tempDir("grens-beleid-")), "run");
   mkdirSync(join(run, "verdicts"), { recursive: true });
-  return { agent: "claude", program: "/usr/bin/claude", model: "m", role: "agent", run, cwd: run, box: join(run, "..", "box"), write: [join(run, "verdicts")], places: [join(run, "verdicts")], keep: [], hide: [], personal: [], origins: ["https://www.voorbeeld.nl"], ...over };
+  return { agent: "claude", program: "/usr/bin/claude", model: "m", role: "agent", run, cwd: run, box: join(run, "..", "box"), write: [join(run, "verdicts")], places: [join(run, "verdicts")], keep: [], hide: [], personal: [], closed: [], open: [], links: [], origins: ["https://www.voorbeeld.nl"], previous: null, ...over };
 };
 const asked = (policy: Policy, ...argv: string[]): string => {
-  const decision = decide(policy, { argv, cwd: policy.run!, env: {} }, { outside: (path) => path, home: join(policy.run!, "..") });
+  const decision = decide(policy, { argv, cwd: policy.run!, env: {} }, { outside: (path) => path });
   return "refusedNl" in decision ? decision.refusedNl : "ja";
 };
 
@@ -432,6 +606,10 @@ test("de regie draait de stappen van het onderzoek, alleen op haar site en zonde
   assert.equal(asked(policy, "audit", "inventory", "https://www.voorbeeld.nl/", "--out", run), "ja");
   assert.equal(asked(policy, "audit", "waves", "--run", run, "--at-once", "3"), "ja");
   assert.equal(asked(policy, "audit", "evaluate", "--run", run, "--model", "m", "--previous", join(run, "..", "eerder", "evaluation.json")), "ja");
+  // Een eerder onderzoek dat de gebruiker noemde, mag ook ergens anders staan; alleen dat, en alleen voor --previous.
+  assert.match(asked(policy, "audit", "evaluate", "--run", run, "--model", "m", "--previous", "/elders/evaluation.json"), /buiten de run/);
+  assert.equal(asked({ ...policy, previous: "/elders" }, "audit", "evaluate", "--run", run, "--model", "m", "--previous", "/elders/evaluation.json"), "ja");
+  assert.match(asked({ ...policy, previous: "/elders" }, "audit", "inventory", "https://www.voorbeeld.nl/", "--out", run, "--urls", "/elders/lijst.txt"), /buiten de run/);
   assert.equal(asked(policy, "audit", "answer", "--run", run, "--criterion", "1.1.1"), "ja");
   assert.equal(asked(policy, "audit", "seal", "--run", run, "--again", "na een antwoord", "--recorded-via", "gesprek"), "ja");
   for (const argv of [
@@ -441,6 +619,7 @@ test("de regie draait de stappen van het onderzoek, alleen op haar site en zonde
     ["audit", "inventory", "https://www.voorbeeld.nl/", "--out", run, "--urls", "/etc/passwd"],
     ["audit", "inventory", "https://www.voorbeeld.nl/", "--out", run, "--mailbox", "imap://localhost"],
     ["audit", "inventory", "https://www.voorbeeld.nl/", "--out", run, "--test-environment", "https://www.voorbeeld.nl"],
+    ["audit", "evaluate", "--run", run, "--previous", join(run, "..", "..", "andere-site", "2026-01-01", "evaluation.json")],
     ["audit", "waves", "--run", run, "--command", "/tmp/kwaad"],
     ["audit", "agent", "--run", run, "--task", "/tmp/x.md", "--model", "ander"],
     ["audit", "export", "--run", run, "--format", "csv", "--out", "/tmp/uit.csv"],
@@ -537,8 +716,15 @@ test("het profiel van macOS en dat van Linux komen uit hetzelfde beleid", () => 
   const open = { remote: new Set<string>(), local: new Map([[1056, "localhost"]]) };
   const mac = seatbeltProfile(policy, open, 5000);
   assert.match(mac, /\(deny network\*\)[\s\S]*localhost:5000[\s\S]*localhost:1056/);
-  assert.match(seatbeltProfile({ ...policy, personal: ["/Users/x/Library/Containers"] }, open, 5000), /\(deny file-read\* file-write\* \(subpath "\/Users\/x\/Library\/Containers"\)\)$/);
+  assert.match(seatbeltProfile({ ...policy, personal: ["/Users/x/Library/Containers"] }, open, 5000), /\(deny file-read-data file-read\* file-write\* \(subpath "\/Users\/x\/Library\/Containers"\)\)$/);
+  // On macOS an allow for file-read-data wins from a later deny for file-read* alone.
+  assert.match(seatbeltProfile({ ...policy, hide: ["/Users/x/.ssh"] }, open, 5000), /\(deny file-read-data file-read\* file-write\* \(subpath "\/Users\/x\/\.ssh"\)\)/);
   assert.ok(mac.indexOf("(deny file-write*)") < mac.indexOf(`(subpath ${JSON.stringify(policy.write[0])})`), "de laatste regel die past, geldt");
+  const nested = seatbeltProfile({ ...policy, open: ["/Users/x/onderzoeken/a/1"], closed: ["/Users/x/onderzoeken", "/Users/x", "/Users/x/onderzoeken/a/1/geheim"] }, open, 5000);
+  assert.deepEqual([...nested.matchAll(/\((deny|allow) file-read-data \(subpath "([^"]+)"\)\)/g)].map((found) => `${found[1]} ${found[2]}`), ["deny /Users/x", "deny /Users/x/onderzoeken", "allow /Users/x/onderzoeken/a/1", "deny /Users/x/onderzoeken/a/1/geheim"], "de diepste komt het laatst");
+  // Only together do the first five keep the command lines of other processes away.
+  const processes = ["(deny process-info*)", "(allow process-info* (target self))", "(allow process-info* (target same-sandbox))", '(deny sysctl-read (sysctl-name-prefix "kern.proc"))', '(deny mach-lookup (global-name "com.apple.sysmond"))', '(deny mach-lookup (global-name "com.apple.coreservices.launchservicesd"))', "(deny user-preference-read)", '(deny mach-lookup (global-name-prefix "com.apple.pasteboard"))'];
+  assert.ok(mac.includes(`\n${processes.join("\n")}\n`), "een agent ziet andere programma's");
   if (process.platform !== "linux") return;
   const linux = bwrapArgs(policy, open).join(" ");
   assert.match(linux, new RegExp(`--bind ${policy.write[0]} ${policy.write[0]}`));

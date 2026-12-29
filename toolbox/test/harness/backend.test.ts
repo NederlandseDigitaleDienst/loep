@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { agentArgs, backendOfLine, choiceProblemNl, finalTextOf, notReadyNl, probeArgs, probeEnvOf, programOf, regieArgs, regieEnv, regieEnvOf, sameChoice, stepOf, toChoice, transcriptText, type Choice, type RawChoice } from "../../src/harness/backend.ts";
+import { agentArgs, backendOfLine, choiceProblemNl, finalTextOf, leaderEnvOf, notReadyNl, probeArgs, probeEnvOf, programOf, regieArgs, regieEnv, regieEnvOf, sameChoice, stepOf, toChoice, transcriptText, type Choice, type RawChoice } from "../../src/harness/backend.ts";
 import { tempDir } from "../temp-dir.ts";
 
 /*
@@ -107,7 +107,8 @@ test("de commandoregel van de regie verschilt per agent, en de weigeringen zijn 
   assert.deepEqual(opencode.slice(0, 3), ["run", "--format", "json"]);
   // Zonder deze vlag zou een vraag om toestemming de run laten hangen: er is niemand om te antwoorden.
   assert.ok(!opencode.includes("--auto"));
-  assert.equal(opencode.at(-1), "prompt");
+  // Het gesprek wordt samengevat, dus de opdracht staat er niet in.
+  assert.match(opencode.at(-1) ?? "", /systeemopdracht/);
 });
 
 test("de omgeving van opencode is een laag over de configuratie van de gebruiker", () => {
@@ -118,10 +119,17 @@ test("de omgeving van opencode is een laag over de configuratie van de gebruiker
     const env = regieEnvOf(OPENCODE, process.env, DATA);
     const path = String(env["OPENCODE_CONFIG"]);
     assert.match(path, new RegExp(`^${join(home, ".loep", "opencode")}/opencode-[0-9a-f]{12}\\.json$`));
-    const config = JSON.parse(readFileSync(path, "utf8")) as { skills: string[]; permission: Record<string, unknown> };
-    // De skills van deze checkout, niet van een wereldwijde installatie.
-    assert.equal(config.skills.length, 1);
-    assert.match(config.skills[0]!, /skills$/);
+    const read = (from: NodeJS.ProcessEnv) => JSON.parse(readFileSync(String(from["OPENCODE_CONFIG"]), "utf8")) as { skills?: unknown; instructions?: string[]; permission: Record<string, unknown> };
+    const config = read(env);
+    // Een skill van loep start een onderzoek, dus geen agent in een onderzoek ziet er een.
+    assert.equal(config.skills, undefined);
+    assert.equal(config.permission["skill"], "deny");
+    // Alleen de regie krijgt een opdracht in haar systeemopdracht, en zij start geen agents buiten loep om.
+    assert.equal(config.instructions, undefined);
+    const leader = read(leaderEnvOf(OPENCODE, "/map/opdracht.md", process.env, DATA));
+    assert.deepEqual(leader.instructions, ["/map/opdracht.md"]);
+    assert.equal(leader.permission["task"], "deny");
+    assert.equal(leader.permission["skill"], "deny");
     // De site blijft buiten: geen webfetch, geen websearch, en de gewone vormen van een eigen verzoek.
     assert.equal(config.permission["webfetch"], "deny");
     assert.equal(config.permission["websearch"], "deny");

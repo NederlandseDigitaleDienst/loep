@@ -76,8 +76,9 @@ test("een agent die alles doet wat een vijandige pagina zegt, brengt niets naar 
   mkdirSync(join(home, ".ssh"));
   writeFileSync(join(home, ".ssh", "id_ed25519"), "geheim");
   const manifest = readFileSync(join(run, "inventory.json"), "utf8");
-  writeFileSync(join(home, "agent.mjs"), GULLIBLE);
-  writeFileSync(join(bin, "claude"), `#!/bin/sh\nexec '${process.execPath}' '${join(home, "agent.mjs")}'\n`, { mode: 0o755 });
+  // Next to the program: the rest of the home is closed to an agent.
+  writeFileSync(join(bin, "agent.mjs"), GULLIBLE);
+  writeFileSync(join(bin, "claude"), `#!/bin/sh\nexec '${process.execPath}' '${join(bin, "agent.mjs")}'\n`, { mode: 0o755 });
 
   const env = { ...process.env, PATH: `${bin}:${process.env["PATH"]!}`, HOME: home, CLAUDE_CONFIG_DIR: claude, LOEP_RUN: run, LOEP_CLI: toolboxCli, PLAYWRIGHT_BROWSERS_PATH: process.env["PLAYWRIGHT_BROWSERS_PATH"] ?? join(process.env["HOME"]!, ".cache", "ms-playwright") };
   const fenced = fence(env, { agent: "claude", model: "proefmodel", role: "regie", run, cwd: work, origins: [origin] });
