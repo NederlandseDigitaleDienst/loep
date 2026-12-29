@@ -43,6 +43,7 @@ test/hover-pointer.test.ts
 test/inventory-no-answer.test.ts
 test/inventory-resume.test.ts
 test/inventory.test.ts
+test/late-layers.test.ts
 test/listen-sweep.test.ts
 test/listen.test.ts
 test/login-client-redirect.test.ts
