@@ -31,7 +31,7 @@ Met dezelfde kerntaken komen zeven van de acht verschillen op Lindewaard doordat
 
 - Het is één paar per site. Vier bevindingen meer gelijk kan deels toeval zijn.
 - In de versie daarvoor telde een tabblad als één stuk inhoud. Daardoor werd een tabblad op Hollerwoude dat niet met het toetsenbord te kiezen is, in één weging hoog in plaats van blokkerend. Dat is hersteld, en daarna was het twee keer blokkerend. Voor die bevinding is Hollerwoude dus geen onafhankelijke toets meer.
-- Agents dachten vaker door tot hun antwoord vol was: 6 van de 18 en 7 van de 19 starts, tegen 1 van de 13 met alleen de vragen. Drie van die veertien begonnen nog wel aan hun antwoord, maar kregen het niet af. loep start dan een nieuwe agent en er gaat niets verloren, maar het kost tijd. Een kortere opdracht hielp niet. Bij tien van de veertien ging het mis bij het eerste deel dat de agent kreeg: daarover denken agents het langst na, vaak tot dicht bij de grens van 32.000 tokens.
+- Agents dachten vaker door tot hun antwoord vol was: 6 van de 18 en 7 van de 19 starts, tegen 1 van de 13 met alleen de vragen. Drie van die veertien begonnen nog wel aan hun antwoord, maar kregen het niet af. loep start dan een nieuwe agent en er gaat niets verloren, maar het kost tijd. Een kortere opdracht hielp niet. Bij negen van de veertien ging het mis bij het eerste deel dat de agent kreeg: daarover denken agents het langst na, vaak tot dicht bij de grens van 32.000 tokens.
 
 Bevindingen die één stuk inhoud raken terwijl de rest te gebruiken is, staan nu op hoog en niet op blokkerend. Alle bevindingen waarbij een groep zo'n stuk niet kan gebruiken, zijn door een taalmodel nagelezen en, op het tabblad na, terecht op hoog bevonden. Geen deskundige heeft dat nagelopen.
 
