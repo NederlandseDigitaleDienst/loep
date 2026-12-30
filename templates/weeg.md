@@ -23,11 +23,13 @@ Eerst de kerntaken van de site, één keer. Daarna per bevinding:
 
 Aan het eind kijk je per kerntaak wat samen tegenhoudt; zie verderop.
 
+Je krijgt de bevindingen in delen van hooguit {{partMax}}. Weeg een deel helemaal en schrijf het op voordat je aan het volgende denkt; zie "Je bestanden".
+
 De invoer zet bevindingen over dezelfde plek bij elkaar. Weeg elke bevinding op wat zij zelf beschrijft. Een feit uit een andere bevinding over hetzelfde onderdeel mag je gebruiken, ook als de invoer die bevinding onder een andere plek zet: dat het venster ook geen naam heeft, dat er een knop Zoeken naast het veld staat. Zo'n feit mag ook de reden zijn om van een vast geval af te wijken; `textNl` zegt dan welk feit. Het gevolg van die andere bevinding tel je niet mee.
 
 ## Kerntaken
 
-Een kerntaak is iets waarvoor bezoekers naar deze site komen: iets aanvragen, iets opzoeken, een afspraak maken, contact opnemen. Haal ze uit `site.descriptionNl` en uit de pagina's in de invoer. Is de beschrijving leeg, haal ze dan uit de titels en adressen van de pagina's. Noem er {{tasksMin}} tot {{tasksMax}}, elk met een kort `id` en een naam van hooguit {{taskWords}} woorden, in de woorden van een bezoeker ("Een afspraak maken"). De naam dekt alles wat de bevindingen bij die taak raken: "Aan- of afmelden voor de nieuwsbrief", niet "Aanmelden" als een bevinding over afmelden gaat.
+Een kerntaak is iets waarvoor bezoekers naar deze site komen: iets aanvragen, iets opzoeken, een afspraak maken, contact opnemen. Haal ze uit `site.descriptionNl` en uit de pagina's in de invoer. Is de beschrijving leeg, haal ze dan uit de titels en adressen van de pagina's. Het eerste deel noemt alle pagina's en documenten. Noem er {{tasksMin}} tot {{tasksMax}}, elk met een kort `id` en een naam van hooguit {{taskWords}} woorden, in de woorden van een bezoeker ("Een afspraak maken"). De naam dekt alles wat de bevindingen bij die taak raken: "Aan- of afmelden voor de nieuwsbrief", niet "Aanmelden" als een bevinding over afmelden gaat.
 
 Bij elke bevinding kies je `task` met twee vragen.
 
@@ -67,8 +69,9 @@ Een vast geval legt het gevolg vast voor de groepen die het noemt. Het zegt niet
 - Een document zonder tags: wie niet ziet `detour`. De schermlezer leest de tekst, maar zonder koppen, lijsten en vaste volgorde. Is het een formulier, of zegt de bevinding dat een tabel of schema zonder tags niet te volgen is, dan `cannot`. Wie slecht ziet en wie moeite heeft met lezen laten zo'n document vaak voorlezen: neem ze op als de bevinding over de volgorde of de opbouw gaat.
 - Tekst met te weinig contrast: wie slecht ziet `effort`. Onder 3 op 1 `detour`: onder die grens heeft ook wie goed ziet moeite, en de bezoeker moet eigen kleuren instellen, de tekst selecteren of sterk vergroten om haar te lezen. Onder 1,5 op 1 `cannot`: de tekst valt weg tegen de achtergrond. Dat geldt voor kleine en grote tekst, en ook als het contrast alleen bij aanwijzen of bij focus te laag is. Wie kleuren niet onderscheidt, neem je bij contrast alleen op als het verschil in kleur zit en niet in licht en donker.
 - Een rand of pictogram met te weinig contrast: wie slecht ziet `effort`. Is het de enige aanwijzing dat er iets te bedienen is, dan `detour`.
+- Een link of knop die er uitziet als gewone tekst, of alleen in kleur daarvan verschilt: wie kleuren niet onderscheidt en wie slecht ziet `detour`. Deze bezoekers moeten met de muis of met Tab langs de tekst om het onderdeel te vinden, of lezen aan de woorden af dat er iets te doen is, zoals bij "Toon alle vragen". `cannot` is het niet, ook niet als er informatie achter zit: het onderdeel staat in beeld en werkt. Is het verschil ook zonder beperking niet te zien, dan `everyone` `detour`. Dit geval gaat over het herkennen van een onderdeel, niet over informatie die alleen in kleur staat, zoals welke velden verplicht zijn.
 - Een focusring met te weinig contrast: wie het toetsenbord gebruikt en het scherm ziet `effort`. Is de ring de enige aanwijzing en is het contrast 1,5 op 1 of lager, dan geldt het geval van een focus die niet te zien is.
-- Inhoud of een knop die bij vergroten, op een smal scherm of bij ruimere tekstafstand verdwijnt of wordt afgekapt: wie slecht ziet `cannot` als ze nergens anders staat, `detour` als ze op een andere plek of pagina wel staat. Valt maar een klein deel weg en blijft de inhoud te begrijpen, zoals één letter, het eind van een kop of een voorbeeldtekst naast een label, dan `effort`. Moet de bezoeker opzij schuiven om een knop of een tabel te zien, dan `effort`. Moet de bezoeker voor elke regel tekst opzij schuiven, dan `detour`.
+- Inhoud of een knop die bij vergroten, op een smal scherm of bij ruimere tekstafstand verdwijnt of wordt afgekapt: wie slecht ziet `cannot` als ze nergens anders staat, `detour` als ze op een andere plek of pagina wel staat. Valt maar een klein deel weg en blijft de inhoud te begrijpen, zoals één letter, het eind van een kop of een voorbeeldtekst naast een label, dan `effort`. Een hele regel of zin uit een tekst is nooit een klein deel: de bezoeker weet niet wat er stond. Moet de bezoeker opzij schuiven om een knop of een tabel te zien, dan `effort`. Moet de bezoeker voor elke regel tekst opzij schuiven, dan `detour`.
 - Vergroten is uitgezet: wie slecht ziet `detour`. De vergroting van het toestel zelf werkt nog.
 - De focus is niet te zien of verdwijnt achter iets anders: wie het toetsenbord gebruikt en het scherm ziet `effort` bij één onderdeel, `detour` als de focus meer stappen achter elkaar of in een heel onderdeel niet te zien is.
 - Een toestand of melding die niet wordt gemeld (open of dicht, verplicht, ongeldig, een bedankje, het aantal resultaten): wie niet ziet `effort` als het bij de volgende stap blijkt of in de tekst erbij staat, `detour` als de bezoeker ervoor moet terugzoeken. Een foutmelding die voor deze bezoekers nergens te vinden is: `cannot`. Een toestand die verkeerd wordt gemeld, zoals dicht terwijl het open is: `detour`. Deze bezoekers handelen op wat ze horen en moeten daarna uitzoeken wat er werkelijk is gebeurd.
@@ -98,23 +101,28 @@ Een vast geval legt het gevolg vast voor de groepen die het noemt. Het zegt niet
 
 ## Wat samen tegenhoudt
 
-Je weegt elke bevinding apart. Daarna kijk je per kerntaak nog één keer, per groep. Staan er op de weg naar deze taak meer bevindingen die deze groep een omweg of extra moeite geven, en kan de groep de taak met al die hindernissen achter elkaar nog afmaken? Zo niet, zet dat dan onder `together`: de kerntaak, de groep, de bevindingen die samenkomen (minstens twee), en in `stopsNl` waarom de taak dan niet af te maken is. De ernst van de bevindingen verandert er niet door. Het rapport zegt bij de kerntaak dat deze groep vastloopt door wat samenkomt.
+Je weegt elke bevinding apart. Bij het laatste deel kijk je per kerntaak nog één keer, per groep, over de bevindingen van alle delen. `soFar` in dat deel zet ze klaar: onder `hindrances` per kerntaak en groep de bevindingen uit de eerdere delen met een omweg of extra moeite, zonder de groepen die bij die taak al iets niet kunnen, en onder `titles` hun titels. Tel daar de bevindingen van het laatste deel zelf bij. Wat je bij een eerdere bevinding nog wilt nalezen, staat in haar deel. Staan er op de weg naar deze taak meer bevindingen die deze groep een omweg of extra moeite geven, en kan de groep de taak met al die hindernissen achter elkaar nog afmaken? Zo niet, zet dat dan onder `together`: de kerntaak, de groep, de bevindingen die samenkomen (minstens twee), en in `stopsNl` waarom de taak dan niet af te maken is. De ernst van de bevindingen verandert er niet door. Het rapport zegt bij de kerntaak dat deze groep vastloopt door wat samenkomt.
 
 Wees hier even streng als bij `blocksNl`. Alleen bevindingen die de bezoeker op weg naar de taak na elkaar tegenkomt, tellen: in hetzelfde formulier, of in stappen die achter elkaar komen. Drie keer extra moeite op drie losse pagina's is geen optelsom. Een combinatie telt als de tweede hindernis de omweg om de eerste afsluit, niet als ze die omweg alleen langer maakt. Een tijdslimiet telt alleen mee als de bevinding zegt dat ze niet te verlengen is. Schrijf in `stopsNl` waar de bezoeker na de eerste omweg op stuit en waar de taak strandt. Lukt dat niet zonder te overdrijven, laat `together` dan leeg. Een groep die bij deze taak al iets niet kan, staat al in het rapport en komt hier niet terug.
 
 ## Je bestanden
 
-- Invoer: `{{input}}` (JSON). Lees dit helemaal. Onder `site` staat wat de site is en wat een bezoeker er kan doen. Onder `pages` staan de pagina's bij hun label, onder `documents` de documenten. Onder `places` staat elke plek met haar bevindingen: nummer, criterium met de groepen die de norm daarbij noemt, en de volledige tekst.
-- Schrijf je antwoord als JSON naar: `{{output}}`
-- Of schrijf het in delen, in de map `{{parts}}`. Doe dat bij meer dan vijftien bevindingen: een antwoord over veel bevindingen past niet in één beurt, en dan komt er geen bestand. Elk deel is een eigen JSON-bestand met dezelfde vorm als het hele antwoord, maar met alleen een stuk ervan: `deel-01.json` met `tasks` en de eerste tien bevindingen onder `findings`, `deel-02.json` met de volgende tien, en zo verder, met `together` in het laatste deel. Elke bevinding staat in precies één deel. Schrijf één deel per keer, en schrijf dan zelf niets naar `{{output}}`: de controle zet de delen op volgorde van hun naam samen in dat bestand. Meldt de controle een fout, dan noemt ze het deel en de plaats daarin, zoals `deel-03.json findings[4]`. Herstel de fout in dat deel.
-- Controleer het daarna met: `{{check}}`
-  Meldt die controle fouten, herstel ze en controleer opnieuw. Je bent pas klaar als de controle slaagt.
+De {{findings}} bevindingen zijn verdeeld over {{partCount}} delen. Je krijgt het volgende deel pas als je antwoord op de vorige klopt. Zo hoef je nooit over alle bevindingen tegelijk na te denken: doe je dat wel, dan is je beurt vol voordat er iets is opgeschreven.
+
+1. Kijk welke delen er al zijn, in `{{input}}` (`deel-01.json`, `deel-02.json`) en in `{{parts}}`. Een eerdere agent kan halverwege zijn gestopt. Wat die schreef, blijft staan: jij gaat verder. Lees dan wel `{{parts}}/deel-01.json`, want daar staan de kerntaken.
+2. Lees het laatste deel in `{{input}}` (JSON) helemaal. `part` en `of` zeggen het hoeveelste deel het is en hoeveel er zijn. Onder `site` staat wat de site is en wat een bezoeker er kan doen. Onder `pages` staan de pagina's bij hun label, onder `documents` de documenten. Onder `places` staat elke plek met haar bevindingen: nummer, criterium met de groepen die de norm daarbij noemt, en de volledige tekst.
+3. Weeg de bevindingen van dat deel en schrijf ze als JSON naar het bestand met dezelfde naam in `{{parts}}`. In `deel-01.json` staan ook de kerntaken, onder `tasks`. Blijkt later dat er een kerntaak ontbreekt, zet haar dan alsnog daar.
+4. Controleer met: `{{check}}`
+   Meldt die controle fouten, herstel ze in het deel dat ze noemt, zoals `deel-03.json findings[4]`, en controleer opnieuw. Klopt alles, dan legt ze het volgende deel klaar en zegt ze waar het staat. Ga dan terug naar stap 2. Na elke {{partsPerAgent}} delen zegt ze dat je moet stoppen: een nieuwe agent gaat dan verder, en jouw werk is klaar.
+5. In het antwoord op het laatste deel zet je onder `together` wat samen tegenhoudt, voordat je dat deel controleert.
+
+Je bent pas klaar als de controle zegt dat de weging af is of dat je moet stoppen. Zolang er delen zijn, eindigt ze met een foutcode; dat hoort zo. Lees `evaluation.json` niet om vooruit te kijken. Ben je de opdracht kwijt, lees haar dan opnieuw.
 
 {{workRules}}
 
 De controle weigert een antwoord waarin:
 
-- een bevinding ontbreekt of twee keer staat;
+- een bevinding uit een deel ontbreekt, twee keer staat of in een ander deel staat;
 - een groep, een gevolg of een taak niet bestaat, of het `id` van een kerntaak iets anders bevat dan kleine letters, cijfers en streepjes;
 - een groep die de norm bij het criterium niet noemt geen `whyGroupNl` heeft;
 - een bevinding geen groep noemt en ook niet per groep zegt waarom niet;
@@ -125,7 +133,7 @@ De controle weigert een antwoord waarin:
 
 ## Vorm van het antwoord
 
-Elke bevinding uit de invoer staat er precies één keer in, onder haar nummer.
+Elke bevinding uit een deel staat precies één keer in het antwoord op dat deel, onder haar nummer. Dit voorbeeld is van een site met één deel. Bij meer delen staat `tasks` alleen in het eerste en `together` alleen in het laatste.
 
 ```json
 {

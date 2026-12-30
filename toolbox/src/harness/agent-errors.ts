@@ -35,6 +35,8 @@ const CONTEXT_TEXT = /prompt is too long|context.?window|context.?limit|context.
 
 const CONTEXT_NL = "de context van de agent liep vol";
 const EMPTY_NL = "de agent gaf een leeg antwoord nadat hij werk deed";
+/** Everything the model may write in one turn went to thinking: another start with the same task often ends the same way. */
+const THOUGHT_NL = "de agent dacht na tot zijn antwoord vol was en schreef niets";
 
 interface Event {
   type?: unknown;
@@ -105,6 +107,8 @@ export function ownFailureOf(backend: Backend, output: string, code: number | nu
   let service = false;
   let didWork = false;
   let answer = "";
+  /** What the model wrote in its last turn; opencode gives every turn a step of its own. */
+  let lastTurn = "";
   let ended = false;
   let finish: unknown = null;
   for (const line of output.split("\n")) {
@@ -119,7 +123,11 @@ export function ownFailureOf(backend: Backend, output: string, code: number | nu
       ended = true;
       if (typeof event.result === "string") answer = event.result;
     }
-    if (!isClaude(backend) && event.type === "text" && typeof event.part?.text === "string") answer = event.part.text;
+    if (!isClaude(backend) && event.type === "text" && typeof event.part?.text === "string") {
+      answer = event.part.text;
+      lastTurn += event.part.text;
+    }
+    if (!isClaude(backend) && event.type === "step_start") lastTurn = "";
     if (!isClaude(backend) && event.type === "step_finish") finish = event.part?.reason;
   }
   // One sign of the service is enough: the service then failed, whatever else the agent ran into.
@@ -130,6 +138,8 @@ export function ownFailureOf(backend: Backend, output: string, code: number | nu
   // that finished with "stop" or "length"; a stream that broke off mid-answer ends on another reason, or on none.
   // A process that was killed, or ended on an error code, can be anything too.
   const closed = isClaude(backend) ? ended : finish === "stop" || finish === "length";
+  // Cut off on its length without a word: a sentence from an earlier turn ("I'll read the task file first") is no answer.
+  if (didWork && !isClaude(backend) && finish === "length" && lastTurn.trim() === "" && code === 0) return THOUGHT_NL;
   if (didWork && answer.trim() === "" && closed && code === 0) return EMPTY_NL;
   return null;
 }

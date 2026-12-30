@@ -795,7 +795,7 @@ function defectsChapter(context: Context): string {
     parts.push(title(REPORT_TEXT.personFailed, 3, 4), spacer(8), rich(`<p>${attr(REPORT_TEXT.personFailedIntro)}</p>${list(derived.todo.person.map((item) => `${link(`#${ID.criterion(item.criterion)}`, `${attr(item.criterion)} ${attr(criteria.get(item.criterion)!.titleNl)}`)}: ${inline(item.textNl)}`))}`), spacer(32));
   }
   if (derived.cards.length === 0) return [...parts, rich(`<p>${attr(REPORT_TEXT.noDefects)}</p>`)].join("");
-  if (derived.defects) parts.push(rich(`<p>${attr(REPORT_TEXT.defectIntro)}</p>`), spacer(24));
+  if (derived.defects) parts.push(rich(`<p>${attr(REPORT_TEXT.defectIntro)}</p>${derived.defects.notWeighedNl ? `<p>${attr(derived.defects.notWeighedNl)}</p>` : ""}`), spacer(24));
   parts.push(
     table(
       derived.defects ? "Alle gebreken" : "Alle bevindingen",
