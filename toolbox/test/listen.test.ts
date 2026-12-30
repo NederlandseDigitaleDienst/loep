@@ -344,7 +344,9 @@ test("media --listen sets the speech next to the subtitles and the text of the p
   const good = await loep("media", [await find("css:video")], { listen: true, wait: true });
   assert.equal(good.methods, "2 agree, 1 geen uitspraak");
   assert.equal(good.disagree, undefined);
-  assert.ok(JSON.stringify(good).length < 1800, `media --listen printed ${JSON.stringify(good).length} characters`);
+  // With tesseract the text in the pictures is printed too: once at most 80 characters, and up to 8 words that nobody said.
+  const limit = (await binary("tesseract")).available ? 2000 : 1800;
+  assert.ok(JSON.stringify(good).length < limit, `media --listen printed ${JSON.stringify(good).length} characters`);
   const record = observation(good.id).result;
   assert.deepEqual(record.methods.map((method) => method.implementation), ["whisper.cpp", "loep", "ffmpeg"]);
   // The measurement that listened names the model and carries the sha256 of the file it was.

@@ -698,7 +698,10 @@ test("met de schakelaar uit staat er niets voor de agent, en elke volgende start
   } finally {
     delete process.env["LOEP_AGENT_FENCE"];
   }
-  assert.match(fenceProblemNl({ PATH: "/bestaat-niet" }) ?? "", process.platform === "linux" ? /bubblewrap \(bwrap\) ontbreekt/ : /./);
+  const withoutPath = fenceProblemNl({ PATH: "/bestaat-niet" });
+  // macOS has its fence at a fixed place, so there an empty PATH takes nothing away.
+  if (process.platform === "darwin") assert.equal(withoutPath, null);
+  else assert.match(withoutPath ?? "", process.platform === "linux" ? /bubblewrap \(bwrap\) ontbreekt/ : /kent geen grens voor/);
 });
 
 test("een socket waar iemand op luistert wordt gevonden, en een gewone verbinding niet", { skip: process.platform !== "linux" }, () => {

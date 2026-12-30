@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
 import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -178,7 +179,11 @@ test("a copy of a run and a new run in the same place keep to their own keys", a
 test("the private key is in no file, and a folder that cannot be written only stops a run this computer knows", async () => {
   const { run, keys } = await measured();
   const outside = join(keys, readdirSync(keys)[0]!);
-  for (const path of [outside, join(run, "observations", KEYS_FILE), join(run, "observations", "b-111", LOG_FILE)]) assert.doesNotMatch(readFileSync(path, "utf8"), /private/i);
+  // A private key as text: PEM, a field of its own, a JWK or the DER of an ed25519 key. The word alone is also in a path on macOS, /private/var.
+  const der = generateKeyPairSync("ed25519").privateKey.export({ format: "der", type: "pkcs8" });
+  const secret = new RegExp(`PRIVATE KEY|"private|"d":|${der.subarray(0, -32).toString("base64").slice(0, 20)}|${der.subarray(0, -32).toString("hex")}`, "i");
+  assert.match(JSON.stringify({ key: der.toString("base64") }), secret);
+  for (const path of [outside, join(run, "observations", KEYS_FILE), join(run, "observations", "b-111", LOG_FILE)]) assert.doesNotMatch(readFileSync(path, "utf8"), secret);
   // A folder in the place of the half-written file: the write fails, for root too.
   mkdirSync(`${outside}.tmp`);
   assert.throws(() => ObservationSigner.open(run, keys), /er start geen sessie/);
