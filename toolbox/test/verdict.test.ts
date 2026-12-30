@@ -1,6 +1,8 @@
+import { readdirSync, readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
+import { decisionRuleProblems,
+  leftOutParts,
   citedObservations,
   failedEngineRules,
   frameFocusProblems,
@@ -176,6 +178,20 @@ test("the verifier reproduces a finding with its own observations", () => {
   assert.match(problems, /a finding needs at least one observation of session "v143"/);
   assert.match(validateVerification({ ...reproduced, verification: undefined }, verifierContext).join(), /verification: the final verdict must say/);
   assert.match(validateVerification({ ...reproduced, verification: { ...reproduced.verification!, findings: [] } }, verifierContext).join(), /every finding of the judge needs exactly one entry/);
+});
+
+test("a reproduced finding does not lose an element or a place of the judge without a reason", () => {
+  const place = finding.locations[0]!;
+  const wide = { ...finding, locations: [{ ...place, where: "venster `div.venster` met kruisje `div.venster-sluit`" }, { ...place, where: "tekst uit beeld/bord.png" }] };
+  const narrow = { ...finding, locations: [{ ...place, where: "kruisje `div.venster-sluit` in het venster" }] };
+  assert.deepEqual(leftOutParts(wide, wide), []);
+  // The longer selector does not stand in for the shorter one, and a file name is no selector.
+  assert.deepEqual(leftOutParts(wide, narrow), ['"div.venster"', `1 of the 2 places on ${place.page}`]);
+  const context = { ...verifierContext, judge: { ...failed, findings: [wide] } };
+  const shrunk = { ...reproduced, findings: [{ ...narrow, evidence: reproduced.findings[0]!.evidence }] };
+  assert.match(validateVerification(shrunk, context).join(), /no longer names "div\.venster".*say in leftOutNl why/);
+  const explained = { ...shrunk, verification: { ...shrunk.verification!, findings: [{ ...shrunk.verification!.findings[0]!, leftOutNl: "Het venster zelf heeft op een verse pagina wel een rol en een naam." }] } };
+  assert.doesNotMatch(validateVerification(explained, context).join(), /no longer names/);
 });
 
 test("a finding that is not reproduced is dropped with a reason, and never becomes a pass", () => {
@@ -1035,4 +1051,27 @@ test("a finding on what stands on a page only because a request failed in this r
   assert.deepEqual(notLoadedProblems(verdict({}, ["a-2", "a-3"]), legend, records), []);
   assert.deepEqual(notLoadedProblems(verdict({ text: "Meer plek voor de fiets [?]" }, ["a-3"]), legend, records), []);
   assert.deepEqual(notLoadedProblems(verdict({ page: "P06", text: "An error has occurred, try again" }, ["a-1"]), legend, records), []);
+});
+
+test("a verdict rests on a decision rule that gives its outcome", () => {
+  const procedure = "## Werkwijze\n\n- R9. Geen beslisregel: `failed`.\n\n## Beslisregels\n\n- R1. Geen zoekveld en geen sitemap: `failed`.\n- R2. Twee manieren per pagina: `passed`.\n- R3. Beperkingen:\n  - op alle plekken: `failed`;\n  - op geen plek: `passed`.\n\n## Valkuilen\n\n- R8. Ook geen regel: `failed`.\n";
+  const says = (rule: string, outcome: Verdict["outcome"], text = procedure): string => decisionRuleProblems({ rule, outcome }, text).join();
+  assert.match(says("R2", "failed"), /R2 gives "passed", not "failed".*Lay every condition of R1, R3 next to what you saw/);
+  assert.equal(says("R1", "failed"), "");
+  assert.equal(says("R2", "passed"), "");
+  assert.equal(says("R3", "failed") + says("R3", "passed"), "", "a rule may give more than one outcome, also in the lines under it");
+  assert.match(says("R8", "failed"), /has no decision rule R8 \(it has R1, R2, R3\)/);
+  assert.match(says("R9", "failed"), /has no decision rule R9/);
+  assert.match(says("R1", "cantTell"), /not "cantTell".*Name the rule that holds; when none of them holds/);
+  assert.deepEqual(decisionRuleProblems({ rule: "R2", outcome: "failed" }, undefined), [], "nor is an older run without the text");
+  assert.equal(says("R2", "failed", "Een procedure zonder beslisregels."), "", "a text without decision rules is not checked");
+});
+
+test("every decision rule of every procedure names an outcome, so the check on it never passes over one", () => {
+  for (const name of readdirSync(new URL("../../procedures/", import.meta.url)).filter((entry) => /^\d.*\.md$/.test(entry))) {
+    const text = readFileSync(new URL(`../../procedures/${name}`, import.meta.url), "utf8");
+    for (const rule of text.split("## Beslisregels")[1]!.split("\n## ")[0]!.split(/^(?=- R\d+\. )/m).slice(1)) {
+      assert.match(rule, /`(passed|failed|inapplicable|cantTell)`/, `${name}: ${rule.slice(0, 60)}`);
+    }
+  }
 });

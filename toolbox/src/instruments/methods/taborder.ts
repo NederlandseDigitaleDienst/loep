@@ -53,24 +53,13 @@ export async function lightWalk(page: Page, options: { key: string; max: number;
   let startOn: TabStop | null = null;
   let started: (() => Promise<void>) | null = null;
   if (options.from) {
-    // The walk starts on the element itself: focus goes one stop back, so that the first press lands on it.
-    const taken = await page.evaluate((where) => {
-      const element = (window as unknown as { __loepm: Helpers }).__loepm.resolveWhere(where);
-      element?.focus();
-      return element !== null && document.activeElement === element;
+    // The walk starts on the element itself, as its first stop. Going back to come onto it with Tab would leave a menu it opened, and close that.
+    startOn = await page.evaluate((where) => {
+      const library = (window as unknown as { __loepm: Helpers }).__loepm;
+      library.resolveWhere(where)?.focus();
+      const focused = library.focusedWhere();
+      return focused?.where === where ? focused : null;
     }, options.from);
-    if (taken) {
-      await page.keyboard.press(options.key.replace(/Tab$/, "Shift+Tab"));
-      // The stop before it may throw focus away, or there may be none; then the walk starts on the element by giving it focus again.
-      const before = await page.evaluate(() => (window as unknown as { __loepm: Helpers }).__loepm.focusedWhere());
-      if (before === null || before.where === options.from) {
-        startOn = await page.evaluate((where) => {
-          const library = (window as unknown as { __loepm: Helpers }).__loepm;
-          library.resolveWhere(where)?.focus();
-          return library.focusedWhere();
-        }, options.from);
-      }
-    }
   } else {
     started = await startAtTop(page);
   }
@@ -174,6 +163,7 @@ export interface OrderComparison {
 const MAX_NAMED = 8;
 const named = (places: string[]): string => `${places.slice(0, MAX_NAMED).join(", ")}${places.length > MAX_NAMED ? ` (+${places.length - MAX_NAMED})` : ""}`;
 const KIND_NL: Record<string, string> = {
+  hidden: "dit deel van de pagina was te zien en werd verborgen tijdens deze wandeling; of Tab het bereikt, is hier niet gemeten",
   changed: "de pagina heeft dit element zelf vervangen terwijl er gemeten werd (een blok dat wisselt)", frame: "een frame: de ene browser stopt op het frame zelf, de andere niet, en een voorspelling kijkt er niet in", "scroll-region": "een scrollbaar vlak zonder tabindex: een stop in Chromium en Firefox, niet in WebKit en niet in een voorspelling" };
 
 /**

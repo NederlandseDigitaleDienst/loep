@@ -1156,14 +1156,24 @@ export function sheetGaps(run: RunData, sheets: Sheet[]): Gap[] {
   return gaps;
 }
 
-/** Validate the agent's answers. When they hold, record which sheets they were given for. */
-export async function checkGate(runDir: string): Promise<string[]> {
+/** The arguments with which the agent of one task checks its own answers: the other tasks may still be running, so it does not wait for them. */
+export function partCheckArgs(parts: ReviewPart[], part: ReviewPart, outDir: string): string[] {
+  return ["--run", outDir, ...(parts.length > 1 ? ["--part", String(parts.indexOf(part) + 1)] : [])];
+}
+
+/**
+ * Validate the agents' answers. When those of every task hold, record which sheets they were given for.
+ * With `only` (the number of a task, from 1) just that task is checked and nothing is recorded: the gate
+ * takes answers only after a check of all of them together.
+ */
+export async function checkGate(runDir: string, only?: number): Promise<string[]> {
   const gatePath = join(runDir, "gate.json");
   if (!existsSync(gatePath)) return [`er is geen gate.json; draai eerst: gate --run ${runDir}`];
   const { review } = await readJson<Gate>(gatePath);
   const parts = reviewParts(review.sheets);
+  if (only !== undefined && !parts[only - 1]) return [`er is geen opdracht ${only} van de poort: --part gaat van 1 tot en met ${parts.length}`];
   const problems: string[] = [];
-  for (const part of parts) {
+  for (const part of only === undefined ? parts : [parts[only - 1]!]) {
     try {
       const partProblems = validateAnswers(await readJson<unknown>(join(runDir, part.answers)), part.sheets);
       problems.push(...(parts.length === 1 ? partProblems : partProblems.map((problem) => `${part.answers}: ${problem}`)));
@@ -1171,7 +1181,7 @@ export async function checkGate(runDir: string): Promise<string[]> {
       problems.push(`${part.answers} is niet te lezen: ${(error as Error).message.split("\n")[0]}`);
     }
   }
-  if (problems.length === 0) await writeJson(join(runDir, STAMP_FILE), { answersSha256: await answersDigest(runDir, parts), sheets: Object.fromEntries(review.sheets.map((sheet) => [sheet.pageType, reviewedAs(sheet)])), stampedAt: new Date().toISOString() });
+  if (problems.length === 0 && only === undefined) await writeJson(join(runDir, STAMP_FILE), { answersSha256: await answersDigest(runDir, parts), sheets: Object.fromEntries(review.sheets.map((sheet) => [sheet.pageType, reviewedAs(sheet)])), stampedAt: new Date().toISOString() });
   return problems;
 }
 
@@ -1335,7 +1345,7 @@ export async function gate(runDir: string, outDir: string = runDir): Promise<Gat
         questions: [...QUESTIONS.map((question) => `- \`${question.id}\`: ${question.questionNl}`), `- \`stateTiles\`: ${STATE_QUESTION_NL}`].join("\n"),
         example: JSON.stringify(example, null, 2),
         output: join(absoluteOut, part.answers),
-        check: cliCall(cli, "check-gate", "--run", absoluteOut),
+        check: cliCall(cli, "check-gate", ...partCheckArgs(parts, part, absoluteOut)),
         workDir: await makeWorkDir(outDir, basename(part.task, ".md")),
         workName: basename(part.task, ".md"),
       }),

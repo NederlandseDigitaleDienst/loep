@@ -169,6 +169,8 @@ export interface FindingCheck {
   reasonNl?: string;
   /** With "wrongCriterion": where it does belong. */
   belongsTo?: string;
+  /** When reproduced with fewer places or parts than the judge named: what is left out, and why. */
+  leftOutNl?: string;
 }
 
 /**
@@ -855,6 +857,33 @@ export function quotesProcedure(text: string, procedure: string, naming?: string
     const passage = procedureComparable(fragment).replace(/[.,;:]$/, "");
     return passage.length >= MIN_PROCEDURE_QUOTE && source.includes(passage) && (naming === undefined || new RegExp(`(^|[^\\d.])${naming.replaceAll(".", "\\.")}(?![\\d])`).test(passage));
   });
+}
+
+/** The outcomes each decision rule of a procedure can give, as its text names them. Empty when the text has no decision rules. */
+export function decisionRuleOutcomes(procedure: string): Map<string, Outcome[]> {
+  const section = procedure.split(/^## Beslisregels[ \t]*$/m)[1]?.split(/^## /m)[0] ?? "";
+  return new Map(
+    section
+      .split(/^(?=- R\d+\. )/m)
+      .filter((part) => /^- R\d+\. /.test(part))
+      .map((part) => [part.match(/^- (R\d+)\. /)![1]!, OUTCOMES.filter((outcome) => part.includes(`\`${outcome}\``))]),
+  );
+}
+
+/**
+ * A verdict rests on a decision rule that gives its outcome. Twice, a verifier turned a pass of 2.4.5 into a
+ * failure on the rule for a pass: it was not met, and no rule called what was left a fault.
+ */
+export function decisionRuleProblems(verdict: Partial<Verdict>, procedure: string | undefined): string[] {
+  const rules = decisionRuleOutcomes(procedure ?? "");
+  if (rules.size === 0 || typeof verdict.rule !== "string" || !OUTCOMES.includes(verdict.outcome as Outcome)) return [];
+  const outcomes = rules.get(verdict.rule);
+  if (outcomes === undefined) return [`rule: the procedure has no decision rule ${verdict.rule} (it has ${[...rules.keys()].join(", ")})`];
+  if (outcomes.length === 0 || outcomes.includes(verdict.outcome as Outcome)) return [];
+  const giving = [...rules].filter(([, given]) => given.includes(verdict.outcome as Outcome)).map(([rule]) => rule);
+  return [
+    `rule: ${verdict.rule} gives ${outcomes.map((outcome) => `"${outcome}"`).join(" or ")}, not "${verdict.outcome}". That a rule for another outcome is not met does not make it "${verdict.outcome}". ${giving.length > 0 ? `Lay every condition of ${giving.join(", ")} next to what you saw. Name the rule that holds` : "Name the rule that holds"}; when none of them holds, "${verdict.outcome}" is not the outcome`,
+  ];
 }
 
 /** Whether an open point names a finding: by its key, or by a page of its places. */
@@ -1572,6 +1601,27 @@ export const VERIFIED_OUTCOMES: Record<Outcome, Outcome[]> = {
   cantTell: ["cantTell", "failed", "passed"],
 };
 
+/** Selectors as a place names them (`div.venster`, `#menuknop`, `.tabs`), without file names. */
+const SELECTOR_IN_PLACE = /(?<![\w./#-])(?:[a-z][\w-]*)?[.#][a-z_][\w-]*(?![\w-])/gi;
+const FILE_NAME = /\.(?:html?|php|aspx?|png|jpe?g|gif|svg|webp|pdf|docx?|xlsx?|js|css|nl|com|org)$/i;
+
+/**
+ * What the judge's finding names and the verifier's version of it does not: elements in its places, and places on a
+ * page. A finding that bundles several defects was confirmed as a whole while one of them had silently gone.
+ */
+export function leftOutParts(before: Finding, after: Finding): string[] {
+  const places = (finding: Finding) => (Array.isArray(finding.locations) ? finding.locations : []).filter((place) => place && typeof place === "object");
+  const text = [after.titleNl, after.observedNl, ...places(after).flatMap((place) => [place.where, place.text])].filter((part) => typeof part === "string").join("\n");
+  const named = new Set(places(before).flatMap((place) => (typeof place.where === "string" ? (place.where.match(SELECTOR_IN_PLACE) ?? []) : [])).filter((selector) => !FILE_NAME.test(selector)));
+  const stillNamed = (selector: string): boolean => new RegExp(`(?<![\\w-])${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "i").test(text);
+  const count = (finding: Finding, page: string): number => places(finding).filter((place) => place.page === page).length;
+  const pages = [...new Set(places(before).map((place) => place.page))];
+  return [
+    ...[...named].filter((selector) => !stillNamed(selector)).map((selector) => `"${selector}"`),
+    ...pages.filter((page) => count(after, page) < count(before, page)).map((page) => (count(after, page) === 0 ? `any place on ${page}` : `${count(before, page) - count(after, page)} of the ${count(before, page)} places on ${page}`)),
+  ];
+}
+
 /**
  * The final verdict, written by the verifier: every finding of the judge reproduced with
  * the verifier's own observations or dropped with a reason, and every pass attacked.
@@ -1610,6 +1660,10 @@ export function validateVerification(input: unknown, context: VerificationContex
     if (check.reproduced === true) {
       if (!(Array.isArray(check.evidence) && check.evidence.some(ownShowing))) problems.push(`${at}: reproduced needs at least one look or measure observation of session "${context.session}"`);
       if (!finalKeys.has(key)) problems.push(`${at}: a reproduced finding stays in findings with the same key`);
+      const before = judge.findings.find((finding, position) => (finding.key ?? `F${position + 1}`) === key);
+      const after = verdict.findings?.find((finding) => finding.key === key);
+      const gone = before && after ? leftOutParts(before, after) : [];
+      if (gone.length > 0 && !isText(check.leftOutNl, 20)) problems.push(`${at}: your finding no longer names ${gone.join(", ")}, which the judge's finding does. Look at each: put back what you saw too, with every defect the judge named there, or say in leftOutNl why it is left out`);
     } else if (check.reproduced === false) {
       if (!DROP_REASONS.includes(check.dropped as (typeof DROP_REASONS)[number])) problems.push(`${at}: dropped must be one of ${DROP_REASONS.join(", ")}`);
       if (!isText(check.reasonNl, 20)) problems.push(`${at}: reasonNl must say why the finding was dropped`);
@@ -1970,7 +2024,7 @@ export function validateCandidates(input: unknown, context: CandidateContext): s
  * a rule changes, so a refusal can say that the verdict was accepted under an earlier one. `evaluate` applies
  * the rules again whatever the stamp says, so a version that was not raised lets nothing through.
  */
-export const VERDICT_RULES_VERSION = 5;
+export const VERDICT_RULES_VERSION = 7;
 
 /** Every observation id a verdict leans on, sorted: what a stamp binds the verdict to. */
 export function citedObservations(verdict: Verdict, observations: { has(ref: string): boolean }): string[] {

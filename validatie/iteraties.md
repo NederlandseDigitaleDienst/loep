@@ -508,3 +508,85 @@ Commit `9248eb4a`: 43 van de 45 gebreken gevonden, 0 van 54 bevindingen onterech
 - **Een muisklik had hier misleid.** De laag ligt over de knop. Op Hollerwoude sluit een klik op de plek van de knop het paneel wel, want de klik raakt de laag. Met focus op de knop en Enter blijft het paneel open. Op Vennewaard sluit het paneel met Enter wel, dus daar blijft de laag goed.
 - **Aan de procedure van 2.1.1 is niets veranderd**, want dat criterium is apart gehouden. Of het gebrek daar terugkomt, hangt af van 4.1.2 die het doorgeeft.
 - De nieuwe regels zijn niet met agents gemeten.
+
+## Vierde meting, Vennewaard, 27 december 2026
+
+Commit `3164b4a4`: 46 voldoet, 7 niet van toepassing, 1 afgekeurd en 2 open. De vijf criteria met een bevinding uit de derde meting voldoen nu. De ene afkeuring is onterecht: 2.4.3 bij het filterpaneel. De focus blijft na het openen op de knop en de eerste Tab gaat het paneel in.
+
+- **R2 van 2.4.3 was strenger dan de norm.** De regel eiste bij elk venster dat de focus bij het openen naar binnen gaat en bij het sluiten terugkomt op de knop. Faaltechniek [F85](https://www.w3.org/WAI/WCAG22/Techniques/failures/F85) keurt pas af als de focus niet naar binnen gaat én het venster ook niet de volgende stop is, en laat na het sluiten ook een andere logische plek toe. [Understanding 2.4.3](https://www.w3.org/WAI/WCAG22/Understanding/focus-order.html) geeft een niet-modale dialoog direct na de knop als goed voorbeeld. De regel sprak ook stap 7 van dezelfde procedure tegen. Versie 18 volgt W3C; een modale dialoog houdt de strenge eis.
+- **Dit criterium is apart gehouden.** De regel is veranderd omdat hij niet klopte met de norm, niet om deze testsite goed te laten uitkomen. Toch telt een volgende uitkomst van 2.4.3 bij vensters en panelen niet meer als onafhankelijke controle.
+- **Of deze bevinding wegblijft, is niet zeker.** Beoordelaar en verifieerder noemden R1, over focus op verborgen content, en niet R2. De knop en de link onder de doorschijnende laag waren met hun focusrand te zien. R1 is niet veranderd.
+- Hetzelfde paneel op Hollerwoude blijft fout: daar komen na de knop eerst twee links buiten het paneel.
+- Niet met agents gemeten, en niet in 0.50.0.
+
+## Vierde meting, Berkenveen, 27 december 2026
+
+Commit `3164b4a4`: 43 voldoet, 3 afgekeurd en 4 open. Beide vergelijkers noemen de drie bevindingen discutabel, en geen ervan onterecht.
+
+| Bevinding | Is de regel strenger dan WCAG? | Wat ermee is gedaan |
+|---|---|---|
+| 1.2.2 ondertitels noemen de spreker niet | ja. De definitie van ondertiteling vraagt wat nodig is om de video te begrijpen. Er is één stem, en ook wie luistert hoort niet wie het is | versie 13: de spreker is nodig bij een wisseling die niet te zien is; dan is het ontbreken nu uitdrukkelijk een fout |
+| 3.3.1 de chat zegt niets bij een leeg bericht | nee. WCAG rekent vereiste informatie die de gebruiker wegliet tot de invoerfouten | niets aan de regel veranderd |
+| 4.1.2 de chat meldt dat hij modaal is | ja. Het criterium gaat over toestanden die de bezoeker kan veranderen, en modaal zijn is er geen. De regel over een toestand die niet klopt, was daarop toegepast | versie 27: een fout als Tab buiten het venster iets bereikt dat hulpsoftware daardoor mist; de eigen knop van het venster telt niet, als er binnen ook een sluitknop is |
+
+- **4.1.2 is niet de bevinding uit de tweede meting.** Toen ging het om de klikbare video zonder rol in de ingesloten speler, en die komt niet terug. Het chatvenster was toen ook al opgemerkt, maar doorgegeven aan 2.4.3.
+- **`aria-modal` past hier niet goed.** De [ARIA Authoring Practices](https://www.w3.org/WAI/ARIA/apg/patterns/dialogmodal/) raden het alleen aan als niemand de pagina erachter kan bedienen en die ook zichtbaar is afgedekt. Dat is een advies en geen eis van WCAG, dus loep schrijft het op als waarneming.
+- **Voorbeeld V8 voor de vergelijkers klopte niet.** Er stond dat een leeg veld volgens de definitie geen invoerfout is. De reden is verbeterd; de klasse is discutabel gebleven, zodat de maat niet tussendoor verschuift.
+- De testsite is niet veranderd. Niet met agents gemeten, en niet in 0.50.0.
+
+## Vierde meting, Lindewaard, 27 december 2026
+
+Commit `3164b4a4`: 90 van de 95 gebreken gevonden, 1 half en 4 gemist, en geen van de 97 bevindingen onterecht. In de derde meting waren het er 92. Twee van de vier gemiste zijn de punten van 3.3.4 die open blijven omdat de run niet mocht versturen.
+
+| Gebrek | Waar het misging | Wat ermee is gedaan |
+|---|---|---|
+| 1.4.10 knop Weigeren op 320 pixels | de verifieerder liet het vervallen: weigeren kan ook via Aanpassen, en de procedure telt een "gelijkwaardige plek" | versie 18: de weg ernaartoe moet op 320 pixels zelf heel in beeld staan. Aanpassen was half afgekapt |
+| 1.3.1 twee tussenkoppen in een uitklapper | ze stonden in het dossier, maar de beoordelaar noemde ze niet, en niemand vroeg ernaar | vette alinea's in wat een knop laat verschijnen, zijn nu een kandidaat (`S-U`) waarover een uitspraak nodig is |
+| 4.1.2 productvenster, half | de verifieerder bevestigde de bevinding, en liet in de eigen tekst de ontbrekende rol van het venster weg | `audit check-verdict` vraagt een reden als een element of plek van de beoordelaar ontbreekt (regelversie 6) |
+
+- **Het komt niet door de strengere regels om iets af te keuren.** Die gelden voor een goedkeuring die wordt omgedraaid en voor een bevinding die een verifieerder zelf toevoegt. Hier keurde de beoordelaar al af. De zin over de gelijkwaardige plek en de eis om bij het vervallen de procedure te citeren, bestonden al voor deze metingen.
+- **Mag een gebrek vervallen omdat er een andere weg is?** Alleen als de procedure dat toestaat, zoals bij 1.4.10. W3C doet dat daar ook: faaltechniek [F102](https://www.w3.org/WAI/WCAG21/Techniques/failures/F102) telt content die anders te bereiken is niet als verlies. De verifieerder moet die weg nu wel zelf bedienen en nagaan of hij hetzelfde gebrek heeft.
+- **Kans op nieuwe onterechte bevindingen is klein.** Geen van de drie maakt van iets goeds een fout: 1.4.10 stelt een eis aan een uitzondering, en de andere twee vragen alleen om een uitspraak of een reden. In de oordelen van deze meting op de vier testsites vraagt de controle dat bij 6 van de 68 bevestigde bevindingen, waaronder deze.
+- Niet met agents gemeten, en niet in 0.50.0.
+
+## Meting van alleen het harnas, Lindewaard, 28 december 2026
+
+Commit `7a4cb166` (#1030, zonder #1033): 92 van de 95 gebreken gevonden en 1 van de 117 bevindingen onterecht.
+
+- **2.4.5, onterecht.** De verifieerder keurde pagina 2 en 3 van het nieuwsoverzicht af, omdat alleen de paginering ernaartoe gaat. De site heeft een werkend zoekveld en een sitemap, dus R1 geldt niet. In het oordeel stond R2, de regel voor een goedkeuring. `audit check-verdict` weigert dat nu (regelversie 7), en versie 8 van de procedure rekent vervolgpagina's bij het overzicht.
+- **Hetzelfde stond in eerdere oordelen.** Van 230 bewaarde oordelen uit de metingen noemen er 4 een regel die een andere uitkomst geeft: deze, 2.4.5 op Hollerwoude in de derde meting, en 1.2.2 op Berkenveen in de vierde bij de beoordelaar en de verifieerder. De vergelijkers noemden de bevindingen op Hollerwoude en Berkenveen discutabel. Bij geen enkele terechte bevinding slaat de controle aan.
+- **1.2.5 bij de raadsvideo, oneens.** Het gebrek staat terecht in de sleutel. De verifieerder liet het vervallen omdat de speler op dezelfde pagina de agenda en de uitslag wel uitspreekt. De pagina noemt dat "De opening van de vergadering", en de video zelf "Samenvatting van de vergadering". Het is een andere opname en nergens staat dat ze de beschreven versie is. Techniek [G173](https://www.w3.org/WAI/WCAG22/Techniques/general/G173) vraagt een tweede versie van dezelfde video. 1.2.3 zei dit al sinds versie 12, 1.2.5 nog niet; versie 13 zegt het nu ook.
+- Niet met agents gemeten.
+
+## Vijfde meting, Vennewaard, 29 december 2026
+
+Commit `150ecba3` (main met #1030, #1031, #1033, #1034, #1039 en #1041): 5 criteria afgekeurd, waarvan 4 onterecht. In de vierde meting was dat 1 van 1.
+
+- **Geen van de vier komt uit een gewijzigde procedure.** De teksten van 2.1.1, 2.4.4, 2.4.6 en 3.3.2 zijn gelijk aan die van de vierde meting, en `taborder` ook. In de vierde keurden de agents dezelfde links en dezelfde knop goed. Of iets anders in deze commit hun gedrag veranderde, is met één meting niet te zeggen.
+- **2.1.1, fout in loep.** `taborder --from` drukte eerst op Shift+Tab om met Tab op de knop te komen. Daardoor ging de focus uit het open menu, klapte het menu dicht en kwam geen enkele link aan de beurt. Het verschil heette ook nog "de pagina heeft dit element zelf vervangen". De loop begint nu op het element zelf, en onderdelen die tijdens de loop verdwijnen heten niet gemeten. Nagegaan op de testsite: alle zeven links van het menu worden bereikt.
+- **2.4.4.** De procedure noemt dit geval al geen fout: de vraag erboven geeft de context, en een link naar de verkeerde pagina is een inhoudsfout. Het criterium is apart gehouden, dus de tekst blijft zoals hij is. De verifieerder kreeg voor alle criteria de opdracht eerst na te gaan wat de procedure bij de genoemde regel geen fout noemt.
+- **2.4.6, versie 17.** Een uitklapknop die "Toon de feestdagen" blijft heten als de lijst open is, noemt het onderwerp nog. Dat is geen fout onder dit criterium. Een tekst die iets anders zegt dan wat er staat of gebeurt, blijft er wel een.
+- **3.3.2, versie 13.** De verifieerder keurde een veld af op `max="40"`, terwijl het formulier 120 gewoon aanneemt. Regel R4 vraagt nu dat de weigering is gezien. De gebreken in de sleutel van Lindewaard raakt dit niet: de velden zonder label vallen onder R1, en de datum zonder vorm geeft een melding die in het bewijs staat.
+- **1.4.12, terecht.** Met ruimere tekstafstand valt de uitleg bij "bloktijd" op 320 pixels deels links buiten beeld. Het gebrek was niet bedoeld in de testsite.
+- Niet met agents gemeten.
+
+## Vijfde meting, Berkenveen, 29 december 2026
+
+Commit `150ecba3`: 2 criteria afgekeurd, 43 voldoen, 6 niet van toepassing en 4 open. Twee blinde vergelijkers noemen beide bevindingen discutabel en geen van de twee onterecht.
+
+- **1.2.2 en 4.1.2 zijn niet meer afgekeurd.** Dat was het doel van het herstel na de vierde meting.
+- **2.4.6, discutabel. Dit is een keuze.** Twee adressen op één pagina hebben dezelfde labels, elk in een eigen stap, en boven het tweede staat "Stap 2: adres voor de rekening". Regel R3 keurde gelijke labels altijd af. De bureaus zijn het er niet over eens (NL-BE #67). Versie 17 kiest: noemt een zichtbare kop of groepsnaam het verschil, dan is het geen fout. Het criterium vraagt een label dat het onderwerp of doel beschrijft, niet een uniek label, en bij koppen telde een bovenliggende kop al mee. Gelijke labels zonder zo'n kop blijven een fout.
+- **3.3.1, discutabel, niet gewijzigd.** De chat doet niets bij een leeg bericht. Ertegen pleit dat het veld niet als verplicht is aangeduid en dat er niets verloren gaat. Ervoor pleit dat WCAG weggelaten vereiste informatie een invoerfout noemt, en dat de chat zonder tekst weigert en dat niet zegt. loep houdt het bij een bevinding.
+- **1.2.1 en 1.2.2 maakten elkaars oordeel ongeldig, fout in loep.** De twee afmaakrondes gaven elkaar het geluidsfragment en de video's door en kregen daarom allebei een nieuwe ronde. Elke keer dat `audit tasks` draaide, las loep opnieuw wat de ander doorgaf. Een nieuw oordeel van de een veranderde zo de opdracht van de ander, en diens geldige oordeel verviel. De controle van de agent zei steeds OK, en toch telde loep twee pogingen zonder geldig resultaat. Wat een ronde doorgegeven krijgt, ligt nu vast vanaf het moment dat ze wordt aangevraagd.
+- **De eerste extra ronde was ook niet nodig.** Dezelfde meting van dezelfde video in andere woorden telde als iets nieuws. loep herkent dat nu, zoals het dat bij een lus al deed. En de opdracht zegt dat alleen een mogelijk gebrek wordt doorgegeven, geen onderwerp.
+- Niet met agents gemeten.
+
+## Vijfde meting, Hollerwoude, 29 december 2026
+
+Commit `150ecba3`: 46 van 46 gebreken gevonden en 0 van 54 bevindingen onterecht, net als in de vierde meting. De soepelere tekst van 2.4.3 en 4.1.2 kostte hier geen gebrek.
+
+- **1.4.1, "Toon de feestdagen", staat niet in de sleutel. Niet gewijzigd.** De regel is alleen aan zijn kleur te herkennen als iets waar je op kunt klikken, met een contrast van 1,2:1 met de tekst eromheen. Het criterium vraagt dat kleur niet het enige middel is om een actie aan te geven, dus de bevinding past bij de norm. De beslisregel zelf noemt alleen een link in lopende tekst en zegt niets over een los bedieningselement. Dat is een gat in de procedure. 1.4.1 is apart gehouden, dus de tekst blijft zoals hij is. Voor de uitkomst maakt het hier niet uit: een andere link op de site zakt al onder dezelfde regel.
+- **1.3.2 is nu goedgekeurd.** De volgorde van de routelijst draagt geen betekenis. Het gebrek met de tabvolgorde staat onder 2.4.3.
+- **3.3.4 ging van voldoet naar niet van toepassing, en dat klopt.** Het reserveringsformulier is gratis, verstuurt niets en bewaart de keuze alleen op het apparaat. Zonder verplichting, betaling of gegevens van de gebruiker die worden gewijzigd, geldt regel R5.
+- **2.2.2: `check-verdict` weigerde één keer een beslisregel die niet bij de uitkomst paste.** De verificateur herstelde dat. Zo is de controle bedoeld.
+- **De poort liet de ene agent op de andere wachten, fout in loep.** `check-gate` eiste van elke agent de antwoorden van alle opdrachten. Dat kostte 6 en ruim 3 minuten. Een agent controleert nu alleen zijn eigen opdracht, en de regie daarna alle samen.

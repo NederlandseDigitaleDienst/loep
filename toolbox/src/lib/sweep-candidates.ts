@@ -140,6 +140,33 @@ export function pictureFileCandidates(run: RunData): SweepCandidate[] {
   });
 }
 
+/**
+ * Candidates for 1.3.1 from what a button revealed: paragraphs that are bold as a whole, one candidate per part. The row
+ * stands in the dossier among everything else, and a judge read past two subheadings in the answer to a question.
+ */
+export function boldInRevealedCandidates(run: RunData): SweepCandidate[] {
+  const byPart = new Map<string, Omit<SweepCandidate, "places"> & { places: Set<string> }>();
+  for (const dialog of run.states?.dialogs ?? []) {
+    const region = measuredOr(dialog.revealed, null);
+    if (!dialog.opened || !region || region.boldOnly.length === 0) continue;
+    const key = `${dialog.trigger}|${region.boldOnly.join("|")}`;
+    const place = `${dialog.page}: ${region.where}`;
+    const known = byPart.get(key);
+    if (known) known.places.add(place);
+    else
+      byPart.set(key, {
+        criterion: "1.3.1",
+        page: dialog.page,
+        where: `${region.boldOnly.map((text) => `"${text}"`).join(", ")} in ${region.where}, na de knop "${dialog.trigger}"`,
+        places: new Set([place]),
+        evidence: dialog.screenshot ? [dialog.screenshot] : [],
+        noteNl: "Deze alinea's zijn helemaal vet en geen kop. Ga per alinea na of ze als tussenkop boven een stuk tekst staat.",
+        support: "gemeten",
+      });
+  }
+  return [...byPart.values()].map(({ places, ...candidate }) => ({ ...candidate, ...(places.size > 1 ? { places: [...places] } : {}) }));
+}
+
 /** A ratio as the report writes it: a decimal comma. */
 const ratioNl = (ratio: number): string => String(ratio).replace(".", ",");
 
@@ -423,9 +450,10 @@ const SOURCES: [prefix: string, find: (run: RunData) => SweepCandidate[]][] = [
   ["S-A", hoverCandidates],
   ["S-T", silentExpanderCandidates],
   ["S-B", pictureFileCandidates],
+  ["S-U", boldInRevealedCandidates],
 ];
 
-/** Every candidate that code found in the sweep, numbered per source: `S-K01`, `S-M01`, `S-C01`, `S-G01`, `S-V01`, `S-H01`, `S-A01`, `S-T01`, `S-B01` and on. */
+/** Every candidate that code found in the sweep, numbered per source: `S-K01`, `S-M01`, `S-C01`, `S-G01`, `S-V01`, `S-H01`, `S-A01`, `S-T01`, `S-B01`, `S-U01` and on. */
 export function sweepCandidates(run: RunData): Candidate[] {
   return SOURCES.flatMap(([prefix, find]) => find(run).map((candidate, index) => ({ id: `${prefix}${String(index + 1).padStart(2, "0")}`, ...candidate })));
 }
