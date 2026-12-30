@@ -21,6 +21,19 @@ function dossierPartsNl(dossier: Record<string, unknown>): string {
 }
 
 const dossierPartsOfFile = (runDir: string, path: string): string => dossierPartsNl(JSON.parse(readFileSync(join(runDir, path), "utf8")) as Record<string, unknown>);
+
+/**
+ * Which rules an observation may name in `engineRules`: the ones an engine failed in this dossier, the same list check-verdict holds the
+ * answer to. Judges named rules that passed or could not tell as well, and every one of those cost a refused verdict.
+ */
+export function engineRulesNl(dossier: { evidence?: unknown }): string {
+  const failed = failedEngineRules((dossier.evidence ?? {}) as Record<string, unknown>);
+  const others = "Een regel met een andere uitkomst, zoals `cantTell` of `passed`, of een regel die alleen in je eigen sessie faalde, noem je in `observedNl` en niet in `engineRules`.";
+  return failed.length === 0
+    ? `In dit dossier heeft geen regel \`failed\`: laat \`engineRules\` in elke waarneming weg. ${others}`
+    : `In dit dossier ${failed.length === 1 ? "is dat" : "zijn dat"} alleen ${failed.map((rule) => `\`${rule}\``).join(", ")}. ${others}`;
+}
+const engineRulesOfFile = (runDir: string, path: string): string => engineRulesNl(JSON.parse(readFileSync(join(runDir, path), "utf8")) as Record<string, unknown>);
 import { type Manifest, stepStart, writeManifest } from "../lib/manifest.ts";
 import { loadAllProcedures, type Procedure } from "../lib/procedures.ts";
 import { fill, readTemplate } from "../lib/templates.ts";
@@ -1510,7 +1523,7 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
     const judgeLimits = judgeBudget(BUDGETS.judge, procedure.id, coverage.get(procedure.id)!, judgeCandidates.length);
     const judge: InstrumentTask["judge"] = { prompt: TASK_FILES.judges(procedure.id), output: join("verdicts", procedure.id, "oordeel.json"), candidates: join(dir, "kandidaten.json"), session: judgeSession, maxCommands: judgeLimits.commands, maxMinutes: judgeLimits.minutes, basisSha256, ...raisesOf(earlier?.judge) };
     await writeJson(join(runDir, judge.candidates), judgeCandidates);
-    const shared = { ...base, id: criterion.id, title: criterion.titleNl, level: criterion.level, dossier: join(absoluteRun, dossierPath), dossierParts: dossierPartsNl(dossier), gate: join(absoluteRun, "gate.json"), procedure: procedure.body };
+    const shared = { ...base, id: criterion.id, title: criterion.titleNl, level: criterion.level, dossier: join(absoluteRun, dossierPath), dossierParts: dossierPartsNl(dossier), engineRules: engineRulesNl(dossier), gate: join(absoluteRun, "gate.json"), procedure: procedure.body };
     const writeJudge = async (): Promise<void> => writeFileAtomic(
       join(runDir, judge.prompt),
       fill(templates.beoordeel, { ...shared, writes: writesNlFor(judge), session: judge.session, workDir: await makeWorkDir(runDir, judge.session), workName: judge.session, maxCommands: String(judge.maxCommands), maxMinutes: String(judge.maxMinutes), candidates: join(absoluteRun, judge.candidates), notWalked: join(absoluteRun, NOT_WALKED), output: join(absoluteRun, judge.output), check: cliCall(cli, "check-verdict", "--run", absoluteRun, "--criterion", criterion.id, "--round", "judge") }),
@@ -1563,6 +1576,7 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
           level: criterion.level,
           dossier: join(absoluteRun, task.dossier),
           dossierParts: dossierPartsOfFile(runDir, task.dossier),
+          engineRules: engineRulesOfFile(runDir, task.dossier),
           writes: writesNlFor(verify),
           procedure: procedure.body,
           session: verify.session,
@@ -1672,6 +1686,7 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
           level: criterion.level,
           dossier: join(absoluteRun, task.dossier),
           dossierParts: dossierPartsOfFile(runDir, task.dossier),
+          engineRules: engineRulesOfFile(runDir, task.dossier),
           writes: writesNlFor(finish),
           procedure: procedure.body,
           session: finish.session,

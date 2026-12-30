@@ -92,7 +92,7 @@ export const CASES: HardCase[] = [
   },
   {
     id: "1.3.1-groepstitel", criterion: "1.3.1", pages: ["/reserveren.html"], selector: ".groepstitel", issues: [971],
-    goodNl: "Een opschrift is opgemaakt met een div, en in die div staat een echte h3.",
+    goodNl: "Een opschrift is opgemaakt met een div, en in die div staat een echte h2.",
     normNl: "De kop staat als kop in de code (techniek H42).", normUrl: `${TECHNIQUES}html/H42`,
     wrong: { selector: ".groepstitel", wrongNl: "Hetzelfde opschrift ziet eruit als een kop en is alleen een div." },
   },

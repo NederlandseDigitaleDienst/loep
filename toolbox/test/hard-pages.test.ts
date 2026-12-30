@@ -372,12 +372,21 @@ describe("elk geval in een gewone browser", { concurrency: 4 }, () => {
     assert.deepEqual(ring, [], "de focusrand valt binnen het menu dat scrolt (2.4.7)");
     await low.close();
 
-    const term = await open("clean", "/openingstijden.html");
-    await term.setViewportSize({ width: 320, height: 640 });
-    await term.locator("#bloktijd").focus();
-    const note = await term.locator("#toelichting-1").evaluate((element) => element.getBoundingClientRect().toJSON() as { left: number; right: number });
-    assert.ok(note.left >= 0 && note.right <= 320, "de toelichting past op een smal scherm (1.4.10)");
-    await term.close();
+    // On both sites, with the text as it is and with the spacing of 1.4.12: the key of Hollerwoude names no defect there.
+    for (const site of ["clean", "defect"] as const) {
+      const term = await open(site, "/openingstijden.html");
+      for (const spacing of ["", "* { line-height: 1.5 !important; letter-spacing: 0.12em !important; word-spacing: 0.16em !important } p { margin-bottom: 2em !important }"]) {
+        if (spacing) await term.addStyleTag({ content: spacing });
+        for (const width of [320, 360, 480, 640, 641, 800, 1280]) {
+          await term.setViewportSize({ width, height: 640 });
+          await term.locator("#bloktijd").blur();
+          await term.locator("#bloktijd").focus();
+          const note = await term.locator("#toelichting-1").evaluate((element) => element.getBoundingClientRect().toJSON() as { left: number; right: number; width: number });
+          assert.ok(note.width > 0 && note.left >= 0 && note.right <= width, `${site}: de toelichting past op ${width} pixels${spacing ? " met ruimere tekst (1.4.12)" : " (1.4.10)"}`);
+        }
+      }
+      await term.close();
+    }
 
     const form = await open("clean", "/reserveren.html");
     const example = form.locator("#voorbeeld");
@@ -390,6 +399,29 @@ describe("elk geval in een gewone browser", { concurrency: 4 }, () => {
     const knob = await form.locator("#uitlegknop span").evaluate((element) => ({ circle: element.getBoundingClientRect().toJSON() as { width: number; bottom: number }, field: document.querySelector("#personen")!.getBoundingClientRect().top }));
     assert.ok(knob.circle.width / Math.SQRT2 >= 24 && knob.circle.bottom <= knob.field, "in de ronde knop past een vierkant van 24 pixels, en hij ligt vrij van het veld (2.5.8)");
     await form.close();
+
+    // On both sites: the button promises an overview, so it has to give one (2.4.6), also where the errors are the defect.
+    for (const site of ["clean", "defect"] as const) {
+      const reservation = await open(site, "/reserveren.html");
+      const chosen = reservation.locator("#gekozen");
+      const send = reservation.getByRole("button", { name: "Bekijk het overzicht" });
+      await send.click();
+      assert.equal(await chosen.isVisible(), false, `${site}: met lege velden is er geen overzicht`);
+      await reservation.locator("#naam").fill("Testpersoon");
+      await reservation.locator("#email").fill("test@example.nl");
+      await reservation.locator("#personen").fill("12");
+      await reservation.getByRole("checkbox", { name: "Partytent" }).check();
+      await send.click();
+      assert.deepEqual(await chosen.locator("dt, dd").allInnerTexts(), ["Naam", "Testpersoon", "E-mailadres", "test@example.nl", "Plek", "Niet ingevuld", "Aantal personen", "12", "Extra wensen", "Partytent"], `${site}: het overzicht toont wat de bezoeker koos`);
+      assert.equal(await reservation.getByRole("status").innerText(), "Uw overzicht is klaar. Er is nog niets verstuurd.", `${site}: en dat wordt gemeld (4.1.3)`);
+      if (site === "clean") assert.deepEqual(await reservation.locator("h1, h2:visible, h3:visible, h4:visible").evaluateAll((all) => all.map((element) => `${element.tagName} ${element.textContent}`)), ["H1 Een plek reserveren", "H2 Extra wensen", "H2 Uw overzicht"], "het overzicht is een eigen deel naast de extra wensen, geen deel erboven (1.3.1)");
+      await reservation.setViewportSize({ width: 320, height: 640 });
+      assert.ok(await chosen.evaluate((element) => element.getBoundingClientRect().right <= 320 && element.scrollWidth <= element.clientWidth), `${site}: het past op een smal scherm (1.4.10)`);
+      await reservation.locator("#naam").fill("");
+      await send.click();
+      assert.equal(await chosen.isVisible(), false, `${site}: een overzicht van eerdere antwoorden blijft niet staan`);
+      await reservation.close();
+    }
 
     const map = await open("clean", "/kaart.html");
     await map.locator("#lagen input").first().uncheck();

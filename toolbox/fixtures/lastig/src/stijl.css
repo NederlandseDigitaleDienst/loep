@@ -68,6 +68,9 @@ button { min-height: 44px; padding: 0.5rem 1rem; border: 1px solid #1a5632; bord
 .veld input[aria-invalid="true"] { border: 2px solid #a11212; }
 .meldregel { margin: 0.25rem 0 0; color: #a11212; }
 .overzicht { border: 2px solid #a11212; padding: 1rem; }
+.gekozen { border: 1px solid #1a5632; padding: 1rem; overflow-wrap: anywhere; }
+.gekozen dt { font-weight: 700; }
+.gekozen dd { margin: 0 0 0.5rem; }
 .keuze { position: relative; max-width: 24rem; }
 .keuze-vak { display: flex; align-items: center; min-height: 44px; padding: 0.5rem; border: 1px solid #4c5a50; border-radius: 4px; }
 .keuze-vak input { width: 0; height: 0; padding: 0; border: 0; opacity: 0; outline: none; }
@@ -79,7 +82,7 @@ button { min-height: 44px; padding: 0.5rem 1rem; border: 1px solid #1a5632; bord
 .uitlegknop:focus-visible { outline: none; }
 .uitlegknop span { position: absolute; left: 0; top: -18px; width: 36px; height: 36px; line-height: 34px; border: 1px solid #1a5632; border-radius: 50%; background: #ffffff; text-align: center; }
 /*@bad 2.4.7-uitlegknop*//*@good*/.uitlegknop:focus-visible span { outline: 2px solid #01689b; outline-offset: 2px; }/*@end*/
-.groepstitel, .groepstitel h3 { font-size: 1.2rem; font-weight: 700; margin: 1.5rem 0 0.5rem; }
+.groepstitel, .groepstitel h2 { font-size: 1.2rem; font-weight: 700; margin: 1.5rem 0 0.5rem; }
 .vinkjes label { display: block; padding: 0.35rem 0; }
 
 .zoekvak { display: flex; max-width: 26rem; border: /*@bad 1.4.11-zoekvak*/1px solid #e4e4e4;/*@good*/1px solid #7e2b42;/*@end*/ border-radius: 4px; background: #ffffff; }
@@ -107,7 +110,9 @@ th, td { border: 1px solid #4c5a50; padding: 0.5rem 0.75rem; text-align: left; v
 /*@bad 1.4.13-toelichting*/.term .toelichting { top: calc(100% + 12px); display: none; }
 .term button:hover + .toelichting, .term button:focus + .toelichting { display: block; }/*@good*//*@end*/
 
-@media (max-width: 480px) { .term .toelichting { left: auto; right: 0; width: 12rem; } }
+/* On a narrow screen the word starts its line, so the note under it has the full width. */
+.alleen-smal { display: none; }
+@media (max-width: 640px) { .alleen-smal { display: inline; } .term .toelichting { width: 12rem; } }
 
 .vlak { position: relative; padding: 1rem 0; z-index: 0; }
 .vlak::before { content: ""; position: absolute; z-index: -1; top: 0; bottom: 0; left: -48px; right: -48px; background: #f4f7f4; }
