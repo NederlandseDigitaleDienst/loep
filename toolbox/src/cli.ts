@@ -1230,7 +1230,8 @@ async function main(): Promise<void> {
       const { problems, next } = await checkWeigh(values.run);
       for (const problem of problems) process.stdout.write(`- ${problem}\n`);
       const task = join(values.run, "tasks", "weeg", "taak.md");
-      if (next?.handOver) process.stdout.write(`Tot hier goed. Ben je de agent die weegt, stop dan nu: een nieuwe agent gaat verder bij deel ${next.number} van ${next.of}, zodat je gesprek niet te lang wordt. Leid je het onderzoek, start die agent dan met ${task}.\n`);
+      if (next?.handOver) process.stdout.write(`Tot hier goed. Ben je de agent die weegt, stop dan nu, je werk is klaar: een nieuwe agent gaat verder bij deel ${next.number} van ${next.of}, zodat je gesprek niet te lang wordt. Dat deel komt er pas als die agent is gestart. Leid je het onderzoek, start die agent dan met ${task}.\n`);
+      else if (next?.number === 0) process.stdout.write(`De kerntaken van de site liggen nog niet vast. Lees ${next.input}, schrijf de kerntaken naar ${next.output} en draai deze controle opnieuw; daarna komt het eerste deel met bevindingen. Leid je het onderzoek, start dan een agent met ${task}.\n`);
       else if (next !== null) process.stdout.write(`Tot hier goed, maar de weging is nog niet af. Weeg nu deel ${next.number} van ${next.of}: lees ${next.input} en schrijf je antwoord naar ${next.output}${next.number === next.of ? ". Dit is het laatste deel: kijk daarna wat samen tegenhoudt" : ""}. Draai daarna deze controle opnieuw. Leid je het onderzoek, start dan een nieuwe agent met ${task}.\n`);
       else process.stdout.write(problems.length === 0 ? "OK: de weging is af en voldoet aan de regels\n" : `${problems.length} problemen\n`);
       // Not complete is not a success either: whoever leads the run sees it in the exit code.

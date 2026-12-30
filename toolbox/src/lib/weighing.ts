@@ -3,8 +3,10 @@ import type { Defect } from "./defects.ts";
 import { pageIndex } from "./defects.ts";
 import type { Evaluation, ReportFinding } from "./evaluation.ts";
 import { EVERYONE, GROUPS, groupsFor, isGroupId, type AffectedGroup, type GroupId } from "./groups.ts";
+import { stepsFor, type CoreTasks } from "./core-tasks.ts";
 import { comparableText, quotedFragments, severityRank, type Severity } from "./verdict.ts";
 import { criterionById } from "./wcag.ts";
+import { casesFor, type FixedCase } from "./weighing-cases.ts";
 
 /**
  * How heavy a finding is, and with it the defect it belongs to. The judgment per criterion says
@@ -13,9 +15,10 @@ import { criterionById } from "./wcag.ts";
  * part for a core task of the site. The severity follows from those facts by a fixed table, so
  * it can be checked and repeated. A defect has the highest severity among its findings.
  *
- * Three things can not be said here. That a finding hinders nobody: it either names a group and
- * what happens to it, or says for every group the criterion is essential for how that group
- * gets the same along its own way. That a group is small: the heaviest group counts. And that a
+ * Of every group the standard names for the criterion something is said: what happens to it, or
+ * how it gets the same along its own way. A group that is left out would otherwise pass for one
+ * that is not hindered. Where a fixed case holds, the consequence is that of the case. Two things
+ * can not be said here: that a group is small, because the heaviest group counts, and that a
  * group can not finish a core task, or can finish it without the part, without saying why.
  *
  * Next to the findings the step may say that a group can not finish a core task because of
@@ -66,7 +69,7 @@ export interface Weighing {
   blocksNl?: string;
   /** Only when a group can not do this and `task` is null: how the core tasks still work without the part. */
   withoutNl?: string;
-  /** Only without `affected`: every group the criterion is essential for, with how it gets the same. */
+  /** The groups the standard names for the criterion that are not hindered. In the evaluation only without `affected`. */
   unaffected?: Unaffected[];
   /** A fact the findings do not give and the choice depends on. */
   unsureNl?: string;
@@ -95,12 +98,20 @@ export interface Together {
 
 export interface WeighingProposal {
   tasks: SiteTask[];
-  findings: ({ finding: string } & Weighing)[];
+  findings: ({ finding: string } & Weighing & CaseChoice)[];
   together?: Together[];
 }
 
-/** Why a weighing that is there does not count: not validated (or changed since), made for other findings, or made with another task text. */
-export type StaleReason = "unchecked" | "findings" | "task";
+/** Which fixed case a finding is. Only for a criterion that has cases. */
+export interface CaseChoice {
+  /** The id of the case, or null when none of them is this finding. */
+  case?: string | null;
+  /** With null: what is different here. */
+  whyNoCaseNl?: string;
+}
+
+/** Why a weighing that is there does not count: not validated (or changed since), made for other findings, with another task text, or with other core tasks. */
+export type StaleReason = "unchecked" | "findings" | "task" | "core-tasks";
 
 export interface WeighingRecord {
   /** "stale": there is a weighing, but it is not applied; `reason` says why. */
@@ -163,10 +174,6 @@ const DISMISSALS: [RegExp, string][] = [
 /** What stands between double quotation marks is what the finding says, not what the step says about a group. */
 const withoutQuotations = (text: string): string => text.replace(/["\u201c\u201e][^"\u201c\u201d\u201e]*["\u201d]/g, " ");
 
-export const TASKS_MIN = 1;
-export const TASKS_MAX = 8;
-/** The name of a core task is a heading in the report. */
-export const TASK_WORDS_MAX = 8;
 export const WORDS_MIN = 4;
 export const WORDS_MAX = 40;
 /** The account per group is a few sentences, not one. */
@@ -231,29 +238,18 @@ export function criterionGroups(criterionId: string): GroupId[] {
 const findingsOf = (evaluation: Evaluation): ReportFinding[] => evaluation.criteria.flatMap((criterion) => criterion.findings);
 
 /**
- * Check what the language model wrote down. It may name the core tasks of the site and, per
- * finding, the groups, what happens to them and the task. It decides nothing about a criterion
+ * Check what the language model wrote down. It may name, per finding, the groups, what happens to
+ * them and the core task. It decides nothing about a criterion
  * and no finding leaves the list. Refused: a finding left out or named twice, a group or a
- * consequence that does not exist, a finding without a group and without the account of why
- * no group is hindered, and a sentence that weighs a group away. With `only` the answer is about
+ * consequence that does not exist, a group of the criterion about which nothing is said, a
+ * consequence that differs from the fixed case, and a sentence that weighs a group away. With `only` the answer is about
  * those findings alone: the parts of the input the agent has been given so far.
  */
 export function validateWeighing(input: unknown, evaluation: Evaluation, only?: ReadonlySet<string>): string[] {
   if (!isObject(input) || !Array.isArray(input.tasks) || !Array.isArray(input.findings)) return ['the weighing must be a JSON object with a list "tasks" and a list "findings"'];
   const problems: string[] = [];
-  const tasks = new Set<string>();
-  if (input.tasks.length < TASKS_MIN || input.tasks.length > TASKS_MAX) problems.push(`tasks must name ${TASKS_MIN} to ${TASKS_MAX} core tasks of the site`);
-  for (const [index, task] of input.tasks.entries()) {
-    const at = `tasks[${index}]`;
-    if (!isObject(task) || typeof task.id !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(task.id)) {
-      problems.push(`${at}: id must be a short name in lower case letters, digits and hyphens`);
-      continue;
-    }
-    if (task.id === TASK_ALL) problems.push(`${at}: id "${TASK_ALL}" is the name for every core task together; give this task a name of its own`);
-    if (tasks.has(task.id)) problems.push(`${at}: id "${task.id}" is used twice`);
-    tasks.add(task.id);
-    if (typeof task.nameNl !== "string" || words(task.nameNl) < 1 || words(task.nameNl) > TASK_WORDS_MAX) problems.push(`${at}: nameNl must say in 1 to ${TASK_WORDS_MAX} words what the visitor comes to do`);
-  }
+  // The core tasks were checked when they were recorded (`validateCoreTasks`).
+  const tasks = new Set(input.tasks.map((task: unknown) => (isObject(task) ? String(task.id) : "")));
   const findings = new Map(findingsOf(evaluation).filter((finding) => only?.has(finding.id) ?? true).map((finding) => [finding.id, finding]));
   const sources = quotationSources(evaluation);
   const seen = new Map<string, number>();
@@ -289,6 +285,8 @@ export function validateWeighing(input: unknown, evaluation: Evaluation, only?: 
     if (beside) problems.push(...sentenceProblems(entry.withoutNl, `${name}: withoutNl (a group can not do this and task is null: say how the core tasks still work without this part, or name the task that stops)`, source));
     else if (entry.withoutNl !== undefined) problems.push(`${name}: withoutNl is only for a finding where a group can not do something (cannot) and task is null`);
     const allowed = new Set<string>([...criterionGroups(finding.criterion), EVERYONE]);
+    const cases = casesFor(finding.criterion);
+    const fixed = cases.find((known) => known.id === entry.case);
     const groups = new Set<string>();
     for (const [position, affected] of entry.affected.entries()) {
       const here = `${name}: affected[${position}]`;
@@ -300,7 +298,7 @@ export function validateWeighing(input: unknown, evaluation: Evaluation, only?: 
       groups.add(affected.group);
       if (!(CONSEQUENCES as readonly unknown[]).includes(affected.consequence)) problems.push(`${here}: consequence must be one of ${CONSEQUENCES.join(", ")}`);
       problems.push(...sentenceProblems(affected.textNl, `${here}: textNl`, source, TEXT_WORDS_MAX));
-      if (!allowed.has(affected.group)) problems.push(...sentenceProblems(affected.whyGroupNl, `${here}: whyGroupNl (${finding.criterion} does not name "${affected.group}"; say why it is hindered)`, source));
+      if (!allowed.has(affected.group) && !(fixed && affected.group in fixed.groups && affected.whyGroupNl === undefined)) problems.push(...sentenceProblems(affected.whyGroupNl, `${here}: whyGroupNl (${finding.criterion} does not name "${affected.group}"; say why it is hindered)`, source));
       else if (affected.whyGroupNl !== undefined) problems.push(`${here}: whyGroupNl is only for a group the criterion of the finding does not name`);
     }
     const consequenceOf = new Map<string, unknown>(entry.affected.filter(isObject).map((affected) => [String(affected.group), affected.consequence]));
@@ -312,35 +310,52 @@ export function validateWeighing(input: unknown, evaluation: Evaluation, only?: 
         if (group !== EVERYONE && general !== -1 && CONSEQUENCES.indexOf(consequence as Consequence) >= general) problems.push(`${name}: "${group}" stands next to "${EVERYONE}" with the same or a lighter consequence; name a group next to "${EVERYONE}" only when it is hit harder`);
       }
     }
-    const essential = groupsFor(finding.criterion)?.primary ?? [];
-    if (entry.affected.length > 0) {
-      if (entry.unaffected !== undefined) problems.push(`${name}: unaffected is only for a finding without affected groups`);
+    if (fixed) problems.push(...caseProblems(fixed, consequenceOf, name));
+    else if (cases.length > 0 && entry.case !== null) problems.push(`${name}: case must be one of ${cases.map((known) => known.id).join(", ")}, or null when none of them is this finding`);
+    else if (cases.length === 0 && entry.case !== undefined && entry.case !== null) problems.push(`${name}: ${finding.criterion} has no fixed cases; leave case out`);
+    if (cases.length > 0 && entry.case === null) problems.push(...sentenceProblems(entry.whyNoCaseNl, `${name}: whyNoCaseNl (case is null: say what is different from the cases of ${finding.criterion})`, source));
+    else if (entry.whyNoCaseNl !== undefined) problems.push(`${name}: whyNoCaseNl is only for a finding with case null`);
+    // Where the standard set a measured limit, some group is hindered.
+    if (entry.affected.length === 0 && MEASURED_LIMIT.has(finding.criterion)) problems.push(`${name}: affected is empty, but ${finding.criterion} sets a measured limit; name the group and what happens to it`);
+    const unaffected = entry.unaffected ?? [];
+    if (!Array.isArray(unaffected)) {
+      problems.push(`${name}: unaffected must be a list`);
       continue;
     }
-    // No group hindered: the claim is made per group, and not at all where the standard set a measured limit.
-    if (MEASURED_LIMIT.has(finding.criterion)) {
-      problems.push(`${name}: affected is empty, but ${finding.criterion} sets a measured limit; name the group and what happens to it`);
-      continue;
-    }
-    if (!Array.isArray(entry.unaffected)) {
-      problems.push(`${name}: affected is empty; name a group and what happens to it, or say under unaffected for each of ${essential.join(", ")} how that group gets the same along its own way`);
-      continue;
-    }
-    const covered = new Set<string>();
-    for (const [position, unaffected] of entry.unaffected.entries()) {
+    if (consequenceOf.has(EVERYONE) && unaffected.length > 0) problems.push(`${name}: unaffected can not stand next to "${EVERYONE}": what goes wrong for everyone goes wrong for each group`);
+    const spared = new Set<string>();
+    for (const [position, same] of unaffected.entries()) {
       const here = `${name}: unaffected[${position}]`;
-      if (!isObject(unaffected) || !isGroupId(unaffected.group)) {
+      if (!isObject(same) || !isGroupId(same.group)) {
         problems.push(`${here}: group must be one of ${GROUPS.map((group) => group.id).join(", ")}`);
         continue;
       }
-      if (covered.has(unaffected.group)) problems.push(`${here}: group "${unaffected.group}" is named twice`);
-      covered.add(unaffected.group);
-      problems.push(...sentenceProblems(unaffected.sameNl, `${here}: sameNl`, source));
+      if (spared.has(same.group)) problems.push(`${here}: group "${same.group}" is named twice`);
+      if (groups.has(same.group)) problems.push(`${here}: group "${same.group}" is under affected as well; it stands in one of the two`);
+      spared.add(same.group);
+      problems.push(...sentenceProblems(same.sameNl, `${here}: sameNl`, source));
     }
-    for (const group of essential) if (!covered.has(group)) problems.push(`${name}: unaffected does not say how "${group}" gets the same, and ${finding.criterion} is essential for that group`);
+    const forgotten = groups.has(EVERYONE) ? [] : criterionGroups(finding.criterion).filter((group) => !groups.has(group) && !spared.has(group));
+    if (forgotten.length > 0) problems.push(`${name}: nothing is said about ${forgotten.map((group) => `"${group}"`).join(", ")}; the standard names ${forgotten.length === 1 ? "this group" : "these groups"} for ${finding.criterion}. Put each under affected with what happens to it, or under unaffected with how it gets the same along its own way`);
   }
   for (const id of findings.keys()) if (!seen.has(id)) problems.push(`finding ${id} is not weighed; every finding must be named exactly once`);
   problems.push(...togetherProblems(input.together, tasks, weighed, sources));
+  return problems;
+}
+
+/** A fixed case settles what happens to the groups it names, and that no other group is hit harder than the hardest of those. */
+function caseProblems(fixed: FixedCase, consequenceOf: Map<string, unknown>, name: string): string[] {
+  const problems: string[] = [];
+  const settled = Object.entries(fixed.groups);
+  for (const [group, consequence] of settled) {
+    const given = consequenceOf.get(group) ?? consequenceOf.get(EVERYONE);
+    if (given !== consequence) problems.push(`${name}: the case "${fixed.id}" gives "${group}" the consequence ${consequence}, and ${given === undefined ? "this group is not under affected" : `here it is ${String(given)}`}; follow the case, or choose another case or null when the finding itself shows that it is not this one`);
+  }
+  const hardest = Math.min(CONSEQUENCES.length, ...settled.map(([, consequence]) => CONSEQUENCES.indexOf(consequence)));
+  for (const [group, consequence] of consequenceOf) {
+    const at = CONSEQUENCES.indexOf(consequence as Consequence);
+    if (at !== -1 && at < hardest && !(group in fixed.groups)) problems.push(`${name}: "${group}" is hit harder (${String(consequence)}) than the case "${fixed.id}" allows${settled.length === 0 ? "; it hinders no group" : ` (${CONSEQUENCES[hardest]} at most)`}`);
+  }
   return problems;
 }
 
@@ -465,7 +480,7 @@ export function weighingInput(evaluation: Evaluation): Record<string, unknown> {
   const { labels } = pageIndex(evaluation);
   const entry = (finding: ReportFinding): Record<string, unknown> => ({
     finding: finding.id,
-    criterion: { id: finding.criterion, titleNl: criterionById(finding.criterion)?.titleNl ?? null, essentialFor: groupsFor(finding.criterion)?.primary ?? [], alsoHelps: groupsFor(finding.criterion)?.secondary ?? [] },
+    criterion: { id: finding.criterion, titleNl: criterionById(finding.criterion)?.titleNl ?? null, groups: criterionGroups(finding.criterion) },
     titleNl: finding.titleNl,
     observedNl: finding.observedNl,
     impactNl: finding.impactNl,
@@ -498,8 +513,8 @@ export const PARTS_PER_AGENT = 6;
 
 /**
  * The input in parts of at most PART_MAX findings, in the order of the defects. A defect stays in one part, unless
- * it alone has more findings than fit. The first part names every page and document, because the core tasks follow
- * from them; a later one only those its own findings name.
+ * it alone has more findings than fit. A part names the pages and documents its own findings name. The core tasks and
+ * the fixed cases of its criteria come with it when it is handed out (`partInput`).
  */
 export function weighingParts(evaluation: Evaluation): { findings: string[]; input: Record<string, unknown> }[] {
   type Place = { findings: { finding: string; pagesAffected: string; where: string[] }[] };
@@ -520,9 +535,25 @@ export function weighingParts(evaluation: Evaluation): { findings: string[]; inp
   return parts.map((own, index) => {
     const findings = own.flatMap((place) => place.findings);
     const text = JSON.stringify(own);
-    const named = (legend: Record<string, unknown>): Record<string, unknown> => (index === 0 ? legend : Object.fromEntries(Object.entries(legend).filter(([label]) => new RegExp(`\\b${label}\\b`).test(text))));
+    const named = (legend: Record<string, unknown>): Record<string, unknown> => Object.fromEntries(Object.entries(legend).filter(([label]) => new RegExp(`\\b${label}\\b`).test(text)));
     return { findings: findings.map((entry) => entry.finding), input: { part: index + 1, of: parts.length, site, pages: named(pages), documents: named(documents), places: own } };
   });
+}
+
+/** A part as the agent gets it: with the core tasks, per finding the steps on its pages, and the fixed cases of the criteria in it. */
+export function partInput(evaluation: Evaluation, core: CoreTasks, index: number): Record<string, unknown> {
+  const part = weighingParts(evaluation)[index]!;
+  const findings = new Map(findingsOf(evaluation).map((finding) => [finding.id, finding]));
+  const own = part.findings.map((id) => findings.get(id)!);
+  const places = (part.input["places"] as { findings: { finding: string }[] }[]).map((place) => ({
+    ...place,
+    findings: place.findings.map((entry) => {
+      const finding = findings.get(entry.finding)!;
+      return { ...entry, steps: stepsFor(finding, core), cases: casesFor(finding.criterion).map((known) => known.id) };
+    }),
+  }));
+  const cases = [...new Set(own.flatMap((finding) => casesFor(finding.criterion)))].map(({ criteria: _criteria, ...known }) => known);
+  return { ...part.input, coreTasks: { tasks: core.tasks, everywhereNl: core.everywhereNl }, cases, places };
 }
 
 /**

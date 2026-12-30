@@ -2,14 +2,39 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkWeigh, type WeighCheck } from "../../src/commands/weigh.ts";
+import type { CoreTasks } from "../../src/lib/core-tasks.ts";
+import { pageIndex } from "../../src/lib/defects.ts";
 import type { Evaluation } from "../../src/lib/evaluation.ts";
 import { EVERYONE, groupsFor } from "../../src/lib/groups.ts";
-import { applyWeighing, criterionGroups, MEASURED_LIMIT, validateWeighing, type Affected, type Weighing, type WeighingProposal } from "../../src/lib/weighing.ts";
+import { casesFor } from "../../src/lib/weighing-cases.ts";
+import { applyWeighing, criterionGroups, MEASURED_LIMIT, TASK_ALL, validateWeighing, type Affected, type Weighing, type WeighingProposal } from "../../src/lib/weighing.ts";
 
 export const WEIGHED_TASKS = [
   { id: "aanvragen", nameNl: "Een vergunning aanvragen" },
   { id: "contact", nameNl: "Contact opnemen" },
 ];
+
+/** The proposal with what a test is not about: no fixed case, and for each group it does not name how that group gets the same. */
+export function complete(proposal: WeighingProposal, evaluation: Evaluation): WeighingProposal {
+  const criterionOf = new Map(evaluation.criteria.flatMap((criterion) => criterion.findings).map((finding) => [finding.id, finding.criterion]));
+  return {
+    ...proposal,
+    findings: proposal.findings.map((entry) => {
+      const criterion = criterionOf.get(entry.finding);
+      if (criterion === undefined) return entry;
+      const named = new Set<string>([...entry.affected, ...(entry.unaffected ?? [])].map(({ group }) => group));
+      const others = named.has(EVERYONE) ? [] : criterionGroups(criterion).filter((group) => !named.has(group));
+      const unaffected = [...(entry.unaffected ?? []), ...others.map((group) => ({ group, sameNl: "Ze krijgen langs de eigen weg hetzelfde." }))];
+      return { ...(casesFor(criterion).length > 0 && !entry.case ? { case: null, whyNoCaseNl: "Geen van de gevallen beschrijft dit gebrek." } : {}), ...entry, ...(unaffected.length > 0 ? { unaffected } : {}) };
+    }),
+  };
+}
+
+/** Core tasks with these names: each one step on every page, with one part. */
+export function coreTasksWith(tasks: WeighingProposal["tasks"], evaluation: Evaluation): CoreTasks {
+  const pages = [...pageIndex(evaluation).labels, ...(evaluation.documents?.items ?? []).map((document) => document.label)];
+  return { tasks: tasks.map(({ id, nameNl }) => ({ id, nameNl, steps: [{ id: "stap", nameNl, pages, partsNl: ["het onderdeel"] }] })), everywhereNl: ["het hoofdmenu"], outside: [] };
+}
 
 /**
  * An evaluation with defects, weighed as the step would do it. The findings take turns, so the
@@ -51,22 +76,27 @@ export function weighed(evaluation: Evaluation): Evaluation {
     findings: entries,
     together: shared ? [{ task: "all", group: shared.group!, findings: [shared.a.finding, shared.b.finding], stopsNl: "Na de eerste omweg stuiten ze op het tweede onderdeel, en daarna is er geen weg meer naar het formulier." }] : [],
   };
-  assert.deepEqual(validateWeighing(proposal, evaluation), []);
+  assert.deepEqual(validateWeighing(complete(proposal, evaluation), evaluation), []);
   evaluation.weighing = { status: "applied", tasks: WEIGHED_TASKS, together: proposal.together, ...applyWeighing(evaluation, proposal) };
   return evaluation;
 }
 
 const partNames = Array.from({ length: 99 }, (_, index) => `deel-${String(index + 1).padStart(2, "0")}.json`);
 
-/** Write the answers to the parts that were given, as the agent does: the tasks in the first, what works together in the last. */
+/** Write the answers to what was given, as the agent does: the core tasks, then per finding the step and part of its task, and in the last part what works together. */
 export function answerParts(dir: string, proposal: WeighingProposal): void {
+  const evaluation = JSON.parse(readFileSync(join(dir, "evaluation.json"), "utf8")) as Evaluation;
+  if (existsSync(join(dir, "tasks", "weeg", "kerntaken.json"))) writeFileSync(join(dir, "verdicts", "weging", "kerntaken.json"), JSON.stringify(coreTasksWith(proposal.tasks, evaluation)));
+  const whole = complete(proposal, evaluation);
   for (const [index, name] of partNames.entries()) {
     const input = join(dir, "tasks", "weeg", name);
     if (!existsSync(input)) return;
     const part = JSON.parse(readFileSync(input, "utf8")) as { of: number; places: { findings: { finding: string }[] }[] };
     const ids = part.places.flatMap((place) => place.findings.map((entry) => entry.finding));
-    const findings = proposal.findings.filter((entry) => ids.includes(entry.finding));
-    writeFileSync(join(dir, "verdicts", "weging", name), JSON.stringify({ ...(index === 0 ? { tasks: proposal.tasks } : {}), findings, ...(index + 1 === part.of && proposal.together ? { together: proposal.together } : {}) }));
+    const findings = whole.findings
+      .filter((entry) => ids.includes(entry.finding))
+      .map(({ task, ...entry }) => (task === null ? { ...entry, step: null } : task === TASK_ALL ? { ...entry, step: TASK_ALL, part: "het hoofdmenu" } : { ...entry, step: `${task}/stap`, part: "het onderdeel" }));
+    writeFileSync(join(dir, "verdicts", "weging", name), JSON.stringify({ findings, ...(index + 1 === part.of && proposal.together ? { together: proposal.together } : {}) }));
   }
 }
 

@@ -2,6 +2,8 @@
 
 De weegstap (`weigh`, `check-weigh`, opdracht `templates/weeg.md`) legt per bevinding vast welke groepen bezoekers ze hindert, wat er voor elke groep gebeurt en of bezoekers dit deel nodig hebben voor een kerntaak. De ernst volgt daar met een vaste tabel uit. Zie [docs/methode.md](../../docs/methode.md#ernst-en-eigenaar-van-een-bevinding).
 
+Dit verslag gaat over de stap zoals ze in november 2026 was. Daarna is ze op twee plekken veranderd, en geen van beide is met agents gemeten: de kerntaken liggen één keer per onderzoek vast in `verdicts/kerntaken.json`, en `check-weigh` weigert een weging waarin een groep ontbreekt of die een vast geval tegenspreekt. Bij een nieuwe meting hoort daarom ook een weging waarvoor de kerntaken opnieuw zijn gemaakt: met steeds dezelfde lijst blijft onzichtbaar hoeveel de lijst zelf per onderzoek wisselt.
+
 Dit verslag zegt wat er op 14 november 2026 is gemeten, in negen ronden, en wat niet. Ronde 9 draaide op de opdracht zoals ze is uitgebracht.
 
 ## Wat is gemeten en wat niet
