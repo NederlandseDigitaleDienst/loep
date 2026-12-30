@@ -1,0 +1,1 @@
+Een agent die een commando van loep geeft vanuit een map die hij niet mag lezen, zoals de map boven het onderzoek, krijgt nu antwoord. Eerst stopte het commando met `EPERM: process.cwd failed`. Het telt dan vanaf de map van het onderzoek, met dezelfde grenzen als altijd.

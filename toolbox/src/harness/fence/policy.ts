@@ -163,7 +163,8 @@ const EARLIER = new Set(["previous"]);
 
 export interface Request {
   argv: string[];
-  cwd: string;
+  /** Null: the agent stood in a folder it may not read. The command then counts from the run, and its paths are held to the same places. */
+  cwd: string | null;
   env: Record<string, string>;
 }
 
@@ -197,8 +198,9 @@ export function decide(policy: Policy, request: Request, { outside }: Places): D
   if (policy.run === null) return refused("deze agent werkt niet aan een run");
   const run = realPathOf(policy.run);
   const roots = [run, ...policy.places, realPathOf(join(policy.box, "tmp"))];
-  const cwd = realPathOf(outside(request.cwd));
-  const inPlace = (path: string): string => realPathOf(outside(resolve(request.cwd, path)));
+  const from = request.cwd ?? run;
+  const cwd = realPathOf(outside(from));
+  const inPlace = (path: string): string => realPathOf(outside(resolve(from, path)));
 
   const out = [...argv];
   const positionals: string[] = [];

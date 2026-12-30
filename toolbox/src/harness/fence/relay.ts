@@ -13,6 +13,15 @@ export const SOCKET_ENV = "LOEP_FENCE_SOCKET";
 /** Whether a line on the error stream of an agent is only the fence at work, and no reason why the agent stopped. */
 export const isFenceNote = (line: string): boolean => /^(?:# )?grens: (?:geen verbinding met|geweigerd:)/.test(line);
 
+/** The folder of this command, or null where the fence keeps it from being read, as with a folder above the run. */
+function ownFolder(): string | null {
+  try {
+    return process.cwd();
+  } catch {
+    return null;
+  }
+}
+
 /** Run a command of loep outside the fence. Returns its exit code. */
 export async function relay(socket: string, argv: string[]): Promise<number> {
   const env = Object.fromEntries(["LOEP_RUN", "LOEP_SESSION"].flatMap((name) => (process.env[name] === undefined ? [] : [[name, process.env[name]]])));
@@ -21,7 +30,7 @@ export async function relay(socket: string, argv: string[]): Promise<number> {
     let received = "";
     let answered: number | null = null;
     connection.setEncoding("utf8");
-    connection.on("connect", () => connection.write(`${JSON.stringify({ argv, cwd: process.cwd(), env })}\n`));
+    connection.on("connect", () => connection.write(`${JSON.stringify({ argv, cwd: ownFolder(), env })}\n`));
     connection.on("data", (text: string) => {
       received += text;
       const lines = received.split("\n");
