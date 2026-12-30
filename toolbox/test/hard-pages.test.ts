@@ -414,6 +414,7 @@ describe("elk geval in een gewone browser", { concurrency: 4 }, () => {
       await send.click();
       assert.deepEqual(await chosen.locator("dt, dd").allInnerTexts(), ["Naam", "Testpersoon", "E-mailadres", "test@example.nl", "Plek", "Niet ingevuld", "Aantal personen", "12", "Extra wensen", "Partytent"], `${site}: het overzicht toont wat de bezoeker koos`);
       assert.equal(await reservation.getByRole("status").innerText(), "Uw overzicht is klaar. Er is nog niets verstuurd.", `${site}: en dat wordt gemeld (4.1.3)`);
+      if (site === "clean") assert.deepEqual(await reservation.locator("h1, h2:visible, h3:visible, h4:visible").evaluateAll((all) => all.map((element) => `${element.tagName} ${element.textContent}`)), ["H1 Een plek reserveren", "H2 Extra wensen", "H2 Uw overzicht"], "het overzicht is een eigen deel naast de extra wensen, geen deel erboven (1.3.1)");
       await reservation.setViewportSize({ width: 320, height: 640 });
       assert.ok(await chosen.evaluate((element) => element.getBoundingClientRect().right <= 320 && element.scrollWidth <= element.clientWidth), `${site}: het past op een smal scherm (1.4.10)`);
       await reservation.locator("#naam").fill("");

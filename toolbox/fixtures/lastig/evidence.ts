@@ -108,7 +108,7 @@ export const HARD_EVIDENCE: HardEvidence[] = [
   },
   {
     case: "1.3.1-groepstitel", whereNl: "headings.pages: outline, en headings.candidates",
-    right: (look) => rows(look.dossier("1.3.1").evidence.headings.pages).some((row) => has(row.outline, "h3 Extra wensen")),
+    right: (look) => rows(look.dossier("1.3.1").evidence.headings.pages).some((row) => has(row.outline, "h2 Extra wensen")),
     seen: (look) => has(look.dossier("1.3.1").evidence.headings.candidates, "Extra wensen"),
   },
   {
