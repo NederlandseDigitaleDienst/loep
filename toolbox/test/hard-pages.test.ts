@@ -372,12 +372,21 @@ describe("elk geval in een gewone browser", { concurrency: 4 }, () => {
     assert.deepEqual(ring, [], "de focusrand valt binnen het menu dat scrolt (2.4.7)");
     await low.close();
 
-    const term = await open("clean", "/openingstijden.html");
-    await term.setViewportSize({ width: 320, height: 640 });
-    await term.locator("#bloktijd").focus();
-    const note = await term.locator("#toelichting-1").evaluate((element) => element.getBoundingClientRect().toJSON() as { left: number; right: number });
-    assert.ok(note.left >= 0 && note.right <= 320, "de toelichting past op een smal scherm (1.4.10)");
-    await term.close();
+    // On both sites, with the text as it is and with the spacing of 1.4.12: the key of Hollerwoude names no defect there.
+    for (const site of ["clean", "defect"] as const) {
+      const term = await open(site, "/openingstijden.html");
+      for (const spacing of ["", "* { line-height: 1.5 !important; letter-spacing: 0.12em !important; word-spacing: 0.16em !important } p { margin-bottom: 2em !important }"]) {
+        if (spacing) await term.addStyleTag({ content: spacing });
+        for (const width of [320, 360, 480, 640, 641, 800, 1280]) {
+          await term.setViewportSize({ width, height: 640 });
+          await term.locator("#bloktijd").blur();
+          await term.locator("#bloktijd").focus();
+          const note = await term.locator("#toelichting-1").evaluate((element) => element.getBoundingClientRect().toJSON() as { left: number; right: number; width: number });
+          assert.ok(note.width > 0 && note.left >= 0 && note.right <= width, `${site}: de toelichting past op ${width} pixels${spacing ? " met ruimere tekst (1.4.12)" : " (1.4.10)"}`);
+        }
+      }
+      await term.close();
+    }
 
     const form = await open("clean", "/reserveren.html");
     const example = form.locator("#voorbeeld");

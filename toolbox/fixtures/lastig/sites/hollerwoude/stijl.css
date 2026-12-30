@@ -109,7 +109,9 @@ th, td { border: 1px solid #4c5a50; padding: 0.5rem 0.75rem; text-align: left; v
 .term .toelichting { top: calc(100% + 12px); display: none; }
 .term button:hover + .toelichting, .term button:focus + .toelichting { display: block; }
 
-@media (max-width: 480px) { .term .toelichting { left: auto; right: 0; width: 12rem; } }
+/* On a narrow screen the word starts its line, so the note under it has the full width. */
+.alleen-smal { display: none; }
+@media (max-width: 640px) { .alleen-smal { display: inline; } .term .toelichting { width: 12rem; } }
 
 .vlak { position: relative; padding: 1rem 0; z-index: 0; }
 .vlak::before { content: ""; position: absolute; z-index: -1; top: 0; bottom: 0; left: -48px; right: -48px; background: #f4f7f4; }
