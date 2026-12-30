@@ -616,3 +616,11 @@ In deze vijf rondes was geen bevinding onterecht. Een eerdere tekst zonder de gr
 
 - **Beide keuzes zijn een eigen lezing.** WCAG vraagt of het doel te bepalen is uit de linktekst en de context. Over een doelpagina die een vraag niet beantwoordt, zegt de norm niets, en W3C raadt bij een logo het woord "home" aan maar eist het niet.
 - **2.4.4 was apart gehouden om niet op bij te stellen, en deze wijziging volgt wel uit een fout op een testsite.** Voor logolinks en algemene linkteksten is 2.4.4 daarom geen onafhankelijke controle meer. De tabel laat zien dat deze gevallen zijn verholpen, niet dat 2.4.4 op andere sites beter gaat.
+
+## Herstel na 0.51.0, 30 december 2026
+
+- **Regels van een meetprogramma.** De opdracht van beoordelaar, verifieerder en afmaker noemt nu bij naam welke regels in dit dossier `failed` hebben, of zegt dat er geen is. Dat is dezelfde lijst waaraan `check-verdict` een oordeel toetst.
+- **Testsite, reserveren.** Op Vennewaard beloofden de tekst en de knop een overzicht, en na de klik verscheen alleen een regel dat de keuze was bewaard. Beide vergelijkers noemden de bevinding onder 2.4.6 terecht. De pagina toont nu een overzicht.
+- **Testsite, uitleg bij "bloktijd".** Met ruimere tekstafstand viel de uitleg op 320 en 360 pixels links buiten beeld (1.4.12). Het woord begint op een smal scherm nu altijd een regel.
+- **Hollerwoude had dezelfde twee gebreken** en is mee hersteld, want ze stonden niet in de sleutel. De sleutel is niet gewijzigd. In de veegronde zijn 49 van 49 goede plekken op Vennewaard en 46 van 46 gebreken op Hollerwoude nog in het dossier te herkennen.
+- Nog niet met agents gemeten. Uitkomsten op deze twee pagina's zijn niet meer een op een te vergelijken met eerdere metingen.
