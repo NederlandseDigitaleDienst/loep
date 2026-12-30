@@ -15,6 +15,7 @@ import { agreementLine } from "../instruments/methods.ts";
 import { MAX_MEDIA_SECONDS, notSpoken, words } from "../instruments/methods/listen.ts";
 import { idOf, type Ran } from "../instruments/methods/registry.ts";
 import { MOMENT_SECONDS, MOMENTS, WHOLE_SECONDS } from "../instruments/record-media.ts";
+import { knownPlayer } from "../lib/known-players.ts";
 import { canonicalJson, pageLabels, readJson, sha256 } from "../lib/canonical.ts";
 import { evidencePath, MEDIA_FILES, PAGE_PROBES, RUN_FILES, writeEvidence } from "../lib/evidence-files.ts";
 import { LISTEN_LIMITS } from "../lib/listen-limits.ts";
@@ -28,7 +29,7 @@ import { StreamRecorder } from "./stream-recorder.ts";
 import { type NotMeasured } from "../lib/not-measured.ts";
 
 /** Raise when what a row holds or how it is measured changes: a row of another version is listened to again. */
-export const LISTEN_VERSION = 5;
+export const LISTEN_VERSION = 6;
 export const LISTENED_FILE = RUN_FILES.mediaListened.file;
 
 export { LISTEN_LIMITS };
@@ -137,6 +138,8 @@ export interface FoundMedia {
   stream: boolean;
   /** Set for a player that is hidden and has nothing to play: there is nothing to record until something on the page shows it. */
   waiting: boolean;
+  /** The video service of a window in which no player stood when the page was measured: there is nothing to record, and a person has to look. */
+  absent?: string;
   seenOn: MediaPlace[];
   /** Controls for subtitles that the player showed. */
   captionControls: CaptionControl[];
@@ -194,13 +197,23 @@ export async function mediaOfRun(runDir: string): Promise<FoundMedia[]> {
       } else files.set(id, { src, facts: element.listen ?? null, tag: element.tag, stream, waiting, seenOn: [place], captionControls: controls });
     }
   };
+  const addAbsent = (facts: SeenWindows, at: Pick<MediaPlace, "page" | "state" | "url" | "viewport" | "embeddedOn">): void => {
+    for (const { address, service, where } of windowsWithoutPlayer(facts, at.url)) {
+      const place: MediaPlace = { ...at, where, frame: address, autoplay: false, loop: false, muted: false, controls: false, captionTracks: 0 };
+      const known = files.get(address);
+      if (known) known.seenOn.push(place);
+      else files.set(address, { src: address, facts: null, tag: "video", stream: false, waiting: false, absent: service, seenOn: [place], captionControls: [] });
+    }
+  };
   const sample = await readJson<Sample>(join(runDir, "sample.json"));
   const items = sample.items ?? [];
   const labels = pageLabels(items.length);
   for (const [index, item] of items.entries()) {
     const path = join(runDir, "pages", item.slug, "facts.json");
     if (!existsSync(path)) continue;
-    const facts = (await readJson<{ media?: MediaReport }>(path)).media;
+    const page = await readJson<SeenWindows>(path);
+    const facts = page.media;
+    addAbsent(page, { page: labels[index]!, state: null, url: item.url, viewport: null, ...(item.embeddedOn ? { embeddedOn: item.embeddedOn } : {}) });
     // The probe that uses the controls of a player plays each video as well (`whilePlaying`).
     const probed = await readJson<MediaReport>(evidencePath(join(runDir, "pages", item.slug), PAGE_PROBES, "media")).catch(() => null); // empty: a run without that probe has no video that was played
     const samePath = (a: MediaElement, b: MediaElement): boolean => a.path.join(" >>> ") === b.path.join(" >>> ");
@@ -215,9 +228,34 @@ export async function mediaOfRun(runDir: string): Promise<FoundMedia[]> {
     const factsFile = state.files?.facts;
     if (!state.reached || !factsFile || !existsSync(join(runDir, factsFile))) continue;
     const viewport = state.viewport && state.viewport.width < 1000 ? `${state.viewport.width} breed` : null;
-    add((await readJson<{ media?: MediaReport }>(join(runDir, factsFile))).media, { page: null, state: state.id, url: state.url, viewport, ...(state.frame?.measuredInFrame ? { measuredIn: state.frame.address } : {}) });
+    const seen = await readJson<SeenWindows>(join(runDir, factsFile));
+    if (!state.frame?.measuredInFrame) addAbsent(seen, { page: null, state: state.id, url: state.url, viewport });
+    add(seen.media, { page: null, state: state.id, url: state.url, viewport, ...(state.frame?.measuredInFrame ? { measuredIn: state.frame.address } : {}) });
   }
-  return [...files.values()];
+  // A window without a player takes no place in the limit on files.
+  return [...files.values()].sort((a, b) => Number(a.absent !== undefined) - Number(b.absent !== undefined));
+}
+
+/** The facts of a page or state, as far as they say which windows it has and what plays in them. */
+interface SeenWindows {
+  media?: MediaReport;
+  iframes?: { src: string | null; visible: boolean; path: string[] }[];
+}
+
+/**
+ * The visible windows of a known video service in which no player stood: a check against robots, a choice about cookies
+ * or a video that is gone. Without a row such a video would be missing from the evidence, as if the page had none.
+ */
+export function windowsWithoutPlayer(facts: SeenWindows, pageUrl: string | null): { address: string; service: string; where: string }[] {
+  if (!facts.media) return [];
+  const bare = (address: string): string => address.split(/[?#]/)[0]!;
+  const withPlayer = new Set(facts.media.elements.flatMap((element) => (element.frame ? [bare(element.frame)] : [])));
+  return (facts.iframes ?? []).flatMap((entry) => {
+    const service = entry.visible ? knownPlayer(entry.src) : null;
+    if (!service || !URL.canParse(entry.src!, pageUrl ?? undefined)) return [];
+    const address = new URL(entry.src!, pageUrl ?? undefined).href;
+    return withPlayer.has(bare(address)) ? [] : [{ address, service: service.player, where: entry.path.join(" >>> ") }];
+  });
 }
 
 /** The address of the file of an element, made absolute against the page; null when it names none. */
@@ -306,6 +344,7 @@ export function overlayWords(texts: (string | null)[]): Set<string> {
 const TIME_CUT = /seconden gestopt|kreeg niet meer dan/;
 
 const WAITING_NL = "de speler is verborgen en heeft nog niets om af te spelen: iets op de pagina geeft hem pas een video of geluid. Zoek die knop, open hem in een sessie en meet het element dan met loep media <ref> --listen";
+const absentNl = (service: string): string => `in het venster van ${service} stond bij het meten geen speler, bijvoorbeeld door een controle tegen robots, een keuze over cookies of een video die weg is. Loep heeft deze video niet gezien of gehoord: een mens moet hem bekijken`;
 const NO_FACTS_NL = "van dit element zijn het adres van de ondertitels en de tekst eromheen niet vastgelegd: een meting van een eerdere versie van loep, of het element was niet uit te lezen. Draai collect opnieuw, of meet het element met loep media <ref> --listen";
 
 /**
@@ -342,6 +381,10 @@ export async function listenToRunMedia(runDir: string, options: { fresh?: Fresh;
       const old = kept.get(key);
       if (old) {
         rows.push({ ...old, ...base });
+        continue;
+      }
+      if (entry.absent !== undefined) {
+        rows.push({ ...base, status: "notRead", reasonNl: absentNl(entry.absent) });
         continue;
       }
       const left = limits.runMs - (Date.now() - started);

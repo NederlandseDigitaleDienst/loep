@@ -190,6 +190,23 @@ test("a subtitle track that could not be read is said as such, not as missing su
   assert.deepEqual(weigh([]).differences, ["whisper hoort spraak (7 woorden); het element heeft geen ondertitels"]);
 });
 
+test("text that a player draws over the picture is no missing subtitle, and what recognition made or misheard is said as such (#505)", () => {
+  const ran = (id: string, result: unknown) => ({ ok: true as const, value: { method: methodById(id).method, implementation: methodById(id).implementation, version: "test", result } });
+  const streams = { container: "webm", durationSeconds: 9, audio: [{ codec: "opus", channels: 1, language: null }], video: [{ codec: "vp8", width: 640, height: 360, framesPerSecond: 25 }], subtitles: [] };
+  const decoded = { streams, sound: null, embedded: [], sceneChanges: [], flashes: null, stills: [], stillsNote: null };
+  const facts = { tag: "video", src: "blob:https://speler.example/1", sources: [], tracks: [], lang: "nl", section: { text: "", links: [] } };
+  const weigh = (said: string, track: Record<string, unknown>, cue: string): string[] => {
+    const transcript = { language: "nl", languageFrom: "page", segments: [{ from: 0, to: 8, text: said }], sounds: [], words: said.split(" ").length, text: said };
+    return weighListening({ facts, tracks: ran("text-tracks", [{ language: "nl", label: "", src: null, source: "script", cues: [{ from: 0, to: 8, text: cue }], ...track }]) as never, answers: [ran("whisper", transcript), ran("ffmpeg", decoded)], pending: [], notRead: null, streams, fileRecord: null }).differences;
+  };
+  const said = "Welkom bij de vergadering van de raad van deze gemeente vandaag";
+  assert.deepEqual(weigh(said, { kind: "drawn" }, said), []);
+  // Recognition made words out of music, or the text is no subtitle: neither says that there are none.
+  assert.match(weigh("TV GELDERLAND 2021", { kind: "drawn" }, "Eerst gaan we kort in op de raad").join(), /^mogelijk ondertitels in de speler: hij zet tekst over het beeld \("Eerst gaan we kort in op de raad"\)/);
+  assert.match(weigh("TV GELDERLAND 2021", { kind: "captions" }, "Eerst gaan we kort in op de raad")[0]!, /^whisper hoorde maar 3 woorden, en 0% daarvan staat in de ondertitels \(captions nl\)/);
+  assert.match(weigh(said, { kind: "captions", automatic: true }, said).join(), /^de ondertitels \(captions nl\) zijn automatisch gemaakt/);
+});
+
 test("a picture in a sample of a stream is no ground to fail when nobody knows what is said outside the recorded moments (#505)", () => {
   const ran = (id: string, result: unknown) => ({ ok: true as const, value: { method: methodById(id).method, implementation: methodById(id).implementation, version: "test", result } });
   const said = "Welkom bij de vergadering van de raad";

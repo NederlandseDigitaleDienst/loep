@@ -10,7 +10,8 @@ import type { Frame, Page } from "playwright";
 import { sha256File, writeFileAtomic } from "../lib/canonical.ts";
 import { charsetOf, decodeText } from "../lib/documents.ts";
 import { measuredBy, type Measured, type MethodFailure, type MethodResult } from "./methods.ts";
-import { compareSpeech, embeddedCues, followsSpeech, hasLine, MAX_MEDIA_SECONDS, notSpoken, parseWebVtt, pictureOf, probeMedia, saidAt, soundOf, soundWithoutSpeech, stills, stillTimes, transcribe, words, type Flashes, type MediaStreams, type Sound, type SpeechComparison, type Still, type Timed, type Transcript } from "./methods/listen.ts";
+import { isServiceSubtitles, parseSubtitles } from "./fetched-subtitles.ts";
+import { compareSpeech, embeddedCues, followsSpeech, hasLine, MAX_MEDIA_SECONDS, notSpoken, pictureOf, probeMedia, saidAt, soundOf, soundWithoutSpeech, stills, stillTimes, transcribe, words, type Flashes, type MediaStreams, type Sound, type SpeechComparison, type Still, type Timed, type Transcript } from "./methods/listen.ts";
 import { filmTime, inOneMoment, perMoment, type Moment, type Recorded, type Recording } from "./record-media.ts";
 import { idOf, knownError, runMethod, sortRan, Unavailable, type BrowserVersions, type Ran } from "./methods/registry.ts";
 
@@ -35,12 +36,16 @@ export const SPEECH_MARGIN = 0.85;
 export const OFFSET_MARGIN_SECONDS = 2;
 /** Fewer words than this are not speech somebody would need subtitles for: recognition makes that much out of noise. */
 export const MIN_SPEECH_WORDS = 3;
+/** Of fewer words than this it cannot be said that subtitles lack them: recognition makes that many out of music. */
+const FEW_WORDS = 10;
 /** A link near the element that may lead to its words as text or to a described version. */
 export const ALTERNATIVE_LINK = /transcri|uitgeschr|tekst|ondertitel|beschrijving|audiodescri|caption|description/i;
 /** The kind given to a subtitle file (srt, vtt) that is offered as a link: its words are known, but no player shows them. */
 export const LINKED_SUBTITLES = "linked";
 /** The kind of a WebVTT or srt file that the player fetched by itself: subtitles only when its words are those that are spoken. */
 export const FETCHED_SUBTITLES = "fetched";
+/** The kind of text that the player drew over the picture where subtitles go, read from the page while it was recorded. */
+export const DRAWN_SUBTITLES = "drawn";
 const FLASH_NOTE = "benadering van de drempel van 2.3.1 (aandeel van het beeld, niet van het gezichtsveld; rood niet apart), geen gecertificeerde analyse";
 
 export interface PageTrack {
@@ -51,6 +56,8 @@ export interface PageTrack {
   src: string | null;
   /** Cues the page made itself, for a track that has no file. */
   cues: Timed[] | null;
+  /** Speech recognition of the service made these subtitles. */
+  automatic?: boolean;
 }
 
 /** What the page says about one audio or video element: where its file is, its tracks, its language and the text around it. */
@@ -191,7 +198,10 @@ export function readTracks(facts: ElementFacts, fetch: FetchFile, places: Listen
         const to = places.trackFile(index + 1);
         const fetched = await fetch(track.src, to, { resourceType: "texttrack", maxBytes: MAX_TRACK_BYTES, timeoutMs: TRACK_DOWNLOAD_MS });
         if (!fetched.ok) return { ...track, source: "track", cues: null, reason: fetched.reason };
-        return { ...track, source: "track", cues: parseWebVtt(decodeText(await readFile(to), charsetOf(fetched.contentType)).text), file: places.relative(to) };
+        const text = decodeText(await readFile(to), charsetOf(fetched.contentType)).text;
+        // Outside its player a video service may answer with nothing: that says nothing about the subtitles.
+        if (isServiceSubtitles(track.src) && (parseSubtitles(text) ?? []).length === 0) return { ...track, source: "track", cues: null, reason: "de videodienst gaf de regels alleen aan zijn eigen speler" };
+        return { ...track, source: "track", cues: parseSubtitles(text) ?? [], file: places.relative(to) };
       }),
     ),
   );
@@ -335,7 +345,7 @@ export function hearMedia(file: string, work: string, language: string | null, p
 const seconds = (value: number): string => `${Math.round(value * 10) / 10}s`;
 const percent = (share: number | null): string => (share === null ? "?" : `${Math.round(share * 100)}%`);
 const size = (bytes: number): string => (bytes >= 1024 * 1024 ? `${Math.round((bytes / 1024 / 1024) * 10) / 10} MB` : `${Math.max(1, Math.round(bytes / 1024))} kB`);
-export const trackName = (track: { kind: string; language: string | null }): string => `${track.kind === LINKED_SUBTITLES ? "ondertitelbestand achter een link" : track.kind === FETCHED_SUBTITLES ? "ondertitelbestand dat de speler ophaalde" : track.kind} ${track.language || "?"}`;
+export const trackName = (track: { kind: string; language: string | null }): string => `${track.kind === LINKED_SUBTITLES ? "ondertitelbestand achter een link" : track.kind === FETCHED_SUBTITLES ? "ondertitelbestand dat de speler ophaalde" : track.kind === DRAWN_SUBTITLES ? "tekst die de speler over het beeld zet" : track.kind} ${track.language || "?"}`;
 /** "1:44" */
 export const minutes = (value: number): string => `${Math.floor(value / 60)}:${String(Math.floor(value % 60)).padStart(2, "0")}`;
 
@@ -476,7 +486,7 @@ export function weighListening(input: { facts: ElementFacts; tracks: Ran<TrackRe
   const heardPart = (cues: Timed[]): Timed[] => (heardUntil === null ? cues : cues.filter((cue) => cue.from < heardUntil));
 
   // A file the player fetched may hold chapters, or belong to another video: it is subtitles when most of what is said is in it.
-  const followsSpoken = (track: TrackRead): boolean => track.kind === FETCHED_SUBTITLES && track.cues !== null && heard !== null && (compareSpeech(heard.segments, heardPart(track.cues)).coverage ?? 0) >= 0.5;
+  const followsSpoken = (track: TrackRead): boolean => (track.kind === FETCHED_SUBTITLES || track.kind === DRAWN_SUBTITLES) && track.cues !== null && heard !== null && (compareSpeech(heard.segments, heardPart(track.cues)).coverage ?? 0) >= 0.5;
   // Subtitles: the tracks of the page and those inside the file, each next to the speech.
   const subtitles = [
     ...pageTracks.filter((track) => (track.kind === "captions" || track.kind === "subtitles" || followsSpoken(track)) && track.cues !== null).map((track) => ({ track: trackName(track), cues: heardPart(track.cues!) })),
@@ -493,15 +503,21 @@ export function weighListening(input: { facts: ElementFacts; tracks: Ran<TrackRe
     const soundOnly = known ? known.video.length === 0 : facts.tag === "audio";
     // A track the page names but that could not be read is no proof that there are no subtitles.
     const unread = pageTracks.filter((track) => (track.kind === "captions" || track.kind === "subtitles") && track.cues === null);
-    if (!soundOnly && unread.length > 0) differences.push(...unread.map((track) => `ondertitelspoor niet gelezen: ${trackName(track)}, ${track.reason ?? "geen reden bekend"}`));
+    // Nor is text that the player shows there while recognition heard something else: it may have heard wrong.
+    const drawn = pageTracks.find((track) => track.kind === DRAWN_SUBTITLES);
+    if (!soundOnly && drawn) differences.push(`mogelijk ondertitels in de speler: hij zet tekst over het beeld ("${(drawn.cues ?? []).map((cue) => cue.text).join(" / ").slice(0, 120)}"), maar die volgt de woorden die whisper hoorde niet. Bekijk de afbeeldingen van de speler en luister na`);
+    else if (!soundOnly && unread.length > 0) differences.push(...unread.map((track) => `ondertitelspoor niet gelezen: ${trackName(track)}, ${track.reason ?? "geen reden bekend"}`));
     else if (!soundOnly) differences.push(`whisper hoort spraak (${heard.words} woorden); het element heeft geen ondertitels`);
     else if ((onPage?.coverage ?? 0) < SPEECH_MARGIN) differences.push(`whisper hoort spraak (${heard.words} woorden); het element heeft geen ondertitels en ${onPage ? percent(onPage.coverage) : "niets"} ervan staat in de tekst rond het element`);
   }
   if (speaks && best) {
-    if ((best.coverage ?? 1) < SPEECH_MARGIN) differences.push(`${percent(best.coverage)} van de gesproken woorden staat in de ondertitels (${best.track})`);
+    if ((best.coverage ?? 1) < SPEECH_MARGIN) differences.push(heard.words < FEW_WORDS ? `whisper hoorde maar ${heard.words} woorden, en ${percent(best.coverage)} daarvan staat in de ondertitels (${best.track}): op muziek verzint whisper soms woorden. Luister na` : `${percent(best.coverage)} van de gesproken woorden staat in de ondertitels (${best.track})`);
     if (best.offsetSeconds && Math.abs(best.offsetSeconds.median) > OFFSET_MARGIN_SECONDS) differences.push(`de ondertitels (${best.track}) komen ${seconds(Math.abs(best.offsetSeconds.median))} ${best.offsetSeconds.median > 0 ? "later" : "eerder"} dan de spraak`);
   }
   if (heard && best && best.otherWords >= MIN_SPEECH_WORDS && (best.heard ?? 1) < SPEECH_MARGIN) differences.push(`${percent(best.heard)} van de woorden in de ondertitels (${best.track}) is gehoord`);
+  // Recognition makes mistakes, also that of the video service: nobody is known to have read these through.
+  const madeBySelf = pageTracks.filter((track) => track.automatic && (track.cues ?? []).length > 0);
+  if (speaks && madeBySelf.length > 0 && subtitles.length === madeBySelf.length) differences.push(`de ondertitels (${madeBySelf.map(trackName).join(", ")}) zijn automatisch gemaakt door de videodienst: lees ze na op fouten en leestekens`);
   const measured = measuredBy(methods, differences, { failed, pending: input.pending, noOpinion: decoded ? ["ffmpeg: leest het bestand, niet wat er gezegd wordt"] : [] });
 
   // What is said outside the part that was heard (after it, or between the moments of a recording), as subtitles in the spoken language give it. A sound between brackets is not said.
