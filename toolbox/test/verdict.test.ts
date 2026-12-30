@@ -1,3 +1,5 @@
+import { engineRulesNl } from "../src/commands/instrument-tasks.ts";
+import { readTemplate } from "../src/lib/templates.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -944,6 +946,15 @@ test("every rule an engine failed in the dossier is settled in an observation, p
   assert.deepEqual(validateVerification({ ...reproduced, observations: [...reproduced.observations, { ...logo, ruling: "noIssue", evidence: ["v143-0003"] }] }, verifier), []);
   // Without the dossier part nothing is asked.
   assert.deepEqual(validateJudgeVerdict(failed, context), []);
+});
+
+test("a task names the rules an observation may settle, the same ones check-verdict accepts", () => {
+  const some = { evidence: { engine: { results: [{ rule: "video-caption", outcome: "cantTell" }, { rule: "aria-roles", outcome: "failed" }, { rule: "bypass", outcome: "passed" }], inDialogs: { rows: [{ rule: "sia-r11", outcome: "failed" }] } } } };
+  assert.match(engineRulesNl(some), /^In dit dossier zijn dat alleen `aria-roles`, `sia-r11`\. /);
+  assert.doesNotMatch(engineRulesNl(some), /video-caption|bypass/);
+  assert.match(engineRulesNl({ evidence: { engine: { results: [{ rule: "video-caption", outcome: "cantTell" }] } } }), /^In dit dossier heeft geen regel `failed`: laat `engineRules` in elke waarneming weg\. /);
+  assert.match(engineRulesNl({}), /geen regel `failed`/);
+  for (const name of ["beoordeel", "verifieer", "afmaak"] as const) assert.ok(readTemplate(name).includes("{{engineRules}}"), `${name}.md names them`);
 });
 
 test("an address in the scope of the run is never outside the scope, and an address outside it stays so", () => {
