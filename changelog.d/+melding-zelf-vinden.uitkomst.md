@@ -1,1 +1,0 @@
-`audit check-site` drukt op elk paginatype zelf op Tab en klikt daarna zo nodig op een lege plek. Komt er dan een melding over de pagina die niet in het sitemodel staat, dan keurt de controle het model af. Eerder hing het van de verkenner af of zo'n melding werd gevonden; een run kon daardoor zeggen dat een site geen cookiemelding heeft.

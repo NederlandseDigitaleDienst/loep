@@ -1,1 +1,0 @@
-2.4.3 keurt een paneel dat niet modaal is niet meer af omdat de focus bij het openen op de knop blijft. Brengt de volgende Tab de bezoeker het paneel in, dan is dat volgens W3C goed. Na het sluiten mag de focus ook op een andere logische plek staan dan de knop.

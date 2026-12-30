@@ -1,1 +1,0 @@
-Een vraag van de regie in een bestand als `vraag-<datum>.md` bereikt de gebruiker nu ook. Eerder meldde loep dan dat de regie zonder vraag stopte, ook als er alleen opnieuw ingelogd hoefde te worden. Beantwoorde vragen staan voortaan in de map `vragen`, zodat de regie die naam niet meer overneemt.

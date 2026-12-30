@@ -1,1 +1,0 @@
-Twee afmaakrondes die iets aan elkaar doorgeven, maken elkaars oordeel niet meer ongeldig. Een onderzoek kon daardoor blijven herhalen en een geldig oordeel als mislukte poging tellen. Dezelfde meting in andere woorden start ook geen nieuwe ronde meer.
