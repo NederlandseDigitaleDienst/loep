@@ -590,3 +590,29 @@ Commit `150ecba3`: 46 van 46 gebreken gevonden en 0 van 54 bevindingen onterecht
 - **3.3.4 ging van voldoet naar niet van toepassing, en dat klopt.** Het reserveringsformulier is gratis, verstuurt niets en bewaart de keuze alleen op het apparaat. Zonder verplichting, betaling of gegevens van de gebruiker die worden gewijzigd, geldt regel R5.
 - **2.2.2: `check-verdict` weigerde één keer een beslisregel die niet bij de uitkomst paste.** De verificateur herstelde dat. Zo is de controle bedoeld.
 - **De poort liet de ene agent op de andere wachten, fout in loep.** `check-gate` eiste van elke agent de antwoorden van alle opdrachten. Dat kostte 6 en ruim 3 minuten. Een agent controleert nu alleen zijn eigen opdracht, en de regie daarna alle samen.
+
+## Vijfde meting, Lindewaard, 30 december 2026
+
+Commit `150ecba3`: 93 van 95 gebreken gevonden en 0 van 113 bevindingen onterecht. Elk criterium heeft dezelfde uitkomst als in de vierde meting. De twee gemiste gebreken zijn die van 3.3.4, want versturen mag niet.
+
+- **2.4.5 en 1.2.5 zijn hersteld.** 2.4.5 is niet meer onterecht afgekeurd en het gebrek van 1.2.5 is weer gevonden.
+- **Niet in de sleutel, en volgens beide vergelijkers terecht:** 1.4.10 (uitleg die op 320 pixels buiten beeld valt), 2.2.1 (de sessie verloopt zonder waarschuwing) en 4.1.3 ("Ongeldige invoer." wordt niet voorgelezen).
+- **Discutabel, niet gewijzigd:** 1.1.1 (melodie zonder naam, ook al gemeld bij 1.4.2), 3.3.1 (leeg chatbericht, dezelfde keuze als op Berkenveen) en 4.1.3 (de teller van de fotogalerij). Over de aftelklok bij 2.2.2 zijn de vergelijkers het oneens; de procedure noemt een teller uitdrukkelijk. Alle vier de criteria zakken ook op een ander gebrek.
+- **Nog open: agents noemen regels die geen meetprogramma had afgekeurd.** `check-verdict` weigerde daarom oordelen bij 1.2.2, 1.4.4 en 2.4.1. De opdracht vraagt om de regels met `failed`, maar zegt niet welke dat in dit dossier zijn.
+
+## Kleine meting na de vijfde, 30 december 2026
+
+Gemeten op `afe527df`, een samenvoeging met `c84839e4` van deze wijziging erin. Op Vennewaard voldoen 2.4.6 en 3.3.2 nu, en 2.1.1 is niet meer afgekeurd maar open, omdat loep een POST-verzoek van het voorleesblok tegenhoudt. 2.4.4 werd in drie van de drie rondes nog onterecht afgekeurd: op de logolink naar de startpagina en op "Meer informatie" onder een vraag over honden.
+
+2.4.4 versie 19 zegt nu dat beide voldoen, en dat een losse alinea boven de link niet telt. Uitslag met die tekst:
+
+| Site | Rondes | Uitslag van 2.4.4 |
+| --- | --- | --- |
+| Vennewaard | 2 | voldoet, beide keren |
+| Lindewaard | 2 | 2 van 2 gebreken gevonden, beide keren |
+| Hollerwoude | 1 | 2 van 2 gebreken gevonden |
+
+In deze vijf rondes was geen bevinding onterecht. Een eerdere tekst zonder de grens over de losse alinea scheelde weinig op Lindewaard: de beoordelaar keurde "Klik hier" goed en pas de verifieerder maakte er een bevinding van.
+
+- **Beide keuzes zijn een eigen lezing.** WCAG vraagt of het doel te bepalen is uit de linktekst en de context. Over een doelpagina die een vraag niet beantwoordt, zegt de norm niets, en W3C raadt bij een logo het woord "home" aan maar eist het niet.
+- **2.4.4 was apart gehouden om niet op bij te stellen, en deze wijziging volgt wel uit een fout op een testsite.** Voor logolinks en algemene linkteksten is 2.4.4 daarom geen onafhankelijke controle meer. De tabel laat zien dat deze gevallen zijn verholpen, niet dat 2.4.4 op andere sites beter gaat.
