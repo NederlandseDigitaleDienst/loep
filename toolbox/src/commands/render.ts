@@ -9,7 +9,7 @@ import { readerNotesNl } from "../lib/gender.ts";
 import { pageShots } from "../lib/page-shots.ts";
 import { renderHtml } from "../lib/report-html.ts";
 import { deriveReport, renderMarkdown, REPORT_TEXT } from "../lib/report-markdown.ts";
-import { makePdf } from "../lib/typst.ts";
+import { makePdf, type PdfResult } from "../lib/typst.ts";
 import { loadRechecks } from "./recheck.ts";
 import { readEvaluation, signatureIsCurrent } from "./sign.ts";
 import { REPORT_FILES, REPORT_MANIFEST, type ReportManifest } from "../lib/report-files.ts";
@@ -36,6 +36,27 @@ export interface RenderResult {
 
 /** The directory, next to the report, with a piece of a screenshot for each finding that has one. */
 export const CUTOUT_DIR = "uitsneden";
+
+/**
+ * The full and the short report as PDF; without the full one the short one is not tried. The derived
+ * values go to Typst in a file: Linux takes no argument over 128 kB, and those of a report with a hundred
+ * findings are larger.
+ */
+async function reportPdfs(dir: string, evaluation: string, derived: unknown, title: string, date: string): Promise<{ full: PdfResult; short: PdfResult | null }> {
+  // The file only has to live as long as the compilations that read it.
+  const scratch = await mkdtemp(join(tmpdir(), "loep-"));
+  try {
+    const inputs = { evaluation, derived: join(scratch, "derived.json") };
+    await writeJson(inputs.derived, derived);
+    // The evaluation's own date, so the same evaluation gives the same PDF.
+    const request = { template: "rapport.typ", date };
+    const full = await makePdf({ ...request, inputs, output: join(dir, "rapport.pdf"), title });
+    if (full.pdf === null) return { full, short: null };
+    return { full, short: await makePdf({ ...request, inputs: { ...inputs, part: "short" }, output: join(dir, "rapport-kort.pdf"), title: `${title}, ${REPORT_TEXT.shortVersion}` }) };
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+}
 
 /**
  * Write the report for a run: Markdown and HTML always, and a PDF when Typst is available.
@@ -76,13 +97,8 @@ export async function render(runDir: string): Promise<RenderResult> {
   await writeFileAtomic(html, renderHtml(evaluation, decisions, embedded, { pageShots: pageShots(runDir, evaluation) }));
 
   const title = `${REPORT_TEXT.title} ${evaluation.site.name}`;
-  const request = {
-    template: "rapport.typ",
-    inputs: { evaluation: source, derived: JSON.stringify({ ...deriveReport(evaluation, decisions), cutouts: Object.fromEntries(Object.entries(cutouts.files).map(([id, file]) => [id, { path: file.absolute, width: file.width, altNl: file.altNl }])) }) },
-    // The evaluation's own date, so the same evaluation gives the same PDF.
-    date: evaluation.evaluatedAt,
-  };
-  const full = await makePdf({ ...request, output: join(dir, "rapport.pdf"), title });
+  const derived = { ...deriveReport(evaluation, decisions), cutouts: Object.fromEntries(Object.entries(cutouts.files).map(([id, file]) => [id, { path: file.absolute, width: file.width, altNl: file.altNl }])) };
+  const { full, short } = await reportPdfs(dir, source, derived, title, evaluation.evaluatedAt);
   // The concept report records which evaluation it came from and the hash of each file this call wrote, so
   // `sign` can refuse a report that was changed or replaced after the render. What was not written here is
   // not recorded: when Typst is unavailable an earlier PDF stays on disk, and it is not what the person read
@@ -95,11 +111,10 @@ export async function render(runDir: string): Promise<RenderResult> {
   };
   const markdownAndHtml = [REPORT_FILES[0], REPORT_FILES[1]];
   // Without Typst there is one message about that, not two.
-  if (full.pdf === null) {
+  if (short === null) {
     await recordReport(markdownAndHtml);
     return { markdown, html, pdf: null, shortPdf: null, pdfChecks: full.pdfChecks, pdfWarnings: [], cutoutNotes: cutouts.problems, readerNotes };
   }
-  const short = await makePdf({ ...request, inputs: { ...request.inputs, part: "short" }, output: join(dir, "rapport-kort.pdf"), title: `${title}, ${REPORT_TEXT.shortVersion}` });
   await recordReport([...markdownAndHtml, REPORT_FILES[2], ...(short.pdf !== null ? [REPORT_FILES[3]] : [])]);
   return {
     markdown,
