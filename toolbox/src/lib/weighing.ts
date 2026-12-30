@@ -556,7 +556,10 @@ export function partInput(evaluation: Evaluation, core: CoreTasks, index: number
   }));
   const questions = [...new Set(own.flatMap((finding) => questionsFor(finding.criterion)))];
   const cases = [...new Set(own.flatMap((finding) => casesFor(finding.criterion)))];
-  return { ...part.input, coreTasks: { tasks: core.tasks, everywhereNl: core.everywhereNl }, questions, cases, places };
+  // Only what this part asks about: the steps on the pages of its findings, with their parts.
+  const asked = new Set(own.flatMap((finding) => stepsFor(finding, core)));
+  const tasks = core.tasks.map(({ id, nameNl, steps }) => ({ id, nameNl, steps: steps.filter((step) => asked.has(`${id}/${step.id}`)).map(({ pages: _pages, ...step }) => step) }));
+  return { ...part.input, coreTasks: { tasks, everywhereNl: core.everywhereNl }, questions, cases, places };
 }
 
 /**

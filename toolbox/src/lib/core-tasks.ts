@@ -41,9 +41,9 @@ export const PART_WORDS_MAX = 15;
  * first place that holds the visitor up is the step. Asked for the step itself, two agents gave the same finding
  * another one: a video in a message was the message for the one and nothing for the other.
  */
-export const PLACES = ["stuk", "deel", "onderweg", "ernaast"] as const;
+export const PLACES = ["deel", "onderweg", "stuk", "ernaast"] as const;
 export type Place = (typeof PLACES)[number];
-/** The whole part falls away, or something the step asks for in it. */
+/** The whole part falls away, or a control with which the visitor uses it. */
 export const IN_PART: Place = "deel";
 /** The visitor is stopped before the parts of the step. */
 export const ON_THE_WAY: Place = "onderweg";

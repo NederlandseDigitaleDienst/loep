@@ -68,16 +68,16 @@ Daarna veranderen de kerntaken niet meer. Je past ze niet aan bij een bevinding,
 
 ### De stap bij een bevinding
 
-De kerntaken staan in elk deel onder `coreTasks`. Bij elke bevinding zegt `steps` welke stappen op haar pagina's horen, zoals `"afspraak/formulier"`. Je kiest geen stap. Je zegt van elke stap waar het gebrek zit, en de eerste stap die `deel` of `{{onTheWay}}` krijgt, telt. Loop ze in die volgorde langs. Na de stap die telt, mag je stoppen. Neem bij elke stap het eerste antwoord dat klopt:
+Bij elke bevinding staat onder `steps` welke stappen op haar pagina's horen, zoals `"afspraak/formulier"`; onder `coreTasks` staan hun delen. Je zegt van elke stap, in die volgorde, waar het gebrek zit. De eerste stap die `deel` of `{{onTheWay}}` krijgt, telt, en daarna mag je stoppen. Neem bij elke stap het eerste antwoord dat klopt:
 
-1. `stuk`: het gebrek raakt één stuk inhoud uit een deel onder `partsNl`, en de rest van dat deel is voor de groep te gebruiken. Denk aan één video, afbeelding, alinea, tabblad of document van meer, of een video bij een bericht dat ook tekst heeft. Dit is het antwoord niet als het stuk zelf als deel onder `partsNl` staat, en ook niet bij een veld, keuze of knop die de stap vraagt.
-2. `deel`: het gebrek raakt een deel onder `partsNl` als geheel, of een veld, keuze of knop erin die de stap vraagt. Zet dat deel in `part`, woord voor woord overgenomen. Het deel is waar de bezoeker iets mee wil, zoals het venster, het formulier of de knop, en niet het ene element in de code.
-3. `{{onTheWay}}`: het gebrek houdt de bezoeker op die pagina's tegen voordat die bij zo'n deel is. Iets wat over de pagina ligt, wat de focus vasthoudt, of wat vanzelf geluid maakt of beweegt, moet de bezoeker eerst voorbij. Dat geldt alleen als de hindernis er vanzelf is. Komt ze pas als de bezoeker iets opent wat geen stap nodig heeft, zoals een chat of een uitleg bij een pictogram, dan is dit het antwoord niet. Kan de bezoeker de hindernis zelf wegdoen en daarna verder, met Escape of met een knop om te sluiten die de bezoeker kan bereiken, dan ook niet. De pagina opnieuw laden telt niet als wegdoen: de bezoeker verliest wat er al was gedaan, en een hindernis die bij het laden verschijnt, komt terug.
-4. `ernaast`: iets anders. Het gebrek zit in iets wat de stap niet vraagt, zoals een vinkje dat niet hoeft in hetzelfde formulier.
+1. `deel`: het gebrek raakt een deel onder `partsNl` als geheel, of een veld, keuze, tabblad of knop waarmee de bezoeker dat deel gebruikt of de inhoud ervan opent. Wat zo'n veld of knop als antwoord geeft, hoort bij het deel. Zet het deel in `part`, woord voor woord.
+2. `{{onTheWay}}`: het gebrek houdt de bezoeker op die pagina's tegen voordat die bij zo'n deel is: iets wat over de pagina ligt, de focus vasthoudt, of vanzelf geluid maakt of beweegt. Dit is het antwoord niet als de bezoeker de hindernis zelf kan wegdoen, met Escape of met een knop die te bereiken is, en ook niet als ze pas komt na het openen van iets wat geen stap nodig heeft, zoals een chat. De pagina opnieuw laden telt niet als wegdoen.
+3. `stuk`: het gebrek raakt één stuk inhoud, zoals een video, een afbeelding, een alinea of een document, en de rest van het deel is voor de groep te gebruiken. Een video bij een bericht dat ook tekst heeft, is zo'n stuk.
+4. `ernaast`: al het andere, zoals een vinkje dat niet hoeft in hetzelfde formulier. Dat een gebrek op een belangrijke pagina staat, is niet genoeg voor `deel`.
 
-De eerste stap in de lijst is altijd `"all"`: elke kerntaak tegelijk. Daar is het `deel` als het gebrek in een deel onder `everywhereNl` zit, en `{{onTheWay}}` als het de bezoeker op elke pagina of op de startpagina tegenhoudt. Meestal is het `ernaast`.
+`"all"` staat altijd vooraan: elke kerntaak tegelijk. Dat is `deel` bij een deel onder `everywhereNl`, `{{onTheWay}}` als het gebrek de bezoeker op elke pagina of op de startpagina tegenhoudt, en anders `ernaast`.
 
-Noemt de bevinding meer plekken, neem dan voor elke stap de plek die op de pagina's van die stap ligt. Twijfel je tussen `stuk` en `ernaast`, dan maakt dat voor de ernst niet uit. Dat een gebrek op een belangrijke pagina staat, maakt het nog geen `deel`. Je antwoord zegt waar het gebrek zit, niet hoe zwaar het weegt: geef het ook als het een groep alleen extra moeite kost, en verander het niet omdat het gevolg je te zwaar of te licht lijkt.
+Je antwoord zegt waar het gebrek zit, niet hoe zwaar het weegt. `stuk` en `ernaast` geven dezelfde ernst: denk over dat verschil niet na.
 
 Kan een groep iets niet (`cannot`) en telt er een stap, dan komt de bevinding op de hoogste trede en bovenaan het rapport: daar staat dat deze groep de taak niet kan afmaken. Schrijf daarom in `blocksNl` waarom de taak zonder dit deel niet af te maken is.
 
@@ -139,18 +139,7 @@ Je bent pas klaar als de controle zegt dat de weging af is of dat je moet stoppe
 
 {{workRules}}
 
-De controle weigert een antwoord waarin:
-
-- een bevinding uit een deel ontbreekt, twee keer staat of in een ander deel staat;
-- een groep, een gevolg, een stap of een deel van een stap niet bestaat;
-- een groep die de norm bij het criterium noemt ontbreekt, of onder `affected` en onder `unaffected` staat;
-- een groep een ander gevolg krijgt dan het vaste geval geeft waar de antwoorden naar leiden, of zwaarder weegt dan dat geval;
-- een vraag niet is beantwoord, een antwoord met `quote` geen letterlijke woorden uit de bevinding heeft, of `whyNoCaseNl` ontbreekt als de antwoorden naar geen geval leiden;
-- een groep die de norm bij het criterium niet noemt en het vaste geval ook niet, geen `whyGroupNl` heeft;
-- `blocksNl` ontbreekt bij een groep die iets niet kan bij een stap, of `withoutNl` bij een groep die iets niet kan zonder stap;
-- naast `everyone` een groep staat met hetzelfde of een lichter gevolg;
-- een tekst een groep klein of onbelangrijk noemt;
-- iets tussen aanhalingstekens staat wat niet letterlijk in de invoer bij die bevinding staat.
+De controle zegt bij elke fout wat er mis is. Je hoeft je antwoord dus niet eerst zelf langs alle regels te leggen: schrijf het op en laat het controleren.
 
 ## Vorm van het antwoord
 

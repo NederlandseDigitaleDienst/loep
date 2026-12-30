@@ -10,7 +10,7 @@ import { summarise, type Evaluation, type ReportFinding } from "../src/lib/evalu
 import { EVERYONE, GROUP_IDS, GROUPS, groupLabelNl, groupsFor } from "../src/lib/groups.ts";
 import { ON_THE_WAY, resolveSteps, validateCoreTasks, type CoreTasks } from "../src/lib/core-tasks.ts";
 import { CASE_QUESTIONS, caseFrom, casesFor, FIRST_QUESTION, FIXED_CASES, questionsFor } from "../src/lib/weighing-cases.ts";
-import { applyWeighing, clearWeighing, criterionGroups, MEASURED_LIMIT, PART_MAX, PARTS_PER_AGENT, severityOf, validateWeighing, weighingInput, weighingParts, type Affected, type Weighing, type WeighingProposal } from "../src/lib/weighing.ts";
+import { applyWeighing, clearWeighing, criterionGroups, MEASURED_LIMIT, partInput, PART_MAX, PARTS_PER_AGENT, severityOf, validateWeighing, weighingInput, weighingParts, type Affected, type Weighing, type WeighingProposal } from "../src/lib/weighing.ts";
 import { renderHtml } from "../src/lib/report-html.ts";
 import { renderMarkdown } from "../src/lib/report-markdown.ts";
 import { CRITERIA } from "../src/lib/wcag.ts";
@@ -404,7 +404,7 @@ test("the core task of a finding follows from where it is in each step on its pa
   assert.deepEqual(one({ all: "ernaast", "zoeken/stap": "stuk" }), { problems: "", task: null });
   assert.deepEqual(one({ all: "ernaast", "zoeken/stap": "ernaast" }), { problems: "", task: null });
   // No step is passed over: not one before the step that counts, and none when no step counts.
-  assert.match(one({ "zoeken/stap": "deel" }, { part }).problems, /steps must say of "all" where the finding is: one of stuk, deel, onderweg, ernaast/);
+  assert.match(one({ "zoeken/stap": "deel" }, { part }).problems, /steps must say of "all" where the finding is: one of deel, onderweg, stuk, ernaast/);
   assert.match(one({ all: "ernaast" }).problems, /steps must say of "zoeken\/stap"/);
   assert.match(one({ all: "ernaast", "zoeken/stap": "misschien" }).problems, /steps must say of "zoeken\/stap"/);
   assert.match(one(undefined).problems, /steps must say of "all"/);
@@ -419,6 +419,14 @@ test("the core task of a finding follows from where it is in each step on its pa
   assert.deepEqual(one({ all: "ernaast", "zoeken/stap": "stuk", "afspraak/stap": "deel" }, { part }), { problems: "", task: "afspraak" });
   core.everywhereNl = [];
   assert.match(one({ all: "deel" }, { part }).problems, /"all" has no parts, so the finding can not be in one/);
+});
+
+test("a part holds only the steps its findings are asked about", () => {
+  const evaluation = weighCase();
+  const core = coreTasksWith(weighingFor().tasks, evaluation);
+  core.tasks[1]!.steps[0]!.pages = ["P99"];
+  const { coreTasks } = partInput(evaluation, core, 0) as { coreTasks: { tasks: { id: string; steps: unknown[] }[] } };
+  assert.deepEqual(coreTasks.tasks.map((task) => [task.id, task.steps]), [["zoeken", [{ id: "stap", nameNl: core.tasks[0]!.nameNl, partsNl: ["het onderdeel"] }]], [core.tasks[1]!.id, []]]);
 });
 
 test("the core tasks are recorded once, before any finding is given, and stay when the findings change", async () => {
@@ -446,7 +454,7 @@ test("the core tasks are recorded once, before any finding is given, and stay wh
   await weigh(dir);
   assert.deepEqual(given(), ["deel-01.json"]);
   const first = JSON.parse(readFileSync(join(dir, "tasks", "weeg", "deel-01.json"), "utf8"));
-  assert.deepEqual(first.coreTasks.tasks, JSON.parse(recorded).tasks);
+  assert.deepEqual(first.coreTasks.tasks, (JSON.parse(recorded) as CoreTasks).tasks.map(({ id, nameNl, steps }) => ({ id, nameNl, steps: steps.map(({ id, nameNl, partsNl }) => ({ id, nameNl, partsNl })) })));
   assert.deepEqual(first.places[0].findings[0].steps, ["all", "lezen/stap"]);
   assert.equal(first.places[0].findings[0].firstQuestion, first.questions[0].id);
   assert.deepEqual(first.cases, casesFor(first.places[0].findings[0].criterion.id));
