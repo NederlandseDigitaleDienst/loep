@@ -8,7 +8,7 @@ import type { Site } from "../../src/harness/backlog.ts";
 import { toolboxCli } from "../../src/harness/paths.ts";
 import { stepOf } from "../../src/harness/backend.ts";
 import { isSealed, readQuestion, readTranscript, runSnapshot } from "../../src/harness/run.ts";
-import { gbPerRun, handOutMissing, runSite as runSiteFor, spaceForRunNl, spaceProblemNl, spaceStep, NotStartedError, StoppedError } from "../../src/harness/runner.ts";
+import { gbPerRun, handOutMissing, outagePacing, runSite as runSiteFor, spaceForRunNl, spaceProblemNl, spaceStep, NotStartedError, StoppedError } from "../../src/harness/runner.ts";
 import { choiceOfRun } from "../../src/harness/waves.ts";
 import { signalGroup } from "../../src/harness/process.ts";
 import { readState, siteState, updateSite, regieRuns } from "../../src/harness/state.ts";
@@ -246,6 +246,82 @@ echo '{"type":"result","result":"niets"}'`);
   const dir = join(home, ".loep", "voorbeeld.nl");
   assert.equal(readFileSync(join(dir, "beurten"), "utf8").trim(), "1");
   assert.match(readFileSync(join(dir, "loep.log"), "utf8"), /niet veranderd/);
+});
+
+/** What claude writes when the service gave nothing but a 502. */
+const BAD_GATEWAY = `echo '{"type":"result","subtype":"success","is_error":true,"api_error_status":502,"result":"API Error: 502"}'; exit 1`;
+const TURNS = `run=""
+while [ $# -gt 0 ]; do case "$1" in --add-dir) run="$2"; shift ;; esac; shift; done
+n=0; [ -f beurten ] && n=$(cat beurten); n=$((n + 1)); echo $n > beurten`;
+
+/** Waits of milliseconds instead of minutes, for one test. */
+async function withPacing(pacing: { waitsMs: number[]; limitMs: number }, body: () => Promise<void>): Promise<void> {
+  const before = { ...outagePacing };
+  Object.assign(outagePacing, pacing);
+  try {
+    await body();
+  } finally {
+    Object.assign(outagePacing, before);
+  }
+}
+
+test("na een storing van het model wacht loep en gaat de regie verder, ook als de run niet veranderde", async () => {
+  // What happened: a 502 right after the gate, then a turn with nothing but 502s, and loep stopped with nineteen turns left.
+  const home = fakeHome(`${TURNS}
+if [ "$n" = "1" ]; then ${WORK}; echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"node /x/cli.ts gate"}}]}}'; ${BAD_GATEWAY}; fi
+if [ "$n" -lt "4" ]; then ${BAD_GATEWAY}; fi
+${SEAL}
+echo '{"type":"result","result":"klaar"}'`);
+  // The first answer is the one before the start; after the first turn the model stays away for one question more.
+  const answers = [null, "geen antwoord", null];
+  let asked = 0;
+  await withPacing({ waitsMs: [5], limitMs: 60_000 }, async () => {
+    const state = await runSite({ site: site(), probe: async () => answers[asked++] ?? null });
+    assert.equal(state.phase, "klaar");
+  });
+  const dir = join(home, ".loep", "voorbeeld.nl");
+  assert.equal(readFileSync(join(dir, "beurten"), "utf8").trim(), "4");
+  assert.equal(asked, 5, "voor elke volgende beurt antwoordde het model eerst");
+  const log = readFileSync(join(dir, "loep.log"), "utf8");
+  assert.match(log, /storing van het model: fout 502 \(Bad Gateway\)/);
+  assert.match(log, /het model werkt nog niet: geen antwoord/);
+  assert.match(log, /beurt 1 van 20/);
+  assert.doesNotMatch(log, /beurt 2 van 20|niet veranderd/, "een beurt zonder één antwoord telt niet mee");
+  assert.match(readFileSync(join(dir, "opdracht.md"), "utf8"), /pending --run .* --brief/);
+});
+
+test("duurt de storing te lang, dan stopt loep en noemt het de storing", async () => {
+  const home = fakeHome(`${TURNS}
+${BAD_GATEWAY}`);
+  let asked = 0;
+  await withPacing({ waitsMs: [20], limitMs: 1_500 }, async () => {
+    const state = await runSite({ site: site(), probe: async () => (asked++ === 0 ? null : "geen antwoord") });
+    assert.equal(state.phase, "fout");
+    assert.match(state.step ?? "", /^storing van het model: fout 502 \(Bad Gateway\), .* lang$/);
+  });
+  const dir = join(home, ".loep", "voorbeeld.nl");
+  assert.equal(readFileSync(join(dir, "beurten"), "utf8").trim(), "1", "zolang het model zwijgt begint er geen beurt");
+  assert.match(readFileSync(join(dir, "loep.log"), "utf8"), /loep resume voorbeeld\.nl/);
+  // Also when the question gets an answer and the regie does not: the outage goes on, and so does its clock.
+  await withPacing({ waitsMs: [20], limitMs: 1_500 }, async () => {
+    const state = await runSite({ site: site(), byPerson: true });
+    assert.equal(state.phase, "fout");
+    assert.match(state.step ?? "", /^storing van het model/);
+  });
+  assert.ok(Number(readFileSync(join(dir, "beurten"), "utf8")) > 2);
+});
+
+test("een stop tijdens het wachten op het model pauzeert de site meteen", async () => {
+  const home = fakeHome(`${TURNS}
+${BAD_GATEWAY}`);
+  const stop = new AbortController();
+  const began = Date.now();
+  await withPacing({ waitsMs: [60_000], limitMs: 120_000 }, async () => {
+    const state = await runSite({ site: site(), signal: stop.signal, onStep: (step) => { if (step.startsWith("wacht op het model")) setTimeout(() => stop.abort(), 50); } });
+    assert.equal(state.phase, "gepauzeerd");
+  });
+  assert.ok(Date.now() - began < 30_000);
+  assert.equal(readFileSync(join(home, ".loep", "voorbeeld.nl", "beurten"), "utf8").trim(), "1");
 });
 
 test("een tweede run van dezelfde dag komt naast de eerste, niet erover heen", async () => {

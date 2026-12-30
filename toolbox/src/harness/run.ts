@@ -198,13 +198,15 @@ export function lastWords(transcript: string, lines: number = 8): string[] {
   return readTranscript(transcript).slice(-lines);
 }
 
+/** What the transcript holds from this place on: one turn of the regie. */
+export const transcriptSince = (transcript: string, from: number): string => (existsSync(transcript) ? readFileSync(transcript).subarray(from).toString("utf8") : "");
+
 /**
  * The last thing an agent said on its error stream, from this place in the transcript on, or null. A regie that
  * stopped before its first step left nothing else to say why, such as a locked database (#962).
  */
 export function lastErrorLine(transcript: string, from: number): string | null {
-  if (!existsSync(transcript)) return null;
-  const line = readFileSync(transcript).subarray(from).toString("utf8").split("\n").findLast((entry) => entry.startsWith("# ") && entry.slice(2).trim() !== "" && !isFenceNote(entry));
+  const line = transcriptSince(transcript, from).split("\n").findLast((entry) => entry.startsWith("# ") && entry.slice(2).trim() !== "" && !isFenceNote(entry));
   return line === undefined ? null : line.slice(2).trim().slice(0, 160);
 }
 

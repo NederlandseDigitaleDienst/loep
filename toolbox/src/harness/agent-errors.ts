@@ -1,3 +1,4 @@
+import { STATUS_CODES } from "node:http";
 import { isClaude, type Backend } from "./backend.ts";
 
 /*
@@ -135,3 +136,45 @@ export function ownFailureOf(backend: Backend, output: string, code: number | nu
 
 /** What the workflow gets from an agent that failed through a fault of its own: an answer, so it counts as an attempt. */
 export const ownFailureAnswerNl = (reasonNl: string): string => `geen resultaat: ${reasonNl}`;
+
+/** An outage of the model that ended a turn: what the service said, and whether the model answered in the turn before it. */
+export interface ModelOutage {
+  whyNl: string;
+  answered: boolean;
+}
+
+/** What the service says stays so until a person does something, such as a key that expired: waiting does not help. */
+const forAPerson = (error: unknown, status: unknown): boolean =>
+  (typeof status === "number" && status >= 400 && status < 500 && !serviceStatus(status)) || (error as { name?: unknown } | null | undefined)?.name === "ProviderAuthError";
+
+/** The status only, never the words of the service: those can repeat a key. They are in the transcript. */
+const serviceNl = (status: unknown): string => {
+  if (typeof status !== "number") return "een fout zonder nummer";
+  const name = STATUS_CODES[status];
+  return `fout ${String(status)}${name === undefined ? "" : ` (${name})`}`;
+};
+
+/**
+ * The outage of the model a turn of the regie ended on, or null when she ended it herself or failed by
+ * herself. The last thing that happened decides: a model that failed once and answered after that was no
+ * reason to stop. Unlike for an agent of the waves, an error that needs a person is no outage here,
+ * because loep waits for one to pass.
+ */
+export function outageOf(backend: Backend, output: string): ModelOutage | null {
+  let whyNl: string | null = null;
+  let answered = false;
+  for (const line of output.split("\n")) {
+    const event = line.trim() === "" ? null : parse(line);
+    if (event === null) continue;
+    const claude = isClaude(backend);
+    const placed = claude ? placeClaude(event) : placeOpencode(event);
+    if (placed !== null) {
+      const status = claude ? event.api_error_status : (event.error as { data?: { statusCode?: unknown } } | null | undefined)?.data?.statusCode;
+      whyNl = placed.by === "service" && !forAPerson(event.error, status) ? serviceNl(status) : null;
+    } else if (worked(backend, event) || (claude ? event.type === "result" : event.type === "text")) {
+      answered = true;
+      whyNl = null;
+    }
+  }
+  return whyNl === null ? null : { whyNl, answered };
+}
