@@ -1,0 +1,1 @@
+2.4.4 keurt een link met de naam van de site naar haar startpagina goed, en ook "Meer informatie" onder een lijstregel met een vraag, welke pagina er ook opengaat. Een link als "Klik hier" in een eigen alinea blijft een fout.
