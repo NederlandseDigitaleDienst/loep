@@ -91,6 +91,7 @@ test/site-unavailable.test.ts
 test/sitemodel.test.ts
 test/speak-sweep.test.ts
 test/speak.test.ts
+test/state-content.test.ts
 test/state-framing.test.ts
 test/state-not-loaded.test.ts
 test/state-picture.test.ts

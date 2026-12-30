@@ -124,6 +124,8 @@ export const DOCUMENTS_STAMP_VERSION = 3;
 
 export const PAGE_STAMP = "sweep.stamp.json";
 export const STATE_STAMP = "sweep.stamp.json";
+/** The content the hash of a state's stamp was made of, next to that stamp. */
+export const STATE_CONTENT = "sweep.content.txt";
 export const CONTRAST_STAMP = "contrast.stamp.json";
 
 /** What `collect` leaves with the measurements of one page. */
@@ -141,6 +143,18 @@ export interface PageStamp {
   summary: Record<string, unknown>;
   dismissals: unknown[];
   refusedWrites: unknown[];
+}
+
+/** What `collect` leaves with a captured state of the model. */
+export interface StateStamp<State> {
+  /** `stateKey`: how the state is opened. */
+  key: string;
+  state: State;
+  /** Hash of what the state showed right after it opened, and the `CONTENT_VERSION` it was read with. Absent in a stamp from before a sweep compared it. */
+  contentVersion?: number;
+  contentSha256?: string;
+  /** Per page type the hash of the page a component was opened on, when that page is in the sample. */
+  typePages?: Record<string, string>;
 }
 
 /** The stamp of a page, when there is one that can be read. */

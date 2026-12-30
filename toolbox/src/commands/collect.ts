@@ -34,7 +34,7 @@ import { betweenWidths } from "../instruments/widths.ts";
 import { timeLimits } from "../instruments/timelimits.ts";
 import { mayHoldPasteField, passwordFieldsIn, PASTE_KIND, PASTE_NOTE, pasteProbe, type PasteProbe } from "../instruments/paste.ts";
 import { colourOnlyOrReason } from "../instruments/colouronly.ts";
-import { ModelSweep } from "./modelsweep.ts";
+import { ModelSweep, STEADY } from "./modelsweep.ts";
 import { SESSION_WATCH_FILE, startSessionWatch } from "./watch-session.ts";
 import type { Sample, SampleItem } from "./sample.ts";
 import { findNotMeasured } from "../lib/not-measured.ts";
@@ -62,9 +62,6 @@ interface Noted {
   content?: ContentNow;
   pictures?: PictureReport;
 }
-
-/** How long the content of a page may keep changing after it loaded, and how often it is read meanwhile. */
-const STEADY = { intervalMs: 500, limitMs: 5000 };
 
 /**
  * The text, structure and controls of the page as a visitor meets them, once two readings half a second

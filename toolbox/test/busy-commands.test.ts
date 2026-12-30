@@ -38,7 +38,8 @@ let accountBusyAfterMs: number | null = null;
 const PAGE = (title: string, body: string): string => `<!doctype html><html lang="nl"><head><meta charset="utf-8"><title>${title}</title></head><body><main><h1>${title}</h1>${body}</main></body></html>`;
 const busyAfter = (ms: number): string => `<script>addEventListener("load", () => setTimeout(() => { for (;;) {} }, ${ms}));</script>`;
 const OPENS = `<button id="goed" aria-expanded="false" onclick="this.setAttribute('aria-expanded', 'true'); document.getElementById('tekst').hidden = false">Openingstijden</button><p id="tekst" hidden>Open van negen tot vijf.</p>`;
-const HANGS = `<button id="vast" onclick="setTimeout(() => { for (;;) {} }, 0)">Kaart tonen</button>`;
+// The pause lets the click itself end: a script that starts at once can hold up its answer, and then the click fails after 3 seconds instead of the page.
+const HANGS = `<button id="vast" onclick="setTimeout(() => { for (;;) {} }, 200)">Kaart tonen</button>`;
 
 before(async () => {
   scratch = tempDir("loep-busy-commands-");

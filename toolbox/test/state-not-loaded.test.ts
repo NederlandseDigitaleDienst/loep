@@ -149,8 +149,8 @@ test("a row of a component on a page type opened without a stylesheet is opened 
   const row = await sweepStates(0);
   assert.equal(row.reused, true);
   assert.equal(row.menu.perPageType?.[0]?.notLoaded, undefined);
-  assert.equal(row.loads, 1, "only the row is opened");
-  assert.equal((await sweepStates(0)).loads, 0, "a row in which everything arrived is kept");
+  assert.equal(row.loads, 2, "the state is opened to compare what it shows, and the row is opened");
+  assert.equal((await sweepStates(0)).loads, 1, "a row in which everything arrived is kept: only the comparison opens the page");
 
   // The gate rejected the picture of the state, and the explorer left the recipe as it was: captured again.
   const gaps: Gap[] = [{ check: "review-state", page: "P1", url: `${origin}/`, state: "component-menu", missingNl: "Het menu staat niet open." }];
