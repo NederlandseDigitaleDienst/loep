@@ -213,6 +213,8 @@ export interface Loaded {
   names: string[];
   /** Scripts that did not load, at most five. `held`: kept out by the policy of the test page, in a run with a strict scope. */
   scripts: { url: string; module: boolean; held?: boolean }[];
+  /** The name of the modal window that was open, "" for one without a name, null for none. */
+  modal?: string | null;
 }
 
 /** Read back what the page wrote into its address; null when there is nothing (readable). */

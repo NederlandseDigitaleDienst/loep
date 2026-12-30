@@ -26,6 +26,26 @@
     },
     true,
   );
+  /** The modal window that is open now, by its name; null when there is none. A screen reader stays inside it. */
+  var openModal = function () {
+    var name = null;
+    allElements().forEach(function (element) {
+      var modal = false;
+      try {
+        modal = element.localName === "dialog" && element.matches(":modal");
+      } catch (error) {
+        // A browser without :modal: only aria-modal counts.
+      }
+      if (!modal && !(element.getAttribute("aria-modal") === "true" && /^(alert)?dialog$/.test(role(element) || ""))) return;
+      if (element.getClientRects().length === 0 || getComputedStyle(element).visibility !== "visible" || element.closest("[aria-hidden=true], [inert]")) return;
+      var labels = (element.getAttribute("aria-labelledby") || "").split(/\s+/).map(function (id) {
+        var label = id && element.getRootNode().getElementById(id);
+        return label ? label.textContent : "";
+      });
+      name = (labels.join(" ").trim() || element.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim().slice(0, 80);
+    });
+    return name;
+  };
   var loaded = function () {
     var custom = 0;
     var missing = 0;
@@ -37,7 +57,7 @@
       missing += 1;
       if (names.indexOf(element.localName) === -1 && names.length < 8) names.push(element.localName.slice(0, 40));
     });
-    return { custom: custom, undefined: missing, names: names, scripts: failedScripts };
+    return { custom: custom, undefined: missing, names: names, scripts: failedScripts, modal: openModal() };
   };
   var write = function () {
     try {

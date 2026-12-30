@@ -1535,7 +1535,7 @@ async function main(): Promise<void> {
       // Outside a run: a virtual Mac with VoiceOver that stays up for as long as the person keeps it.
       const { voiceoverRead, voiceoverSetup, voiceoverStart, voiceoverStatusCommand, voiceoverStop } = await import("./commands/voiceover.ts");
       if (target === "start") process.exitCode = await voiceoverStart({ run: values.run });
-      else if (target === "read") process.exitCode = await voiceoverRead({ url: values.url, steps: values.steps, press: values.press, out: values.out });
+      else if (target === "read") process.exitCode = await voiceoverRead({ url: values.url, steps: values.steps, press: values.press, from: values.from, out: values.out });
       else if (target === "status") process.exitCode = await voiceoverStatusCommand();
       else if (target === "stop") process.exitCode = await voiceoverStop({ force: values.force, run: values.run });
       else if (target === "setup") process.exitCode = await voiceoverSetup();
