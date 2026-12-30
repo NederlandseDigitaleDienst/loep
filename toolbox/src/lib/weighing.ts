@@ -278,12 +278,12 @@ export function validateWeighing(input: unknown, evaluation: Evaluation, only?: 
     }
     // The highest severity is a claim about the task, not about the part: it has to be made in so many words.
     const stops = entry.task !== null && entry.affected.some((affected) => isObject(affected) && affected.consequence === "cannot");
-    if (stops) problems.push(...sentenceProblems(entry.blocksNl, `${name}: blocksNl (a group can not do this and task names a core task: say why that task can not be finished without this part, or set task to null when it can)`, source));
-    else if (entry.blocksNl !== undefined) problems.push(`${name}: blocksNl is only for a finding where a group can not do something (cannot) and task names a core task`);
+    if (stops) problems.push(...sentenceProblems(entry.blocksNl, `${name}: blocksNl (a group can not do this and the finding is in a step: say why that task can not be finished without this part)`, source));
+    else if (entry.blocksNl !== undefined) problems.push(`${name}: blocksNl is only for a finding where a group can not do something (cannot) and that is in a step`);
     // The step below the highest is a claim about the task as well: that it can be finished without the part.
     const beside = entry.task === null && entry.affected.some((affected) => isObject(affected) && affected.consequence === "cannot");
-    if (beside) problems.push(...sentenceProblems(entry.withoutNl, `${name}: withoutNl (a group can not do this and task is null: say how the core tasks still work without this part, or name the task that stops)`, source));
-    else if (entry.withoutNl !== undefined) problems.push(`${name}: withoutNl is only for a finding where a group can not do something (cannot) and task is null`);
+    if (beside) problems.push(...sentenceProblems(entry.withoutNl, `${name}: withoutNl (a group can not do this and the finding stops no step: say how the core tasks still work without this part)`, source));
+    else if (entry.withoutNl !== undefined) problems.push(`${name}: withoutNl is only for a finding where a group can not do something (cannot) and that stops no step`);
     const allowed = new Set<string>([...criterionGroups(finding.criterion), EVERYONE]);
     const asks = firstQuestion(finding.criterion) !== undefined;
     const own = comparableText([finding.titleNl, finding.observedNl, finding.impactNl].join("\n"));

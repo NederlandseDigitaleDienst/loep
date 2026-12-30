@@ -36,8 +36,17 @@ export const STEPS_MAX = 6;
 export const PARTS_OF_STEP_MAX = 8;
 export const PART_WORDS_MAX = 15;
 
-/** What a finding names instead of a part when it stops the visitor before the parts of the step. */
-export const ON_THE_WAY = "onderweg";
+/**
+ * Where a finding is in a step. An agent answers this for each step on the pages of the finding, in their order, and the
+ * first place that holds the visitor up is the step. Asked for the step itself, two agents gave the same finding
+ * another one: a video in a message was the message for the one and nothing for the other.
+ */
+export const PLACES = ["stuk", "deel", "onderweg", "ernaast"] as const;
+export type Place = (typeof PLACES)[number];
+/** The whole part falls away, or something the step asks for in it. */
+export const IN_PART: Place = "deel";
+/** The visitor is stopped before the parts of the step. */
+export const ON_THE_WAY: Place = "onderweg";
 
 const words = (text: string): number => text.trim().split(/\s+/).filter(Boolean).length;
 const isObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -71,7 +80,7 @@ export function coreTasksInput(evaluation: Evaluation, model: SiteModel | null):
 /** A list of names in the visitor's words, each once. */
 function partProblems(value: unknown, at: string, most: number): string[] {
   if (!Array.isArray(value) || value.length > most) return [`${at} must be a list of at most ${most} parts`];
-  const problems = value.flatMap((part, index) => (typeof part !== "string" || words(part) < 1 || words(part) > PART_WORDS_MAX ? [`${at}[${index}] must name a part in 1 to ${PART_WORDS_MAX} words`] : part.trim() === ON_THE_WAY ? [`${at}[${index}]: "${ON_THE_WAY}" is no part`] : []));
+  const problems = value.flatMap((part, index) => (typeof part !== "string" || words(part) < 1 || words(part) > PART_WORDS_MAX ? [`${at}[${index}] must name a part in 1 to ${PART_WORDS_MAX} words`] : []));
   if (new Set(value).size !== value.length) problems.push(`${at} names a part twice`);
   return problems;
 }
@@ -157,15 +166,16 @@ interface NamedStep {
 }
 const stepsOf = (core: CoreTasks): NamedStep[] => core.tasks.flatMap((task) => task.steps.map((step) => ({ ref: `${task.id}/${step.id}`, task: task.id, pages: step.pages, partsNl: step.partsNl })));
 
-/** The steps on the pages a finding names, in the order of the core tasks: the only ones it can belong to. */
+/** The steps a finding can belong to: every core task together, and then those on its pages in the order of the core tasks. */
 export function stepsFor(finding: ReportFinding, core: CoreTasks): string[] {
   const pages = new Set([...finding.locations.map((location) => location.page), ...(finding.pagesAffected.match(/\b[PD]\d+\b/g) ?? [])]);
-  return stepsOf(core).filter((step) => step.pages.some((page) => pages.has(page))).map((step) => step.ref);
+  return [TASK_ALL, ...stepsOf(core).filter((step) => step.pages.some((page) => pages.has(page))).map((step) => step.ref)];
 }
 
 /**
- * From the step and the part an agent named for each finding to the core task it belongs to. The part has to be one
- * that was recorded with the step, or the finding has to be in the way there: a new part can not be thought of here.
+ * From where an agent put each finding in the steps on its pages to the core task it belongs to: that of the first step
+ * where it is in a part or on the way. No step before that one can be passed over, and a part has to be one that was
+ * recorded with the step: a new part can not be thought of here.
  */
 export function resolveSteps(findings: unknown[], evaluation: Evaluation, core: CoreTasks): { problems: string[]; findings: unknown[] } {
   const byId = new Map(evaluation.criteria.flatMap((criterion) => criterion.findings).map((finding) => [finding.id, finding]));
@@ -176,20 +186,30 @@ export function resolveSteps(findings: unknown[], evaluation: Evaluation, core: 
     // Not a finding: the check on the weighing says so.
     if (!isObject(entry) || !finding) return entry;
     const at = `findings[${index}] (${finding.id})`;
-    const { step, part } = entry;
-    if (entry["task"] !== undefined) problems.push(`${at}: task is not asked for; name the step, and the core task follows from it`);
-    if (step === null) {
-      if (part !== undefined) problems.push(`${at}: part is only for a finding with a step`);
-      return { ...entry, task: null };
-    }
+    const { part } = entry;
+    for (const name of ["task", "step"]) if (entry[name] !== undefined) problems.push(`${at}: ${name} is not asked for; say under steps where the finding is, and the core task follows from it`);
+    const places = isObject(entry["steps"]) ? entry["steps"] : {};
     const own = stepsFor(finding, core);
-    if (typeof step !== "string" || !(step === TASK_ALL || own.includes(step))) {
-      problems.push(`${at}: step must be ${own.length > 0 ? `one of ${own.join(", ")} (the steps on the pages of this finding), ` : "(no step is on the pages of this finding) "}"${TASK_ALL}" or null`);
-      return { ...entry, task: null };
+    const strange = Object.keys(places).filter((ref) => !own.includes(ref));
+    if (strange.length > 0) problems.push(`${at}: steps names ${strange.join(", ")}; on the pages of this finding are ${own.join(", ")}`);
+    let hit: string | null = null;
+    for (const ref of own) {
+      const place = places[ref];
+      if (!(PLACES as readonly unknown[]).includes(place)) {
+        problems.push(`${at}: steps must say of "${ref}" where the finding is: one of ${PLACES.join(", ")}`);
+        return { ...entry, task: null };
+      }
+      if (place === IN_PART || place === ON_THE_WAY) {
+        hit = ref;
+        break;
+      }
     }
-    const parts = step === TASK_ALL ? core.everywhereNl : steps.get(step)!.partsNl;
-    if (part !== ON_THE_WAY && !(typeof part === "string" && parts.includes(part.trim()))) problems.push(`${at}: part must be, word for word, one of ${[...parts, ON_THE_WAY].map((name) => `"${name}"`).join(", ")}; when the finding is about something else, step is null`);
-    return { ...entry, task: step === TASK_ALL ? TASK_ALL : steps.get(step)!.task };
+    if (hit !== null && places[hit] === IN_PART) {
+      const parts = hit === TASK_ALL ? core.everywhereNl : steps.get(hit)!.partsNl;
+      if (parts.length === 0) problems.push(`${at}: "${hit}" has no parts, so the finding can not be in one`);
+      else if (!(typeof part === "string" && parts.includes(part.trim()))) problems.push(`${at}: part must be, word for word, one of ${parts.map((name) => `"${name}"`).join(", ")}; when the finding is about something else, it is ${"ernaast" satisfies Place}`);
+    } else if (part !== undefined) problems.push(`${at}: part is only for a finding whose first step that counts says ${IN_PART}`);
+    return { ...entry, task: hit === null ? null : hit === TASK_ALL ? TASK_ALL : steps.get(hit)!.task };
   });
   return { problems, findings: resolved };
 }

@@ -109,7 +109,7 @@ export function answerParts(dir: string, proposal: WeighingProposal): void {
     const ids = part.places.flatMap((place) => place.findings.map((entry) => entry.finding));
     const findings = whole.findings
       .filter((entry) => ids.includes(entry.finding))
-      .map(({ task, ...entry }) => (task === null ? { ...entry, step: null } : task === TASK_ALL ? { ...entry, step: TASK_ALL, part: "het hoofdmenu" } : { ...entry, step: `${task}/stap`, part: "het onderdeel" }));
+      .map(({ task, ...entry }) => (task === TASK_ALL ? { ...entry, steps: { [TASK_ALL]: "deel" }, part: "het hoofdmenu" } : { ...entry, steps: Object.fromEntries([TASK_ALL, ...proposal.tasks.map(({ id }) => `${id}/stap`)].map((ref) => [ref, ref === `${task}/stap` ? "deel" : "ernaast"])), ...(task === null ? {} : { part: "het onderdeel" }) }));
     writeFileSync(join(dir, "verdicts", "weging", name), JSON.stringify({ findings, ...(index + 1 === part.of && proposal.together ? { together: proposal.together } : {}) }));
   }
 }

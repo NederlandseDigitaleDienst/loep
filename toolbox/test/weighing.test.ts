@@ -203,13 +203,13 @@ test("a sentence that weighs a group away is refused", () => {
 test("that a group can not finish a core task is said in so many words, and only then", () => {
   const evaluation = weighCase();
   // The highest step is a claim about the task: without the sentence it is refused.
-  assert.match(refused(evaluation, (proposal) => delete proposal.findings[WINDOW_NAME]!.blocksNl), /blocksNl \(a group can not do this and task names a core task: say why that task can not be finished without this part, or set task to null when it can\) is missing/);
+  assert.match(refused(evaluation, (proposal) => delete proposal.findings[WINDOW_NAME]!.blocksNl), /blocksNl \(a group can not do this and the finding is in a step: say why that task can not be finished without this part\) is missing/);
   // Beside the tasks the group still can not use the part. That the tasks work without it is a claim too, and is said.
   const beside = (proposal: WeighingProposal): void => {
     proposal.findings[WINDOW_NAME]!.task = null;
     delete proposal.findings[WINDOW_NAME]!.blocksNl;
   };
-  assert.match(refused(evaluation, beside), /withoutNl \(a group can not do this and task is null: say how the core tasks still work without this part, or name the task that stops\) is missing/);
+  assert.match(refused(evaluation, beside), /withoutNl \(a group can not do this and the finding stops no step: say how the core tasks still work without this part\) is missing/);
   assert.equal(
     refused(evaluation, (proposal) => {
       beside(proposal);
@@ -217,8 +217,8 @@ test("that a group can not finish a core task is said in so many words, and only
     }),
     "",
   );
-  assert.match(refused(evaluation, (proposal) => (proposal.findings[WINDOW_HEADING]!.withoutNl = "Zonder de kop is het venster nog te gebruiken voor het zoeken.")), /withoutNl is only for a finding where a group can not do something \(cannot\) and task is null/);
-  assert.match(refused(evaluation, (proposal) => (proposal.findings[WINDOW_NAME]!.task = null)), /blocksNl is only for a finding where a group can not do something \(cannot\) and task names a core task/);
+  assert.match(refused(evaluation, (proposal) => (proposal.findings[WINDOW_HEADING]!.withoutNl = "Zonder de kop is het venster nog te gebruiken voor het zoeken.")), /withoutNl is only for a finding where a group can not do something \(cannot\) and that stops no step/);
+  assert.match(refused(evaluation, (proposal) => (proposal.findings[WINDOW_NAME]!.task = null)), /blocksNl is only for a finding where a group can not do something \(cannot\) and that is in a step/);
   // A detour at a core task stops nobody.
   assert.match(refused(evaluation, (proposal) => (proposal.findings[WINDOW_HEADING]!.blocksNl = "Zonder kop is het venster niet te vinden voor deze bezoeker.")), /blocksNl is only for a finding where a group can not do something/);
   // The sentence is held to the same rules as the others.
@@ -379,7 +379,6 @@ test("the core tasks name steps with parts, and every page and document stands i
   assert.match(wrong((core) => (core.tasks[0]!.id = "all")), /id "all" is the name for every core task together/);
   assert.match(wrong((core) => (core.tasks[0]!.steps = [])), /tasks\[0\]: steps must be a list of 1 to 6 steps/);
   assert.match(wrong((core) => (core.tasks[0]!.steps[0]!.partsNl = [])), /tasks\[0\]\.steps\[0\]\.partsNl is empty/);
-  assert.match(wrong((core) => (core.tasks[0]!.steps[0]!.partsNl = [ON_THE_WAY])), /"onderweg" is no part/);
   assert.match(wrong((core) => (core.tasks[0]!.steps[0]!.pages = ["P99"])), /"P99" is not a page or document of this run/);
   // A page nobody thought of is a fault; set aside with a reason it is none.
   const without = (core: CoreTasks): void => core.tasks.forEach((task) => (task.steps[0]!.pages = task.steps[0]!.pages.filter((page) => page !== "P02")));
@@ -389,27 +388,37 @@ test("the core tasks name steps with parts, and every page and document stands i
   assert.match(wrong((core) => (core.outside = [{ pages: ["P02"], whyNl: "Voor geen taak nodig." }])), /P02 is in a step as well/);
 });
 
-test("the core task of a finding follows from a recorded step on its page and a recorded part of that step", () => {
+test("the core task of a finding follows from where it is in each step on its pages", () => {
   const evaluation = weighCase();
   const core = coreTasksWith(weighingFor().tasks, evaluation);
   core.tasks[1]!.steps[0]!.pages = ["P02"];
-  const one = (answer: Record<string, unknown>): { problems: string; task: unknown } => {
-    const { problems, findings } = resolveSteps([{ finding: "T-1.4.3-1", ...answer }], evaluation, core);
+  const one = (steps: unknown, more: Record<string, unknown> = {}): { problems: string; task: unknown } => {
+    const { problems, findings } = resolveSteps([{ finding: "T-1.4.3-1", steps, ...more }], evaluation, core);
     return { problems: problems.join("\n"), task: (findings[0] as { task?: unknown }).task };
   };
-  assert.deepEqual(one({ step: "zoeken/stap", part: "het onderdeel" }), { problems: "", task: "zoeken" });
-  assert.deepEqual(one({ step: "zoeken/stap", part: ON_THE_WAY }), { problems: "", task: "zoeken" });
-  assert.deepEqual(one({ step: "all", part: "het hoofdmenu" }), { problems: "", task: "all" });
-  assert.deepEqual(one({ step: null }), { problems: "", task: null });
-  // A part of one's own, a step on another page and a task without a step are refused.
-  assert.match(one({ step: "zoeken/stap", part: "de voet" }).problems, /part must be, word for word, one of "het onderdeel", "onderweg"/);
-  assert.match(one({ step: "zoeken/stap" }).problems, /part must be, word for word/);
-  assert.match(one({ step: "afspraak/stap", part: "het onderdeel" }).problems, /step must be one of zoeken\/stap \(the steps on the pages of this finding\), "all" or null/);
-  assert.match(one({ step: null, part: "het onderdeel" }).problems, /part is only for a finding with a step/);
-  assert.match(one({ task: "zoeken", step: null }).problems, /task is not asked for/);
+  const part = "het onderdeel";
+  assert.deepEqual(one({ all: "ernaast", "zoeken/stap": "deel" }, { part }), { problems: "", task: "zoeken" });
+  assert.deepEqual(one({ all: "ernaast", "zoeken/stap": "onderweg" }), { problems: "", task: "zoeken" });
+  assert.deepEqual(one({ all: "deel" }, { part: "het hoofdmenu" }), { problems: "", task: "all" });
+  // One piece of a part stops nobody, no more than something beside it.
+  assert.deepEqual(one({ all: "ernaast", "zoeken/stap": "stuk" }), { problems: "", task: null });
+  assert.deepEqual(one({ all: "ernaast", "zoeken/stap": "ernaast" }), { problems: "", task: null });
+  // No step is passed over: not one before the step that counts, and none when no step counts.
+  assert.match(one({ "zoeken/stap": "deel" }, { part }).problems, /steps must say of "all" where the finding is: one of stuk, deel, onderweg, ernaast/);
+  assert.match(one({ all: "ernaast" }).problems, /steps must say of "zoeken\/stap"/);
+  assert.match(one({ all: "ernaast", "zoeken/stap": "misschien" }).problems, /steps must say of "zoeken\/stap"/);
+  assert.match(one(undefined).problems, /steps must say of "all"/);
+  // A part of one's own, a step on another page and a step or task the agent picks itself are refused.
+  assert.match(one({ all: "ernaast", "zoeken/stap": "deel" }, { part: "de voet" }).problems, /part must be, word for word, one of "het onderdeel"/);
+  assert.match(one({ all: "ernaast", "zoeken/stap": "deel" }).problems, /part must be, word for word/);
+  assert.match(one({ all: "ernaast", "zoeken/stap": "stuk" }, { part }).problems, /part is only for a finding whose first step that counts says deel/);
+  assert.match(one({ all: "ernaast", "zoeken/stap": "ernaast", "afspraak/stap": "deel" }).problems, /steps names afspraak\/stap; on the pages of this finding are all, zoeken\/stap/);
+  for (const name of ["task", "step"]) assert.match(one({ all: "ernaast", "zoeken/stap": "ernaast" }, { [name]: "zoeken" }).problems, new RegExp(`${name} is not asked for`));
   // The judge may name more pages than the places it points at.
   evaluation.criteria.find((criterion) => criterion.id === "1.4.3")!.findings[0]!.pagesAffected = "gemeten op P01, ook op P02";
-  assert.equal(one({ step: "afspraak/stap", part: "het onderdeel" }).problems, "");
+  assert.deepEqual(one({ all: "ernaast", "zoeken/stap": "stuk", "afspraak/stap": "deel" }, { part }), { problems: "", task: "afspraak" });
+  core.everywhereNl = [];
+  assert.match(one({ all: "deel" }, { part }).problems, /"all" has no parts, so the finding can not be in one/);
 });
 
 test("the core tasks are recorded once, before any finding is given, and stay when the findings change", async () => {
@@ -438,7 +447,7 @@ test("the core tasks are recorded once, before any finding is given, and stay wh
   assert.deepEqual(given(), ["deel-01.json"]);
   const first = JSON.parse(readFileSync(join(dir, "tasks", "weeg", "deel-01.json"), "utf8"));
   assert.deepEqual(first.coreTasks.tasks, JSON.parse(recorded).tasks);
-  assert.deepEqual(first.places[0].findings[0].steps, ["lezen/stap"]);
+  assert.deepEqual(first.places[0].findings[0].steps, ["all", "lezen/stap"]);
   assert.equal(first.places[0].findings[0].firstQuestion, first.questions[0].id);
   assert.deepEqual(first.cases, casesFor(first.places[0].findings[0].criterion.id));
   assert.deepEqual(await weighAsAgent(dir, weighingOf(7)), DONE);
@@ -467,13 +476,19 @@ test("the examples in the task pass the check it describes", () => {
     const finding = evaluation.criteria.flatMap((criterion) => criterion.findings).find(({ criterion }) => String(entry["finding"]).includes(`-${criterion}-`))!;
     finding.observedNl += ` ${(entry["answers"] as { quote?: string }[]).map(({ quote }) => quote ?? "").join(" ")}`;
   }
-  const steps = new Set(core.tasks.flatMap((task) => task.steps.map((step) => `${task.id}/${step.id}`)));
   const findings = answer.findings.map((entry) => {
     const criterion = /-(\d+\.\d+\.\d+)-/.exec(String(entry["finding"]))![1]!;
-    assert.ok(entry["step"] === null || steps.has(String(entry["step"])));
-    return { ...entry, finding: `T-${criterion}-1`, task: entry["step"] === null ? null : String(entry["step"]).split("/")[0] };
+    // The page of the finding is that of the last step the example answers for.
+    const last = Object.keys(entry["steps"] as object).at(-1);
+    const page = core.tasks.flatMap((task) => task.steps.map((step) => ({ ref: `${task.id}/${step.id}`, page: step.pages[0]! }))).find((step) => step.ref === last)!.page;
+    const finding = evaluation.criteria.flatMap((known) => known.findings).find((known) => known.criterion === criterion)!;
+    finding.locations.forEach((location) => (location.page = page));
+    finding.pagesAffected = page;
+    return { ...entry, finding: `T-${criterion}-1` };
   });
-  assert.deepEqual(validateWeighing({ tasks: core.tasks, findings }, evaluation), []);
+  const resolved = resolveSteps(findings, evaluation, core);
+  assert.deepEqual(resolved.problems, []);
+  assert.deepEqual(validateWeighing({ tasks: core.tasks, findings: resolved.findings }, evaluation), []);
 });
 
 test("a weighing sets the severity of each finding, a defect takes the heaviest, and it can be taken back", () => {
