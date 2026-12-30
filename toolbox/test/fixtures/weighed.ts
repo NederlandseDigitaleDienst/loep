@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { checkWeigh, type WeighCheck } from "../../src/commands/weigh.ts";
 import type { Evaluation } from "../../src/lib/evaluation.ts";
 import { EVERYONE, groupsFor } from "../../src/lib/groups.ts";
 import { applyWeighing, criterionGroups, MEASURED_LIMIT, validateWeighing, type Affected, type Weighing, type WeighingProposal } from "../../src/lib/weighing.ts";
@@ -51,4 +54,27 @@ export function weighed(evaluation: Evaluation): Evaluation {
   assert.deepEqual(validateWeighing(proposal, evaluation), []);
   evaluation.weighing = { status: "applied", tasks: WEIGHED_TASKS, together: proposal.together, ...applyWeighing(evaluation, proposal) };
   return evaluation;
+}
+
+const partNames = Array.from({ length: 99 }, (_, index) => `deel-${String(index + 1).padStart(2, "0")}.json`);
+
+/** Write the answers to the parts that were given, as the agent does: the tasks in the first, what works together in the last. */
+export function answerParts(dir: string, proposal: WeighingProposal): void {
+  for (const [index, name] of partNames.entries()) {
+    const input = join(dir, "tasks", "weeg", name);
+    if (!existsSync(input)) return;
+    const part = JSON.parse(readFileSync(input, "utf8")) as { of: number; places: { findings: { finding: string }[] }[] };
+    const ids = part.places.flatMap((place) => place.findings.map((entry) => entry.finding));
+    const findings = proposal.findings.filter((entry) => ids.includes(entry.finding));
+    writeFileSync(join(dir, "verdicts", "weging", name), JSON.stringify({ ...(index === 0 ? { tasks: proposal.tasks } : {}), findings, ...(index + 1 === part.of && proposal.together ? { together: proposal.together } : {}) }));
+  }
+}
+
+/** Answer part after part until the check has no next one or finds a problem. */
+export async function weighAsAgent(dir: string, proposal: WeighingProposal): Promise<WeighCheck> {
+  for (;;) {
+    answerParts(dir, proposal);
+    const check = await checkWeigh(dir);
+    if (check.next === null) return check;
+  }
 }
