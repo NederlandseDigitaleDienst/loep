@@ -9,7 +9,7 @@ import { stepStart, writeManifest } from "../lib/manifest.ts";
 import { readTemplate } from "../lib/templates.ts";
 import { coreTasksInput, coreTasksOf, ON_THE_WAY, PART_WORDS_MAX, PARTS_OF_STEP_MAX, resolveSteps, STEPS_MAX, TASK_WORDS_MAX, TASKS_MAX, TASKS_MIN, validateCoreTasks, type CoreTasks } from "../lib/core-tasks.ts";
 import { readSiteModel } from "../lib/sitemodel.ts";
-import { FIXED_CASES } from "../lib/weighing-cases.ts";
+import { CASE_QUESTIONS, FIRST_QUESTION, FIXED_CASES } from "../lib/weighing-cases.ts";
 import { applyWeighing, clearWeighing, onTheWaySoFar, partInput, PART_MAX, PARTS_PER_AGENT, type StaleReason, TEXT_WORDS_MAX, validateWeighing, weighingInput, weighingParts, WORDS_MAX, WORDS_MIN, type WeighingProposal } from "../lib/weighing.ts";
 import { makeWorkDir } from "../lib/workdir.ts";
 import { readEvaluation, signatureIsCurrent, writeEvaluation } from "./sign.ts";
@@ -154,7 +154,7 @@ function template(): string {
 const CLI_IN_TASK = /node [^\n`]*?[\\/]src[\\/]cli\.ts/g;
 
 /**
- * The hash of the task as the agent got it, with the fixed cases it gets beside it, and without the paths of this run and of the installation.
+ * The hash of the task as the agent got it, with the questions and fixed cases it gets beside it, and without the paths of this run and of the installation.
  * A run that was moved or copied, and a task written by a toolbox installed somewhere else (another
  * version, or the plugin in another folder), have the same task. Every CLI path counts, not only
  * the one of the installation that hashes: check-weigh hashes the task on disk, which an earlier
@@ -165,7 +165,7 @@ async function taskSha256(runDir: string): Promise<string> {
 }
 
 function hashOfTask(runDir: string, text: string): string {
-  return sha256(`${text.split(resolve(runDir)).join("<run>").replace(CLI_IN_TASK, "node <cli>")}\n${canonicalJson(FIXED_CASES)}`);
+  return sha256(`${text.split(resolve(runDir)).join("<run>").replace(CLI_IN_TASK, "node <cli>")}\n${canonicalJson({ FIRST_QUESTION, CASE_QUESTIONS, FIXED_CASES })}`);
 }
 
 /** Whether the weighing in the run counts, and when it does not, why: the causes ask for something else. */

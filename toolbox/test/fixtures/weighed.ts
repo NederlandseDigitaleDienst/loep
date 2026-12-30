@@ -6,13 +6,27 @@ import type { CoreTasks } from "../../src/lib/core-tasks.ts";
 import { pageIndex } from "../../src/lib/defects.ts";
 import type { Evaluation } from "../../src/lib/evaluation.ts";
 import { EVERYONE, groupsFor } from "../../src/lib/groups.ts";
-import { casesFor } from "../../src/lib/weighing-cases.ts";
+import { questionsFor, type GivenAnswer } from "../../src/lib/weighing-cases.ts";
 import { applyWeighing, criterionGroups, MEASURED_LIMIT, TASK_ALL, validateWeighing, type Affected, type Weighing, type WeighingProposal } from "../../src/lib/weighing.ts";
 
 export const WEIGHED_TASKS = [
   { id: "aanvragen", nameNl: "Een vergunning aanvragen" },
   { id: "contact", nameNl: "Contact opnemen" },
 ];
+
+/** The shortest answers for a criterion that lead to this case, or to none. */
+export function answersTo(criterionId: string, wanted: string | null, quote = "een aanhaling"): GivenAnswer[] {
+  const questions = questionsFor(criterionId);
+  const ways: { question: string; given: GivenAnswer[] }[] = [{ question: questions[0]!.id, given: [] }];
+  for (const way of ways) {
+    for (const answer of questions.find((question) => question.id === way.question)!.answers) {
+      const given = [...way.given, { question: way.question, answer: answer.id, ...(answer.quote ? { quote } : {}) }];
+      if (answer.next !== undefined) ways.push({ question: answer.next, given });
+      else if (answer.case === wanted) return given;
+    }
+  }
+  throw new Error(`no answers for ${criterionId} lead to ${String(wanted)}`);
+}
 
 /** The proposal with what a test is not about: no fixed case, and for each group it does not name how that group gets the same. */
 export function complete(proposal: WeighingProposal, evaluation: Evaluation): WeighingProposal {
@@ -25,7 +39,7 @@ export function complete(proposal: WeighingProposal, evaluation: Evaluation): We
       const named = new Set<string>([...entry.affected, ...(entry.unaffected ?? [])].map(({ group }) => group));
       const others = named.has(EVERYONE) ? [] : criterionGroups(criterion).filter((group) => !named.has(group));
       const unaffected = [...(entry.unaffected ?? []), ...others.map((group) => ({ group, sameNl: "Ze krijgen langs de eigen weg hetzelfde." }))];
-      return { ...(casesFor(criterion).length > 0 && !entry.case ? { case: null, whyNoCaseNl: "Geen van de gevallen beschrijft dit gebrek." } : {}), ...entry, ...(unaffected.length > 0 ? { unaffected } : {}) };
+      return { ...(questionsFor(criterion).length > 0 && !entry.answers ? { answers: answersTo(criterion, null), whyNoCaseNl: "Geen van de gevallen beschrijft dit gebrek." } : {}), ...entry, ...(unaffected.length > 0 ? { unaffected } : {}) };
     }),
   };
 }
