@@ -67,6 +67,9 @@ button { min-height: 44px; padding: 0.5rem 1rem; border: 1px solid #1a5632; bord
 .veld input[aria-invalid="true"] { border: 2px solid #a11212; }
 .meldregel { margin: 0.25rem 0 0; color: #a11212; }
 .overzicht { border: 2px solid #a11212; padding: 1rem; }
+.gekozen { border: 1px solid #1a5632; padding: 1rem; overflow-wrap: anywhere; }
+.gekozen dt { font-weight: 700; }
+.gekozen dd { margin: 0 0 0.5rem; }
 .keuze { position: relative; max-width: 24rem; }
 .keuze-vak { display: flex; align-items: center; min-height: 44px; padding: 0.5rem; border: 1px solid #4c5a50; border-radius: 4px; }
 .keuze-vak input { width: 0; height: 0; padding: 0; border: 0; opacity: 0; outline: none; }

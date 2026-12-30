@@ -391,6 +391,28 @@ describe("elk geval in een gewone browser", { concurrency: 4 }, () => {
     assert.ok(knob.circle.width / Math.SQRT2 >= 24 && knob.circle.bottom <= knob.field, "in de ronde knop past een vierkant van 24 pixels, en hij ligt vrij van het veld (2.5.8)");
     await form.close();
 
+    // On both sites: the button promises an overview, so it has to give one (2.4.6), also where the errors are the defect.
+    for (const site of ["clean", "defect"] as const) {
+      const reservation = await open(site, "/reserveren.html");
+      const chosen = reservation.locator("#gekozen");
+      const send = reservation.getByRole("button", { name: "Bekijk het overzicht" });
+      await send.click();
+      assert.equal(await chosen.isVisible(), false, `${site}: met lege velden is er geen overzicht`);
+      await reservation.locator("#naam").fill("Testpersoon");
+      await reservation.locator("#email").fill("test@example.nl");
+      await reservation.locator("#personen").fill("12");
+      await reservation.getByRole("checkbox", { name: "Partytent" }).check();
+      await send.click();
+      assert.deepEqual(await chosen.locator("dt, dd").allInnerTexts(), ["Naam", "Testpersoon", "E-mailadres", "test@example.nl", "Plek", "Niet ingevuld", "Aantal personen", "12", "Extra wensen", "Partytent"], `${site}: het overzicht toont wat de bezoeker koos`);
+      assert.equal(await reservation.getByRole("status").innerText(), "Uw overzicht is klaar. Er is nog niets verstuurd.", `${site}: en dat wordt gemeld (4.1.3)`);
+      await reservation.setViewportSize({ width: 320, height: 640 });
+      assert.ok(await chosen.evaluate((element) => element.getBoundingClientRect().right <= 320 && element.scrollWidth <= element.clientWidth), `${site}: het past op een smal scherm (1.4.10)`);
+      await reservation.locator("#naam").fill("");
+      await send.click();
+      assert.equal(await chosen.isVisible(), false, `${site}: een overzicht van eerdere antwoorden blijft niet staan`);
+      await reservation.close();
+    }
+
     const map = await open("clean", "/kaart.html");
     await map.locator("#lagen input").first().uncheck();
     assert.doesNotMatch((await map.getByRole("img", { name: /lijst onder de kaart/ }).getAttribute("aria-label"))!, /zwemplek/, "de naam van de kaart blijft waar als een laag uit staat (1.1.1, F20)");

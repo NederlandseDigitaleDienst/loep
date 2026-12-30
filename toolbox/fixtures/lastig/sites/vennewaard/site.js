@@ -164,10 +164,29 @@
       event.preventDefault();
       var left = [[name, checkName()], [mail, checkMail()]].filter(function (pair) { return pair[1]; });
       var overview = one('#overzicht');
+      var chosen = one('#gekozen');
+      // What stood there belongs to the answers of before.
+      chosen.hidden = true;
+      one('#klaar').textContent = '';
       overview.hidden = left.length === 0;
       one('ul', overview).innerHTML = left.map(function (pair) { return '<li><a href="#' + pair[0].id + '">' + pair[1] + '</a></li>'; }).join('');
       if (left.length) return overview.focus();
-      one('#klaar').textContent = 'Uw keuze is bewaard op dit apparaat. Er is nog niets verstuurd.';
+      var extras = all('.vinkjes input:checked').map(function (box) { return box.parentNode.textContent.trim(); });
+      var answers = [
+        ['Naam', name.value.trim()],
+        ['E-mailadres', mail.value.trim()],
+        ['Plek', one('#plek').value],
+        ['Aantal personen', one('#personen').value],
+        ['Extra wensen', extras.join(', ')]
+      ];
+      var list = one('dl', chosen);
+      list.textContent = '';
+      answers.forEach(function (answer) {
+        list.appendChild(document.createElement('dt')).textContent = answer[0];
+        list.appendChild(document.createElement('dd')).textContent = answer[1] || 'Niet ingevuld';
+      });
+      chosen.hidden = false;
+      one('#klaar').textContent = 'Uw overzicht is klaar. Er is nog niets verstuurd.';
     });
   }
 
