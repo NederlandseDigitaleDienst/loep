@@ -1,0 +1,1 @@
+Stopt de regie door een storing van het model, zoals een 502, dan wacht loep en gaat het daarna zelf verder. Voorheen eindigde de run dan met een fout, omdat er in die beurt niets veranderde. Duurt de storing langer dan twee uur, dan stopt loep en noemt het de storing.
