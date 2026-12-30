@@ -2,7 +2,27 @@
 
 De weegstap (`weigh`, `check-weigh`, opdracht `templates/weeg.md`) legt per bevinding vast welke groepen bezoekers ze hindert, wat er voor elke groep gebeurt en of bezoekers dit deel nodig hebben voor een kerntaak. De ernst volgt daar met een vaste tabel uit. Zie [docs/methode.md](../../docs/methode.md#ernst-en-eigenaar-van-een-bevinding).
 
+Dit verslag gaat over de stap zoals ze in november 2026 was. Daarna is ze op twee plekken veranderd: de kerntaken liggen één keer per onderzoek vast in `verdicts/kerntaken.json`, en `check-weigh` weigert een weging waarin een groep ontbreekt of die een vast geval tegenspreekt. Wat dat deed, staat in [De meting van 30 december 2026](#de-meting-van-30-december-2026).
+
 Dit verslag zegt wat er op 14 november 2026 is gemeten, in negen ronden, en wat niet. Ronde 9 draaide op de opdracht zoals ze is uitgebracht.
+
+## De meting van 30 december 2026
+
+Gemeten met het lichtere model `vlam-code-vast`, op bestaande evaluaties van twee testsites. Per versie zijn dezelfde bevindingen twee keer gewogen, en met de laatste versie drie keer: weging 1 en 2 met dezelfde kerntaken, weging 3 met kerntaken die opnieuw zijn gemaakt. De tabel telt per paar hoeveel bevindingen dezelfde ernst kregen, en bij hoeveel de ernst twee of drie treden verschilt.
+
+| Versie | Paar | Lindewaard (113) | Twee of meer | Hollerwoude (54) | Twee of meer |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 0.51.0 | 1 en 2 | 98 | 4 | 51 | 1 |
+| Alleen meer vaste gevallen in de opdracht | 1 en 2 | 104 | 1 | 50 | 2 |
+| Vaste kerntaken, elke groep, afgedwongen gevallen | 1 en 2, zelfde kerntaken | 105 | 4 | 51 | 1 |
+| Dezelfde versie | 1 en 3, andere kerntaken | 101 | 3 | 51 | 0 |
+| Dezelfde versie | 2 en 3, andere kerntaken | 103 | 3 | 50 | 1 |
+
+**Dit toont niet aan dat de ernst stabieler werd.** Op Lindewaard kwamen er zeven gelijke bij, maar van de twee eerdere versies is er maar één paar, en de vaste gevallen zijn mede op die site geschreven. Op Hollerwoude, waar ze niet voor zijn geschreven, veranderde er niets. Grote verschillen werden op geen van beide sites zeldzamer.
+
+Met dezelfde kerntaken komen zeven van de acht verschillen op Lindewaard doordat de agents een ander vast geval kozen. Meestal paste maar één van de twee goed bij de bevinding. Met andere kerntaken verschuiven er bevindingen omdat de ene lijst een stap heeft die de andere mist, zoals voor afval sorteren of voor video.
+
+Een weging kostte 12 à 13 minuten en 2 agents op Hollerwoude (was 34 en 16 minuten, 4 agents), en 17 tot 23 minuten en 4 à 5 agents op Lindewaard (de versie ervoor 27 à 29 minuten, 5 en 7 agents).
 
 ## Wat is gemeten en wat niet
 

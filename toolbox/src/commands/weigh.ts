@@ -7,7 +7,10 @@ import type { Evaluation } from "../lib/evaluation.ts";
 import { GROUPS } from "../lib/groups.ts";
 import { stepStart, writeManifest } from "../lib/manifest.ts";
 import { readTemplate } from "../lib/templates.ts";
-import { applyWeighing, clearWeighing, onTheWaySoFar, PART_MAX, PARTS_PER_AGENT, type StaleReason, TASK_WORDS_MAX, TASKS_MAX, TASKS_MIN, TEXT_WORDS_MAX, validateWeighing, weighingInput, weighingParts, WORDS_MAX, WORDS_MIN, type WeighingProposal } from "../lib/weighing.ts";
+import { coreTasksInput, coreTasksOf, ON_THE_WAY, PART_WORDS_MAX, PARTS_OF_STEP_MAX, resolveSteps, STEPS_MAX, TASK_WORDS_MAX, TASKS_MAX, TASKS_MIN, validateCoreTasks, type CoreTasks } from "../lib/core-tasks.ts";
+import { readSiteModel } from "../lib/sitemodel.ts";
+import { FIXED_CASES } from "../lib/weighing-cases.ts";
+import { applyWeighing, clearWeighing, onTheWaySoFar, partInput, PART_MAX, PARTS_PER_AGENT, type StaleReason, TEXT_WORDS_MAX, validateWeighing, weighingInput, weighingParts, WORDS_MAX, WORDS_MIN, type WeighingProposal } from "../lib/weighing.ts";
 import { makeWorkDir } from "../lib/workdir.ts";
 import { readEvaluation, signatureIsCurrent, writeEvaluation } from "./sign.ts";
 import { cliCall } from "../lib/commands.ts";
@@ -21,6 +24,15 @@ const DIVISION = join(TASK_DIR, "verdeling.json");
 const PARTS = join("verdicts", "weging");
 const PROPOSAL = join("verdicts", "weging.json");
 const STAMP = join("verdicts", "weging.stamp.json");
+/**
+ * The core tasks of the site, as check-weigh recorded them. They stand outside the parts, because they outlive them:
+ * other findings or another task text start the parts again, and the tasks a visitor comes for stay the same.
+ */
+const CORE_TASKS = join("verdicts", "kerntaken.json");
+const CORE_NAME = "kerntaken.json";
+/** What the agent gets to make them from, and where it writes them. */
+const CORE_INPUT = join(TASK_DIR, CORE_NAME);
+const CORE_ANSWER = join(PARTS, CORE_NAME);
 /** What versions up to 0.50.0 wrote beside these. */
 const OLDER = [join(TASK_DIR, "invoer.json"), join("verdicts", "weging.delen.json")];
 
@@ -29,15 +41,20 @@ const OLDER = [join(TASK_DIR, "invoer.json"), join("verdicts", "weging.delen.jso
  * before it passes. A model that has all findings in front of it thinks about all of them in one turn: with 56 to
  * 117 findings vlam-code-vast spent the 32,000 tokens of its answer on thinking nine times in a row and wrote
  * nothing, although the task told it to write its answer in parts. What is not there yet it cannot think about,
- * and an agent that stops halfway leaves its parts for the next one. After PARTS_PER_AGENT parts it is asked to stop,
- * because its conversation grows with every part.
+ * and an agent that stops halfway leaves its parts for the next one. After PARTS_PER_AGENT parts it has to stop,
+ * because its conversation grows with every part. Asking was not enough: an agent went on for twelve parts. So the
+ * next part is not there until a new agent has started.
  */
 interface Division {
   inputSha256: string;
   /** Of the task without the paths of this run, as in the stamp. */
   promptSha256: string;
+  /** Of the core tasks the parts were given with; absent as long as there are none. */
+  coreTasksSha256?: string;
   /** Since when this task stands, so the agents that tried it can be counted. */
   since: string;
+  /** Where the last agent had to stop: after how many parts, and how many agents had started by then. */
+  handedOver?: { after: number; agents: number };
   /** Per part the ids of its findings. */
   parts: string[][];
 }
@@ -56,11 +73,33 @@ function givenParts(runDir: string, division: Division): number {
   return given;
 }
 
-/** The last part also gets what the parts before it leave on the way to each task: `before` is their weighing. */
-function givePart(runDir: string, evaluation: Evaluation, index: number, before?: WeighingProposal): Promise<string> {
-  const parts = weighingParts(evaluation);
-  return writeJson(join(runDir, inputPath(index)), { ...parts[index]!.input, ...(before && index === parts.length - 1 ? { soFar: onTheWaySoFar(evaluation, before) } : {}) });
+/**
+ * Whether the part after `answered` waits for a new agent. The first time that is asked at such a point, it is
+ * written down with the number of agents so far; the part is there once that number has grown. Without a log of
+ * any agent nobody can see a new one start, and then the stop is only asked for, once.
+ */
+async function waitsForNewAgent(runDir: string, division: Division, answered: number): Promise<boolean> {
+  if (answered === 0 || answered % PARTS_PER_AGENT !== 0) return false;
+  const agents = agentsSince(runDir, division.since);
+  if (division.handedOver?.after === answered) return agents > 0 && agents <= division.handedOver.agents;
+  division.handedOver = { after: answered, agents };
+  await writeJson(join(runDir, DIVISION), division);
+  return true;
 }
+
+/** The last part also gets what the parts before it leave on the way to each task: `before` is their weighing. */
+function givePart(runDir: string, evaluation: Evaluation, core: CoreTasks, index: number, before?: WeighingProposal): Promise<string> {
+  const last = index === weighingParts(evaluation).length - 1;
+  return writeJson(join(runDir, inputPath(index)), { ...partInput(evaluation, core, index), ...(before && last ? { soFar: onTheWaySoFar(evaluation, before) } : {}) });
+}
+
+/** The recorded core tasks, when they are there and fit the pages of this run. Otherwise they are made again. */
+async function recordedCoreTasks(runDir: string, evaluation: Evaluation): Promise<CoreTasks | undefined> {
+  if (!existsSync(join(runDir, CORE_TASKS))) return undefined;
+  const recorded = await readJson<unknown>(join(runDir, CORE_TASKS)).catch(() => undefined);
+  return validateCoreTasks(recorded, evaluation).length === 0 ? coreTasksOf(recorded as CoreTasks) : undefined;
+}
+const coreTasksSha256 = (core: CoreTasks | undefined): string | undefined => (core === undefined ? undefined : sha256(canonicalJson(core)));
 
 /** The work folder of the agent that weighs the findings. */
 const WEIGH_WORK = "weeg";
@@ -69,6 +108,7 @@ const WEIGH_WORK = "weeg";
 interface WeighStamp {
   inputSha256: string;
   promptSha256: string;
+  coreTasksSha256: string;
   proposalSha256: string;
   stampedAt: string;
 }
@@ -103,6 +143,7 @@ const STALE_NL: Record<StaleReason, string> = {
   unchecked: "Er staat een weging die check-weigh niet heeft goedgekeurd, of die daarna is gewijzigd.",
   findings: "De weging is gemaakt voor andere bevindingen dan deze.",
   task: "De weging is gemaakt met een andere versie van de opdracht.",
+  "core-tasks": "De weging is gemaakt met andere kerntaken dan er nu vastliggen.",
 };
 
 function template(): string {
@@ -113,7 +154,7 @@ function template(): string {
 const CLI_IN_TASK = /node [^\n`]*?[\\/]src[\\/]cli\.ts/g;
 
 /**
- * The hash of the task as the agent got it, without the paths of this run and of the installation.
+ * The hash of the task as the agent got it, with the fixed cases it gets beside it, and without the paths of this run and of the installation.
  * A run that was moved or copied, and a task written by a toolbox installed somewhere else (another
  * version, or the plugin in another folder), have the same task. Every CLI path counts, not only
  * the one of the installation that hashes: check-weigh hashes the task on disk, which an earlier
@@ -124,30 +165,27 @@ async function taskSha256(runDir: string): Promise<string> {
 }
 
 function hashOfTask(runDir: string, text: string): string {
-  return sha256(text.split(resolve(runDir)).join("<run>").replace(CLI_IN_TASK, "node <cli>"));
+  return sha256(`${text.split(resolve(runDir)).join("<run>").replace(CLI_IN_TASK, "node <cli>")}\n${canonicalJson(FIXED_CASES)}`);
 }
 
-async function currentStamp(runDir: string, inputSha256: string): Promise<Omit<WeighStamp, "stampedAt"> | null> {
-  if (!existsSync(join(runDir, PROPOSAL)) || !existsSync(join(runDir, TASK))) return null;
-  return { inputSha256, promptSha256: await taskSha256(runDir), proposalSha256: await sha256File(join(runDir, PROPOSAL)) };
-}
-
-/** Whether the weighing in the run counts, and when it does not, why: the three causes ask for something else. */
-async function standing(runDir: string, inputSha256: string): Promise<"none" | "current" | StaleReason> {
+/** Whether the weighing in the run counts, and when it does not, why: the causes ask for something else. */
+async function standing(runDir: string, inputSha256: string, core: CoreTasks | undefined): Promise<"none" | "current" | StaleReason> {
   if (!existsSync(join(runDir, PROPOSAL))) return "none";
   if (!existsSync(join(runDir, STAMP))) return "unchecked";
   const stamp = await readJson<WeighStamp>(join(runDir, STAMP));
   if (stamp.proposalSha256 !== (await sha256File(join(runDir, PROPOSAL)))) return "unchecked";
   if (stamp.inputSha256 !== inputSha256) return "findings";
-  return stamp.promptSha256 === (await taskSha256(runDir)) ? "current" : "task";
+  if (stamp.promptSha256 !== (await taskSha256(runDir))) return "task";
+  return stamp.coreTasksSha256 === coreTasksSha256(core) ? "current" : "core-tasks";
 }
 
 /**
- * Write the fixed prompt of the step and the first part of its input. Nothing here decides anything. The same
- * findings and the same task text leave the parts that are there as they are; anything else starts again, and
- * the parts of the earlier attempt go: a weighing that was complete is still in PROPOSAL.
+ * Write the fixed prompt of the step and what the agent starts with: the core tasks to make, or the first part when
+ * they are recorded. Nothing here decides anything. The same findings, core tasks and task text leave the parts that
+ * are there as they are; anything else starts again, and the parts of the earlier attempt go: a weighing that was
+ * complete is still in PROPOSAL.
  */
-async function writeTask(runDir: string, evaluation: Evaluation): Promise<Division> {
+async function writeTask(runDir: string, evaluation: Evaluation, core: CoreTasks | undefined): Promise<Division> {
   const absoluteRun = resolve(runDir);
   const cli = resolve(new URL("../cli.ts", import.meta.url).pathname);
   const parts = weighingParts(evaluation);
@@ -164,6 +202,10 @@ async function writeTask(runDir: string, evaluation: Evaluation): Promise<Divisi
     tasksMin: String(TASKS_MIN),
     tasksMax: String(TASKS_MAX),
     taskWords: String(TASK_WORDS_MAX),
+    stepsMax: String(STEPS_MAX),
+    partsOfStepMax: String(PARTS_OF_STEP_MAX),
+    partWords: String(PART_WORDS_MAX),
+    onTheWay: ON_THE_WAY,
     wordsMin: String(WORDS_MIN),
     wordsMax: String(WORDS_MAX),
     textMax: String(TEXT_WORDS_MAX),
@@ -178,20 +220,22 @@ async function writeTask(runDir: string, evaluation: Evaluation): Promise<Divisi
   const inputSha256 = sha256(canonicalJson(weighingInput(evaluation)));
   const promptSha256 = hashOfTask(runDir, text);
   const earlier = await readDivision(runDir);
-  const same = earlier !== undefined && earlier.inputSha256 === inputSha256 && earlier.promptSha256 === promptSha256;
-  const division: Division = same ? earlier : { inputSha256, promptSha256, since: new Date().toISOString(), parts: parts.map((part) => part.findings) };
+  const coreSha256 = coreTasksSha256(core);
+  const same = earlier !== undefined && earlier.inputSha256 === inputSha256 && earlier.promptSha256 === promptSha256 && earlier.coreTasksSha256 === coreSha256;
+  const division: Division = same ? earlier : { inputSha256, promptSha256, ...(coreSha256 ? { coreTasksSha256: coreSha256 } : {}), since: new Date().toISOString(), parts: parts.map((part) => part.findings) };
   if (!same) {
     await clearParts(runDir);
     await writeJson(join(runDir, DIVISION), division);
   }
-  if (!existsSync(join(runDir, inputPath(0)))) await givePart(runDir, evaluation, 0);
+  if (core === undefined) await writeJson(join(runDir, CORE_INPUT), coreTasksInput(evaluation, await readSiteModel(runDir)));
+  else if (!existsSync(join(runDir, inputPath(0)))) await givePart(runDir, evaluation, core, 0);
   // The agent writes its answer here; the directory has to exist before it does.
   await mkdir(join(runDir, PARTS), { recursive: true });
   return division;
 }
 
 async function clearParts(runDir: string): Promise<void> {
-  for (const [dir, ours] of [[TASK_DIR, /^deel-\d+\.json$/], [PARTS, /\.json$/]] as const) {
+  for (const [dir, ours] of [[TASK_DIR, /^(?:deel-\d+|kerntaken)\.json$/], [PARTS, /\.json$/]] as const) {
     const path = join(runDir, dir);
     if (existsSync(path)) for (const name of await readdir(path)) if (ours.test(name)) await rm(join(path, name));
   }
@@ -210,10 +254,13 @@ export async function weighInto(runDir: string, evaluation: Evaluation): Promise
   // Nothing to weigh: no task, so nobody starts an agent for an empty list.
   if (findings === 0) return none;
   // Weighed with every finding the agents gave: a finding a person withdrew leaves the weighing of the others as it was (#339).
-  const division = await writeTask(runDir, withWithdrawn(evaluation));
-  const state = await standing(runDir, division.inputSha256);
-  // The last part given is the one that did not pass yet: once it does, the weighing stands.
-  const tried = { attempts: agentsSince(runDir, division.since), partsDone: givenParts(runDir, division) - 1, parts: division.parts.length };
+  const whole = withWithdrawn(evaluation);
+  const core = await recordedCoreTasks(runDir, whole);
+  const division = await writeTask(runDir, whole, core);
+  const state = await standing(runDir, division.inputSha256, core);
+  // The last part given is the one that did not pass yet, unless the next one waits for a new agent.
+  const given = givenParts(runDir, division);
+  const tried = { attempts: agentsSince(runDir, division.since), partsDone: division.handedOver?.after === given ? given : Math.max(0, given - 1), parts: division.parts.length };
   const answered = division.parts.every((_ids, index) => existsSync(join(runDir, answerPath(index))));
   // A weighing of before this task does not hide that an agent tried this one and did not finish it.
   if (state === "none" || (state !== "current" && !answered && (state === "unchecked" || tried.attempts > 0))) {
@@ -260,17 +307,19 @@ function agentsSince(runDir: string, since: string): number {
   return readdirSync(dir).filter((name) => /^\d{8}T\d{6}Z-tasks-weeg-taak(?:-\d+)?\.log$/.test(name) && name.slice(0, from.length) >= from).length;
 }
 
-/** The keys an answer may hold: the lists of the whole weighing. */
-const PART_KEYS = ["tasks", "findings", "together"] as const;
+/** The keys an answer may hold: the lists of the weighing. */
+const PART_KEYS = ["findings", "together"] as const;
 type PartKey = (typeof PART_KEYS)[number];
 
 /** Read the answers to the parts given so far. Names of files and lists that cannot be right are problems. */
 async function readAnswers(runDir: string, division: Division, given: number): Promise<{ problems: string[]; whole: Record<PartKey, unknown[]>; origin: ({ path: string } & Record<PartKey, number>)[] }> {
   const problems: string[] = [];
-  const whole: Record<PartKey, unknown[]> = { tasks: [], findings: [], together: [] };
+  const whole: Record<PartKey, unknown[]> = { findings: [], together: [] };
   const origin: ({ path: string } & Record<PartKey, number>)[] = [];
   const dir = join(runDir, PARTS);
   const expected = new Set(division.parts.slice(0, given).map((_ids, index) => partName(index)));
+  // The answer with the core tasks stays where the agent wrote it; what counts is the record check-weigh made of it.
+  expected.add(CORE_NAME);
   for (const name of existsSync(dir) ? await readdir(dir) : []) if (name.endsWith(".json") && !expected.has(name)) problems.push(`${join(PARTS, name)} answers no part that was given; the parts so far are ${[...expected].join(", ")}`);
   for (const [index, ids] of division.parts.slice(0, given).entries()) {
     const path = answerPath(index);
@@ -289,14 +338,13 @@ async function readAnswers(runDir: string, division: Division, given: number): P
       problems.push(`${path} is not a JSON object with "findings"`);
       continue;
     }
-    const counts = { path, tasks: 0, findings: 0, together: 0 };
+    const counts = { path, findings: 0, together: 0 };
     for (const [key, value] of Object.entries(part)) {
-      if (!(PART_KEYS as readonly string[]).includes(key)) problems.push(`${path} has "${key}"; an answer holds only "tasks", "findings" and "together"`);
+      if (!(PART_KEYS as readonly string[]).includes(key)) problems.push(key === "tasks" ? `${path}: the core tasks are recorded in ${CORE_TASKS} and stay as they are; leave "tasks" out` : `${path} has "${key}"; an answer holds only "findings" and "together"`);
       else if (!Array.isArray(value)) problems.push(`${path}: "${key}" is not a list`);
       else {
         whole[key as PartKey].push(...(value as unknown[]));
         counts[key as PartKey] = value.length;
-        if (key === "tasks" && index > 0 && value.length > 0) problems.push(`${path}: the core tasks stand once, in ${answerPath(0)}; add a task there`);
         if (key === "together" && index < division.parts.length - 1 && value.length > 0) problems.push(`${path}: together belongs in the last part, ${answerPath(division.parts.length - 1)}, when every finding was weighed`);
         if (key === "findings") for (const entry of value as unknown[]) {
           const id = entry !== null && typeof entry === "object" ? (entry as { finding?: unknown }).finding : undefined;
@@ -312,7 +360,7 @@ async function readAnswers(runDir: string, division: Division, given: number): P
 /** Name the part a problem stands in: "findings[37]" becomes "verdicts/weging/deel-04.json findings[7]". */
 function inParts(problems: string[], origin: ({ path: string } & Record<PartKey, number>)[]): string[] {
   return problems.map((problem) =>
-    problem.replace(/^(tasks|findings|together)\[(\d+)\]/, (match, key: PartKey, at: string) => {
+    problem.replace(/^(findings|together)\[(\d+)\]/, (match, key: PartKey, at: string) => {
       let index = Number(at);
       for (const part of origin) {
         if (index < part[key]) return `${part.path} ${key}[${index}]`;
@@ -325,12 +373,30 @@ function inParts(problems: string[], origin: ({ path: string } & Record<PartKey,
 
 export interface WeighCheck {
   problems: string[];
-  /** The next part to weigh, when everything so far passes and the weighing is not complete. */
-  next: { input: string; output: string; number: number; of: number; /** The agent that got here stops, and a new one weighs this part. */ handOver: boolean } | null;
+  /** What to do next, when everything so far passes and the weighing is not complete: a part to weigh, or with number 0 the core tasks to record. */
+  next: { input: string; output: string; number: number; of: number; /** The agent that got here stops; `input` is not there until a new one has started. */ handOver: boolean } | null;
+}
+
+/** Record the core tasks the agent wrote, or say what is wrong with them or that they are still to be made. */
+async function recordCoreTasks(runDir: string, evaluation: Evaluation, division: Division): Promise<CoreTasks | WeighCheck> {
+  if (!existsSync(join(runDir, CORE_ANSWER))) return { problems: [], next: { input: resolve(runDir, CORE_INPUT), output: resolve(runDir, CORE_ANSWER), number: 0, of: division.parts.length, handOver: false } };
+  let answer: unknown;
+  try {
+    answer = await readJson<unknown>(join(runDir, CORE_ANSWER));
+  } catch (error) {
+    return { problems: [`cannot read ${CORE_ANSWER}: ${(error as Error).message}`], next: null };
+  }
+  const problems = validateCoreTasks(answer, evaluation);
+  if (problems.length > 0) return { problems: problems.map((problem) => `${CORE_ANSWER} ${problem}`), next: null };
+  const core = coreTasksOf(answer as CoreTasks);
+  await writeJson(join(runDir, CORE_TASKS), core);
+  division.coreTasksSha256 = coreTasksSha256(core)!;
+  await writeJson(join(runDir, DIVISION), division);
+  return core;
 }
 
 /**
- * Validate the answers to the parts given so far. When they pass, give the next part; after the last one put
+ * Validate the core tasks and the answers to the parts given so far. When they pass, give the next part; after the last one put
  * the answers together into PROPOSAL and stamp it.
  */
 export async function checkWeigh(runDir: string): Promise<WeighCheck> {
@@ -342,22 +408,32 @@ export async function checkWeigh(runDir: string): Promise<WeighCheck> {
   // Whatever stood before was about answers that may have changed since.
   await rm(join(runDir, STAMP), { force: true });
   if (canonicalJson(division.parts) !== canonicalJson(weighingParts(evaluation).map((part) => part.findings))) return { problems: [`${DIVISION} was made by another version of loep; run "weigh" first`], next: null };
+  let core = await recordedCoreTasks(runDir, evaluation);
+  if (division.coreTasksSha256 !== coreTasksSha256(core)) return { problems: [`${CORE_TASKS} is not the one the parts were given with; run "weigh" to start the parts again`], next: null };
+  if (core === undefined) {
+    const recorded = await recordCoreTasks(runDir, evaluation, division);
+    if ("problems" in recorded) return recorded;
+    core = recorded;
+  }
   const given = givenParts(runDir, division);
   // The last part given is still to be weighed: that is no fault, and a new agent starts there.
   const open = given > 0 && !existsSync(join(runDir, answerPath(given - 1)));
   const answered = open ? given - 1 : given;
   const { problems, whole, origin } = await readAnswers(runDir, division, answered);
   if (problems.length > 0) return { problems, next: null };
-  const proposal = { tasks: whole.tasks, findings: whole.findings, ...(whole.together.length > 0 ? { together: whole.together } : {}) };
-  const wrong = answered === 0 ? [] : validateWeighing(proposal, evaluation, new Set(division.parts.slice(0, answered).flat()));
+  const resolved = resolveSteps(whole.findings, evaluation, core);
+  const proposal = { tasks: core.tasks, findings: resolved.findings, ...(whole.together.length > 0 ? { together: whole.together } : {}) };
+  const wrong = answered === 0 ? [] : [...resolved.problems, ...validateWeighing(proposal, evaluation, new Set(division.parts.slice(0, answered).flat()))];
   if (wrong.length > 0) return { problems: inParts(wrong, origin), next: null };
   if (answered < division.parts.length) {
+    const handOver = !open && (await waitsForNewAgent(runDir, division, answered));
     // Also when it was given before: an answer to an earlier part may have changed since.
-    await givePart(runDir, evaluation, answered, proposal as WeighingProposal);
+    if (!handOver) await givePart(runDir, evaluation, core, answered, proposal as WeighingProposal);
     const next = { input: resolve(runDir, inputPath(answered)), output: resolve(runDir, answerPath(answered)), number: answered + 1, of: division.parts.length };
-    return { problems: [], next: { ...next, handOver: !open && answered % PARTS_PER_AGENT === 0 } };
+    return { problems: [], next: { ...next, handOver } };
   }
   await writeJson(join(runDir, PROPOSAL), proposal);
-  await writeJson(join(runDir, STAMP), { ...(await currentStamp(runDir, inputSha256)), stampedAt: new Date().toISOString() });
+  const stamp: WeighStamp = { inputSha256, promptSha256: await taskSha256(runDir), coreTasksSha256: coreTasksSha256(core)!, proposalSha256: await sha256File(join(runDir, PROPOSAL)), stampedAt: new Date().toISOString() };
+  await writeJson(join(runDir, STAMP), stamp);
   return { problems: [], next: null };
 }

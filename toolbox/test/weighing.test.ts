@@ -8,12 +8,14 @@ import { canonicalJson, readJson } from "../src/lib/canonical.ts";
 import { mergeFindings } from "../src/lib/defects.ts";
 import { summarise, type Evaluation, type ReportFinding } from "../src/lib/evaluation.ts";
 import { EVERYONE, GROUP_IDS, GROUPS, groupLabelNl, groupsFor } from "../src/lib/groups.ts";
-import { applyWeighing, clearWeighing, criterionGroups, PART_MAX, PARTS_PER_AGENT, severityOf, validateWeighing, weighingInput, weighingParts, type Affected, type Weighing, type WeighingProposal } from "../src/lib/weighing.ts";
+import { ON_THE_WAY, resolveSteps, validateCoreTasks, type CoreTasks } from "../src/lib/core-tasks.ts";
+import { casesFor, FIXED_CASES } from "../src/lib/weighing-cases.ts";
+import { applyWeighing, clearWeighing, criterionGroups, MEASURED_LIMIT, PART_MAX, PARTS_PER_AGENT, severityOf, validateWeighing, weighingInput, weighingParts, type Affected, type Weighing, type WeighingProposal } from "../src/lib/weighing.ts";
 import { renderHtml } from "../src/lib/report-html.ts";
 import { renderMarkdown } from "../src/lib/report-markdown.ts";
 import { CRITERIA } from "../src/lib/wcag.ts";
 import { exampleEvaluation } from "./fixtures/example-evaluation.ts";
-import { answerParts, weighAsAgent } from "./fixtures/weighed.ts";
+import { answerParts, complete, coreTasksWith, weighAsAgent } from "./fixtures/weighed.ts";
 import { tempDir } from "./temp-dir.ts";
 
 type Draft = Partial<ReportFinding> & { where: string };
@@ -93,7 +95,7 @@ const LOGO = 3;
 const refused = (evaluation: Evaluation, change: (proposal: WeighingProposal) => void): string => {
   const proposal = weighingFor();
   change(proposal);
-  return validateWeighing(proposal, evaluation).join("\n");
+  return validateWeighing(complete(proposal, evaluation), evaluation).join("\n");
 };
 
 test("every criterion loep evaluates names the groups it is essential for, and says where that comes from", () => {
@@ -133,18 +135,14 @@ test("the severity follows from the heaviest consequence, and a core task makes 
 test("a weighing names every finding once, with groups that exist and what happens to them", () => {
   const evaluation = weighCase();
   assert.equal(evaluation.defects!.length, 3, "the window is one defect under two criteria");
-  assert.deepEqual(validateWeighing(weighingFor(), evaluation), []);
+  assert.deepEqual(validateWeighing(complete(weighingFor(), evaluation), evaluation), []);
   assert.deepEqual(validateWeighing({ findings: [] }, evaluation), ['the weighing must be a JSON object with a list "tasks" and a list "findings"']);
 
   assert.match(refused(evaluation, (proposal) => proposal.findings.pop()), /finding T-2\.5\.3-1 is not weighed; every finding must be named exactly once/);
   assert.match(refused(evaluation, (proposal) => proposal.findings.push(proposal.findings[0]!)), /is already in findings\[0\]; a finding is weighed once/);
   assert.match(refused(evaluation, (proposal) => (proposal.findings[0]!.finding = "T-9.9.9-1")), /"T-9\.9\.9-1" is not a finding of this evaluation/);
-  assert.match(refused(evaluation, (proposal) => (proposal.tasks = [])), /tasks must name 1 to 8 core tasks/);
-  assert.match(refused(evaluation, (proposal) => (proposal.tasks[1]!.id = "zoeken")), /id "zoeken" is used twice/);
-  assert.match(refused(evaluation, (proposal) => (proposal.tasks[0]!.id = "Iets Zoeken")), /tasks\[0\]: id must be a short name/);
   assert.match(refused(evaluation, (proposal) => (proposal.findings[0]!.task = "betalen")), /task must be the id of one of the tasks, "all" for every core task, or null/);
   assert.equal(refused(evaluation, (proposal) => (proposal.findings[0]!.task = "all")), "", "a part on every page belongs to every core task");
-  assert.match(refused(evaluation, (proposal) => (proposal.tasks[1]!.id = "all")), /id "all" is the name for every core task together/);
   assert.match(refused(evaluation, (proposal) => (proposal.findings[0]!.affected[0]!.group = "blind" as never)), /group must be one of no-vision, .* or everyone/);
   assert.match(refused(evaluation, (proposal) => (proposal.findings[0]!.affected[0]!.consequence = "none" as never)), /consequence must be one of cannot, detour, effort/);
   assert.match(refused(evaluation, (proposal) => proposal.findings[0]!.affected.push(affected("no-vision", "detour"))), /group "no-vision" is named twice/);
@@ -251,23 +249,176 @@ test("a quotation in a sentence has to stand in the finding: the step sees no pa
   assert.equal(refused(evaluation, (proposal) => (proposal.findings[WINDOW_NAME]!.affected[0]!.textNl = "Zo'n venster zonder naam is op alle pagina's hetzelfde.")), "");
 });
 
-test("that no group is hindered is said per group the criterion is essential for, and never at a measured limit", () => {
+test("something is said about every group the standard names for the criterion", () => {
   const evaluation = weighCase();
-  assert.match(refused(evaluation, (proposal) => delete proposal.findings[LOGO]!.unaffected), /affected is empty; name a group and what happens to it, or say under unaffected for each of limited-manipulation, limited-reach how that group gets the same/);
-  assert.match(refused(evaluation, (proposal) => proposal.findings[LOGO]!.unaffected!.pop()), /unaffected does not say how "limited-reach" gets the same, and 2.5.3 is essential for that group/);
-  assert.match(refused(evaluation, (proposal) => (proposal.findings[0]!.unaffected = [{ group: "no-vision", sameNl: "Hoort de titel van het venster gewoon voorlezen." }])), /unaffected is only for a finding without affected groups/);
-  assert.match(refused(evaluation, (proposal) => proposal.findings[LOGO]!.unaffected!.push({ ...proposal.findings[LOGO]!.unaffected![0]! })), /unaffected\[2\]: group "limited-manipulation" is named twice/);
+  const raw = (change: (proposal: WeighingProposal) => void): string => {
+    const proposal = complete(weighingFor(), evaluation);
+    change(proposal);
+    return validateWeighing(proposal, evaluation).join("\n");
+  };
+  assert.equal(raw(() => {}), "");
+  // A group that is left out is a fault, whether another group is hindered or none.
+  assert.match(raw((proposal) => delete proposal.findings[WINDOW_NAME]!.unaffected), /\(T-4\.1\.2-1\): nothing is said about "low-vision", "limited-manipulation"; the standard names these groups for 4\.1\.2/);
+  assert.match(raw((proposal) => proposal.findings[LOGO]!.unaffected!.pop()), /nothing is said about "cognitive"; the standard names this group for 2\.5\.3/);
+  // Each group stands in one of the two lists, once.
+  assert.match(raw((proposal) => proposal.findings[WINDOW_NAME]!.unaffected!.push({ group: "no-vision", sameNl: "Hoort de titel van het venster gewoon voorlezen." })), /group "no-vision" is under affected as well/);
+  assert.match(raw((proposal) => proposal.findings[LOGO]!.unaffected!.push({ ...proposal.findings[LOGO]!.unaffected![0]! })), /unaffected\[3\]: group "limited-manipulation" is named twice/);
+  // What goes wrong for everyone says something about each of them.
+  assert.equal(raw((proposal) => { proposal.findings[LINK]!.affected = [affected(EVERYONE, "effort")]; delete proposal.findings[LINK]!.unaffected; }), "");
+  assert.match(raw((proposal) => (proposal.findings[LINK]!.affected = [affected(EVERYONE, "effort")])), /unaffected can not stand next to "everyone"/);
   // Contrast below the limit hinders by the standard's own measure.
-  assert.match(
-    refused(evaluation, (proposal) => {
-      proposal.findings[LINK]!.affected = [];
-      proposal.findings[LINK]!.unaffected = [
-        { group: "low-vision", sameNl: "De link is nog net te lezen op deze achtergrond." },
-        { group: "no-color", sameNl: "De link is nog net te lezen op deze achtergrond." },
-      ];
-    }),
-    /affected is empty, but 1.4.3 sets a measured limit; name the group and what happens to it/,
-  );
+  assert.match(refused(evaluation, (proposal) => (proposal.findings[LINK]!.affected = [])), /affected is empty, but 1\.4\.3 sets a measured limit; name the group and what happens to it/);
+});
+
+test("the fixed cases name criteria and groups that exist, and no case speaks for a criterion it does not name", () => {
+  assert.equal(new Set(FIXED_CASES.map((known) => known.id)).size, FIXED_CASES.length);
+  const criteria = new Set(CRITERIA.map((criterion) => criterion.id));
+  for (const known of FIXED_CASES) {
+    assert.match(known.id, /^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+    assert.ok(known.criteria.length > 0 && known.criteria.every((id) => criteria.has(id)), known.id);
+    for (const [group, consequence] of Object.entries(known.groups)) assert.ok(([...GROUP_IDS, EVERYONE] as string[]).includes(group) && ["cannot", "detour", "effort"].includes(consequence), known.id);
+    // A limit the standard measured hinders some group.
+    if (known.criteria.some((id) => MEASURED_LIMIT.has(id))) assert.ok(Object.keys(known.groups).length > 0, known.id);
+    assert.doesNotMatch(`${known.whenNl} ${known.whyNl ?? ""}`, /\b(?:hij|hem|zijn eigen|haar eigen)\b/, known.id);
+  }
+  assert.ok(!casesFor("1.4.13").some((known) => casesFor("1.4.10").includes(known)), "text that falls away when zoomed says nothing about a hint that covers the page");
+});
+
+test("a weighing that contradicts its fixed case is refused, and none of the cases is said with a reason", () => {
+  const evaluation = weighCase();
+  const name = (change: (entry: WeighingProposal["findings"][number]) => void): string => refused(evaluation, (proposal) => {
+    const entry = proposal.findings[WINDOW_NAME]!;
+    entry.task = null;
+    delete entry.blocksNl;
+    entry.case = "venster-of-frame-zonder-naam";
+    entry.affected = [affected("no-vision", "detour")];
+    change(entry);
+  });
+  assert.equal(name(() => {}), "");
+  assert.match(name((entry) => (entry.affected[0]!.consequence = "effort")), /the case "venster-of-frame-zonder-naam" gives "no-vision" the consequence detour, and here it is effort/);
+  assert.match(name((entry) => (entry.affected = [affected("low-vision", "effort")])), /gives "no-vision" the consequence detour, and this group is not under affected/);
+  // Another group may be hindered as well, but the finding is never heavier than its case.
+  assert.equal(name((entry) => entry.affected.push(affected("low-vision", "detour"))), "");
+  assert.match(name((entry) => { entry.affected.push(affected("low-vision", "cannot")); entry.withoutNl = "Zonder het venster is alles nog via het menu te vinden."; }), /"low-vision" is hit harder \(cannot\) than the case "venster-of-frame-zonder-naam" allows \(detour at most\)/);
+  // The case of another criterion does not count here, and leaving it out is no answer.
+  assert.match(name((entry) => (entry.case = "contrast-onder-3")), /case must be one of .*venster-of-frame-zonder-naam.*, or null when none of them is this finding/);
+  assert.match(validateWeighing({ ...weighingFor() }, evaluation).join("\n"), /\(T-4\.1\.2-1\): case must be one of/);
+  assert.match(name((entry) => { entry.case = null; entry.whyNoCaseNl = "Anders."; }), /whyNoCaseNl .* is missing or shorter than 4 words/);
+  assert.match(name((entry) => (entry.whyNoCaseNl = "Geen van de gevallen beschrijft dit venster.")), /whyNoCaseNl is only for a finding with case null/);
+  // A case without a group: the deviation hinders none, and then no group is named.
+  assert.equal(refused(evaluation, (proposal) => { proposal.findings[LOGO]!.case = "naam-bijna-gelijk"; }), "");
+  assert.match(refused(evaluation, (proposal) => { proposal.findings[LOGO]!.case = "naam-bijna-gelijk"; proposal.findings[LOGO]!.affected = [affected("cognitive", "effort")]; }), /"cognitive" is hit harder \(effort\) than the case "naam-bijna-gelijk" allows; it hinders no group/);
+  // A group of the case that the standard does not name for this criterion counts, without a reason of its own.
+  const heading = (groups: Affected[]): string => refused(evaluation, (proposal) => { const entry = proposal.findings[WINDOW_HEADING]!; entry.task = null; entry.case = "naam-vraagt-iets-anders"; entry.affected = groups; });
+  assert.equal(heading([affected("no-vision", "detour"), affected("limited-manipulation", "detour")]), "");
+  assert.match(heading([affected("no-vision", "detour")]), /gives "limited-manipulation" the consequence detour, and this group is not under affected/);
+});
+
+test("the core tasks name steps with parts, and every page and document stands in a step or aside", () => {
+  const evaluation = weighCase();
+  const tasks = weighingFor().tasks;
+  const wrong = (change: (core: CoreTasks) => void): string => {
+    const core = coreTasksWith(tasks, evaluation);
+    change(core);
+    return validateCoreTasks(core, evaluation).join("\n");
+  };
+  assert.equal(wrong(() => {}), "");
+  assert.match(validateCoreTasks({ tasks: [] }, evaluation).join("\n"), /must be a JSON object with the lists/);
+  assert.match(wrong((core) => (core.tasks = [])), /tasks must name 1 to 8 core tasks/);
+  assert.match(wrong((core) => (core.tasks[1]!.id = "zoeken")), /id "zoeken" is used twice/);
+  assert.match(wrong((core) => (core.tasks[0]!.id = "Iets Zoeken")), /tasks\[0\]: id must be a short name/);
+  assert.match(wrong((core) => (core.tasks[0]!.id = "all")), /id "all" is the name for every core task together/);
+  assert.match(wrong((core) => (core.tasks[0]!.steps = [])), /tasks\[0\]: steps must be a list of 1 to 6 steps/);
+  assert.match(wrong((core) => (core.tasks[0]!.steps[0]!.partsNl = [])), /tasks\[0\]\.steps\[0\]\.partsNl is empty/);
+  assert.match(wrong((core) => (core.tasks[0]!.steps[0]!.partsNl = [ON_THE_WAY])), /"onderweg" is no part/);
+  assert.match(wrong((core) => (core.tasks[0]!.steps[0]!.pages = ["P99"])), /"P99" is not a page or document of this run/);
+  // A page nobody thought of is a fault; set aside with a reason it is none.
+  const without = (core: CoreTasks): void => core.tasks.forEach((task) => (task.steps[0]!.pages = task.steps[0]!.pages.filter((page) => page !== "P02")));
+  assert.match(wrong(without), /P02: in no step and not under outside/);
+  assert.equal(wrong((core) => { without(core); core.outside = [{ pages: ["P02"], whyNl: "Voor geen taak nodig." }]; }), "");
+  assert.match(wrong((core) => { without(core); core.outside = [{ pages: ["P02"], whyNl: "" }]; }), /outside\[0\]: whyNl must say why/);
+  assert.match(wrong((core) => (core.outside = [{ pages: ["P02"], whyNl: "Voor geen taak nodig." }])), /P02 is in a step as well/);
+});
+
+test("the core task of a finding follows from a recorded step on its page and a recorded part of that step", () => {
+  const evaluation = weighCase();
+  const core = coreTasksWith(weighingFor().tasks, evaluation);
+  core.tasks[1]!.steps[0]!.pages = ["P02"];
+  const one = (answer: Record<string, unknown>): { problems: string; task: unknown } => {
+    const { problems, findings } = resolveSteps([{ finding: "T-1.4.3-1", ...answer }], evaluation, core);
+    return { problems: problems.join("\n"), task: (findings[0] as { task?: unknown }).task };
+  };
+  assert.deepEqual(one({ step: "zoeken/stap", part: "het onderdeel" }), { problems: "", task: "zoeken" });
+  assert.deepEqual(one({ step: "zoeken/stap", part: ON_THE_WAY }), { problems: "", task: "zoeken" });
+  assert.deepEqual(one({ step: "all", part: "het hoofdmenu" }), { problems: "", task: "all" });
+  assert.deepEqual(one({ step: null }), { problems: "", task: null });
+  // A part of one's own, a step on another page and a task without a step are refused.
+  assert.match(one({ step: "zoeken/stap", part: "de voet" }).problems, /part must be, word for word, one of "het onderdeel", "onderweg"/);
+  assert.match(one({ step: "zoeken/stap" }).problems, /part must be, word for word/);
+  assert.match(one({ step: "afspraak/stap", part: "het onderdeel" }).problems, /step must be one of zoeken\/stap \(the steps on the pages of this finding\), "all" or null/);
+  assert.match(one({ step: null, part: "het onderdeel" }).problems, /part is only for a finding with a step/);
+  assert.match(one({ task: "zoeken", step: null }).problems, /task is not asked for/);
+  // The judge may name more pages than the places it points at.
+  evaluation.criteria.find((criterion) => criterion.id === "1.4.3")!.findings[0]!.pagesAffected = "gemeten op P01, ook op P02";
+  assert.equal(one({ step: "afspraak/stap", part: "het onderdeel" }).problems, "");
+});
+
+test("the core tasks are recorded once, before any finding is given, and stay when the findings change", async () => {
+  const dir = tempDir("weigh-core-tasks-");
+  writeFileSync(join(dir, "evaluation.json"), paragraphs(8));
+  await weigh(dir);
+  const given = (): string[] => readdirSync(join(dir, "tasks", "weeg")).filter((name) => name !== "taak.md" && name !== "verdeling.json").sort();
+  assert.deepEqual(given(), ["kerntaken.json"]);
+  assert.ok(!readFileSync(join(dir, "tasks", "weeg", "kerntaken.json"), "utf8").includes("T-1.4.3"), "no finding pulls a task towards it");
+  const answer = join(dir, "verdicts", "weging", "kerntaken.json");
+  const asked = await checkWeigh(dir);
+  assert.deepEqual([asked.problems, asked.next!.number, asked.next!.output], [[], 0, answer]);
+  writeFileSync(answer, JSON.stringify({ tasks: [], outside: [], everywhereNl: [] }));
+  assert.match((await checkWeigh(dir)).problems[0]!, /kerntaken\.json tasks must name 1 to 8 core tasks/);
+  assert.deepEqual(given(), ["kerntaken.json"]);
+  assert.deepEqual(await weighAsAgent(dir, weighingOf(8)), DONE);
+  assert.equal((await weigh(dir)).weighing, "applied");
+  const recorded = readFileSync(join(dir, "verdicts", "kerntaken.json"), "utf8");
+  // What the agent wrote is no longer looked at: the record is what counts.
+  writeFileSync(answer, "weg");
+  assert.deepEqual(await checkWeigh(dir), DONE);
+
+  // Other findings: the parts start again, with the tasks of before.
+  writeFileSync(join(dir, "evaluation.json"), paragraphs(7));
+  await weigh(dir);
+  assert.deepEqual(given(), ["deel-01.json"]);
+  const first = JSON.parse(readFileSync(join(dir, "tasks", "weeg", "deel-01.json"), "utf8"));
+  assert.deepEqual(first.coreTasks.tasks, JSON.parse(recorded).tasks);
+  assert.deepEqual(first.places[0].findings[0].steps, ["lezen/stap"]);
+  assert.deepEqual(first.places[0].findings[0].cases, first.cases.map((known: { id: string }) => known.id));
+  assert.deepEqual(await weighAsAgent(dir, weighingOf(7)), DONE);
+  assert.equal((await weigh(dir)).weighing, "applied");
+  assert.equal(readFileSync(join(dir, "verdicts", "kerntaken.json"), "utf8"), recorded);
+
+  // Other core tasks: the weighing was made with the ones before.
+  const changed = JSON.parse(recorded) as CoreTasks;
+  changed.tasks[0]!.nameNl = "Iets anders";
+  writeFileSync(join(dir, "verdicts", "kerntaken.json"), JSON.stringify(changed));
+  assert.match((await checkWeigh(dir)).problems[0]!, /kerntaken\.json is not the one the parts were given with; run "weigh"/);
+  assert.deepEqual(await weighAsAgent(dir, weighingOf(7)).then((check) => check.problems.length), 1);
+  assert.equal((await weigh(dir)).weighing, "not-run");
+  // Taken away, they are asked for again.
+  rmSync(join(dir, "verdicts", "kerntaken.json"));
+  await weigh(dir);
+  assert.deepEqual(given(), ["kerntaken.json"]);
+});
+
+test("the examples in the task pass the check it describes", () => {
+  const text = readFileSync(new URL("../../templates/weeg.md", import.meta.url), "utf8").replaceAll("{{onTheWay}}", ON_THE_WAY);
+  const [core, answer] = [...text.matchAll(/^```json\n([\s\S]*?)^```/gm)].map((found) => JSON.parse(found[1]!)) as [CoreTasks, { findings: Record<string, unknown>[] }];
+  const evaluation = evaluationWith({ "1.4.10": [{ where: "a" }], "4.1.2": [{ where: "b" }], "2.1.1": [{ where: "c" }], "2.5.3": [{ where: "d" }] });
+  const steps = new Set(core.tasks.flatMap((task) => task.steps.map((step) => `${task.id}/${step.id}`)));
+  const findings = answer.findings.map((entry) => {
+    const criterion = /-(\d+\.\d+\.\d+)-/.exec(String(entry["finding"]))![1]!;
+    assert.ok(entry["step"] === null || steps.has(String(entry["step"])));
+    return { ...entry, finding: `T-${criterion}-1`, task: entry["step"] === null ? null : String(entry["step"]).split("/")[0] };
+  });
+  assert.deepEqual(validateWeighing({ tasks: core.tasks, findings }, evaluation), []);
 });
 
 test("a weighing sets the severity of each finding, a defect takes the heaviest, and it can be taken back", () => {
@@ -313,7 +464,9 @@ test("the step writes its task, applies a weighing that was checked, and drops i
   const written = await readJson<Evaluation>(path);
   assert.deepEqual(written.weighing, { status: "not-run" });
   assert.equal(canonicalJson(written.criteria), canonicalJson(JSON.parse(canonicalJson(evaluation)).criteria), "the findings are untouched");
-  // Findings about one place stand together in the input.
+  // The core tasks first; then the findings about one place stand together in the input.
+  answerParts(dir, weighingFor());
+  await checkWeigh(dir);
   const task = await readJson<{ places: { findings: { finding: string }[] }[] }>(join(dir, "tasks", "weeg", "deel-01.json"));
   // The main finding of the defect first: 4.1.2 comes before 1.3.1 in the fixed order of causes.
   assert.deepEqual(task.places.map((place) => place.findings.map((entry) => entry.finding)).sort(), [["T-1.4.3-1"], ["T-2.5.3-1"], ["T-4.1.2-1", "T-1.3.1-1"]]);
@@ -413,7 +566,7 @@ test("findings that stop a group together are named with their task, and only wh
   const problems = (change: (value: WeighingProposal) => void): string => {
     const value = proposal();
     change(value);
-    return validateWeighing(value, evaluation).join("\n");
+    return validateWeighing(complete(value, evaluation), evaluation).join("\n");
   };
   assert.equal(problems(() => {}), "");
   // Without the list, and with an empty one, nothing is claimed.
@@ -509,6 +662,8 @@ test("the findings come in parts, and a next part only when the ones before it p
   await weigh(dir);
   const given = (): string[] => readdirSync(join(dir, "tasks", "weeg")).filter((name) => name.startsWith("deel-"));
   const parts = join(dir, "verdicts", "weging");
+  answerParts(dir, weighingOf(25));
+  await checkWeigh(dir);
   assert.deepEqual(given(), ["deel-01.json"]);
   // The task folder holds nothing that shows all findings at once, or an agent reads them all and thinks about all of them.
   for (const name of readdirSync(join(dir, "tasks", "weeg"))) assert.ok(!readFileSync(join(dir, "tasks", "weeg", name), "utf8").includes("nth-child(25)"), name);
@@ -523,7 +678,7 @@ test("the findings come in parts, and a next part only when the ones before it p
 
   // The agent stops here. Another "weigh" leaves its part, and the next agent goes on from there.
   assert.equal((await weigh(dir)).partsDone, 1);
-  assert.deepEqual([given(), readdirSync(parts)], [["deel-01.json", "deel-02.json"], ["deel-01.json"]]);
+  assert.deepEqual([given(), readdirSync(parts)], [["deel-01.json", "deel-02.json"], ["deel-01.json", "kerntaken.json"]]);
   assert.deepEqual(await weighAsAgent(dir, weighingOf(25)), DONE);
   assert.deepEqual({ ...(await weigh(dir)), task: "" }.weighing, "applied");
   assert.equal((await readJson<WeighingProposal>(join(dir, "verdicts", "weging.json"))).findings.length, 25);
@@ -547,7 +702,7 @@ test("the findings come in parts, and a next part only when the ones before it p
   for (const [text, fault] of [
     ['{ "findings": [', /^cannot read verdicts[\\/]weging[\\/]deel-02\.json/],
     [JSON.stringify({ ...JSON.parse(good), extra: [] }), /deel-02\.json has "extra"/],
-    [JSON.stringify({ ...JSON.parse(good), tasks: [{ id: "meer", nameNl: "Meer" }] }), /deel-02\.json: the core tasks stand once/],
+    [JSON.stringify({ ...JSON.parse(good), tasks: [{ id: "meer", nameNl: "Meer" }] }), /deel-02\.json: the core tasks are recorded in verdicts[\\/]kerntaken\.json/],
     [JSON.stringify({ ...JSON.parse(good), together: [{}] }), /deel-02\.json: together belongs in the last part/],
     [readFileSync(join(parts, "deel-01.json"), "utf8"), /deel-02\.json: "T-1\.4\.3-\d+" is not a finding of tasks[\\/]weeg[\\/]deel-02\.json/],
   ] as const) {
@@ -575,6 +730,8 @@ test("after a number of parts a new agent goes on, and the last one gets what th
   third.blocksNl = "Zonder dit onderdeel is er op de site niets te vinden.";
   third.affected = [affected("low-vision", "cannot")];
   fourth.task = null;
+  answerParts(dir, proposal);
+  await checkWeigh(dir);
   let steps = 0;
   let check: WeighCheck;
   do {
@@ -584,7 +741,9 @@ test("after a number of parts a new agent goes on, and the last one gets what th
     steps++;
     assert.equal(check.next?.handOver, steps === PARTS_PER_AGENT, `after part ${steps}`);
   } while (!check.next!.handOver);
-  // Who leads the run looks as well, and then the next agent starts: the part is still open, and nobody is asked to stop.
+  assert.ok(!existsSync(check.next!.input), "the next part is not there for the agent that has to stop");
+  assert.equal((await weigh(dir)).partsDone, PARTS_PER_AGENT);
+  // Without a log of any agent nobody can see a new one start: the stop is asked for once, and the weighing goes on.
   assert.deepEqual(await checkWeigh(dir), { problems: [], next: { ...check.next!, handOver: false } });
   const last = JSON.parse(readFileSync(check.next!.input, "utf8"));
   assert.equal(last.part, last.of);
@@ -592,6 +751,36 @@ test("after a number of parts a new agent goes on, and the last one gets what th
   assert.deepEqual(Object.keys(last.soFar.titles), ["T-1.4.3-1", "T-1.4.3-2"]);
   assert.equal(JSON.parse(readFileSync(join(dir, "tasks", "weeg", "deel-02.json"), "utf8")).soFar, undefined);
   assert.deepEqual(await weighAsAgent(dir, proposal), DONE);
+});
+
+test("an agent that goes on after it was told to stop gets no part until a new agent has started", async () => {
+  const dir = tempDir("weigh-stop-");
+  const proposal = weighingOf(PART_MAX * PARTS_PER_AGENT * 2 + 1);
+  writeFileSync(join(dir, "evaluation.json"), paragraphs(proposal.findings.length));
+  await weigh(dir);
+  mkdirSync(join(dir, "agent-logs"), { recursive: true });
+  const startAgent = (n: number): void => writeFileSync(join(dir, "agent-logs", `2999010${n}T000000Z-tasks-weeg-taak.log`), "");
+  /** What one agent does that never stops by itself. */
+  const goOn = async (): Promise<WeighCheck> => {
+    for (;;) {
+      answerParts(dir, proposal);
+      const check = await checkWeigh(dir);
+      if (check.next === null || check.next.handOver) return check;
+    }
+  };
+  for (const agent of [1, 2]) {
+    startAgent(agent);
+    const stopped = await goOn();
+    assert.equal(stopped.next?.number, agent * PARTS_PER_AGENT + 1);
+    // The agent asks again, and so does who leads the run: the same answer, and no part.
+    for (let again = 0; again < 3; again++) assert.deepEqual(await goOn(), stopped);
+    assert.ok(!existsSync(stopped.next!.input));
+    // Another "weigh" does not open the way either.
+    assert.equal((await weigh(dir)).partsDone, agent * PARTS_PER_AGENT);
+    assert.deepEqual(await checkWeigh(dir), stopped);
+  }
+  startAgent(3);
+  assert.deepEqual(await goOn(), DONE);
 });
 
 test("other findings start the parts again, and nothing of the earlier attempt is left", async () => {
@@ -623,9 +812,8 @@ test("a defect stays in one part unless it alone is too large, and every finding
   assert.deepEqual(parts.map((part) => part.findings.length), [5, 4, 6, 6, 2]);
   assert.deepEqual(parts.flatMap((part) => part.findings), all);
   assert.deepEqual(parts.map((part) => [part.input["part"], part.input["of"]]), [[1, 5], [2, 5], [3, 5], [4, 5], [5, 5]]);
-  // The core tasks follow from all pages, so the first part names them; a later one those its findings are on.
-  assert.equal(Object.keys(parts[0]!.input["pages"] as object).length, many.sample.items.length);
-  assert.deepEqual(Object.keys(parts[1]!.input["pages"] as object), ["P01"]);
+  // A part names the pages its findings are on; all of them the agent saw with the core tasks.
+  assert.deepEqual(parts.map((part) => Object.keys(part.input["pages"] as object)), parts.map(() => ["P01"]));
 });
 
 test("a weighing that agents tried and did not finish is said to have failed, in the evaluation, the command and the report", async () => {
@@ -641,6 +829,8 @@ test("a weighing that agents tried and did not finish is said to have failed, in
   assert.equal(before.attempts, 0);
   assert.match(weighingLineNl(before), /^weging niet uitgevoerd/);
   assert.match(renderMarkdown(await readJson<Evaluation>(path)), /Let op: de weging van de bevindingen is niet uitgevoerd\./);
+  answerParts(dir, weighingOf(25));
+  await checkWeigh(dir);
   answerParts(dir, weighingOf(25));
   await checkWeigh(dir);
   log("29990101T000000Z");
