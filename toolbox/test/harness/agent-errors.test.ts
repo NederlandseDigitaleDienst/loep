@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ownFailureOf } from "../../src/harness/agent-errors.ts";
+import { outageOf, ownFailureOf } from "../../src/harness/agent-errors.ts";
 
 /*
  * The streams as claude (`-p --output-format stream-json`) and opencode (`run --format json`) write them. claude
@@ -81,7 +81,12 @@ test("opencode: een volle context of een te lang antwoord is een poging zonder r
 
 test("opencode: een leeg antwoord na werk is een poging, zonder werk niet", () => {
   assert.equal(ownFailureOf("opencode", lines(step, ocTool, { type: "step_finish", part: { reason: "stop" } })), "de agent gaf een leeg antwoord nadat hij werk deed");
-  assert.equal(ownFailureOf("opencode", lines(step, ocTool, { type: "step_finish", part: { reason: "length" } })), "de agent gaf een leeg antwoord nadat hij werk deed");
+  assert.equal(ownFailureOf("opencode", lines(step, ocTool, { type: "step_finish", part: { reason: "length" } })), "de agent dacht na tot zijn antwoord vol was en schreef niets");
+  // Zoals vlam-code-vast het deed: een zin vooraf, werk, en dan een beurt die helemaal aan nadenken opging.
+  const thought = lines(step, { type: "text", part: { text: "I'll read the task file first." } }, ocTool, { type: "step_finish", part: { reason: "tool-calls" } }, step, { type: "step_finish", part: { reason: "length", tokens: { output: 0, reasoning: 32000 } } });
+  assert.equal(ownFailureOf("opencode", thought), "de agent dacht na tot zijn antwoord vol was en schreef niets");
+  // Een antwoord dat wel tekst heeft, blijft een antwoord.
+  assert.equal(ownFailureOf("opencode", lines(step, ocTool, { type: "step_finish", part: { reason: "tool-calls" } }, step, { type: "text", part: { text: "klaar" } }, { type: "step_finish", part: { reason: "length" } })), null);
   assert.equal(ownFailureOf("opencode", lines(step, { type: "step_finish", part: { reason: "stop" } })), null);
 });
 
@@ -96,4 +101,29 @@ test("een leeg antwoord van een stroom die afbrak of een proces dat niet zelf st
   assert.equal(ownFailureOf("opencode", lines(step, ocTool, stopped), 1), null);
   assert.equal(ownFailureOf("claude", lines(init, toolUse, result({ subtype: "success", is_error: false, result: "" })), 1), null);
   assert.equal(ownFailureOf("opencode", lines(step, ocTool, { type: "text", part: { text: "Oordeel geschreven." } })), null);
+});
+
+const badGateway = { name: "APIError", data: { message: "Bad Gateway", statusCode: 502, isRetryable: true, responseBody: "<html>502 Bad Gateway</html>", metadata: { url: "https://model.example/v1/chat/completions" } } };
+
+test("opencode: een beurt die op een 502 eindigt is een storing, met of zonder antwoord daarvoor", () => {
+  // The only line opencode 1.19 writes when every request got a 502.
+  assert.deepEqual(outageOf("opencode", lines(ocError(badGateway))), { whyNl: "fout 502 (Bad Gateway)", answered: false });
+  assert.deepEqual(outageOf("opencode", lines(step, ocTool, ocError(badGateway))), { whyNl: "fout 502 (Bad Gateway)", answered: true });
+  assert.equal(outageOf("opencode", lines(ocError(badGateway), step, { type: "text", part: { text: "klaar" } })), null, "het model antwoordde daarna weer");
+  assert.equal(outageOf("opencode", lines(step, { type: "text", part: { text: "klaar" } })), null);
+  assert.equal(outageOf("opencode", "# Error: database is locked"), null, "een fout van de agent zelf is geen storing");
+});
+
+test("claude: een beurt die op een fout van de dienst eindigt is een storing", () => {
+  const failed = (fields: Record<string, unknown>): string => lines(init, result({ subtype: "success", is_error: true, ...fields }));
+  assert.deepEqual(outageOf("claude", failed({ api_error_status: 529, result: "Overloaded" })), { whyNl: "fout 529", answered: false });
+  assert.deepEqual(outageOf("claude", failed({ result: "API Error: Connection error met sleutel-abc" })), { whyNl: "een fout zonder nummer", answered: false }, "de woorden van de dienst gaan niet mee");
+  assert.equal(outageOf("claude", lines(init, result({ subtype: "success", is_error: false, result: "klaar" }))), null);
+  assert.equal(outageOf("claude", failed({ subtype: "error_max_turns" })), null);
+});
+
+test("op een fout die een mens moet oplossen wacht loep niet", () => {
+  assert.equal(outageOf("claude", lines(init, result({ subtype: "success", is_error: true, api_error_status: 401, result: "invalid x-api-key" }))), null);
+  assert.equal(outageOf("opencode", lines(ocError({ name: "ProviderAuthError", data: { message: "sleutel ongeldig" } }))), null);
+  assert.equal(outageOf("opencode", lines(ocError({ name: "APIError", data: { message: "model not found", statusCode: 404, isRetryable: false } }))), null);
 });

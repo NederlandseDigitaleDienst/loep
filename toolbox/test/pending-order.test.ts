@@ -8,6 +8,7 @@ import type { RunData } from "../src/lib/rundata.ts";
 import { coveredPage, coveredRun } from "./fixtures/covered-run.ts";
 import type { Verdict } from "../src/lib/verdict.ts";
 import { tempDir } from "./temp-dir.ts";
+import { ruleFor } from "./rule-for.ts";
 
 test("longestFirst puts the heaviest first and keeps the given order for equal weights", () => {
   assert.deepEqual(longestFirst(["a", "bbb", "cc", "ddd", "e"], (item) => item.length), ["bbb", "ddd", "cc", "a", "e"]);
@@ -124,7 +125,7 @@ test("pending lists the verifiers and the finishers by the size of their candida
   const open = (id: string, session: string): Verdict => ({
     criterion: id,
     outcome: "cantTell",
-    rule: "R9",
+    rule: ruleFor(id, "cantTell"),
     summaryNl: "Wat de beoordeling vaststelde op de bekeken pagina's.",
     observations: [{ checkedNl: "De pagina's van de steekproef", howNl: "Bekeken en gemeten in de sessie", observedNl: "Wat er op de pagina staat, zoals gemeten", evidence: [observe(session)], ruling: "open" }],
     findings: [],

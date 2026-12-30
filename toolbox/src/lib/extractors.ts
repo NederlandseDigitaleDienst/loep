@@ -24,6 +24,7 @@ import { underFixedLineNl, ZOOM200_MIN_WIDTH, type UnderFixedLine } from "../ins
 import { clearsWhenScrolledNl, MINIMUM_TARGET, spacing } from "../instruments/target.ts";
 import { coversContent, type Overlay } from "../session/recipe.ts";
 import { sameRelativeOrder, type OrderVariant } from "./item-order.ts";
+import { knownPlayer } from "./known-players.ts";
 import { darkScreenshot, DARK_SAME_AS_LIGHT_NL } from "./dark-screenshot.ts";
 
 /**
@@ -604,6 +605,7 @@ export function siteStatesOf(run: RunData, criterion: string, options: { pageEng
       id: blocker.id,
       kind: blocker.kind,
       descriptionNl: blocker.descriptionNl,
+      ...(blocker.triggerSteps !== undefined ? { comesUp: "pas nadat de bezoeker iets deed, zoals een eerste klik of toets; `open` met --with-blockers roept haar op" } : {}),
       closedBeforeMeasuring: captured.seeded.blockers.includes(blocker.id) ? "ja: elke meting begon met de keuze al gemaakt, zodat de blokkade niet verscheen" : "nee: het recept sloot de blokkade niet meer bij het begin van de meting",
       cameUpAnywayAndClosedOnThePage: captured.dismissals.filter((entry) => entry.blocker === blocker.id && entry.dismissed).length,
       notClosed: captured.dismissals.filter((entry) => entry.blocker === blocker.id && !entry.dismissed).map((entry) => ({ page: labelOf(entry.url) ?? entry.url, during: entry.where, reasonNl: entry.reasonNl })),
@@ -3361,27 +3363,6 @@ export const pointer: Extractor = (run, criterion) => ({
       }
     : { examined: false },
 });
-
-/**
- * Embedded players whose single-key shortcuts are documented: the address of the frame says
- * whether the site switched them off. That can be read without the player loading.
- */
-const KNOWN_PLAYERS: { name: string; host: RegExp; off: (query: URLSearchParams) => boolean; parameter: string; keys: string }[] = [
-  { name: "Vimeo", host: /(^|\.)player\.vimeo\.com$/, off: (query) => ["0", "false"].includes(query.get("keyboard") ?? ""), parameter: "keyboard=0", keys: "onder meer F (volledig scherm), M (geluid uit) en C (ondertiteling)" },
-  { name: "YouTube", host: /(^|\.)youtube(-nocookie)?\.com$/, off: (query) => query.get("disablekb") === "1", parameter: "disablekb=1", keys: "onder meer K (afspelen en pauzeren), M (geluid uit), F (volledig scherm), J en L (terug en vooruit), C (ondertiteling) en de cijfers" },
-];
-
-export function knownPlayer(src: string | null): { player: string; singleKeyShortcuts: "aan" | "uitgezet"; parameterToSwitchOff: string; keys: string } | null {
-  if (!src) return null;
-  let url: URL;
-  try {
-    url = new URL(src, "https://example.invalid/");
-  } catch {
-    return null;
-  }
-  const player = KNOWN_PLAYERS.find((entry) => entry.host.test(url.hostname) && (entry.name !== "YouTube" || url.pathname.startsWith("/embed/")));
-  return player ? { player: player.name, singleKeyShortcuts: player.off(url.searchParams) ? "uitgezet" : "aan", parameterToSwitchOff: player.parameter, keys: player.keys } : null;
-}
 
 export const keyShortcuts: Extractor = (run, criterion) => ({
   embeddedPlayers: {

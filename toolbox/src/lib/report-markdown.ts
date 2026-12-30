@@ -13,7 +13,7 @@ import { furtherOrigins, siteAddressOf } from "./origins.ts";
 import { readsAllowedNl } from "./reads.ts";
 import { compareCriterionIds, type WcagVersion } from "./wcag.ts";
 import { EVERYONE, GROUPS, groupLabelNl, groupsFor, type AffectedGroup } from "./groups.ts";
-import { CONSEQUENCE_CLAUSE_NL, CONSEQUENCES, TASK_ALL, type Consequence } from "./weighing.ts";
+import { CONSEQUENCE_CLAUSE_NL, CONSEQUENCES, notWeighedNl, TASK_ALL, type Consequence } from "./weighing.ts";
 import { LEGAL_VERSION } from "./statement.ts";
 import { DECISION_LABEL_NL, decisionLabelNl, measureDate, NO_DATED_MEASURE_NL, NOT_REMEASURED_NL, remeasuredNl, type Decision, type DecisionKind, type DecisionLayer } from "./decisions.ts";
 import { deriveHistory, type HistoryDerived } from "./history.ts";
@@ -512,6 +512,8 @@ export interface DefectsDerived {
   mergeNl: string;
   /** Where the severity of a defect comes from, for the same section. */
   severityNl: string;
+  /** Said with the list of defects when no weighing counts, so a reader of the severities sees it; null otherwise. */
+  notWeighedNl: string | null;
 }
 
 /** What the weighing of one finding says, in the words of the report. */
@@ -1236,6 +1238,8 @@ export const sortDefects = (defects: Defect[]): Defect[] =>
     (a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] || atCoreTask(b) - atCoreTask(a) || b.pages.length - a.pages.length || compareCriterionIds(a.mainCriterion, b.mainCriterion) || a.id.localeCompare(b.id),
   );
 
+const attemptsNl = (attempts: number): string => (attempts === 1 ? "één agent begon eraan" : `${attempts} agents begonnen eraan`);
+
 function deriveDefects(evaluation: Evaluation, labels: string[]): DefectsDerived | null {
   const defects = evaluation.defects;
   if (!defects) return null;
@@ -1257,9 +1261,10 @@ function deriveDefects(evaluation: Evaluation, labels: string[]): DefectsDerived
         : evaluation.weighing?.status === "stale"
           ? `De ernst van een gebrek is de hoogste ernst die de beoordelaars aan zijn bevindingen gaven. Er is een weging van de bevindingen per groep bezoekers, maar die is niet toegepast: ${{ unchecked: "ze is niet gecontroleerd, of na de controle gewijzigd", findings: "ze is gemaakt voor andere bevindingen dan deze", task: "ze is gemaakt met een andere versie van de opdracht" }[evaluation.weighing.reason ?? "findings"]}.`
           : evaluation.weighing
-            ? "De ernst van een gebrek is de hoogste ernst die de beoordelaars aan zijn bevindingen gaven. De stap die per bevinding vastlegt welke groepen bezoekers ze hindert, is niet uitgevoerd."
+            ? `De ernst van een gebrek is de hoogste ernst die de beoordelaars aan zijn bevindingen gaven. De stap die per bevinding vastlegt welke groepen bezoekers ze hindert, is ${evaluation.weighing.attempts ? `mislukt: ${attemptsNl(evaluation.weighing.attempts)}, en ${evaluation.weighing.partsDone ?? 0} van de ${evaluation.weighing.parts ?? 0} delen is klaar` : "niet uitgevoerd"}.`
             : // An evaluation from before the step existed says nothing about it.
               "De ernst van een gebrek is de hoogste ernst die de beoordelaars aan zijn bevindingen gaven.",
+    notWeighedNl: notWeighedNl(evaluation),
   };
 }
 
@@ -2114,6 +2119,7 @@ function reportBlocks(input: Evaluation, decisions: DecisionLayer = { decisions:
   if (derived.cards.length === 0) lines.push(REPORT_TEXT.noDefects, "");
   else {
     if (grouping) lines.push(REPORT_TEXT.defectIntro, "");
+    if (grouping?.derived.notWeighedNl) lines.push(grouping.derived.notWeighedNl, "");
     lines.push(...table([grouping ? "Gebrek" : "Bevinding", "Ernst", "Eigenaar", "Criterium", "Pagina's"], derived.cards.map((card) => [`[${esc(card.titleNl)}](#${card.id})`, card.severity, card.owner, [card.criterion, ...card.alsoCriteria].join(", "), esc(card.pagesNl)])), "");
     lines.push(REPORT_TEXT.adviceNote, "");
     derived.cards.forEach((card, index) => {

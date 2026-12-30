@@ -57,7 +57,7 @@ const languageNote = (file: ListenedFile): Record<string, unknown> =>
   file.languageDiffers ? { languageNoteNl: `whisper hoort uit zichzelf ${file.speech?.detected ?? "?"}, de pagina geeft het element ${file.elementLanguage}; het transcript is in ${file.speech?.language ?? "?"} geschreven, zoals media --listen dat doet. De vergelijking van woorden is daarom niet als signaal genomen; lees transcript` } : {};
 
 const UNREAD_TRACK = /^ondertitelspoor niet gelezen: /;
-const COVERAGE = /van de gesproken woorden staat in|van de woorden in de ondertitels .* is gehoord|komen .* (later|eerder) dan de spraak/;
+const COVERAGE = /van de gesproken woorden staat in|daarvan staat in de ondertitels|van de woorden in de ondertitels .* is gehoord|komen .* (later|eerder) dan de spraak/;
 const NO_CAPTIONS = /het element heeft geen ondertitels$/;
 
 /**
@@ -67,11 +67,12 @@ const NO_CAPTIONS = /het element heeft geen ondertitels$/;
 function noCaptionsNl(line: string, file: ListenedFile): string {
   if (file.captionControls?.length) return `mogelijk ondertitels in de speler: ${file.captionControls.every((control) => control.onlyWhilePlaying) ? "tijdens het afspelen toont hij" : "hij toont"} ${file.captionControls.map((control) => `"${control.text}"`).join(", ")}, maar de ondertitels zelf zijn niet gevonden. Speel de video af, bedien die knop en kijk of er ondertitels verschijnen`;
   const seen = file.burnedIn ?? null;
+  const ofPlayer = file.playerPictures?.length ? ", ook die van de speler (playerPictures)," : "";
   const count = seen ? ` (${burnedInNl(seen)})` : "";
   if (file.burnedInLikely) return `mogelijk ingebrande ondertitels: de tekst in de meeste stilstaande beelden volgt de spraak, en er is geen ondertitelspoor${count}. Open de beelden uit burnedIn.lines en kijk of het ondertitels zijn`;
   if ((seen?.followSpeech ?? 0) > 0) return `mogelijk ingebrande ondertitels op een deel van de beelden, en er is geen ondertitelspoor${count}. Open de beelden uit burnedIn.lines en kijk of het ondertitels zijn`;
   if ((seen?.withLine ?? 0) > 0) return `${line}. Onderin een deel van de beelden staat tekst die niet past bij wat er gezegd wordt${count}. Open de beelden uit burnedIn.lines en kijk of er ondertitels in staan`;
-  return `${line}. Dat tekstherkenning geen ondertitelregel las, bewijst niet dat er geen is: open de beelden${seen ? " uit burnedIn.lines" : " uit result (stills)"} en kijk of er ondertitels in staan`;
+  return `${line}. Dat tekstherkenning geen ondertitelregel las, bewijst niet dat er geen is: open de beelden${seen ? " uit burnedIn.lines" : " uit result (stills)"}${ofPlayer} en kijk of er ondertitels in staan`;
 }
 
 /** The rows of one criterion. */

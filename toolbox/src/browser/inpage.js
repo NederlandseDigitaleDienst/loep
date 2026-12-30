@@ -1945,6 +1945,82 @@
     });
   }
 
+  /** What lay over the page before loep did something; null in a document where that was never asked. */
+  let layersBefore = null;
+
+  /** Everything that lies over the page or is a dialog that is shown, also one that is placed in the page itself. */
+  function layersNow() {
+    const layers = fixedLayers();
+    const known = new Set(layers.map((layer) => layer.element));
+    for (const element of deepElements(document.body)) {
+      if (!known.has(element) && element.matches(SHOWN_DIALOG) && isVisible(element)) layers.push({ element, share: Math.round(windowShare(element.getBoundingClientRect()) * 1000) / 1000, modal: true });
+    }
+    return layers;
+  }
+
+  /** Remember what lies over the page now, for `newLayers`. */
+  function rememberLayers() {
+    layersBefore = new WeakSet(layersNow().map((layer) => layer.element));
+  }
+
+  /** Take the focus away and put the window back: a skip link or a menu that only shows on focus is gone after this, a notice stays. */
+  function dropFocus() {
+    deepActiveElement()?.blur?.();
+    if (window.scrollY !== 0) window.scrollTo({ left: 0, top: 0, behavior: "instant" });
+  }
+
+  /**
+   * What lies over the page now and did not at `rememberLayers`, the outermost of each, the largest first. `known` says
+   * whether one of the selectors finds something in it, or something of the page around it, or one of the addresses is of a window in it. Null when the
+   * page is another document by now.
+   */
+  function newLayers(selectors, frames) {
+    if (layersBefore === null) return null;
+    const added = layersNow().filter((layer) => layer.share > 0 && !layersBefore.has(layer.element));
+    const outer = added.filter((layer) => !added.some((other) => other !== layer && isComposedAncestor(other.element, layer.element)));
+    const named = selectors.flatMap((selector) => {
+      try {
+        return deepQueryAll(selector);
+      } catch {
+        // Not a selector of the browser itself: it cannot name anything here.
+        return [];
+      }
+    });
+    const address = (frame) => frame.src.replace(/[?#].*$/, "");
+    return outer
+      .sort((a, b) => b.share - a.share)
+      .slice(0, OVERLAY_LAYERS)
+      .map((layer) => {
+        const inside = [layer.element, ...deepElements(layer.element)];
+        const known = named.some((element) => isComposedAncestor(layer.element, element) || (!element.matches("html,body,main") && isComposedAncestor(element, layer.element))) || inside.some((element) => element.localName === "iframe" && frames.includes(address(element)));
+        const described = describe(layer.element);
+        return { tag: described.tag, path: described.path, text: text(layer.element, 80), share: layer.share, modal: layer.modal || inside.some((element) => element.matches(SHOWN_DIALOG) && isVisible(element)), known };
+      });
+  }
+
+  /** Whatever a press of the pointer can operate, or that a page often makes operable. */
+  const RESPONDS = "a, button, input, select, textarea, label, summary, area, iframe, embed, object, video, audio, canvas, img, svg, [role], [tabindex], [contenteditable]";
+
+  /**
+   * A point of the window where a click operates nothing: no control, picture or embedded window, and nothing with a
+   * listener of its own up to the body. Only what listens on the whole page hears a click there. Null when there is none.
+   */
+  function emptySpot() {
+    const inert = (element) => {
+      for (let current = element; current && current !== document.body && current !== document.documentElement; current = composedParent(current)) {
+        if ((current.matches(RESPONDS) && !current.matches("[role=main], [role=banner], [role=contentinfo], [role=region], [role=presentation], [role=none]")) || clickSignals(current, true).length > 0) return false;
+      }
+      return true;
+    };
+    for (let y = innerHeight - 20; y > 0; y -= 40) {
+      for (const x of [4, innerWidth - 24, innerWidth / 4, innerWidth / 2, (3 * innerWidth) / 4]) {
+        const element = paintedAt(x, y);
+        if (element && inert(element)) return { x, y };
+      }
+    }
+    return null;
+  }
+
   /** At most this many lines of text are followed through the scroll positions. */
   const MAX_FOLLOWED_LINES = 20;
   /** At most this many text nodes are looked at. */
@@ -5171,6 +5247,10 @@
     focusState,
     targetSizes,
     overlays,
+    rememberLayers,
+    dropFocus,
+    newLayers,
+    emptySpot,
     textUnderFixedLayers,
     overlappingText,
     isVisible,

@@ -11,7 +11,7 @@ import { INPAGE_PATH, launchBrowser, loadPage, newContext } from "../src/browser
 import { collect } from "../src/commands/collect.ts";
 import { checkSite, explore, exploreContext } from "../src/commands/explore.ts";
 import { IMAGES_NOT_SEEN_PROBLEM_NL } from "../src/lib/images-not-seen.ts";
-import { afterEveryReturn, buildSheets, checkGate, commonBlock, contactSheet, fixedByReason, gate, gateChecks, hostsRefusedInStates, keysOn, MAX_RESWEEPS, MAX_RETURNS_TO_EXPLORER, MIN_TAB_REACH, nothingToOperate, reviewedAs, openedBetweenWidths, reviewGaps, reviewParts, route, SHEETS_PER_TASK, sheetGaps, sheetText, tile, validateAnswers, type Answers, type Gap, type Sheet } from "../src/commands/gate.ts";
+import { afterEveryReturn, buildSheets, checkGate, commonBlock, contactSheet, fixedByReason, gate, gateChecks, hostsRefusedInStates, keysOn, MAX_RESWEEPS, MAX_RETURNS_TO_EXPLORER, MIN_TAB_REACH, nothingToOperate, partCheckArgs, reviewedAs, openedBetweenWidths, reviewGaps, reviewParts, route, SHEETS_PER_TASK, sheetGaps, sheetText, tile, validateAnswers, type Answers, type Gap, type Sheet } from "../src/commands/gate.ts";
 import { inventory, type Inventory, type InventoryPage } from "../src/commands/inventory.ts";
 import { ModelSweep, type SiteStates } from "../src/commands/modelsweep.ts";
 import { DownRun, HoverRun, probePointerInStates } from "../src/commands/states.ts";
@@ -963,6 +963,37 @@ test("every page type gets a sheet: the sheets are divided over tasks, and a typ
   assert.doesNotMatch(unmeasured[0]!.missingNl, /sample opnieuw/);
 });
 
+test("the agent of one gate task checks its own answers without waiting, and the gate takes them only after a check of all tasks", async () => {
+  const run = tempDir("a11y-gate-part-");
+  try {
+    mkdirSync(join(run, "gate"));
+    const sheets = Array.from({ length: SHEETS_PER_TASK + 2 }, (_, index): Sheet => ({ pageType: `type-${index + 1}`, page: `P${index + 1}`, url: `https://site.nl/${index + 1}`, file: `gate/sheet-type-${index + 1}.png`, sha256: "x", componentsNl: [], tiles: [] }));
+    const parts = reviewParts(sheets);
+    writeFileSync(join(run, "gate.json"), JSON.stringify({ review: { sheets } }));
+    const answer = (nr: number): void => writeFileSync(join(run, parts[nr - 1]!.answers), JSON.stringify({ sheets: parts[nr - 1]!.sheets.map((sheet) => ({ pageType: sheet.pageType, reviewedAs: reviewedAs(sheet), answers: { content: { answer: "ja" }, covered: { answer: "nee" }, narrow: { answer: "ja" }, taborder: { answer: "ja" }, missing: { answer: "nee" } }, stateTiles: [] })) }));
+    const stamp = join(run, "gate", "answers.stamp.json");
+
+    assert.deepEqual(parts.map((part) => partCheckArgs(parts, part, run)), [["--run", run, "--part", "1"], ["--run", run, "--part", "2"]], "the task of each agent names its own part");
+    assert.deepEqual(partCheckArgs([parts[0]!], parts[0]!, run), ["--run", run], "a single task is checked as a whole");
+
+    answer(1);
+    assert.deepEqual(await checkGate(run, 1), [], "the second agent has not written anything yet");
+    assert.equal(existsSync(stamp), false, "a check of one task does not count for the gate");
+    assert.match((await checkGate(run, 2))[0]!, /answers-2\.json is niet te lezen/);
+    assert.match((await checkGate(run)).join(" "), /answers-2\.json is niet te lezen/, "together they are not complete");
+    assert.equal(existsSync(stamp), false);
+    assert.match((await checkGate(run, 3))[0]!, /geen opdracht 3 van de poort: --part gaat van 1 tot en met 2/);
+
+    answer(2);
+    assert.deepEqual(await checkGate(run, 2), []);
+    assert.equal(existsSync(stamp), false);
+    assert.deepEqual(await checkGate(run), []);
+    assert.equal(existsSync(stamp), true, "only the check of all tasks records the answers");
+  } finally {
+    rmSync(run, { recursive: true, force: true });
+  }
+});
+
 test("the review is told which hosts outside the run were refused in a state, and a sheet with such a tile asks for a new review", async () => {
   const state = (id: string, kind: "component" | "blocker", refused: string[]): SiteStates["states"][number] => ({ id, kind, modelId: id.replace(/^[a-z]+-/, ""), pageTypes: ["start"], url: "https://site.nl/", viewport: { width: 1280, height: 800 }, reached: true, reasonNl: null, stillReachedAfterMeasuring: true, dir: null, files: { screenshot: `site-states/${id}.png` }, engineSummary: null, contrast: null, largestOverlayShare: 0, refused: refused.map((address) => ({ kind: "scope", method: "GET", address, count: 1 })) });
   const model = validModel();
@@ -1453,6 +1484,7 @@ test("explore, check-site, the sweep and the gate work together on a site with a
   const third = await gate(run);
   assert.ok(third.review.sheets.some((entry) => reviewedAs(entry) !== reviewedAs(second.review.sheets.find((before) => before.pageType === entry.pageType)!)), "a sheet changed");
   assert.equal(third.review.answered, false, "answers for the sheets of before do not count");
+  assert.ok(third.gaps.some((gap) => gap.check === "site-model-checked"), "and the changed model has to pass check-site again");
   assert.equal(existsSync(third.review.answers), false, "they are moved away");
   assert.ok(readdirSync(join(run, "gate", "vorige")).some((name) => /^answers-.*\.json$/.test(name)), "to gate/vorige/, not deleted");
   // Every round of the gate is kept beside gate.json (#318).

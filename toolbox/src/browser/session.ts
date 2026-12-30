@@ -561,11 +561,13 @@ const heldWrites = new WeakMap<BrowserContext, { holds: number; held: number }>(
  * `work` runs, whatever the run may send: for a step that never needs to write, such as closing a dialog. A held
  * navigation is answered with "no content", so the page stays; any other request is aborted. `held` counts what was
  * held back since the hold began. The route is registered last, so it goes before every other route of the context.
+ * With `playerReads` a fixed read rule of loep holds here too: YouTube's player asks for its film with a POST, so without
+ * it no film starts. Such a request goes on to the filter of the run, which decides as it does outside a hold.
  */
-export async function withWritesHeld<T>(context: BrowserContext, work: (held: () => number) => Promise<T>): Promise<T> {
-  const hold = await startHold(context);
+export async function withWritesHeld<T>(context: BrowserContext, work: (held: () => number, refused: () => string[]) => Promise<T>, options: { playerReads?: boolean } = {}): Promise<T> {
+  const hold = await startHold(context, options.playerReads === true);
   try {
-    return await work(hold.held);
+    return await work(hold.held, hold.refused);
   } finally {
     await hold.release();
   }
@@ -603,14 +605,17 @@ export function environmentFollow(context: BrowserContext, request: Request, rul
 }
 
 /** Start a hold as `withWritesHeld` does; it lasts until `release`. Holds nest: writes pass again when the last one ends. */
-async function startHold(context: BrowserContext): Promise<{ held: () => number; release: () => Promise<void> }> {
+async function startHold(context: BrowserContext, playerReads = false): Promise<{ held: () => number; refused: () => string[]; release: () => Promise<void> }> {
   const state = heldWrites.get(context) ?? { holds: 0, held: 0 };
   heldWrites.set(context, state);
   const start = state.held;
+  const refused = new Set<string>();
   const route = (entry: Route): Promise<void> => {
     const request = entry.request();
     if (["GET", "HEAD", "OPTIONS"].includes(request.method())) return entry.fallback();
+    if (playerReads && !request.isNavigationRequest() && fixedReadFor(request.method(), request.url(), request.headers()) !== null) return entry.fallback();
     state.held++;
+    refused.add(`${request.method()} ${request.url().split(/[?#]/)[0]!}`);
     markRefused(request);
     return request.isNavigationRequest() ? entry.fulfill({ status: 204, body: "" }) : entry.abort("blockedbyclient");
   };
@@ -619,6 +624,7 @@ async function startHold(context: BrowserContext): Promise<{ held: () => number;
   let released = false;
   return {
     held: () => state.held - start,
+    refused: () => [...refused],
     release: async () => {
       if (released) return;
       released = true;
@@ -1085,23 +1091,24 @@ const sameDocument = (first: string, second: string): boolean => {
  * that embeds it is loaded, and what comes back is the frame as a page, so every instrument
  * measures in it what it measures on a page. When the frame is not there (it did not load, or
  * the page no longer embeds it) the window is opened on its own, and the reason comes back.
+ * `status` is what the server answered for the page itself; null for a window measured in place.
  */
-export async function loadSampled(tab: Page, item: { url: string; embeddedOn?: string[] }, settle: (tab: Page) => Promise<void> = async () => undefined): Promise<{ page: Page; placement: Placement | null }> {
+export async function loadSampled(tab: Page, item: { url: string; embeddedOn?: string[] }, settle: (tab: Page) => Promise<void> = async () => undefined): Promise<{ page: Page; placement: Placement | null; status: number | null }> {
   const on = item.embeddedOn?.[0];
   if (!on) {
-    await loadPage(tab, item.url);
+    const { status } = await loadPage(tab, item.url);
     await settle(tab);
-    return { page: tab, placement: null };
+    return { page: tab, placement: null, status };
   }
   await loadPage(tab, on);
   await settle(tab);
   const frame = tab.frames().find((entry) => entry !== tab.mainFrame() && entry.url() === item.url) ?? tab.frames().find((entry) => entry !== tab.mainFrame() && sameDocument(entry.url(), item.url));
   // empty: the window is then opened on its own, and the placement says why
   const readable = frame ? await frame.evaluate(readableFrame).catch(() => false) : false;
-  if (frame && readable) return { page: await frameAsPage(tab, frame), placement: { inPlaceOn: on, apartNl: null } };
-  await loadPage(tab, item.url, on);
+  if (frame && readable) return { page: await frameAsPage(tab, frame), placement: { inPlaceOn: on, apartNl: null }, status: null };
+  const { status } = await loadPage(tab, item.url, on);
   await settle(tab);
-  return { page: tab, placement: { inPlaceOn: null, apartNl: frame ? `het venster op ${on} was niet te lezen` : `op ${on} stond bij het meten geen venster met dit adres, of het laadde daar niet` } };
+  return { page: tab, status, placement: { inPlaceOn: null, apartNl: frame ? `het venster op ${on} was niet te lezen` : `op ${on} stond bij het meten geen venster met dit adres, of het laadde daar niet` } };
 }
 
 /** What a call into a page says when the document it ran in went away: the page navigated, or reloaded itself. */

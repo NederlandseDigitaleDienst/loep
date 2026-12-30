@@ -102,7 +102,9 @@ const AUDIT_USAGE = `loep audit <stap> [options]
   gate --run <run> [--out <dir>]         Decide whether the evidence is fit to judge on; exit 1 when it is not, 2 when
                                          the agent's look at the pictures is due, 3 when a new sweep can close the gaps (a
                                          measurement failed or is missing). --out leaves the run untouched
-  check-gate --run <run>                 Validate the agent's answers for the gate; non-zero exit on problems
+  check-gate --run <run> [--part <n>]    Validate the agents' answers for the gate; non-zero exit on problems. --part checks
+                                         the answers of one task only, for the agent that wrote them; the gate takes the
+                                         answers after a check of all tasks, without --part
   tasks --run <run> [--only <ids>] [--page-types <ids>] [--again <ids>] [--reopen | --reopen-all] [--attempted <phase>:<id>,...] [--stop-sessions]
                                          Write the task files of the phase the run is in (walks, judges, verifiers, and a
                                          finishing round for what the evaluation itself left open), with a dossier per
@@ -187,7 +189,8 @@ const AUDIT_USAGE = `loep audit <stap> [options]
   weigh --run <run>                      Write the task for the step that records, per finding, which groups of visitors it
                                          hinders, what happens to them and for which core task; apply a weighing that
                                          passed check-weigh, so the severity of each finding follows from those facts
-  check-weigh --run <run>                Validate the weighing of that step; non-zero exit on problems
+  check-weigh --run <run>                Validate the weighing of that step so far and hand out the next part of the findings;
+                                         non-zero exit on problems and as long as parts are left
   summarize --run <run>                  Write the task for the summary for the leadership: one agent reads the report as text
                                          (tasks/samenvatting/rapport.md) and writes a few paragraphs that open the report. Once
                                          that passed check-summary, summarize writes the task of a second reader
@@ -735,7 +738,7 @@ async function main(): Promise<void> {
       if (permission) setRunWrites(writeAccess(values.out, permission, "inventory"));
       // What this command was given decides whether a session may be used: the manifest only holds it afterwards.
       setRunLogin(values.out, { writes: permission });
-      const { formPagesNl, inventory, pageLimitNl, passwordPagesNl, readsOutsideRunNl, refusedPagesNl } = await import("./commands/inventory.ts");
+      const { formPagesNl, inventory, pageLimitNl, passwordPagesNl, readsOutsideRunNl, refusedPagesNl, unansweredPagesNl } = await import("./commands/inventory.ts");
       const { excludedPathsOfRun, originsNl, originsOfRun, siteOrigins } = await import("./lib/origins.ts");
       // Checked before the browser starts: a mistyped origin should not cost a whole inventory.
       const origins = originsOfRun(target, values["also-origin"]);
@@ -761,6 +764,9 @@ async function main(): Promise<void> {
       // inventory.json is already written, so the refusals can be read there; no mailbox and no agent follow.
       const refused = refusedPagesNl(result);
       if (refused) throw new Error(refused);
+      // Neither do they when pages are missing: a second call asks for those and goes on from here.
+      const missing = unansweredPagesNl(result);
+      if (missing) throw new Error(missing);
       if (mailbox) {
         const { startMailbox } = await import("./commands/mail.ts");
         await startMailbox(values.out, mailbox.server, mailAddress!, mailbox.mark, permission!);
@@ -925,9 +931,11 @@ async function main(): Promise<void> {
     case "check-gate": {
       if (!values.run) throw new Error("check-gate needs --run <run>");
       const { checkGate } = await import("./commands/gate.ts");
-      const problems = await checkGate(values.run);
+      const part = values.part === undefined ? undefined : Number(values.part);
+      if (part !== undefined && (!Number.isInteger(part) || part < 1)) throw new Error("check-gate: --part is het nummer van de opdracht, vanaf 1");
+      const problems = await checkGate(values.run, part);
       for (const problem of problems) process.stdout.write(`- ${problem}\n`);
-      process.stdout.write(problems.length === 0 ? "OK: de antwoorden voldoen aan de vorm\n" : `${problems.length} problemen\n`);
+      process.stdout.write(problems.length === 0 ? `OK: de antwoorden ${part === undefined ? "" : `van opdracht ${part} `}voldoen aan de vorm\n` : `${problems.length} problemen\n`);
       process.exitCode = problems.length === 0 ? 0 : 1;
       return;
     }
@@ -1219,10 +1227,14 @@ async function main(): Promise<void> {
     case "check-weigh": {
       if (!values.run) throw new Error("check-weigh needs --run <run>");
       const { checkWeigh } = await import("./commands/weigh.ts");
-      const problems = await checkWeigh(values.run);
+      const { problems, next } = await checkWeigh(values.run);
       for (const problem of problems) process.stdout.write(`- ${problem}\n`);
-      process.stdout.write(problems.length === 0 ? "OK: de weging voldoet aan de regels\n" : `${problems.length} problemen\n`);
-      process.exitCode = problems.length === 0 ? 0 : 1;
+      const task = join(values.run, "tasks", "weeg", "taak.md");
+      if (next?.handOver) process.stdout.write(`Tot hier goed. Ben je de agent die weegt, stop dan nu: een nieuwe agent gaat verder bij deel ${next.number} van ${next.of}, zodat je gesprek niet te lang wordt. Leid je het onderzoek, start die agent dan met ${task}.\n`);
+      else if (next !== null) process.stdout.write(`Tot hier goed, maar de weging is nog niet af. Weeg nu deel ${next.number} van ${next.of}: lees ${next.input} en schrijf je antwoord naar ${next.output}${next.number === next.of ? ". Dit is het laatste deel: kijk daarna wat samen tegenhoudt" : ""}. Draai daarna deze controle opnieuw. Leid je het onderzoek, start dan een nieuwe agent met ${task}.\n`);
+      else process.stdout.write(problems.length === 0 ? "OK: de weging is af en voldoet aan de regels\n" : `${problems.length} problemen\n`);
+      // Not complete is not a success either: whoever leads the run sees it in the exit code.
+      process.exitCode = problems.length === 0 && next === null ? 0 : 1;
       return;
     }
     case "summarize": {
@@ -1292,7 +1304,11 @@ async function main(): Promise<void> {
       process.stdout.write(`${result.markdown}\n${result.html}\n${result.pdf ?? "(geen pdf)"}\n${result.shortPdf ? `${result.shortPdf}\n` : ""}`);
       for (const problem of result.pdfChecks) process.stdout.write(`- ${problem}\n`);
       // Whoever leads the run sees here whether the summary is in the report that was just written.
-      const summary = (await (await import("./commands/sign.ts")).readEvaluation(join(values.run, "evaluation.json"))).executiveSummary;
+      const evaluation = await (await import("./commands/sign.ts")).readEvaluation(join(values.run, "evaluation.json"));
+      const summary = evaluation.executiveSummary;
+      const { notWeighedNl } = await import("./lib/weighing.ts");
+      const unweighed = notWeighedNl(evaluation);
+      if (unweighed !== null) process.stdout.write(`${unweighed}\n`);
       process.stdout.write(summary?.status === "applied" ? "met de samenvatting voor de leiding\n" : `zonder samenvatting voor de leiding: het rapport opent met de zin van loep${summary ? "; draai summarize om te zien waarom" : ""}\n`);
       for (const note of result.cutoutNotes) process.stdout.write(`- ${note}\n`);
       for (const note of result.readerNotes) process.stdout.write(`LET OP: ${note}\n`);
@@ -1535,7 +1551,7 @@ async function main(): Promise<void> {
       // Outside a run: a virtual Mac with VoiceOver that stays up for as long as the person keeps it.
       const { voiceoverRead, voiceoverSetup, voiceoverStart, voiceoverStatusCommand, voiceoverStop } = await import("./commands/voiceover.ts");
       if (target === "start") process.exitCode = await voiceoverStart({ run: values.run });
-      else if (target === "read") process.exitCode = await voiceoverRead({ url: values.url, steps: values.steps, press: values.press, out: values.out });
+      else if (target === "read") process.exitCode = await voiceoverRead({ url: values.url, steps: values.steps, press: values.press, from: values.from, out: values.out });
       else if (target === "status") process.exitCode = await voiceoverStatusCommand();
       else if (target === "stop") process.exitCode = await voiceoverStop({ force: values.force, run: values.run });
       else if (target === "setup") process.exitCode = await voiceoverSetup();

@@ -127,6 +127,14 @@ test("een agent zonder antwoord is een fout, en het logboek zegt waarom (#902)",
   assert.match(readFileSync(result.logFile, "utf8"), /geen antwoord na \d+s/);
 });
 
+test("een agent die door eigen toedoen niets oplevert, is ook een fout", async () => {
+  const { run, task } = aRun();
+  const { choice } = fakeClaude(`printf '%s\\n' '{"type":"result","subtype":"error_max_turns","is_error":true}'`);
+  const result = await runOneAgent({ run, task, choice, probe: SEEN, log: () => {} });
+  assert.deepEqual([result.answer, result.error], [null, "de agent bereikte het maximum aantal beurten"]);
+  assert.match(readFileSync(result.logFile, "utf8"), /geen antwoord na \d+s: de agent bereikte het maximum aantal beurten/);
+});
+
 test("een model dat het beeld niet leest start geen agent (#902)", async () => {
   const { run, task } = aRun();
   const { bin, choice } = fakeClaude(`printf '%s\\n' '{"type":"result","result":"gewogen"}'`);

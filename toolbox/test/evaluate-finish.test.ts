@@ -23,6 +23,7 @@ import type { Manifest } from "../src/lib/manifest.ts";
 import type { Verdict } from "../src/lib/verdict.ts";
 import { noTerminal, saysYes } from "./fixtures/terminal.ts";
 import { tempDir } from "./temp-dir.ts";
+import { ruleFor } from "./rule-for.ts";
 
 // The whole command `evaluate` on a run that went through all four phases: the sweep on the
 // local test site, and then the verdicts of a judge, a verifier and a finishing round as agents
@@ -113,11 +114,11 @@ test("evaluate on a run with a finishing round: its verdict is the outcome, what
     const session = `b-${digits(id)}`;
     // A point about the budget is accepted from a session that extended twice.
     sessionFile(session, points.includes(BUDGET) ? 2 : 0);
-    write(join("verdicts", id, "oordeel.json"), { criterion: id, outcome: "cantTell", rule: "R9", summaryNl: "Er is geen afwijking gezien, maar niet alles is vastgesteld.", observations: [seen([observe(session, "look")], "open")], findings: [], missingNl: points } satisfies Verdict);
+    write(join("verdicts", id, "oordeel.json"), { criterion: id, outcome: "cantTell", rule: ruleFor(id, "cantTell"), summaryNl: "Er is geen afwijking gezien, maar niet alles is vastgesteld.", observations: [seen([observe(session, "look")], "open")], findings: [], missingNl: points } satisfies Verdict);
     await valid(id, "judge");
   }
   sessionFile(`b-${digits(CRITERIA.verified)}`);
-  write(join("verdicts", CRITERIA.verified, "oordeel.json"), { criterion: CRITERIA.verified, outcome: "passed", rule: "R6", summaryNl: "Randen en pictogrammen steken genoeg af op de bekeken pagina's.", observations: [seen(await passEvidence(CRITERIA.verified, `b-${digits(CRITERIA.verified)}`))], findings: [] } satisfies Verdict);
+  write(join("verdicts", CRITERIA.verified, "oordeel.json"), { criterion: CRITERIA.verified, outcome: "passed", rule: ruleFor(CRITERIA.verified, "passed"), summaryNl: "Randen en pictogrammen steken genoeg af op de bekeken pagina's.", observations: [seen(await passEvidence(CRITERIA.verified, `b-${digits(CRITERIA.verified)}`))], findings: [] } satisfies Verdict);
   await valid(CRITERIA.verified, "judge");
 
   assert.equal((await instrumentTasks(run, { only })).verifiers, 4);
@@ -125,12 +126,12 @@ test("evaluate on a run with a finishing round: its verdict is the outcome, what
     const session = `v-${digits(id)}`;
     sessionFile(session, points.includes(BUDGET) ? 2 : 0);
     const look = observe(session, "look");
-    write(join("verdicts", id, "final.json"), { criterion: id, outcome: "cantTell", rule: "R9", summaryNl: "Ook bij de controle is niet alles vastgesteld.", observations: [seen([look], "open")], findings: [], missingNl: points, verification: { judgeOutcome: "cantTell", findings: [], attackNl: "Geprobeerd het open punt te beslechten met een tweede blik op de eerste pagina.", attackEvidence: [look] } } satisfies Verdict);
+    write(join("verdicts", id, "final.json"), { criterion: id, outcome: "cantTell", rule: ruleFor(id, "cantTell"), summaryNl: "Ook bij de controle is niet alles vastgesteld.", observations: [seen([look], "open")], findings: [], missingNl: points, verification: { judgeOutcome: "cantTell", findings: [], attackNl: "Geprobeerd het open punt te beslechten met een tweede blik op de eerste pagina.", attackEvidence: [look] } } satisfies Verdict);
     await valid(id, "final");
   }
   sessionFile(`v-${digits(CRITERIA.verified)}`);
   const attack = await passEvidence(CRITERIA.verified, `v-${digits(CRITERIA.verified)}`);
-  write(join("verdicts", CRITERIA.verified, "final.json"), { criterion: CRITERIA.verified, outcome: "passed", rule: "R6", summaryNl: "Ook bij de controle steken randen en pictogrammen genoeg af.", observations: [seen(attack)], findings: [], verification: { judgeOutcome: "passed", findings: [], attackNl: "Gezocht naar een rand die te licht is op de tweede pagina; geen gevonden.", attackEvidence: attack } } satisfies Verdict);
+  write(join("verdicts", CRITERIA.verified, "final.json"), { criterion: CRITERIA.verified, outcome: "passed", rule: ruleFor(CRITERIA.verified, "passed"), summaryNl: "Ook bij de controle steken randen en pictogrammen genoeg af.", observations: [seen(attack)], findings: [], verification: { judgeOutcome: "passed", findings: [], attackNl: "Gezocht naar een rand die te licht is op de tweede pagina; geen gevonden.", attackEvidence: attack } } satisfies Verdict);
   await valid(CRITERIA.verified, "final");
 
   // The finishing round: for the two criteria the evaluation itself left open, not for the one that asks a person.
@@ -142,7 +143,7 @@ test("evaluate on a run with a finishing round: its verdict is the outcome, what
   const passSession = `a-${digits(CRITERIA.finishedPass)}`;
   sessionFile(passSession, 1);
   const evidence = await passEvidence(CRITERIA.finishedPass, passSession);
-  write(join("verdicts", CRITERIA.finishedPass, "afmaak.json"), { criterion: CRITERIA.finishedPass, outcome: "passed", rule: "R5", summaryNl: "Het geopende menu werkt staand en liggend op beide pagina's.", observations: [seen(evidence)], findings: [], finish: { points: [{ point: 1, settled: true, howNl: "Het menu is op beide pagina's geopend op 320 pixels en bekeken.", evidence }], coverageNl: "Gemeten op 2 van de 2 pagina's, breed en op 320 pixels, met het menu open.", findings: [] } } satisfies Verdict);
+  write(join("verdicts", CRITERIA.finishedPass, "afmaak.json"), { criterion: CRITERIA.finishedPass, outcome: "passed", rule: ruleFor(CRITERIA.finishedPass, "passed"), summaryNl: "Het geopende menu werkt staand en liggend op beide pagina's.", observations: [seen(evidence)], findings: [], finish: { points: [{ point: 1, settled: true, howNl: "Het menu is op beide pagina's geopend op 320 pixels en bekeken.", evidence }], coverageNl: "Gemeten op 2 van de 2 pagina's, breed en op 320 pixels, met het menu open.", findings: [] } } satisfies Verdict);
   await valid(CRITERIA.finishedPass, "finish");
 
   const failSession = `a-${digits(CRITERIA.finishedFail)}`;

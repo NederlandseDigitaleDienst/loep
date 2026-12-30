@@ -156,6 +156,105 @@ test("a press on play sends nothing and leaves the page where it is, also in a s
   }
 });
 
+/** A page at the address of YouTube's embedded player that gets its film as that player does: it asks for it with a POST once somebody presses play. */
+async function youtubeLike(onPlay: string): Promise<{ page: Page; asked: string[] }> {
+  const context = await browser.newContext();
+  await context.addInitScript({ path: INPAGE_PATH });
+  const asked: string[] = [];
+  const film = readFileSync(join(import.meta.dirname, "..", "fixtures", "src", "kijkpunt", "film", "stalling.webm"));
+  const html = `<!doctype html><html lang="nl"><body><div><video id="film" width="640" height="360"></video><button aria-label="Afspelen">&#9658;</button></div><script>document.querySelector("button").onclick = async () => { ${onPlay} };</script></body></html>`;
+  await context.route(/^https:\/\/([a-z0-9.-]+\.)?(youtube|googlevideo)\.com\//, (route) => {
+    const url = new URL(route.request().url());
+    if (route.request().method() === "POST") asked.push(url.pathname);
+    if (url.pathname === "/videoplayback") return route.fulfill({ body: film, contentType: "video/webm", headers: { "access-control-allow-origin": "*" } });
+    if (url.pathname === "/api/timedtext") return route.fulfill({ json: { wireMagic: "pb3", events: [{ tStartMs: 0, dDurationMs: 9000 }, { tStartMs: 500, dDurationMs: 2000, segs: [{ utf8: "Goedemiddag, " }, { utf8: "welkom\nbij de raad." }] }, { tStartMs: 60000, dDurationMs: 2000, segs: [{ utf8: "Tot ziens." }] }] } });
+    return url.pathname.startsWith("/youtubei/") ? route.fulfill({ json: { stream: "https://rr1---sn-voorbeeld.googlevideo.com/videoplayback" } }) : route.fulfill({ body: html, contentType: "text/html; charset=utf-8" });
+  });
+  const page = await context.newPage();
+  await page.goto("https://www.youtube.com/embed/voorbeeld");
+  return { page, asked };
+}
+
+test("the reads with which YouTube's player gets its film pass while it is recorded, and what it reports does not (#505)", async () => {
+  const { page, asked } = await youtubeLike(`
+    fetch("/youtubei/v1/log_event", { method: "POST", body: "{}" }).catch(() => undefined);
+    const { stream } = await (await fetch("/youtubei/v1/player", { method: "POST", body: "{}" })).json();
+    // A real service takes its time to answer.
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    const film = document.querySelector("video");
+    film.src = URL.createObjectURL(await (await fetch(stream, { method: "POST" })).blob());
+    await film.play();`);
+  try {
+    const recorded = await recordMedia(page, ["#film"], join(root, "youtube.webm"), (index) => join(root, `youtube-${index}.png`), SHORT);
+    assert.ok(recorded.ok, JSON.stringify(recorded));
+    assert.deepEqual(recorded.recording.missedNl, []);
+    assert.deepEqual(asked, ["/youtubei/v1/player", "/videoplayback"]);
+  } finally {
+    await page.context().close();
+  }
+});
+
+test("a player that stays still names what loep held back meanwhile (#505)", async () => {
+  const { page, asked } = await youtubeLike(`await fetch("/youtubei/v1/log_event?key=geheim", { method: "POST", body: "{}" });`);
+  try {
+    const recorded = await recordMedia(page, ["#film"], join(root, "stil.webm"), () => join(root, "stil.png"));
+    assert.match(recorded.ok ? "" : recorded.reason, /ook niet na een druk op afspelen; ondertussen hield loep tegen: POST https:\/\/www\.youtube\.com\/youtubei\/v1\/log_event$/);
+    assert.deepEqual(asked, []);
+  } finally {
+    await page.context().close();
+  }
+});
+
+/** The film of the test site in a player like YouTube's, which draws its subtitles itself: the element has no text track. */
+const CAPTIONED = (subtitles: string): string => `
+  const film = document.querySelector("video");
+  ${subtitles}
+  const { stream } = await (await fetch("/youtubei/v1/player", { method: "POST", body: "{}" })).json();
+  film.src = URL.createObjectURL(await (await fetch(stream, { method: "POST" })).blob());
+  await film.play();`;
+
+test("subtitles that YouTube's player fetches for itself are read with their times, and say so when recognition made them (#505)", async () => {
+  for (const automatic of [false, true]) {
+    const { page } = await youtubeLike(CAPTIONED(`await fetch("/api/timedtext?v=voorbeeld&lang=nl&expire=99&signature=geheim&fmt=json3${automatic ? "&kind=asr" : ""}");`));
+    try {
+      const recorded = await recordMedia(page, ["#film"], join(root, "ondertiteld.webm"), (index) => join(root, `ondertiteld-${index}.png`), SHORT);
+      assert.ok(recorded.ok, JSON.stringify(recorded));
+      assert.deepEqual(recorded.facts.tracks, [{ kind: "captions", language: "nl", label: automatic ? "automatisch gemaakt" : "", src: `https://www.youtube.com/api/timedtext?v=voorbeeld&lang=nl${automatic ? "&kind=asr" : ""}`, cues: [{ from: 0.5, to: 2.5, text: "Goedemiddag, welkom bij de raad." }, { from: 60, to: 62, text: "Tot ziens." }], ...(automatic ? { automatic: true } : {}) }]);
+    } finally {
+      await page.context().close();
+    }
+  }
+});
+
+test("subtitles that a player draws over the picture are read from the page, and its button, title and hidden text are not (#505)", async () => {
+  const { page } = await youtubeLike(CAPTIONED(`
+    const over = (name, text, tag = "div", style = "") => {
+      const part = document.createElement(tag);
+      part.className = name;
+      part.textContent = text;
+      part.style = "position:absolute;left:200px;top:280px;" + style;
+      film.parentElement.append(part);
+      return part;
+    };
+    over("ytp-title", "De titel");
+    over("ytp-subtitles-button", "Ondertitels", "button");
+    over("caption-help", "Verborgen uitleg", "div", "opacity:0");
+    over("caption-below", "Bijschrift onder de video", "p", "top:900px");
+    const line = over("caption-window", "");
+    line.innerHTML = '<span style="display:block"><span>Eerst gaan we</span></span><span style="display:block"><span>kort in op de raad.</span></span>';
+    film.addEventListener("timeupdate", () => { if (film.currentTime > 2) line.textContent = "Daarna volgt de rest."; });`));
+  try {
+    const recorded = await recordMedia(page, ["#film"], join(root, "getekend.webm"), (index) => join(root, `getekend-${index}.png`), { wholeSeconds: 20, moments: 3, momentSeconds: 1.5 });
+    assert.ok(recorded.ok, JSON.stringify(recorded));
+    const [track, ...rest] = recorded.facts.tracks;
+    assert.deepEqual([track!.kind, track!.src, rest.length], ["drawn", null, 0], JSON.stringify(recorded.facts.tracks));
+    assert.deepEqual(track!.cues!.map((cue) => cue.text), ["Eerst gaan we kort in op de raad.", "Daarna volgt de rest."]);
+    assert.ok(track!.cues![0]!.to > 1.5 && track!.cues![1]!.from >= 2 && track!.cues![1]!.to > 7, JSON.stringify(track!.cues));
+  } finally {
+    await page.context().close();
+  }
+});
+
 /** The player of the test site, on its own page, with a film of nine seconds. */
 async function kijkpunt(film = "stalling"): Promise<Page> {
   const context = await browser.newContext();
@@ -229,6 +328,8 @@ test("a film that skips, speeds up or starts further on is not called whole", as
     // Slow to arrive: the player stands still during the jump, as when it has to load what comes after.
     ["let klaar = false; film.addEventListener('timeupdate', () => { if (!klaar && film.currentTime > 2) { klaar = true; film.pause(); film.currentTime = 6; } })", /4 seconden vanaf 0:00: de speler sprong vooruit/, 5],
     ["let klaar = false; film.addEventListener('timeupdate', () => { if (!klaar && film.currentTime > 2) { klaar = true; film.currentTime = film.duration; } })", /[67] seconden vanaf 0:00: de speler sprong vooruit/, 2],
+    // The same, seen to stand still before it is at the end: on a slow machine that is what a jump to the end looks like.
+    ["let klaar = false; film.addEventListener('timeupdate', () => { if (!klaar && film.currentTime > 2) { klaar = true; film.pause(); film.play = async () => {}; setTimeout(() => { film.currentTime = film.duration; }, 200); } })", /[67] seconden vanaf 0:00: de speler sprong vooruit/, 2],
     ["film.addEventListener('ratechange', () => { if (film.playbackRate !== 2) film.playbackRate = 2; }); film.playbackRate = 2", /speelde versneld/, 9],
     ["film.addEventListener('seeking', () => { if (film.currentTime < 3) film.currentTime = 3; })", /de eerste 3 seconden: de speler begon verderop/, 6],
   ];

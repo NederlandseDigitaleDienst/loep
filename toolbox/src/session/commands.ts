@@ -1207,7 +1207,7 @@ const MAX_TAB_STOPS = 120;
 const tabwalk: Handler = async (context, _args, options) => {
   const { surface, images } = context;
   const dir = images.dir("focus");
-  const walk = (await tabWalk(surface.page, { focusDir: dir.absolute, focusPath: dir.relative, maxStops: numberOption(options, "max", DEFAULT_TAB_STOPS, MAX_TAB_STOPS), ...(context.target ? { from: context.target.path } : { fromTop: true }) })) as {
+  const walk = (await tabWalk(surface.page, { focusDir: dir.absolute, focusPath: dir.relative, maxStops: numberOption(options, "max", DEFAULT_TAB_STOPS, MAX_TAB_STOPS), ...(context.target ? { from: context.target.path, startIsStop: true } : { fromTop: true }) })) as {
     outcome: string;
     stopCount: number;
     stops: { path: string[]; tag: string; text: string; inViewport: boolean; coveredBy: string[] | null; focusPixelShare: number | null; indicatorRatio: number | null; focusNotMeasured?: string }[];

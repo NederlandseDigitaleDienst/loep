@@ -749,6 +749,20 @@ test("a quote from the site with emoji or a script no bundled font has still giv
   assert.ok(renderMarkdown(evaluation).includes("简体中文"), "the Markdown keeps the text as it is");
 });
 
+test("a report with more than fits in one argument of a command still gives both PDFs", async (context) => {
+  const evaluation = exampleEvaluation();
+  const criterion = evaluation.criteria.find((entry) => entry.findings.length > 0)!;
+  const finding = criterion.findings[0]!;
+  for (let count = 0; count < 120; count++) criterion.findings.push({ ...structuredClone(finding), id: `${finding.id}-${count}` });
+  // The limit of Linux for one argument; macOS has none per argument, so there the PDF was made.
+  assert.ok(Buffer.byteLength(JSON.stringify(deriveReport(evaluation))) > 128 * 1024, "large enough to go over the limit");
+  const dir = tempDir("render-large-");
+  writeFileSync(join(dir, "evaluation.json"), canonicalJson(evaluation));
+  const result = await render(dir);
+  if (result.pdfChecks.some((problem) => problem.includes("Typst is niet geïnstalleerd"))) return context.skip("Typst is not installed");
+  assert.ok(result.pdf !== null && result.shortPdf !== null, result.pdfChecks.join("\n"));
+});
+
 test("a character without a glyph in a template stays a problem, the same character from the data a warning", async (context) => {
   const dir = tempDir("render-glyph-");
   const template = join(dir, "proef.typ");
