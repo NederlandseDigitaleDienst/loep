@@ -623,4 +623,12 @@ In deze vijf rondes was geen bevinding onterecht. Een eerdere tekst zonder de gr
 - **Testsite, reserveren.** Op Vennewaard beloofden de tekst en de knop een overzicht, en na de klik verscheen alleen een regel dat de keuze was bewaard. Beide vergelijkers noemden de bevinding onder 2.4.6 terecht. De pagina toont nu een overzicht.
 - **Testsite, uitleg bij "bloktijd".** Met ruimere tekstafstand viel de uitleg op 320 en 360 pixels links buiten beeld (1.4.12). Het woord begint op een smal scherm nu altijd een regel.
 - **Hollerwoude had dezelfde twee gebreken** en is mee hersteld, want ze stonden niet in de sleutel. De sleutel is niet gewijzigd. In de veegronde zijn 49 van 49 goede plekken op Vennewaard en 46 van 46 gebreken op Hollerwoude nog in het dossier te herkennen.
-- Nog niet met agents gemeten. Uitkomsten op deze twee pagina's zijn niet meer een op een te vergelijken met eerdere metingen.
+- Uitkomsten op deze twee pagina's zijn niet meer een op een te vergelijken met eerdere metingen.
+
+Daarna gemeten met agents, op 75f728fa en alleen voor de criteria die geraakt konden zijn:
+
+- **Lindewaard, vijf criteria in twee rondes.** `check-verdict` weigerde in 12 controles geen enkele keer om `engineRules`; in de vijfde meting was dat 8 van de 30 keer. Alle 20 bevindingen horen bij een ingebouwd gebrek en van deze criteria is geen ingebouwd gebrek gemist.
+- **Eén terechte bevinding ontbrak in beide rondes.** Bij 4.1.2 noemde niemand dat het contactformulier zijn fouttoestand niet meldt. Het gebrek staat wel onder 3.3.1 en 4.1.2 blijft afgekeurd. Ook met de oude opdracht ontbrak ze in één van drie eerdere metingen. De nieuwe tekst gaat alleen over regels van het meetprogramma, en de fouttoestand is daar geen van. Een verband is niet aangetoond, en met deze aantallen ook niet uitgesloten.
+- **Vennewaard, 1.3.1.** In ronde 1 onterecht afgekeurd: "Extra wensen" was een h3 en het nieuwe "Uw overzicht" een h2. Beide zijn nu een h2. Op Hollerwoude is "Extra wensen" met opzet geen kop, dus daar verandert de pagina niet. De nieuwe koppen zijn nog niet met agents gemeten.
+- **Vennewaard, 2.4.6.** In ronde 1 open en in de herhaling goed. Loep houdt het verzoek van het blok "voorlezen" tegen, dus de tekst die een bezoeker op de knop ziet, was niet te meten. Een open punt volgt dan uit de regel in `templates/bevinding.md` die bij elk criterium geldt. Niet gewijzigd.
+- De andere gemeten criteria op Vennewaard (1.4.10, 1.4.12, 1.4.13, 3.3.1, 3.3.4 en 4.1.3) voldoen. Op Hollerwoude zijn de uitkomsten gelijk aan de vijfde meting, behalve 3.3.4: dat voldoet nu, omdat er een overzicht is. De herhaling daarvan liep nog toen dit werd geschreven.
