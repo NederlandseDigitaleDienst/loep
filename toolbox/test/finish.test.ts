@@ -689,6 +689,80 @@ test("a candidate two criteria pass on to each other closes the loop: it opens n
   assert.match(renderMarkdown(evaluation), /Door twee criteria bekeken, hoort bij geen van beide:/);
 });
 
+test("two finishing rounds that pass something on to each other each get it once, and neither undoes the verdict of the other", async () => {
+  const pair = makeRun(["2.4.6", "4.1.2"]);
+  const ids = ["2.4.6", "4.1.2"] as const;
+  const other = { "2.4.6": "4.1.2", "4.1.2": "2.4.6" } as const;
+  const tasks = (again: string[] = []): ReturnType<typeof instrumentTasks> => instrumentTasks(pair.dir, { ...pair.options, again });
+  const candidatesOf = async (id: string): Promise<string[]> => (JSON.parse(readFileSync(join(pair.dir, (await pair.task(id)).finish!.candidates), "utf8")) as { id: string }[]).map((candidate) => candidate.id);
+  const passOn = (from: (typeof ids)[number], session: string, where: string): Pick<Verdict, "observations" | "crossCandidates"> => {
+    const look = pair.observe(session, "look");
+    return { observations: [{ ...pair.seen([look]), ruling: "otherCriterion" }], crossCandidates: [{ criterion: other[from], page: "P1", where, evidence: [look], noteNl: `Dit hoort bij criterium ${other[from]}.` }] };
+  };
+  await tasks();
+  await skip(pair.dir, { pageType: "start" }, "Voor deze test is geen rondgang nodig.");
+  await tasks();
+  for (const id of ids) {
+    pair.write(join("verdicts", id, "oordeel.json"), { criterion: id, outcome: "passed", rule: ruleFor(id, "passed"), summaryNl: "Voldoet op de bekeken pagina's.", observations: [pair.seen(await pair.passEvidence(id, `b-${pair.digits(id)}`))], findings: [] } satisfies Verdict);
+    assert.deepEqual(await checkInstrumentVerdict(pair.dir, id, "judge"), []);
+  }
+  await tasks();
+  for (const id of ids) {
+    const session = `v-${pair.digits(id)}`;
+    const attack = await pair.passEvidence(id, session);
+    const passed = passOn(id, session, `de film, volgens de controle van ${id}`);
+    pair.write(join("verdicts", id, "final.json"), { criterion: id, outcome: "passed", rule: ruleFor(id, "passed"), summaryNl: "Ook bij de controle voldoet het.", observations: [pair.seen(attack), ...passed.observations], findings: [], crossCandidates: passed.crossCandidates!, verification: { judgeOutcome: "passed", findings: [], attackNl: "Gezocht naar een onderdeel dat niet voldoet; geen gevonden.", attackEvidence: attack } } satisfies Verdict);
+    assert.deepEqual(await checkInstrumentVerdict(pair.dir, id, "final"), []);
+  }
+  const finish = async (id: (typeof ids)[number]): Promise<void> => {
+    const part = (await pair.task(id)).finish!;
+    const evidence = await pair.passEvidence(id, part.session);
+    const passed = passOn(id, part.session, `de film, volgens de afmaakronde van ${id}`);
+    pair.write(part.output, {
+      criterion: id, outcome: "passed", rule: ruleFor(id, "passed"), summaryNl: "Ook de film voldoet.", observations: [pair.seen(evidence), ...passed.observations], findings: [], crossCandidates: passed.crossCandidates!,
+      candidates: (await candidatesOf(id)).map((candidate) => ({ id: candidate, ruling: "noIssue" as const, reasonNl: "De film heeft wat dit criterium vraagt.", evidence })),
+      finish: { points: part.points.map((_point, position) => ({ point: position + 1, settled: true, howNl: "De film zelf bekeken en gemeten.", evidence })), coverageNl: "Gemeten op 2 van de 2 pagina's.", findings: [] },
+    } satisfies Verdict);
+    assert.deepEqual(await checkInstrumentVerdict(pair.dir, id, "finish"), [], `finish ${id}`);
+  };
+  assert.equal((await tasks()).finishers, 2);
+  for (const id of ids) await finish(id);
+  await tasks();
+  assert.deepEqual((await instrumentPending(pair.dir)).again, [...ids]);
+
+  // Both rounds are asked for at once: each gets the candidate its points name, also though the verdict it comes from is set aside.
+  await tasks([...ids]);
+  assert.deepEqual([await candidatesOf("2.4.6"), await candidatesOf("4.1.2")], [["XV412-01", "XA412-01"], ["XV246-01", "XA246-01"]]);
+  const asked = (await pair.task("4.1.2")).finish!;
+  const text = readFileSync(join(pair.dir, asked.prompt), "utf8");
+  assert.ok(text.includes("Sindsdien gaf een ander criterium nog iets door") && !text.includes("niet bereikbaar was of een instrument niet werkte. Open dat deel"));
+
+  // The verdict of one changes nothing about the task of the other, and the other way round (seen on a run of five rounds in forty minutes).
+  await finish("2.4.6");
+  await tasks();
+  assert.deepEqual((await pair.task("4.1.2")).finish, asked);
+  assert.deepEqual((await instrumentPending(pair.dir)).finishers.map((entry) => entry.criterion), ["4.1.2"]);
+  await finish("4.1.2");
+  await tasks();
+  const done = await instrumentPending(pair.dir);
+  assert.deepEqual([done.phase, done.again], ["done", undefined], "what a round passes on again keeps its identifier, so it is ruled on");
+  for (const id of ids) assert.deepEqual(await checkInstrumentVerdict(pair.dir, id, "finish"), [], `still holds ${id}`);
+});
+
+test("the same measurement in other words is passed on once, one element more is new, and a new candidate never gets a used identifier", () => {
+  const cross = (where: string, evidence: string[]): NonNullable<Verdict["crossCandidates"]>[number] => ({ criterion: "1.2.2", page: "P1", where, evidence, noteNl: "Een video met geluid." });
+  const verdict = (crossCandidates: Verdict["crossCandidates"]): Verdict => ({ criterion: "1.2.1", outcome: "passed", rule: ruleFor("1.2.1", "passed"), summaryNl: "Voldoet.", observations: [], findings: [], crossCandidates: crossCandidates! });
+  const media = (path: string): { command: string; target: { path: string[] }; page: { url: string } } => ({ command: "media", target: { path: [path] }, page: { url: HOME } });
+  const records = new Map([["v-121-0001", media("#own")], ["a-121-0001", media("#own")], ["a-121-0002", media("#frame")], ["a-121-2-0001", media("#own")]]);
+  const idsOf = (rounds: Parameters<typeof crossCandidates>[0] extends Map<string, infer Rounds> ? Rounds : never): string[] => crossCandidates(new Map([["1.2.1", rounds]]), "1.2.2", ["a", "final", "finish"], records).map((candidate) => candidate.id);
+  const final = verdict([cross("eigen video", ["v-121-0001"])]);
+  assert.deepEqual(idsOf({ final, finish: verdict([cross("de video van de vergadering", ["a-121-0001"])]) }), ["XV121-01"]);
+  assert.deepEqual(idsOf({ final, finish: verdict([cross("beide video's", ["a-121-0001", "a-121-0002"])]) }), ["XV121-01", "XA121-01"]);
+  // In a round that ran again: the first entry is the old one in other words, the second is new.
+  const earlierFinish = [verdict([cross("een knop", []), cross("de video", ["a-121-0001"])])];
+  assert.deepEqual(idsOf({ earlierFinish, finish: verdict([cross("eigen opname", ["a-121-2-0001"]), cross("een kaart", [])]) }), ["XA121-02", "XA121-04"]);
+});
+
 test("a loop is the same candidate: the same property measured on the same element; another element or another measurement on the same page is no loop", () => {
   const records = new Map([
     ["v-246-0001", { command: "name", target: { path: REGION }, page: { url: HOME } }],

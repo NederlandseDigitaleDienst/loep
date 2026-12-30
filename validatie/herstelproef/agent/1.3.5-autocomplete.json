@@ -1,0 +1,21 @@
+{
+  "schema": "loep/change/1",
+  "titleNl": "Laat de browser naam, e-mailadres en telefoonnummer invullen",
+  "edits": [
+    {
+      "url": "http://127.0.0.1:4710/contact.html",
+      "find": "id=\"naam\" name=\"naam\"",
+      "replace": "id=\"naam\" name=\"naam\" autocomplete=\"name\""
+    },
+    {
+      "url": "http://127.0.0.1:4710/contact.html",
+      "find": "id=\"email\" name=\"email\"",
+      "replace": "id=\"email\" name=\"email\" autocomplete=\"email\""
+    },
+    {
+      "url": "http://127.0.0.1:4710/contact.html",
+      "find": "id=\"telefoon\" name=\"telefoon\"",
+      "replace": "id=\"telefoon\" name=\"telefoon\" autocomplete=\"tel\""
+    }
+  ]
+}

@@ -485,8 +485,16 @@ export function weighingInput(evaluation: Evaluation): Record<string, unknown> {
   };
 }
 
-/** How many findings the step gets at a time. */
-export const PART_MAX = 10;
+/**
+ * How many findings the step gets at a time. With ten, vlam-code-vast thought for up to 28,123 tokens about one part,
+ * and its answer ends at 32,000.
+ */
+export const PART_MAX = 6;
+/**
+ * After how many parts a new agent goes on. Everything an agent read and wrote stays in its conversation: 56 to 117
+ * findings took one agent to 183,000 and 200,000 of the 240,000 tokens that fit.
+ */
+export const PARTS_PER_AGENT = 6;
 
 /**
  * The input in parts of at most PART_MAX findings, in the order of the defects. A defect stays in one part, unless
@@ -515,6 +523,28 @@ export function weighingParts(evaluation: Evaluation): { findings: string[]; inp
     const named = (legend: Record<string, unknown>): Record<string, unknown> => (index === 0 ? legend : Object.fromEntries(Object.entries(legend).filter(([label]) => new RegExp(`\\b${label}\\b`).test(text))));
     return { findings: findings.map((entry) => entry.finding), input: { part: index + 1, of: parts.length, site, pages: named(pages), documents: named(documents), places: own } };
   });
+}
+
+/**
+ * What the findings weighed so far leave on the way to each core task: per group the findings that give it a detour or
+ * more effort there, without the groups that one finding already stops. The agent of the last part looks for what stops
+ * a group together, and did not weigh most of these itself.
+ */
+export function onTheWaySoFar(evaluation: Evaluation, proposal: WeighingProposal): { hindrances: { task: string; group: AffectedGroup; findings: Record<string, Consequence> }[]; titles: Record<string, string> } {
+  const titleOf = new Map(findingsOf(evaluation).map((finding) => [finding.id, finding.titleNl]));
+  const hindrances: { task: string; group: AffectedGroup; findings: Record<string, Consequence> }[] = [];
+  for (const { id: task } of proposal.tasks) {
+    const onTheWay = proposal.findings.filter((entry) => entry.task === task || entry.task === TASK_ALL);
+    for (const group of new Set(onTheWay.flatMap((entry) => entry.affected.map((affected) => affected.group)))) {
+      const hits = onTheWay.flatMap((entry): [string, Consequence][] => {
+        const hit = entry.affected.find((affected) => affected.group === group) ?? entry.affected.find((affected) => affected.group === EVERYONE);
+        return hit ? [[entry.finding, hit.consequence]] : [];
+      });
+      if (!hits.some(([, consequence]) => consequence === "cannot")) hindrances.push({ task, group, findings: Object.fromEntries(hits) });
+    }
+  }
+  const named = new Set(hindrances.flatMap((entry) => Object.keys(entry.findings)));
+  return { hindrances, titles: Object.fromEntries([...named].map((id) => [id, titleOf.get(id) ?? ""])) };
 }
 
 /**

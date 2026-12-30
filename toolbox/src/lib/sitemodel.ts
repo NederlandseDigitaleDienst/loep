@@ -259,6 +259,8 @@ export type AcceptedGapDecider = (typeof ACCEPTED_GAP_DECIDERS)[number];
 
 /** The check that refuses a component that did not open on one of its page types: the gate after the sweep, `check-site` before it. */
 export const NOT_OPENED_ON_PAGE_TYPE = "component-not-opened-on-page-type";
+/** The check of `check-site` for what only comes over a page after the first key or click of a visitor. */
+export const LATE_LAYER = "late-layer";
 /** The gap of the gate when the review sees a part on a sheet that the site model does not have. */
 export const REVIEW_MISSING = "review-missing";
 

@@ -38,7 +38,7 @@ const USAGE = `loep <command> [options]
                                          The harness: loep over a list of sites, a regie per site, with a person
                                          where only a person can decide. loep status says how every site stands
   dev <verb>                             The tool for whoever works on loep itself: procedures, compare, diff,
-                                         calibrate, variant, compare-variants, usage, meting. loep dev --help
+                                         calibrate, variant, compare-variants, usage, meting, try, repairs. loep dev --help
 
 Every step of audit takes its own options; loep audit <stap> --help says which.
 `;
@@ -102,7 +102,9 @@ const AUDIT_USAGE = `loep audit <stap> [options]
   gate --run <run> [--out <dir>]         Decide whether the evidence is fit to judge on; exit 1 when it is not, 2 when
                                          the agent's look at the pictures is due, 3 when a new sweep can close the gaps (a
                                          measurement failed or is missing). --out leaves the run untouched
-  check-gate --run <run>                 Validate the agent's answers for the gate; non-zero exit on problems
+  check-gate --run <run> [--part <n>]    Validate the agents' answers for the gate; non-zero exit on problems. --part checks
+                                         the answers of one task only, for the agent that wrote them; the gate takes the
+                                         answers after a check of all tasks, without --part
   tasks --run <run> [--only <ids>] [--page-types <ids>] [--again <ids>] [--reopen | --reopen-all] [--attempted <phase>:<id>,...] [--stop-sessions]
                                          Write the task files of the phase the run is in (walks, judges, verifiers, and a
                                          finishing round for what the evaluation itself left open), with a dossier per
@@ -387,6 +389,24 @@ const DEV_USAGE = `loep dev <verb> [options]
   calibrate                              Outside an evaluation: measure the instruments against the ACT test cases
   variant, compare-variants              Outside an evaluation: measure a variant of the code on a frozen sweep;
                                          loep dev variant --help
+  try --run <run> --change <file> --finding <file> --out <dir> [--page <url> ...] [--at-once <n>]
+      [--agent opencode|claude --model <model> [--command <program>] [--pass-env <name>]... [--images]] [--never-open <host>]...
+                                         Try a change in what the site sends, in the browser of loep only: measure pages of
+                                         the sample without and with it, and write what got worse or went missing. Then an
+                                         agent that did not write the change uses the site with and without it, not told
+                                         which is which, and says whether the problem in --finding is gone; that file says what is
+                                         wrong and for whom, not how to repair it. Without an agent
+                                         (from the run or the flags) it prints the task for one. The site and the run stay
+                                         as they are, and a trial never becomes an evaluation
+  try --judge <dir> [the same flags for the agent]
+                                         Go on with a trial that was measured: take the answer of the agent, or start one
+  repairs --run <run> --out <dir> [--at-once <n>] [the same flags for the agent]
+                                         Repairs for every defect of a finished evaluation, one per cause. An agent first
+                                         looks whether each defect is there on the page as it is, another writes the
+                                         repairs, and each is tried as with try; the good ones are tried together too.
+                                         Writes overzicht.md for the owner of the site: what was tested, what a person has
+                                         to check and where no repair worked. Without an agent it prints the tasks of a
+                                         step, and the same command goes on when they are answered
   usage                                  Outside an evaluation: tokens per agent from the transcripts of a workflow,
                                          for compare-variants --usage; loep dev usage --help
   meting [--set gebreken|lastig] [--sites <n>] [--only <site>] [--new]
@@ -454,6 +474,25 @@ function shortFormInSession(argv: string[]): string[] {
     if (form) return [...argv.slice(0, 2), "session", command, ...argv.slice(2 + form.length)];
   }
   return argv;
+}
+
+/** The agent for a trial: the one that was named, or that of the run. Null when there is neither; its tasks then wait for agents somebody else starts. */
+async function trialChoice(source: string, values: { agent?: string | undefined; model?: string | undefined; command?: string | undefined; "pass-env"?: string[] | undefined; images?: boolean | undefined }, command: string): Promise<import("./harness/backend.ts").Choice | null> {
+  const { choiceOfRun, keptChoice } = await import("./harness/waves.ts");
+  const { notReadyNl } = await import("./harness/backend.ts");
+  const given = {
+    ...(values.agent === undefined ? {} : { agent: values.agent }),
+    ...(values.model === undefined ? {} : { model: values.model }),
+    ...(values.command === undefined ? {} : { command: values.command }),
+    ...(values["pass-env"] === undefined ? {} : { passEnv: values["pass-env"] }),
+    ...(values.images === undefined ? {} : { images: values.images }),
+  };
+  if (Object.keys(given).length === 0 && keptChoice(source) === null) return null;
+  const choice = choiceOfRun(source, given, command);
+  // Said before half an hour of measuring, not after it.
+  const missing = notReadyNl(choice);
+  if (missing !== null) throw new Error(`de agent kan niet starten: ${missing}. loep kiest geen andere agent`);
+  return choice;
 }
 
 async function main(): Promise<void> {
@@ -582,6 +621,9 @@ async function main(): Promise<void> {
     const { frozenSweepNl, otherToolboxNl } = await import("./lib/manifest.ts");
     const refusal = otherToolboxNl(values.run, command, values["other-toolbox"]);
     if (refusal) throw new Error(refusal);
+    const { trialRefusalNl } = await import("./lib/change.ts");
+    const trial = trialRefusalNl(values.run, command);
+    if (trial) throw new Error(trial);
     const frozen = frozenSweepNl(values.run, command);
     if (frozen) process.stderr.write(`loep: ${frozen}\n`);
     // Extra fixed read rules the run carries for a test server on this machine (sweep-check writes them). A session has returned above: its process loads them in `serve`.
@@ -889,9 +931,11 @@ async function main(): Promise<void> {
     case "check-gate": {
       if (!values.run) throw new Error("check-gate needs --run <run>");
       const { checkGate } = await import("./commands/gate.ts");
-      const problems = await checkGate(values.run);
+      const part = values.part === undefined ? undefined : Number(values.part);
+      if (part !== undefined && (!Number.isInteger(part) || part < 1)) throw new Error("check-gate: --part is het nummer van de opdracht, vanaf 1");
+      const problems = await checkGate(values.run, part);
       for (const problem of problems) process.stdout.write(`- ${problem}\n`);
-      process.stdout.write(problems.length === 0 ? "OK: de antwoorden voldoen aan de vorm\n" : `${problems.length} problemen\n`);
+      process.stdout.write(problems.length === 0 ? `OK: de antwoorden ${part === undefined ? "" : `van opdracht ${part} `}voldoen aan de vorm\n` : `${problems.length} problemen\n`);
       process.exitCode = problems.length === 0 ? 0 : 1;
       return;
     }
@@ -1185,7 +1229,9 @@ async function main(): Promise<void> {
       const { checkWeigh } = await import("./commands/weigh.ts");
       const { problems, next } = await checkWeigh(values.run);
       for (const problem of problems) process.stdout.write(`- ${problem}\n`);
-      if (next !== null) process.stdout.write(`Tot hier goed, maar de weging is nog niet af. Weeg nu deel ${next.number} van ${next.of}: lees ${next.input} en schrijf je antwoord naar ${next.output}${next.number === next.of ? ". Dit is het laatste deel: kijk daarna wat samen tegenhoudt" : ""}. Draai daarna deze controle opnieuw.\n`);
+      const task = join(values.run, "tasks", "weeg", "taak.md");
+      if (next?.handOver) process.stdout.write(`Tot hier goed. Ben je de agent die weegt, stop dan nu: een nieuwe agent gaat verder bij deel ${next.number} van ${next.of}, zodat je gesprek niet te lang wordt. Leid je het onderzoek, start die agent dan met ${task}.\n`);
+      else if (next !== null) process.stdout.write(`Tot hier goed, maar de weging is nog niet af. Weeg nu deel ${next.number} van ${next.of}: lees ${next.input} en schrijf je antwoord naar ${next.output}${next.number === next.of ? ". Dit is het laatste deel: kijk daarna wat samen tegenhoudt" : ""}. Draai daarna deze controle opnieuw. Leid je het onderzoek, start dan een nieuwe agent met ${task}.\n`);
       else process.stdout.write(problems.length === 0 ? "OK: de weging is af en voldoet aan de regels\n" : `${problems.length} problemen\n`);
       // Not complete is not a success either: whoever leads the run sees it in the exit code.
       process.exitCode = problems.length === 0 && next === null ? 0 : 1;
@@ -1371,6 +1417,42 @@ async function main(): Promise<void> {
       const { diff } = await import("./commands/diff.ts");
       const { difference, markdown } = await diff(values.previous, values.current, values.out);
       process.stdout.write(`opgelost ${difference.resolved.length}, gebleven ${difference.remained.length}, nieuw ${difference.fresh.length}; ${difference.outcomes.length} criteria met een andere uitkomst\n${markdown}\n`);
+      return;
+    }
+    case "try": {
+      const say = (line: string): void => void process.stderr.write(`try: ${line}\n`);
+      if (values.judge === undefined && (!values.run || !values.change || !values.finding || !values.out)) throw new Error("try needs --run <run>, --change <file>, --finding <file> and --out <dir>, or --judge <dir> for a trial that was measured already");
+      if (values.judge !== undefined && (values.run || values.change || values.finding || values.out)) throw new Error("--judge gaat over een proef die al gemeten is; laat --run, --change, --finding en --out weg");
+      if (values.judge !== undefined && (values.page !== undefined || values["at-once"] !== undefined)) throw new Error("--page en --at-once horen bij het meten; bij --judge is dat al gebeurd");
+      const { sourceOfTrial, tryChange } = await import("./commands/try.ts");
+      const { judgeTrial } = await import("./commands/judge-change.ts");
+      const source = resolve(values.run ?? (await sourceOfTrial(values.judge!)));
+      const choice = await trialChoice(source, values, "try");
+      const out = values.judge ?? values.out!;
+      if (values.judge === undefined) {
+        const { comparison, proposal } = await tryChange({ run: values.run!, change: values.change!, finding: values.finding!, out, pages: values.page, atOnce: parseAtOnce(values["at-once"], "pagina's"), say });
+        process.stdout.write(`${proposal}\ngemeten: ${comparison.outcome} (slechter ${comparison.worse.length}, verdwenen ${comparison.lost.length}, beter ${comparison.better.length}, anders ${comparison.changed.length})\n`);
+      }
+      const judged = await judgeTrial({ out, choice, neverOpen: values["never-open"], say });
+      if (judged.state === "beoordeeld") process.stdout.write(`beoordeeld door een agent: ${judged.judgement.outcome}\n`);
+      else if (judged.state === "overgeslagen") process.stdout.write(`niet beoordeeld: ${judged.reasonNl}\n`);
+      else if (judged.busy) process.stdout.write(`nog niet beoordeeld: een agent werkt nog aan ${judged.task}; er loopt een sessie. Probeer het daarna opnieuw: loep dev try --judge ${out}\n`);
+      else process.stdout.write(`nog niet beoordeeld. Geef deze opdracht aan een agent die de oplossing niet schreef, en zeg er niets bij: ${judged.task}\ndaarna: loep dev try --judge ${out}\n`);
+      process.stdout.write("alleen het voorstel is om te delen: de metingen en sessies ernaast horen bij het onderzoek\n");
+      return;
+    }
+    case "repairs": {
+      if (!values.run || !values.out) throw new Error("repairs needs --run <run with an evaluation> and --out <dir>");
+      const say = (line: string): void => void process.stderr.write(`repairs: ${line}\n`);
+      const { repairAll } = await import("./commands/repairs.ts");
+      const result = await repairAll({ source: values.run, out: values.out, choice: await trialChoice(resolve(values.run), values, "repairs"), atOnce: parseAtOnce(values["at-once"], "pagina's"), neverOpen: values["never-open"], say });
+      if (result.state === "klaar") process.stdout.write(`${result.overview}\nalleen het overzicht is om te delen: de metingen en sessies ernaast horen bij het onderzoek\n`);
+      else {
+        process.stdout.write(`nu aan de beurt: ${result.whatNl}\n`);
+        if (result.tasks.length > 0) process.stdout.write(`geef elke opdracht aan een eigen agent, en zeg er niets bij:\n${result.tasks.join("\n")}\n`);
+        if (result.problems.length > 0) process.stdout.write(`deze antwoorden kloppen niet. Staat er een opdracht voor, laat de agent die het schreef het dan herstellen; anders maakt het volgende commando een nieuwe opdracht:\n${result.problems.join("\n")}\n`);
+        process.stdout.write(`daarna hetzelfde commando nog een keer: loep dev repairs --run ${values.run} --out ${values.out}${(values["never-open"] ?? []).map((host) => ` --never-open ${host}`).join("")}\n`);
+      }
       return;
     }
     case "purpose": {

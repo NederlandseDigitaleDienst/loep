@@ -17,7 +17,7 @@ import { isNotMeasured, orNotMeasured, type NotMeasured } from "../lib/not-measu
 import { textHasTerm } from "../lib/searchterm.ts";
 import { sendRefusalsForRun } from "../lib/sendrefusals.ts";
 import { writeOriginsOf, writesForRun, writesSentForRun } from "../lib/writes.ts";
-import { acceptedGapFor, approvedReads, frameAddress, isErrorStatus, literalSearchTermNl, NOT_OPENED_ON_PAGE_TYPE, POSTCONDITION_NOT_HELD_NL, SEARCH_TERM_PLACEHOLDER, notOpenedAdviceNl, pageTypeOf, pageTypesToCheck, readSiteModel, REVIEW_MISSING, searchTermForRun, sendsToCandidates, sendsToReplayProblem, SITE_CHECK_FILE, SITE_MODEL_FILE, validateSiteModel, withRunTerms, type ModelContext, type PageType, type Postcondition, type SiteCheck, type SiteModel } from "../lib/sitemodel.ts";
+import { acceptedGapFor, approvedReads, frameAddress, isErrorStatus, LATE_LAYER, literalSearchTermNl, NOT_OPENED_ON_PAGE_TYPE, POSTCONDITION_NOT_HELD_NL, SEARCH_TERM_PLACEHOLDER, notOpenedAdviceNl, pageTypeOf, pageTypesToCheck, readSiteModel, REVIEW_MISSING, searchTermForRun, sendsToCandidates, sendsToReplayProblem, SITE_CHECK_FILE, SITE_MODEL_FILE, validateSiteModel, withRunTerms, type ModelContext, type PageType, type Postcondition, type SiteCheck, type SiteModel } from "../lib/sitemodel.ts";
 import { cliCall } from "../lib/commands.ts";
 import { LOOK_COMMANDS } from "../lib/verdict.ts";
 import { readAllObservations, readObservation } from "../session/observations.ts";
@@ -26,6 +26,7 @@ import { blockerParts, HELD_BEFORE_NL, holds, loadRecipes, MAX_RECIPE_STEPS, rep
 import { effectRefusalNl, type Effect } from "../session/effect.ts";
 import { openSurface, type Env } from "../session/surface.ts";
 import { pageLooksOperable, pageOperables } from "../instruments/operables.ts";
+import { lateLayers, lateLayersNl, type LateLayer } from "../instruments/late-layers.ts";
 import { controlsBetweenWidths, MEASURED_WIDTHS, widthToTry, type WidthsForExplorer } from "../instruments/widths.ts";
 import { framesNotRead, mergeWidths, uncoveredOperables, type CountedPage } from "../lib/operables.ts";
 import type { Recipe } from "../session/daemon.ts";
@@ -395,6 +396,48 @@ export async function countOperables(env: Env, model: SiteModel, recipes: Record
     }
   }
   return { counted, problems, widths, leftScope };
+}
+
+/**
+ * What comes over the representative page of every page type after the first key or click of a visitor, with the
+ * blockers closed that are there from the start. An explorer that only looks and scrolls does not see such a notice, and
+ * neither does the sweep: whatever it lies over is then measured with the notice on top, or without it.
+ */
+async function findLateLayers(env: Env, model: SiteModel, recipes: Record<string, Recipe>, stop: () => void, parts: CheckParts): Promise<{ problems: string[]; hintsNl: string[] }> {
+  const found: (LateLayer & { pageType: string; url: string })[] = [];
+  const hintsNl: string[] = [];
+  const entries = [...model.blockers, ...model.components, ...model.processes];
+  const known = {
+    selectors: [...new Set(entries.flatMap((entry) => [entry.postcondition?.selector, ...(entry.recipe === null ? [] : (recipes[entry.recipe]?.steps ?? []).map((step) => step.target?.at(-1)))]).filter((selector): selector is string => selector !== undefined))].sort(),
+    frames: [...new Set(entries.flatMap((entry) => [entry.postcondition?.frame, "frame" in entry ? entry.frame : undefined]).filter((address): address is string => address !== undefined))].sort(),
+  };
+  for (const type of model.pageTypes) {
+    stop();
+    const name = `na de eerste toets of klik ${type.id}`;
+    const accepted = acceptedGapFor(model, { check: LATE_LAYER, page: type.representative }) !== undefined;
+    const inputs = { id: type.id, representative: type.representative, known, accepted, ...sharedByParts(model, recipes) };
+    if (accepted || parts.standing<true>(name, inputs)) continue;
+    try {
+      const layers = await withPages(PAGE_LIMITS_MS.state, async () => {
+        const { surface } = await openSurface(env, { url: type.representative, ...WIDE, scheme: "light" });
+        return lateLayers(surface, known, async () => {
+          for (const blocker of model.blockers) {
+            if (blocker.triggerSteps !== undefined || (await holds(surface.page, blocker.postcondition)).holds) continue;
+            await replaySteps(env, surface, blockerParts(recipes[blocker.recipe]!.steps).closing, blocker.postcondition);
+          }
+        });
+      });
+      const unknown = layers.filter((layer) => !layer.known);
+      found.push(...unknown.map((layer) => ({ ...layer, pageType: type.id, url: type.representative })));
+      if (unknown.length === 0) await parts.keep(name, inputs, true);
+    } catch (error) {
+      const message = (error as Error).message.split("\n")[0]!;
+      // The count of the same page says that its address leads out of the run.
+      if (!redirectLeftScope(message)) hintsNl.push(`Paginatype "${type.id}": op ${type.representative} kon loep niet nagaan of er na de eerste toets of klik iets over de pagina komt (${message}). Druk daar zelf op Tab, wacht een paar seconden en kijk.`);
+    }
+  }
+  const said = lateLayersNl(found);
+  return { problems: said.problems, hintsNl: [...hintsNl, ...said.hintsNl] };
 }
 
 /**
@@ -837,6 +880,12 @@ async function checkSiteRecorded(runDir: string, options: CheckOptions): Promise
         hintsNl.push(...leftScope);
         await writeJson(join(runDir, OPERABLES_FILE), { note: "Wat check-site telde op de representatieve pagina van elk paginatype, met de blokkades gesloten: formulieren, losse bedieningsonderdelen, ingesloten vensters met iets om te bedienen en elementen met een Tab-stop die bij focus tekst tonen (kind reveal, met in shows de tekst die verschijnt), zonder gewone links. uncovered is wat geen recept van het sitemodel aanraakt. betweenWidths zegt per paginatype welke breedtes de stylesheets noemen en welke bedieningselementen alleen tussen 1280, 360 en 320 pixels in beeld staan, met de breedtes waarop. looksOperable zegt per paginatype wat er bedienbaar lijkt (een klik- of drukluisteraar, een onclick, een cursor als handje) zonder rol en zonder Tab-stop, zoals een schuif van div's: dat telt niet mee in uncovered, want niets zegt wat het is, maar het staat wel op de pagina.", pageTypes: counted, uncovered: compared.uncovered, betweenWidths: widths });
         operables = { counted: compared.counted, uncovered: compared.uncovered.length };
+        say("kijken wat er na de eerste toets of klik over de pagina komt");
+        const lateStart = Date.now();
+        const late = await findLateLayers(env, model, recipes, () => stopAfter(lateStart), parts);
+        stopAfter(lateStart);
+        problems.push(...late.problems);
+        hintsNl.push(...late.hintsNl);
         problems.push(...notCounted, ...compared.uncovered.map((entry) => entry.problemNl));
       }
       await confirmLogin(browser);

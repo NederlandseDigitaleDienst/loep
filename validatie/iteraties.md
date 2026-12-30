@@ -557,3 +557,36 @@ Commit `7a4cb166` (#1030, zonder #1033): 92 van de 95 gebreken gevonden en 1 van
 - **Hetzelfde stond in eerdere oordelen.** Van 230 bewaarde oordelen uit de metingen noemen er 4 een regel die een andere uitkomst geeft: deze, 2.4.5 op Hollerwoude in de derde meting, en 1.2.2 op Berkenveen in de vierde bij de beoordelaar en de verifieerder. De vergelijkers noemden de bevindingen op Hollerwoude en Berkenveen discutabel. Bij geen enkele terechte bevinding slaat de controle aan.
 - **1.2.5 bij de raadsvideo, oneens.** Het gebrek staat terecht in de sleutel. De verifieerder liet het vervallen omdat de speler op dezelfde pagina de agenda en de uitslag wel uitspreekt. De pagina noemt dat "De opening van de vergadering", en de video zelf "Samenvatting van de vergadering". Het is een andere opname en nergens staat dat ze de beschreven versie is. Techniek [G173](https://www.w3.org/WAI/WCAG22/Techniques/general/G173) vraagt een tweede versie van dezelfde video. 1.2.3 zei dit al sinds versie 12, 1.2.5 nog niet; versie 13 zegt het nu ook.
 - Niet met agents gemeten.
+
+## Vijfde meting, Vennewaard, 29 december 2026
+
+Commit `150ecba3` (main met #1030, #1031, #1033, #1034, #1039 en #1041): 5 criteria afgekeurd, waarvan 4 onterecht. In de vierde meting was dat 1 van 1.
+
+- **Geen van de vier komt uit een gewijzigde procedure.** De teksten van 2.1.1, 2.4.4, 2.4.6 en 3.3.2 zijn gelijk aan die van de vierde meting, en `taborder` ook. In de vierde keurden de agents dezelfde links en dezelfde knop goed. Of iets anders in deze commit hun gedrag veranderde, is met één meting niet te zeggen.
+- **2.1.1, fout in loep.** `taborder --from` drukte eerst op Shift+Tab om met Tab op de knop te komen. Daardoor ging de focus uit het open menu, klapte het menu dicht en kwam geen enkele link aan de beurt. Het verschil heette ook nog "de pagina heeft dit element zelf vervangen". De loop begint nu op het element zelf, en onderdelen die tijdens de loop verdwijnen heten niet gemeten. Nagegaan op de testsite: alle zeven links van het menu worden bereikt.
+- **2.4.4.** De procedure noemt dit geval al geen fout: de vraag erboven geeft de context, en een link naar de verkeerde pagina is een inhoudsfout. Het criterium is apart gehouden, dus de tekst blijft zoals hij is. De verifieerder kreeg voor alle criteria de opdracht eerst na te gaan wat de procedure bij de genoemde regel geen fout noemt.
+- **2.4.6, versie 17.** Een uitklapknop die "Toon de feestdagen" blijft heten als de lijst open is, noemt het onderwerp nog. Dat is geen fout onder dit criterium. Een tekst die iets anders zegt dan wat er staat of gebeurt, blijft er wel een.
+- **3.3.2, versie 13.** De verifieerder keurde een veld af op `max="40"`, terwijl het formulier 120 gewoon aanneemt. Regel R4 vraagt nu dat de weigering is gezien. De gebreken in de sleutel van Lindewaard raakt dit niet: de velden zonder label vallen onder R1, en de datum zonder vorm geeft een melding die in het bewijs staat.
+- **1.4.12, terecht.** Met ruimere tekstafstand valt de uitleg bij "bloktijd" op 320 pixels deels links buiten beeld. Het gebrek was niet bedoeld in de testsite.
+- Niet met agents gemeten.
+
+## Vijfde meting, Berkenveen, 29 december 2026
+
+Commit `150ecba3`: 2 criteria afgekeurd, 43 voldoen, 6 niet van toepassing en 4 open. Twee blinde vergelijkers noemen beide bevindingen discutabel en geen van de twee onterecht.
+
+- **1.2.2 en 4.1.2 zijn niet meer afgekeurd.** Dat was het doel van het herstel na de vierde meting.
+- **2.4.6, discutabel. Dit is een keuze.** Twee adressen op één pagina hebben dezelfde labels, elk in een eigen stap, en boven het tweede staat "Stap 2: adres voor de rekening". Regel R3 keurde gelijke labels altijd af. De bureaus zijn het er niet over eens (NL-BE #67). Versie 17 kiest: noemt een zichtbare kop of groepsnaam het verschil, dan is het geen fout. Het criterium vraagt een label dat het onderwerp of doel beschrijft, niet een uniek label, en bij koppen telde een bovenliggende kop al mee. Gelijke labels zonder zo'n kop blijven een fout.
+- **3.3.1, discutabel, niet gewijzigd.** De chat doet niets bij een leeg bericht. Ertegen pleit dat het veld niet als verplicht is aangeduid en dat er niets verloren gaat. Ervoor pleit dat WCAG weggelaten vereiste informatie een invoerfout noemt, en dat de chat zonder tekst weigert en dat niet zegt. loep houdt het bij een bevinding.
+- **1.2.1 en 1.2.2 maakten elkaars oordeel ongeldig, fout in loep.** De twee afmaakrondes gaven elkaar het geluidsfragment en de video's door en kregen daarom allebei een nieuwe ronde. Elke keer dat `audit tasks` draaide, las loep opnieuw wat de ander doorgaf. Een nieuw oordeel van de een veranderde zo de opdracht van de ander, en diens geldige oordeel verviel. De controle van de agent zei steeds OK, en toch telde loep twee pogingen zonder geldig resultaat. Wat een ronde doorgegeven krijgt, ligt nu vast vanaf het moment dat ze wordt aangevraagd.
+- **De eerste extra ronde was ook niet nodig.** Dezelfde meting van dezelfde video in andere woorden telde als iets nieuws. loep herkent dat nu, zoals het dat bij een lus al deed. En de opdracht zegt dat alleen een mogelijk gebrek wordt doorgegeven, geen onderwerp.
+- Niet met agents gemeten.
+
+## Vijfde meting, Hollerwoude, 29 december 2026
+
+Commit `150ecba3`: 46 van 46 gebreken gevonden en 0 van 54 bevindingen onterecht, net als in de vierde meting. De soepelere tekst van 2.4.3 en 4.1.2 kostte hier geen gebrek.
+
+- **1.4.1, "Toon de feestdagen", staat niet in de sleutel. Niet gewijzigd.** De regel is alleen aan zijn kleur te herkennen als iets waar je op kunt klikken, met een contrast van 1,2:1 met de tekst eromheen. Het criterium vraagt dat kleur niet het enige middel is om een actie aan te geven, dus de bevinding past bij de norm. De beslisregel zelf noemt alleen een link in lopende tekst en zegt niets over een los bedieningselement. Dat is een gat in de procedure. 1.4.1 is apart gehouden, dus de tekst blijft zoals hij is. Voor de uitkomst maakt het hier niet uit: een andere link op de site zakt al onder dezelfde regel.
+- **1.3.2 is nu goedgekeurd.** De volgorde van de routelijst draagt geen betekenis. Het gebrek met de tabvolgorde staat onder 2.4.3.
+- **3.3.4 ging van voldoet naar niet van toepassing, en dat klopt.** Het reserveringsformulier is gratis, verstuurt niets en bewaart de keuze alleen op het apparaat. Zonder verplichting, betaling of gegevens van de gebruiker die worden gewijzigd, geldt regel R5.
+- **2.2.2: `check-verdict` weigerde één keer een beslisregel die niet bij de uitkomst paste.** De verificateur herstelde dat. Zo is de controle bedoeld.
+- **De poort liet de ene agent op de andere wachten, fout in loep.** `check-gate` eiste van elke agent de antwoorden van alle opdrachten. Dat kostte 6 en ruim 3 minuten. Een agent controleert nu alleen zijn eigen opdracht, en de regie daarna alle samen.

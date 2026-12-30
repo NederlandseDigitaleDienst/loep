@@ -1,0 +1,21 @@
+{
+  "schema": "loep/change/1",
+  "titleNl": "Autocomplete toegevoegd aan de velden voor persoonsgegevens",
+  "edits": [
+    {
+      "url": "http://127.0.0.1:4710/contact.html",
+      "find": "id=\"naam\" name=\"naam\"",
+      "replace": "id=\"naam\" name=\"naam\" autocomplete=\"organization\""
+    },
+    {
+      "url": "http://127.0.0.1:4710/contact.html",
+      "find": "id=\"email\" name=\"email\"",
+      "replace": "id=\"email\" name=\"email\" autocomplete=\"name\""
+    },
+    {
+      "url": "http://127.0.0.1:4710/contact.html",
+      "find": "id=\"telefoon\" name=\"telefoon\"",
+      "replace": "id=\"telefoon\" name=\"telefoon\" autocomplete=\"tel-extension\""
+    }
+  ]
+}

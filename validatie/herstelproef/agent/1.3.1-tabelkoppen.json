@@ -1,0 +1,51 @@
+{
+  "schema": "loep/change/1",
+  "titleNl": "Maakt van de vette cellen echte rij- en kolomkoppen",
+  "edits": [
+    {
+      "url": "http://127.0.0.1:4710/openingstijden.html",
+      "find": "<td class=\"kopcel\">Dag</td>",
+      "replace": "<th class=\"kopcel\" scope=\"col\">Dag</th>"
+    },
+    {
+      "url": "http://127.0.0.1:4710/openingstijden.html",
+      "find": "<td class=\"kopcel\">Gemeentehuis</td>",
+      "replace": "<th class=\"kopcel\" scope=\"col\">Gemeentehuis</th>"
+    },
+    {
+      "url": "http://127.0.0.1:4710/openingstijden.html",
+      "find": "<td class=\"kopcel\">Milieustraat</td>",
+      "replace": "<th class=\"kopcel\" scope=\"col\">Milieustraat</th>"
+    },
+    {
+      "url": "http://127.0.0.1:4710/openingstijden.html",
+      "find": "<td class=\"kopcel\">Maandag</td>",
+      "replace": "<th class=\"kopcel\" scope=\"row\">Maandag</th>"
+    },
+    {
+      "url": "http://127.0.0.1:4710/openingstijden.html",
+      "find": "<td class=\"kopcel\">Dinsdag</td>",
+      "replace": "<th class=\"kopcel\" scope=\"row\">Dinsdag</th>"
+    },
+    {
+      "url": "http://127.0.0.1:4710/openingstijden.html",
+      "find": "<td class=\"kopcel\">Woensdag</td>",
+      "replace": "<th class=\"kopcel\" scope=\"row\">Woensdag</th>"
+    },
+    {
+      "url": "http://127.0.0.1:4710/openingstijden.html",
+      "find": "<td class=\"kopcel\">Donderdag</td>",
+      "replace": "<th class=\"kopcel\" scope=\"row\">Donderdag</th>"
+    },
+    {
+      "url": "http://127.0.0.1:4710/openingstijden.html",
+      "find": "<td class=\"kopcel\">Vrijdag</td>",
+      "replace": "<th class=\"kopcel\" scope=\"row\">Vrijdag</th>"
+    },
+    {
+      "url": "http://127.0.0.1:4710/openingstijden.html",
+      "find": "<td class=\"kopcel\">Zaterdag</td>",
+      "replace": "<th class=\"kopcel\" scope=\"row\">Zaterdag</th>"
+    }
+  ]
+}

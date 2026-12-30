@@ -1,0 +1,11 @@
+{
+  "schema": "loep/change/1",
+  "titleNl": "Haalt de niet-bestaande rol weg bij het logo in de voet",
+  "edits": [
+    {
+      "url": "http://127.0.0.1:4710/*",
+      "find": "alt=\"Gemeente Lindewaard\" role=\"logo\">",
+      "replace": "alt=\"Gemeente Lindewaard\">"
+    }
+  ]
+}
