@@ -1,5 +1,5 @@
 import { execFile, spawn } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { createConnection } from "node:net";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -34,6 +34,8 @@ export interface Guest {
   halt(): Promise<void>;
   /** Whether this process can reach the guest at all, asked when the guest gives no answer over ssh. A guest without it is not asked. */
   reach?(): Promise<Reach>;
+  /** Make addresses of this machine work under the same address in the guest, until the returned function is called. */
+  forward?(origins: string[]): Promise<() => void>;
 }
 
 /** What a connection from this process to the ssh port of the guest gives, and what lume says of the guest at that moment. */
@@ -43,20 +45,125 @@ export interface Reach {
   address: string | null;
   /** "open" when the connection was made, "timeout", or the code of the error, such as EHOSTUNREACH or ECONNREFUSED. Null without an address. */
   port22: string | null;
+  /** The same connection made by the nc of macOS, tried when this process has no route: whether it was made. Left out when it was not tried or nc could not run. */
+  byNc?: "open" | "closed";
 }
 
 /**
- * The host keeps this process from the guest: lume says the guest runs, and a connection to it
- * ends at once with "No route to host". macOS does that to a process without access to the
- * local network; the same guest answers a process that has it (#657).
+ * No route from this process to a guest that lume says runs: a connection ends at once with "No
+ * route to host". Either the guest has lost its network, which another boot can mend, or macOS keeps
+ * this process from the local network (#657), which it cannot: see `keptOut`.
  */
 export const hostRefuses = (reach: Reach | undefined): reach is Reach => reach?.state === "running" && reach.port22 === "EHOSTUNREACH";
+
+/**
+ * macOS keeps this process from the guest, and the guest is fine: the nc of macOS, started by this
+ * same process, does get through. macOS lets its own programs onto the local network, and decides for
+ * every other program by the app it was started under (Apple, TN3179). Why it refuses is not known in
+ * every case: it was seen with that app stopped and with it running, and with the permission given.
+ */
+export const keptOut = (reach: Reach | undefined): boolean => hostRefuses(reach) && reach.byNc === "open";
 
 /** What the commands of lume and a connection to the guest are made with; a test passes its own. */
 export interface LumeTools {
   lume(args: string[], options: { timeout: number }): Promise<{ stdout: string }>;
   /** Try a TCP connection: "open", "timeout", or the code of the error. */
   connect(address: string, port: number, seconds: number): Promise<string>;
+  /** Try the same with the nc of macOS; null when it could not run. */
+  nc(address: string, port: number, seconds: number): Promise<"open" | "closed" | null>;
+  /** Run a command in the guest at this address and give what it printed, also when it ended with an error. */
+  ssh(address: string, command: string, seconds: number): Promise<string>;
+  /** Open a way back from the guest to these ports of this machine; resolves once it is there, with what closes it. */
+  tunnel(address: string, forwards: string[]): Promise<() => void>;
+}
+
+/** Nothing of the person's own ssh: no config, no keys, no agent, and no known hosts, because every new virtual Mac has another key at the same address. */
+const SSH_OPTIONS = ["-n", "-F", "/dev/null", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR", "-o", "PubkeyAuthentication=no", "-o", "IdentityAgent=none", "-o", "NumberOfPasswordPrompts=1"];
+
+/**
+ * A command in the guest, by the ssh of macOS and not by `lume ssh`: macOS lets its own programs onto
+ * the local network, and can keep lume from it as it can keep this process from it (#657). ssh takes a
+ * password from a program only; it is the public one of the public image.
+ */
+export async function runBySsh(address: string, command: string, seconds: number, program = "/usr/bin/ssh", dir = stateDir()): Promise<string> {
+  const env = passwordEnv(dir);
+  try {
+    const { stdout } = await run(program, [...SSH_OPTIONS, `lume@${address}`, command], { timeout: (seconds + 10) * 1000, maxBuffer: 16 * 1024 * 1024, env });
+    return stdout;
+  } catch (error) {
+    // A command in the guest that ends with an error still printed its answer.
+    return String((error as { stdout?: string }).stdout ?? "");
+  }
+}
+
+/** The environment in which ssh gets the password: from a small program, written here. */
+function passwordEnv(dir: string): NodeJS.ProcessEnv {
+  mkdirSync(dir, { recursive: true });
+  const askpass = join(dir, "askpass.sh");
+  // Moved into place whole: another process of loep can be starting it at this moment.
+  const fresh = `${askpass}.${String(process.pid)}`;
+  writeFileSync(fresh, "#!/bin/sh\necho lume\n", { mode: 0o700 });
+  renameSync(fresh, askpass);
+  return { ...process.env, SSH_ASKPASS: askpass, SSH_ASKPASS_REQUIRE: "force" };
+}
+
+/** Whether the guest can get an address of this machine under the same address: only the loopback names every machine has. */
+export const canForward = (url: string): boolean => /^https?:$/.test(new URL(url).protocol) && /^(?:localhost|127\.0\.0\.1|\[::1\])$/i.test(new URL(url).hostname);
+
+/** What ssh -R takes for these origins: the port in the guest, and the same address as this machine knows it. One per port. */
+export function forwardsOf(origins: string[]): string[] {
+  const byPort = new Map<string, string>();
+  for (const origin of origins) {
+    const { protocol, hostname, port } = new URL(origin);
+    const number = port || (protocol === "https:" ? "443" : "80");
+    if (!byPort.has(number)) byPort.set(number, `${number}:${hostname}:${number}`);
+  }
+  return [...byPort.values()];
+}
+
+const TUNNEL_READY = "loep-tunnel";
+/**
+ * A site on this machine is another machine for the guest. ssh listens in the guest on the loopback
+ * address only, on the same port, and passes on what arrives there. The command in the guest ends by itself,
+ * so a tunnel does not stay when this process is gone.
+ */
+export function tunnelBySsh(address: string, forwards: string[], program = "/usr/bin/ssh", dir = stateDir()): Promise<() => void> {
+  const env = passwordEnv(dir);
+  return new Promise((resolve, reject) => {
+    const args = [...SSH_OPTIONS, "-o", "ExitOnForwardFailure=yes", ...forwards.flatMap((forward) => ["-R", forward]), `lume@${address}`, `echo ${TUNNEL_READY}; sleep ${LIMITS.staleLockSeconds}`];
+    const child = spawn(program, args, { stdio: ["ignore", "pipe", "pipe"], env });
+    const close = (): void => void child.kill();
+    let said = "";
+    let failed = "";
+    const refuse = (why: string): void => {
+      clearTimeout(timer);
+      close();
+      reject(new Error(`de virtuele Mac kreeg geen verbinding met de site op deze machine: ${why}`));
+    };
+    const timer = setTimeout(() => refuse("ssh gaf geen antwoord binnen 20 seconden"), 20_000);
+    child.stderr.on("data", (chunk: Buffer) => (failed += chunk.toString()));
+    child.stdout.on("data", (chunk: Buffer) => {
+      said += chunk.toString();
+      if (!said.includes(TUNNEL_READY)) return;
+      clearTimeout(timer);
+      resolve(close);
+    });
+    child.once("error", (error) => refuse(error.message));
+    // After `resolve` this does nothing: a tunnel that falls away during a reading shows as scripts that did not load.
+    child.once("close", () => refuse(failed.trim().split("\n").at(-1) || "ssh stopte"));
+  });
+}
+
+/** Whether a program of macOS itself gets a connection. By its full path: an nc of Homebrew is kept out as this process is. */
+export async function connectWithNc(address: string, port: number, seconds: number, program = "/usr/bin/nc"): Promise<"open" | "closed" | null> {
+  try {
+    await run(program, ["-z", "-G", String(seconds), address, String(port)], { timeout: (seconds + 5) * 1000 });
+    return "open";
+  } catch (error) {
+    // An exit code, or stopped at the time limit: nc ran and got no connection. Anything else: it did not run.
+    const { code, killed } = error as { code?: unknown; killed?: boolean };
+    return typeof code === "number" || killed ? "closed" : null;
+  }
 }
 
 export function connectTo(address: string, port: number, seconds: number): Promise<string> {
@@ -72,7 +179,7 @@ export function connectTo(address: string, port: number, seconds: number): Promi
   });
 }
 
-const LUME_TOOLS: LumeTools = { lume: (args, options) => run("lume", args, options), connect: connectTo };
+const LUME_TOOLS: LumeTools = { lume: (args, options) => run("lume", args, options), connect: connectTo, nc: connectWithNc, ssh: runBySsh, tunnel: tunnelBySsh };
 
 export const VM_NAME = (): string => process.env.LOEP_VOICEOVER_VM ?? "loep-voiceover";
 export const GUEST_DIR = "loep-voiceover";
@@ -83,7 +190,7 @@ const guestFile = (name: string): Buffer => readFileSync(join(GUEST_FILES, name)
 const BEGIN = "@@LOEP-BEGIN@@";
 const END = "@@LOEP-END@@";
 
-/** The text between the two marks. `lume ssh` drops the first lines of what a command prints now and then, so every answer is framed. */
+/** The text between the two marks. The shell of the guest can print lines of its own, so every answer is framed. */
 export function framed(output: string): string | null {
   const start = output.lastIndexOf(BEGIN);
   const end = output.lastIndexOf(END);
@@ -108,7 +215,9 @@ export function lumeGuest(name = VM_NAME(), tools: LumeTools = LUME_TOOLS): Gues
     },
     async reach() {
       const { state, address } = await get();
-      return { state, address, port22: address ? await tools.connect(address, 22, 5) : null };
+      const port22 = address ? await tools.connect(address, 22, 5) : null;
+      const byNc = address && port22 === "EHOSTUNREACH" ? await tools.nc(address, 22, 5) : null;
+      return { state, address, port22, ...(byNc ? { byNc } : {}) };
     },
     async boot() {
       const logs = stateDir();
@@ -120,13 +229,13 @@ export function lumeGuest(name = VM_NAME(), tools: LumeTools = LUME_TOOLS): Gues
     async exec(command, seconds) {
       // The output goes through a file in the guest and comes back between two marks; a hard limit on our side as well.
       const wrapped = `( ${command} ) > /tmp/loep-voiceover-out.txt 2>&1; echo; echo; echo '${BEGIN}'; cat /tmp/loep-voiceover-out.txt; echo '${END}'`;
-      try {
-        const { stdout } = await run("lume", ["ssh", name, "-t", String(seconds), wrapped], { timeout: (seconds + 10) * 1000, maxBuffer: 16 * 1024 * 1024 });
-        return framed(stdout);
-      } catch (error) {
-        // A command in the guest that ends with an error still printed its answer.
-        return framed(String((error as { stdout?: string }).stdout ?? ""));
-      }
+      const { address } = await get();
+      return address === null ? null : framed(await tools.ssh(address, wrapped, seconds));
+    },
+    async forward(origins) {
+      const { address } = await get();
+      if (address === null) throw new Error("de virtuele Mac heeft geen adres");
+      return tools.tunnel(address, forwardsOf(origins));
     },
     async halt() {
       await run("lume", ["stop", name], { timeout: 60_000 }).catch(() => undefined);
@@ -165,14 +274,20 @@ export interface GuestAnswer {
   title?: string;
   spoken?: string[];
   ended?: boolean;
+  /** What VoiceOver said of the modal window it read in, or its name; "" for one without a name. Absent when none was open. */
+  dialog?: string;
   way?: string[];
   press?: { asked: string; step: number | null; control?: string; spokenByItself?: string[] };
+  /** With a text to start at: how many items came before it. */
+  from?: { asked: string; before: number };
+  /** No item with that text: a finding of the reading, not a failure of VoiceOver. */
+  notFound?: boolean;
   /** For a test page: the address of the page in Safari before VoiceOver started and at the end; the page writes what it played into it. */
   marks?: { start: string | null; end: string | null };
 }
 
-/** `queueSeconds`: how long a reading waits for the virtual Mac before it gives up; `staleLockSeconds`: when a lock of another process counts as left behind. */
-export const LIMITS = { boots: 3, desktopSeconds: 240, calmSeconds: 600, calmLoad: 3, warmupSeconds: 900, readSeconds: 300, shutdownSeconds: 180, pollSeconds: 4, queueSeconds: 600, staleLockSeconds: 420 };
+/** `queueSeconds`: how long a reading waits for the virtual Mac before it gives up; `staleLockSeconds`: when a lock of another process counts as left behind; `refusedSeconds`: how long a guest that ran already has to stay without a route before it is stopped for it; `standstillSeconds`: how long a guest that ran already may give no answer for another reason: longer than the standstill at the first speech, which a start that was cut off can leave behind. */
+export const LIMITS = { boots: 3, desktopSeconds: 240, calmSeconds: 600, calmLoad: 3, warmupSeconds: 900, readSeconds: 300, shutdownSeconds: 180, pollSeconds: 4, refusedSeconds: 60, standstillSeconds: 300, haltSeconds: 30, queueSeconds: 600, staleLockSeconds: 420 };
 
 const quoted = (text: string): string => `'${text.replace(/'/g, `'\\''`)}'`;
 
@@ -187,7 +302,7 @@ async function until<T>(clock: Clock, seconds: number, everySeconds: number, che
   }
 }
 
-/** Put a small file in the directory of loep in the guest. It travels inside the command: `lume ssh` passes no input on. */
+/** Put a small file in the directory of loep in the guest. It travels inside the command: ssh gets no input. */
 export async function putFile(guest: Guest, path: string, content: Buffer): Promise<boolean> {
   const target = `"$HOME/${GUEST_DIR}/${path}"`;
   return (await guest.exec(`mkdir -p "$(dirname ${target})" && echo ${content.toString("base64")} | base64 -D > ${target} && echo copied`, 30))?.trim() === "copied";
@@ -216,16 +331,36 @@ export async function job(guest: Guest, clock: Clock, args: string[], seconds: n
   return { ok: false, error: `geen antwoord van de virtuele Mac binnen ${seconds} seconden` };
 }
 
-/** Shut the guest down from the inside; pull the plug only when that does not work. Returns how it ended. */
-export async function shutdown(guest: Guest, clock: Clock = realClock): Promise<"clean" | "forced" | "was-stopped"> {
+/**
+ * Shut the guest down from the inside; pull the plug only when that does not work, and at once when
+ * there is no route to the guest, because then the command to shut down cannot arrive. Returns how it ended.
+ */
+export async function shutdown(guest: Guest, clock: Clock = realClock): Promise<"clean" | "forced" | "was-stopped" | "still-running"> {
   if ((await guest.state()) !== "running") return "was-stopped";
+  const gone = async (): Promise<true | null> => ((await guest.state()) === "running" ? null : true);
+  const pullPlug = async (): Promise<"forced" | "still-running"> => {
+    await guest.halt();
+    return (await until(clock, LIMITS.haltSeconds, 3, gone)) ? "forced" : "still-running";
+  };
+  // Asked before the command: a guest that is shutting down loses its network too, and must not get its plug pulled for that.
+  if (hostRefuses(await guest.reach?.())) return pullPlug();
   // VoiceOver off first, and not to be started by macOS at the next login.
   await guest.exec("pkill -f reader.js; killall VoiceOver; defaults write com.apple.universalaccess voiceOverOnOffKey -bool false; sudo shutdown -h now", 20);
-  const stopped = await until(clock, LIMITS.shutdownSeconds, 3, async () => ((await guest.state()) === "running" ? null : true));
-  if (stopped) return "clean";
-  await guest.halt();
-  return "forced";
+  const stopped = await until(clock, LIMITS.shutdownSeconds, 3, gone);
+  return stopped ? "clean" : pullPlug();
 }
+
+/**
+ * Whether `start` may stop a guest it cannot see into, which another run may be reading with.
+ * `take` leaves word that the guest is being stopped, then looks who else uses it: null when nobody
+ * does, and otherwise why not, in Dutch, with the word taken away again. `release` takes the word
+ * away once the guest boots again.
+ */
+export interface StopClaim {
+  take(): Promise<string | null>;
+  release(): void;
+}
+const NOBODY_ELSE: StopClaim = { take: async () => null, release: () => undefined };
 
 export interface Started {
   ok: boolean;
@@ -340,9 +475,12 @@ export const isSetUp = (status: VoiceoverStatus): boolean => status.state === "r
 export const isReady = (status: VoiceoverStatus): boolean => status.state === "running" && status.warm === true;
 
 const hhmm = (iso: string): string => new Date(iso).toLocaleTimeString("nl-NL", { hour: "2-digit", minute: "2-digit" });
-/** Why the guest is out of reach and where to look, after "niet bereikbaar: ". */
-const refusedNl = (reach: Reach): string =>
-  `een verbinding naar poort 22 van ${reach.address} geeft "No route to host", terwijl lume meldt dat de virtuele Mac draait. De host weigert dus het verkeer naar de virtuele Mac. Kijk onder Systeeminstellingen > Privacy en beveiliging > Lokaal netwerk of het programma waarin loep draait daar aan staat`;
+/** What shows that the guest is out of reach, after "niet bereikbaar: ". */
+const refusedNl = (reach: Reach): string => `een verbinding naar poort 22 van ${reach.address} geeft "No route to host", terwijl lume meldt dat de virtuele Mac draait`;
+/** Where to look when another boot did not help, after "kijk ". */
+const LOCAL_NETWORK_NL = "onder Systeeminstellingen > Privacy en beveiliging > Lokaal netwerk of het programma waarin loep draait daar aan staat";
+/** What to do when macOS keeps this process out, after what shows it. */
+const KEPT_OUT_NL = `Het programma nc van macOS komt er vanuit ditzelfde proces wel bij. De virtuele Mac is dus in orde, maar macOS laat dit proces niet toe tot het lokale netwerk. Dat kan ook gebeuren als de toestemming is gegeven. De virtuele Mac opnieuw starten helpt niet. Start loep opnieuw vanuit Terminal of een ander programma dat toegang heeft, of kijk ${LOCAL_NETWORK_NL}`;
 /** What the port of ssh said for a guest that gave no answer, after "geen antwoord over ssh binnen ... seconden". */
 const reachNl = (reach: Reach | undefined): string =>
   !reach ? "" : reach.address === null ? "; lume geeft geen adres voor de virtuele Mac" : reach.port22 === "open" ? `; poort 22 van ${reach.address} neemt wel een verbinding aan` : reach.port22 === "timeout" ? `; poort 22 van ${reach.address} neemt binnen 5 seconden geen verbinding aan` : `; een verbinding naar poort 22 van ${reach.address} geeft ${reach.port22}`;
@@ -356,7 +494,8 @@ export function statusNl(status: VoiceoverStatus): string {
   if (status.starting) return `wordt gestart sinds ${hhmm(status.starting.since)} (loep audit voiceover start, proces ${status.starting.pid}): dat duurt 9 minuten, of 20 tot 30 met een herstart`;
   const failed = status.lastStart && !status.lastStart.ok ? `; de laatste start, om ${hhmm(status.lastStart.at)}, mislukte: ${status.lastStart.error ?? "onbekende reden"}` : "";
   if (status.state === "stopped") return `is ingericht maar draait niet${failed}. Start hem met ${START_HINT}`;
-  if (status.refused) return `draait maar is vanuit dit proces niet bereikbaar: ${refusedNl(status.refused)}`;
+  if (status.refused && keptOut(status.refused)) return `draait maar is vanuit dit proces niet bereikbaar: ${refusedNl(status.refused)}. ${KEPT_OUT_NL}`;
+  if (status.refused) return `draait maar is vanuit dit proces niet bereikbaar: ${refusedNl(status.refused)}${failed}. Draai ${START_HINT}; die stopt hem en start hem één keer opnieuw als geen ander onderzoek hem gebruikt. Helpt dat niet, kijk dan ${LOCAL_NETWORK_NL}`;
   if (!status.bootedAt) return `draait maar geeft geen antwoord: hij start nog op of hangt${failed}. Draai ${START_HINT}; die start hem zo nodig opnieuw`;
   const why = status.notWarm === "otherBoot" ? " (het merkteken van de opwarming is van een eerdere start)" : status.notWarm === "noMark" ? " (er is geen merkteken van een opwarming)" : "";
   return `draait sinds ${hhmm(status.bootedAt)} maar is niet opgewarmd${why}, dus VoiceOver leest niet voor${failed}. Draai ${START_HINT}; die warmt hem op of start hem opnieuw`;
@@ -392,23 +531,36 @@ export function voiceoverWarningNl(status: VoiceoverStatus, warming = false): st
 /**
  * Wait for the desktop of the guest, and tell three ends apart: the Dock runs, the guest answers
  * but the Dock does not run, and the guest gives no answer over ssh at all. For the last one the
- * port of ssh is tried. A guest that ran already has its network, so the host keeping this process
- * from it is seen at once, and the wait ends there. A guest booted here has no network at first,
+ * port of ssh is tried. A guest that ran already has its network, so when there is no route to it
+ * for `refusedSeconds` on end, the wait ends there; one failed connection is not enough, because the
+ * guest may be stopped for it. A guest that stands still at its first speech answers by turns with a
+ * timeout, EHOSTDOWN and EHOSTUNREACH and comes back by itself: so any other answer starts the count
+ * again, and such a guest gets `standstillSeconds`. The nc of macOS can fail for some seconds as well:
+ * one connection of it in that time is enough to know that the guest is there. A guest booted here has no network at first,
  * and a connection to the address of its last boot then fails the same way: it gets the whole wait
  * a boot may take before that is concluded.
  */
 async function awaitDesktop(guest: Guest, clock: Clock, bootedHere: boolean): Promise<{ found: "desktop" | "no-dock" | "no-answer" | "refused"; reach?: Reach }> {
-  const deadline = clock.now() + LIMITS.desktopSeconds * 1000;
+  const deadline = clock.now() + (bootedHere ? LIMITS.desktopSeconds : LIMITS.standstillSeconds) * 1000;
   let answered = false;
-  for (let first = true; ; first = false) {
+  let refusedSince: number | null = null;
+  let past: Reach | null = null;
+  for (;;) {
     const answer = await guest.exec("pgrep -x Dock >/dev/null && echo desktop", 10);
     if (answer?.trim() === "desktop") return { found: "desktop" };
     if (answer !== null) answered = true;
     const late = clock.now() >= deadline;
     if (answered && late) return { found: "no-dock" };
-    if (!answered && (late || (first && !bootedHere))) {
+    if (!answered && (late || !bootedHere)) {
       const reach = await guest.reach?.();
-      if (hostRefuses(reach)) return { found: "refused", reach };
+      if (hostRefuses(reach)) {
+        refusedSince ??= clock.now();
+        if (keptOut(reach)) past = reach;
+        if (late || clock.now() - refusedSince >= LIMITS.refusedSeconds * 1000) return { found: "refused", reach: past ?? reach };
+      } else {
+        refusedSince = null;
+        past = null;
+      }
       if (late) return { found: "no-answer", ...(reach ? { reach } : {}) };
     }
     await clock.sleep(3000);
@@ -418,9 +570,11 @@ async function awaitDesktop(guest: Guest, clock: Clock, bootedHere: boolean): Pr
 /**
  * Boot the virtual Mac and warm it up, at most three boots. Each boot: wait for the desktop,
  * wait until the guest is calm, copy the files, speak three sentences, start and stop
- * VoiceOver once. A boot whose warm-up fails is shut down and done again.
+ * VoiceOver once. A boot whose warm-up fails is shut down and done again. A guest without a route
+ * to it is stopped and booted again once, unless only this process is kept from it. A guest that this start did not boot and cannot see into
+ * may be in use by another run: `claim` says so, and then it is left as it is.
  */
-export async function start(guest: Guest, progress: (line: string) => void, clock: Clock = realClock, files: (name: string) => Buffer = guestFile): Promise<Started> {
+export async function start(guest: Guest, progress: (line: string) => void, clock: Clock = realClock, files: (name: string) => Buffer = guestFile, claim: StopClaim = NOBODY_ELSE): Promise<Started> {
   const began = clock.now();
   const elapsed = (): number => Math.round((clock.now() - began) / 1000);
   const say = (line: string): void => progress(`[${String(elapsed()).padStart(4)} s] ${line}`);
@@ -434,34 +588,61 @@ export async function start(guest: Guest, progress: (line: string) => void, cloc
     return { ok: true, boots: 0, seconds: elapsed(), attempts: ["draaide al en was opgewarmd"], ...(versions ? { versions } : {}) };
   }
   let running = state === "running";
+  /** Whether the guest was already stopped and booted again for having no route to it. */
+  let rebooted = false;
   for (let boot = 1; boot <= LIMITS.boots; boot++) {
     const fail = async (reason: string): Promise<void> => {
       attempts.push(`start ${boot}: ${reason}`);
       say(`${reason}; de virtuele Mac wordt afgesloten${boot < LIMITS.boots ? " en opnieuw gestart" : ""}`);
       const how = await shutdown(guest, clock);
       if (how === "forced") say("afsluiten in de gast lukte niet: de virtuele Mac is hard gestopt");
-      running = false;
+      if (how === "still-running") say("de virtuele Mac draait nog, ook na lume stop");
+      running = how === "still-running";
+    };
+    const giveUp = (error: string): Started => {
+      say(error);
+      return { ok: false, boots: boot, seconds: elapsed(), attempts, error };
     };
     const bootedHere = !running;
     if (!running) {
       say(`start ${boot} van hooguit ${LIMITS.boots}: de virtuele Mac start`);
       await guest.boot();
       running = true;
+      // Only when lume says the guest runs: another start that waited for this stop would boot it a second time.
+      await until(clock, LIMITS.haltSeconds, 1, async () => ((await guest.state()) === "running" ? true : null));
+      claim.release();
     } else say("de virtuele Mac draait al maar is niet opgewarmd");
     const desktop = await awaitDesktop(guest, clock, bootedHere);
     if (desktop.found === "refused") {
-      // Not a matter of this boot: the guest is left as it is, and no other boot is tried.
-      const error = `de virtuele Mac is vanuit dit proces niet bereikbaar: ${refusedNl(desktop.reach!)}. De virtuele Mac draait nog, want opnieuw starten lost dit niet op. Staat het programma daar al aan, sluit hem dan af met loep audit voiceover stop en start opnieuw`;
-      attempts.push(`start ${boot}: de host weigert het verkeer naar de virtuele Mac`);
-      say(error);
-      return { ok: false, boots: boot, seconds: elapsed(), attempts, error };
+      const fact = `de virtuele Mac is vanuit dit proces niet bereikbaar: ${refusedNl(desktop.reach!)}`;
+      if (keptOut(desktop.reach)) {
+        attempts.push(`start ${boot}: macOS laat dit proces niet bij de virtuele Mac`);
+        return giveUp(`${fact}. ${KEPT_OUT_NL}`);
+      }
+      attempts.push(`start ${boot}: geen route naar de virtuele Mac`);
+      if (rebooted || boot === LIMITS.boots) return giveUp(`${fact}. ${rebooted ? "Stoppen en opnieuw starten hielp niet. De" : "De"} virtuele Mac draait nog. ${desktop.reach!.byNc === "closed" ? "Ook het programma nc van macOS komt er niet bij, dus aan de toegang tot het lokale netwerk ligt het waarschijnlijk niet" : `Kijk ${LOCAL_NETWORK_NL}`}`);
+      const busy = await claim.take();
+      if (busy) return giveUp(`${fact}. Stoppen en opnieuw starten kan dit oplossen, maar loep doet dat nu niet, want ${busy}. Draai deze start opnieuw als de virtuele Mac vrij is. Helpt dat niet, kijk dan ${LOCAL_NETWORK_NL}`);
+      say(`${fact}; loep stopt hem en start hem één keer opnieuw`);
+      const how = await shutdown(guest, clock);
+      if (how === "still-running") return giveUp(`${fact}. Stoppen lukte niet: de virtuele Mac draait nog, ook na lume stop ${VM_NAME()}`);
+      rebooted = true;
+      running = false;
+      continue;
     }
     if (desktop.found === "no-answer") {
-      await fail(`geen antwoord over ssh binnen ${LIMITS.desktopSeconds} seconden${reachNl(desktop.reach)}`);
+      const silent = `geen antwoord over ssh binnen ${bootedHere ? LIMITS.desktopSeconds : LIMITS.standstillSeconds} seconden${reachNl(desktop.reach)}`;
+      // Not booted here and not seen into: it may be warm and reading for another run, or stand still during its warm-up.
+      const busy = bootedHere ? null : await claim.take();
+      if (busy) {
+        attempts.push(`start ${boot}: ${silent}`);
+        return giveUp(`${silent}. De virtuele Mac blijft aan, want ${busy}. Draai deze start opnieuw als hij vrij is`);
+      }
+      await fail(silent);
       continue;
     }
     if (desktop.found === "no-dock") {
-      await fail(`geen bureaublad binnen ${LIMITS.desktopSeconds} seconden (logt de virtuele Mac automatisch in?)`);
+      await fail(`geen bureaublad binnen ${bootedHere ? LIMITS.desktopSeconds : LIMITS.standstillSeconds} seconden (logt de virtuele Mac automatisch in?)`);
       continue;
     }
     say("ingelogd; wachten tot de virtuele Mac rustig is (load onder de 3, meestal 4 minuten)");
@@ -495,6 +676,8 @@ export async function start(guest: Guest, progress: (line: string) => void, cloc
 export const VOICEOVER = "voiceover";
 /** What silence after a press covers. The press is the keys VO-Space, and VoiceOver is asked what it said for six seconds. */
 export const SILENT_NOTE = "VoiceOver zei 6 seconden lang na VO-spatie niets uit zichzelf, met de voorkeuren waarmee het wordt geleverd. De aanwijzing die VoiceOver bij een onderdeel geeft (\"You are currently on ...\") telt niet mee; een bericht dat later komt is niet gehoord";
+/** Said with a step without a sentence: that is no proof of a missing name. */
+export const EMPTY_NOTE = "bij een stap met \"(geen zin ontvangen)\" gaf VoiceOver loep geen zin terug. Dat kan aan het uitlezen liggen en is geen bewijs dat het onderdeel geen naam heeft of dat VoiceOver het overslaat: meet de naam met loep name of loep ax";
 export const VOICEOVER_NOTE = "echte schermlezer (VoiceOver) in een virtuele Mac met Safari, met de voorkeuren waarmee VoiceOver wordt geleverd; rollen en toestanden worden in het Engels uitgesproken, ook op een Nederlandse pagina. NVDA en JAWS zeggen het anders";
 const PRINCIPLE = "een echte schermlezer: VoiceOver in Safari in een virtuele Mac, bediend met zijn eigen commando's en toetsen (AppleScript); de zin is wat VoiceOver zelf als laatst uitgesproken opgeeft";
 
@@ -502,8 +685,12 @@ const PRINCIPLE = "een echte schermlezer: VoiceOver in Safari in een virtuele Ma
 export interface VoiceOverAnswer extends SpokenBy {
   /** The language VoiceOver speaks roles and states in. */
   language: string;
-  /** Whether VoiceOver came to the end of the page before the steps were used up. */
+  /** Whether VoiceOver came to the end of the page before the steps were used up; with `dialog` the end of that window. */
   ended: boolean;
+  /** The modal window that was open: VoiceOver read that, and not the page behind it. */
+  dialog?: string;
+  /** With --from: the text asked for, and how many items before it were passed over. */
+  from?: { asked: string; before: number };
   /** With --press: the step where the control was, and what VoiceOver said by itself after the press. */
   pressed?: { step: number | null; asked: string; control?: string; spokenByItself?: string[] };
 }
@@ -518,9 +705,15 @@ export interface Reading {
 export const versionLine = (versions: Versions): string => `macOS ${versions.macos} (${versions.build}), Safari ${versions.safari}, node ${versions.node}`;
 const short = (text: string, length: number): string => (text.length > length ? `${text.slice(0, length - 1)}…` : text);
 
+/** Said when a modal window was open: what was read is that window. Only a session can close it first. */
+const dialogNl = (name: string, session: boolean, pressed: boolean): string =>
+  pressed ? `er stond een venster open toen VoiceOver begon${name === "" ? "" : ` ("${short(name, 100)}")`}; wat na de druk komt, kan van de pagina erachter zijn als het venster dichtging` :
+  `er stond een venster open${name === "" ? "" : ` ("${short(name, 100)}")`} en VoiceOver blijft daarin: de pagina erachter is niet voorgelezen. ${session ? "Wil je de pagina horen, sluit het venster dan eerst in je sessie (loep click op de knop ervan) en geef dit commando opnieuw: Safari doet die klik na" : "Wil je de pagina horen, lees haar dan voor in een onderzoek met loep session voiceover, na een klik die het venster sluit"}`;
+
 /** The answer of the guest in the shape `speak` gives: every reader side by side in `methods`, and a short print. */
 export function readingOf(answer: GuestAnswer, ms: number): Reading {
-  if (!answer.ok || !answer.spoken || !answer.versions) throw new Error(`VoiceOver gaf geen antwoord: ${answer.error ?? "onbekende reden"}`);
+  if (answer.notFound) throw new Error(answer.error);
+  if (!answer.ok || !answer.spoken || !answer.versions) throw new Error(`VoiceOver gaf geen antwoord: ${[answer.error ?? "onbekende reden", ...(answer.notes ?? [])].join("; ")}`);
   const { versions } = answer;
   const pressed = answer.press ? { step: answer.press.step, asked: answer.press.asked, ...(answer.press.control !== undefined ? { control: answer.press.control } : {}), ...(answer.press.spokenByItself ? { spokenByItself: answer.press.spokenByItself } : {}) } : undefined;
   const method: MethodResult<VoiceOverAnswer> = {
@@ -529,15 +722,19 @@ export function readingOf(answer: GuestAnswer, ms: number): Reading {
     version: versionLine(versions),
     principle: PRINCIPLE,
     ms,
-    result: { spoken: answer.spoken, simulated: false, language: versions.language.startsWith("en") ? "en" : versions.language, ended: answer.ended === true, ...(pressed ? { pressed } : {}) },
+    result: { spoken: answer.spoken, simulated: false, language: versions.language.startsWith("en") ? "en" : versions.language, ended: answer.ended === true, ...(answer.dialog !== undefined ? { dialog: answer.dialog } : {}), ...(answer.from ? { from: answer.from } : {}), ...(pressed ? { pressed } : {}) },
   };
   const after = pressed?.spokenByItself ?? [];
+  const inPress = pressed !== undefined && pressed.step !== null;
   return {
     ...(answer.marks ? { marks: answer.marks } : {}),
     result: { ...measuredBy([method]), probe: pressed ? "after-action" : "walk", url: (answer.url ?? "").split("#loep-played=")[0]!, title: answer.title ?? "", source: { reader: "VoiceOver", virtualMachine: VM_NAME(), preferences: answer.preferences ?? "onbekend", ...versions } },
     print: {
-      steps: answer.spoken.map((phrase, index) => `${index + 1} ${phrase === "" ? "(niets uitgesproken)" : short(phrase, 160)}`),
-      ...(answer.ended ? { ended: "VoiceOver was aan het eind van de pagina voordat de stappen op waren" } : {}),
+      steps: answer.spoken.map((phrase, index) => `${index + 1} ${phrase === "" ? "(geen zin ontvangen)" : short(phrase, 160)}`),
+      ...(answer.spoken.includes("") ? { emptyNote: EMPTY_NOTE } : {}),
+      ...(answer.from ? { from: `begonnen bij onderdeel ${answer.from.before + 1} van VoiceOver, het eerste met "${short(answer.from.asked, 80)}"; wat ervoor staat, is niet in dit antwoord` } : {}),
+      ...(answer.dialog !== undefined ? { dialog: dialogNl(answer.dialog, answer.marks !== undefined, inPress) } : {}),
+      ...(answer.ended ? { ended: answer.dialog !== undefined && !inPress ? "VoiceOver was aan het eind van het open venster voordat de stappen op waren, niet aan het eind van de pagina" : "VoiceOver was aan het eind van de pagina voordat de stappen op waren" } : {}),
       ...(pressed ? (pressed.step === null ? { pressed: `geen onderdeel met "${pressed.asked}" in de naam gevonden binnen de stappen` } : { pressed: `stap ${pressed.step}: ${short(pressed.control ?? "", 120)}`, ...(after.length > 0 ? { spoken: after.map((phrase) => short(phrase, 200)) } : { silent: "er werd niets uit zichzelf uitgesproken", silentNote: SILENT_NOTE }) }) : {}),
       reader: `VoiceOver, ${versionLine(versions)}`,
       readerNote: VOICEOVER_NOTE,
@@ -551,13 +748,16 @@ export interface ReadOptions {
   steps: number;
   /** Part of the name of a control: when a step comes to it, VoiceOver presses it and what is said by itself is kept. */
   press?: string;
+  /** Part of what VoiceOver says of an item: the steps count from the first item with it. */
+  from?: string;
   /** A test page that plays steps: the reader waits until the page says it is done before VoiceOver starts, and reads its address again at the end. */
   played?: boolean;
+  /** Origins on this machine that the page needs: the guest gets them under the same address while it reads. */
+  local?: string[];
 }
 
-/** Where the guest finds the page: the address itself, or the copy of a local file. Throws on an address the guest cannot reach. */
+/** Where the guest finds the page: the address itself, or the copy of a local file. */
 export async function addressFor(guest: Guest, url: string, readLocal: (path: string) => Buffer = (path) => readFileSync(path)): Promise<string> {
-  if (/^https?:\/\/(localhost|127\.|\[::1\])/i.test(url)) throw new Error("localhost van deze machine is in de virtuele Mac een andere machine: geef een bestand (een pad of file://) of een adres dat de virtuele Mac kan bereiken");
   if (/^https?:\/\//i.test(url)) return url;
   const path = url.startsWith("file://") ? fileURLToPath(url) : url;
   const name = basename(path).replace(/[^A-Za-z0-9._-]/g, "_");
@@ -574,15 +774,38 @@ export async function read(guest: Guest, options: ReadOptions, clock: Clock = re
   const address = await addressFor(guest, options.url, readLocal);
   // The reader of this version of the toolbox, also when the virtual Mac was started by another.
   for (const name of COPIED_FILES) if (!(await putFile(guest, name, files(name)))) throw new Error("de bestanden konden niet naar de virtuele Mac worden gekopieerd");
-  const began = clock.now();
-  const answer = await job(guest, clock, ["read", address, String(options.steps), ...(options.press || options.played ? [options.press ?? ""] : []), ...(options.played ? ["played"] : [])], LIMITS.readSeconds);
-  return readingOf(answer, clock.now() - began);
+  const local = [...(/^https?:/i.test(options.url) && canForward(options.url) ? [options.url] : []), ...(options.local ?? [])];
+  if (local.length > 0 && !guest.forward) throw new Error("deze virtuele Mac kan een site op deze machine niet bereiken");
+  const close = local.length > 0 ? await guest.forward!(local) : null;
+  try {
+    const began = clock.now();
+    const answer = await job(guest, clock, ["read", address, String(options.steps), ...(options.press || options.played || options.from ? [options.press ?? ""] : []), ...(options.played ? ["played"] : options.from ? ["-"] : []), ...(options.from ? [options.from] : [])], LIMITS.readSeconds);
+    return readingOf(answer, clock.now() - began);
+  } finally {
+    close?.();
+  }
 }
 
 /** How long a reading waited for the virtual Mac, and how many readings went before it. */
 export interface Waited {
   seconds: number;
   ahead: number;
+}
+
+/** The process of a reading that holds the virtual Mac now, or null: a lock of a process that is gone, or older than any reading takes, was left behind. */
+export function runningReading(file = lockFile(), now = Date.now()): number | null {
+  const [pid, since] = readLock(file);
+  return Number.isFinite(pid) && alive(pid) && now - since <= LIMITS.staleLockSeconds * 1000 ? pid : null;
+}
+
+/** The process and the time in a lock file; not a number when there is no lock or it cannot be read. */
+function readLock(file: string): [number, number] {
+  try {
+    const [pid, since] = readFileSync(file, "utf8").trim().split(" ").map(Number);
+    return [pid ?? Number.NaN, since ?? 0];
+  } catch {
+    return [Number.NaN, Number.NaN];
+  }
 }
 
 /** The lock that holds the one virtual Mac for one reading, also against another process of loep. */
@@ -657,15 +880,7 @@ export class GuestQueue {
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
       }
-      const [pid, since] = (() => {
-        try {
-          return readFileSync(this.file, "utf8").trim().split(" ").map(Number);
-        } catch {
-          return [Number.NaN, Number.NaN];
-        }
-      })();
-      // A lock of a process that is gone, or older than any reading takes, was left behind.
-      if (!Number.isFinite(pid) || !alive(pid!) || this.clock.now() - (since ?? 0) > LIMITS.staleLockSeconds * 1000) {
+      if (runningReading(this.file, this.clock.now()) === null) {
         rmSync(this.file, { force: true });
         continue;
       }
