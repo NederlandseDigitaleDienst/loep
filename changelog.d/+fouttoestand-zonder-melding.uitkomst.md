@@ -1,0 +1,1 @@
+Ziet een veld er na leeg of ongeldig versturen anders uit, bijvoorbeeld met een rode rand, en meldt de code geen fout, dan krijgt de agent die 4.1.2 beoordeelt daar nu een aanwijzing over. Het is geen oordeel: de agent gaat zelf na of het om een fout gaat.

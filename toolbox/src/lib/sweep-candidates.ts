@@ -167,6 +167,45 @@ export function boldInRevealedCandidates(run: RunData): SweepCandidate[] {
   return [...byPart.values()].map(({ places, ...candidate }) => ({ ...candidate, ...(places.size > 1 ? { places: [...places] } : {}) }));
 }
 
+/** Whether a field changed in more than its height: a taller field alone shows no error. */
+const showsMore = (field: { changes: string[] }): boolean => field.changes.some((change) => !change.startsWith("height:"));
+
+/**
+ * Candidates for 4.1.2 from sending a form empty or with invalid input: fields that look different afterwards while the
+ * code does not say they are wrong. The judge of 4.1.2 has to notice this in the table of attempts among all other forms, and
+ * missed it in three of five measurements of the same page. Only a hint: a look can also change for another reason. Left out
+ * are a field whose new text is linked to it, a field whose new text a live region told, and an attempt of which the form
+ * itself went out and was held back: that input was no error to the page. One candidate per form, with all fields in it.
+ */
+export function silentErrorCandidates(run: RunData): SweepCandidate[] {
+  const labels = new Set(run.pages.map((page) => page.label));
+  const states = new Map((run.siteStates?.states ?? []).map((state) => [state.id, state]));
+  return (run.states?.formErrors ?? []).flatMap((form): SweepCandidate[] => {
+    const state = form.state ? states.get(form.state) : undefined;
+    const page = labels.has(form.page) ? form.page : state ? pageOfState(run, state)?.label : undefined;
+    if (!page) return [];
+    const seen = form.attempts.flatMap((attempt) => {
+      if (attempt.confirmation?.seen === "write" && attempt.confirmation.heldBack) return [];
+      const told = attempt.liveRegionMessages.join(" ");
+      const fields = [
+        ...measuredOr(attempt.styleChangedOnly ?? [], []),
+        ...(attempt.styleChangedWithText ?? []).filter((field) => !field.linked && !field.newText.some((text) => told.includes(text))),
+      ].filter(showsMore);
+      return fields.length > 0 ? [{ attempt, fields }] : [];
+    });
+    if (seen.length === 0) return [];
+    const names = [...new Set(seen.flatMap(({ fields }) => fields.map((field) => (field.name ? `"${field.name}"` : "een veld zonder naam"))))];
+    return [{
+      criterion: "4.1.2",
+      page,
+      where: `${names.slice(0, 8).join(", ")}${names.length > 8 ? ` en ${names.length - 8} andere` : ""} in ${form.form}${form.state ? `, toestand ${form.state}` : ""}, na: ${seen.map(({ attempt }) => attempt.input).join(" en ")}`,
+      evidence: seen.map(({ attempt }) => attempt.screenshot).filter((shot): shot is string => Boolean(shot)).slice(0, 2),
+      noteNl: "Deze velden zien er na het versturen anders uit, en de code meldt geen fout: geen aria-invalid, geen ongeldige toestand van de browser en geen nieuwe tekst die aan het veld is gekoppeld. Dat is een aanwijzing, nog geen gebrek. Kijk of het nieuwe uiterlijk een fout aangeeft, en lees dan met loep ax wat het veld meldt.",
+      support: "gemeten",
+    }];
+  });
+}
+
 /** A ratio as the report writes it: a decimal comma. */
 const ratioNl = (ratio: number): string => String(ratio).replace(".", ",");
 
@@ -451,9 +490,10 @@ const SOURCES: [prefix: string, find: (run: RunData) => SweepCandidate[]][] = [
   ["S-T", silentExpanderCandidates],
   ["S-B", pictureFileCandidates],
   ["S-U", boldInRevealedCandidates],
+  ["S-F", silentErrorCandidates],
 ];
 
-/** Every candidate that code found in the sweep, numbered per source: `S-K01`, `S-M01`, `S-C01`, `S-G01`, `S-V01`, `S-H01`, `S-A01`, `S-T01`, `S-B01`, `S-U01` and on. */
+/** Every candidate that code found in the sweep, numbered per source: `S-K01`, `S-M01`, `S-C01`, `S-G01`, `S-V01`, `S-H01`, `S-A01`, `S-T01`, `S-B01`, `S-U01`, `S-F01` and on. */
 export function sweepCandidates(run: RunData): Candidate[] {
   return SOURCES.flatMap(([prefix, find]) => find(run).map((candidate, index) => ({ id: `${prefix}${String(index + 1).padStart(2, "0")}`, ...candidate })));
 }

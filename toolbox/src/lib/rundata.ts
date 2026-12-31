@@ -628,6 +628,13 @@ export interface FormErrorState {
      * absent in older runs, after valid values and when the submission replaced the page.
      */
     styleChangedOnly?: { name: string | null; changes: string[] }[] | NotMeasured;
+    /**
+     * The same change of look, but with new text in the group, label or description of the field (at most 5 texts):
+     * mostly an error message. `linked` says whether some of that text is in the accessible name or description of the
+     * field; when it is not, and the field is not marked invalid either, the code does not tell that this field is
+     * wrong (WCAG 4.1.2). Absent when there is no such field, and in older runs.
+     */
+    styleChangedWithText?: { name: string | null; changes: string[]; newText: string[]; linked: boolean }[];
     newVisibleMessages: string[];
     liveRegionMessages: string[];
     /**

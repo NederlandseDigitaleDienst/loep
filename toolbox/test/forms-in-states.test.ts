@@ -7,7 +7,7 @@ import type { Browser, Page } from "playwright";
 import { INPAGE_PATH, launchBrowser, loadPage, newContext, refusedSoFar, type WriteGuard } from "../src/browser/session.ts";
 import { arrowFocusInState, FormClaims, inState, probeArrowFocusInStates, probeFormsInStates } from "../src/commands/states.ts";
 import type { ModelSweep, StateOpener } from "../src/commands/modelsweep.ts";
-import { formShotName, lookOnlyChanges, probeForms, type FieldLook } from "../src/instruments/forms.ts";
+import { formShotName, lookChanges, lookOnlyChanges, probeForms, type FieldLook } from "../src/instruments/forms.ts";
 import { tryPages } from "../src/browser/open.ts";
 import { focusChanges, formErrors, settings } from "../src/lib/extractors.ts";
 import type { FormErrorState, RunData, States } from "../src/lib/rundata.ts";
@@ -111,7 +111,8 @@ test("a form that only exists in a state is tried there without sending anything
   assert.deepEqual(empty.invalidFields, []);
   assert.deepEqual(measured(empty.styleChangedOnly)?.map((field) => field.name), ["Naam"]);
   assert.match(measured(empty.styleChangedOnly)![0]!.changes.join(" "), /border: 1px solid rgb\(118, 118, 118\) -> 2px solid rgb\(212, 0, 0\)/);
-  assert.equal(empty.outcome?.nothing, true, "a red border does not hide that no request, message or other page followed");
+  // With a message below it a field is on another list, that says whether the message is linked to the field.
+  assert.deepEqual(empty.styleChangedWithText?.map((field) => [field.name, field.newText, field.linked]), [["Postcode", ["Vul een postcode in."], false], ["Plaats", ["Vul een plaats in."], true]]);
   // After valid values a look is not compared: a green border there is no error.
   assert.equal(form.attempts.find((attempt) => attempt.input !== "leeg verstuurd" && attempt.input !== "ongeldige invoer")?.styleChangedOnly, undefined);
 
@@ -412,6 +413,7 @@ test("only a look that changed without text or an invalid state counts, and a fi
     field(grey),
   ];
   assert.deepEqual(lookOnlyChanges(pristine, after, [false, false, true, false, false]), [{ index: 0, changes: [`border: ${grey} -> ${red}`] }]);
+  assert.deepEqual(lookChanges(pristine, after, [false, false, true, false, false]).filter((entry) => entry.newText.length > 0).map((entry) => entry.index), [1], "the field with a new message is kept apart, with its text");
   // The red of an attempt before that went away again: the field looks as it did at first.
   assert.deepEqual(lookOnlyChanges([field(grey)], [field(grey)], [false]), []);
   // A form built anew has other fields: nothing is paired.

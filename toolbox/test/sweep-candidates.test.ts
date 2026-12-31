@@ -307,3 +307,29 @@ test("1.1.1: a picture file a page links to is a candidate at that page, and a p
   assert.deepEqual(candidate!.evidence, ["documents/D02/page-1.png"]);
   assert.equal(found(file("D02", "image", "read", "http://site.test/buiten"))[0]!.page, "D02", "no page of the sample links to it");
 });
+
+test("4.1.2: fields that look wrong after a submission while the code says nothing are one candidate per form", () => {
+  const red = ["border: 1px solid grey -> 2px solid red"];
+  const attempt = (input: string, extra: object = {}): object => ({ input, submitted: true, requestBlocked: false, invalidFields: [], styleChangedOnly: [], newVisibleMessages: [], liveRegionMessages: [], screenshot: `states/${input}.png`, ...extra });
+  const found = (attempts: object[], form: object = {}) =>
+    sweepCandidates({ ...runWith([]), states: { dialogs: [], formErrors: [{ page: "P01", form: "form#contact", attempts, ...form }] } } as unknown as RunData);
+  const [candidate, ...rest] = found([
+    attempt("leeg verstuurd", { styleChangedOnly: [{ name: "Naam", changes: red }], styleChangedWithText: [{ name: "Postcode", changes: red, newText: ["Vul een postcode in."], linked: false }] }),
+    attempt("ongeldige invoer", { styleChangedOnly: [{ name: "Naam", changes: red }] }),
+  ]);
+  assert.deepEqual(rest, []);
+  assert.deepEqual([candidate!.id, candidate!.criterion, candidate!.page, candidate!.support], ["S-F01", "4.1.2", "P01", "gemeten"]);
+  assert.equal(candidate!.where, '"Naam", "Postcode" in form#contact, na: leeg verstuurd en ongeldige invoer');
+  assert.deepEqual(candidate!.evidence, ["states/leeg verstuurd.png", "states/ongeldige invoer.png"]);
+  assert.match(candidate!.noteNl, /een aanwijzing, nog geen gebrek/);
+
+  const withText = (linked: boolean, told: string[] = []) => found([attempt("leeg verstuurd", { styleChangedWithText: [{ name: "Naam", changes: red, newText: ["Vul uw naam in."], linked }], liveRegionMessages: told })]);
+  assert.equal(withText(false).length, 1);
+  assert.deepEqual(withText(true), [], "the message is linked to the field");
+  assert.deepEqual(withText(false, ["Vul uw naam in."]), [], "a live region told the message");
+  assert.deepEqual(found([attempt("leeg verstuurd", { styleChangedOnly: [{ name: "Naam", changes: ["height: 40 -> 44"] }] })]), [], "only taller");
+  const sending = { styleChangedOnly: [{ name: "Naam", changes: red }], confirmation: { seen: "write", control: "button", heldBack: true } };
+  assert.deepEqual(found([attempt("leeg verstuurd", sending)]), [], "the form went out: the page took the input as right");
+  assert.deepEqual(found([attempt("leeg verstuurd", { styleChangedOnly: { notMeasured: true, reasonNl: "niet gelezen" } })]), []);
+  assert.deepEqual(found([attempt("leeg verstuurd", { styleChangedOnly: undefined })]), [], "an older run");
+});
