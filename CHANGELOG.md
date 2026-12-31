@@ -6,6 +6,25 @@ Wat er per versie van loep is veranderd. De versie staat op het voorblad en onde
 
 <!-- towncrier: een nieuwe versie komt hieronder -->
 
+## 0.52.0 (2026-12-31)
+
+Deze versie is uitgebracht zonder meting: sinds 0.51.0 is geen procedure gewijzigd, en de versie is niet als geheel gemeten. Wel gemeten, met agents en op eigen testsites: de criteria die door de nieuwe opdracht of de herstelde testpagina's anders konden uitvallen, en de weging van de bevindingen. Alleen door tests gedekt zijn het opnieuw meten van een toestand die iets anders laat zien en het herstel voor een commando uit een gesloten map.
+
+### Wat een uitkomst kan veranderen
+
+- De ernst van een bevinding kan anders uitvallen dan in een eerder onderzoek, want de weging volgt meer vaste regels. De kerntaken van de site liggen één keer per onderzoek vast, met per stap wat een bezoeker er nodig heeft, en elke weging van dat onderzoek gebruikt dezelfde lijst. Of een bevinding een kerntaak tegenhoudt, volgt uit waar het gebrek in de stap zit. Een video zonder ondertiteling bij een bericht dat ook tekst heeft, houdt het lezen van het bericht bijvoorbeeld niet tegen. Voor gebreken die vaak voorkomen ligt het gevolg vast, en de agent komt daar via vragen over wat de bevinding zegt. Elke groep die de norm bij het criterium noemt, krijgt een antwoord, ook als die groep niets merkt. `audit check-weigh` weigert een weging die daarvan afwijkt.
+- De opdracht van een agent noemt nu welke regels een meetprogramma in dit dossier afkeurde. Agents noemden ook regels die niet waren afgekeurd, en dan weigerde `audit check-verdict` hun oordeel.
+- Een veegronde zonder `--fresh` meet een toestand (na een klik of een formulier) opnieuw als ze nu iets anders laat zien, ook als het recept gelijk bleef. Eerder bleef de oude meting staan, zodat een gebrek dat de eigenaar al had hersteld in het dossier kon blijven. Hetzelfde geldt voor een onderdeel op een paginatype waarvan de pagina veranderde. Wat gelijk bleef, wordt één keer geopend om te vergelijken en niet opnieuw gemeten. Een run van een eerdere versie meet de toestanden één keer opnieuw.
+- Hoe vaak twee wegingen dezelfde ernst geven, hangt nog af van de lijst met kerntaken. Weegt loep hetzelfde onderzoek opnieuw, met dezelfde lijst, dan was de ernst met `vlam-code-vast` op testsite Lindewaard gelijk bij 109 van de 113 bevindingen (98 bij 0.51.0) en op testsite Hollerwoude bij 50 van de 54 (51 bij 0.51.0). Een nieuw onderzoek maakt een nieuwe lijst, zoals elke weging in 0.51.0 dat al deed. Dan was het 102 van de 113 en 45 van de 54, dus op Hollerwoude minder vaak dan bij 0.51.0. Noemt een nieuwe lijst een onderdeel niet, zoals een tabblad of een venster met details, dan kan een gebrek daarin op hoog uitkomen in plaats van op blokkerend. Vergelijk de ernst tussen twee rondes daarom met voorzichtigheid. Of een criterium voldoet, hangt er niet van af. Dit is één paar wegingen per site.
+
+### Verder
+
+- De reserveringspagina van Vennewaard en Hollerwoude toont nu echt het overzicht dat de tekst en de knop beloven. Eerder verscheen alleen een regel dat de keuze was bewaard. "Extra wensen" en "Uw overzicht" zijn op Vennewaard koppen van hetzelfde niveau.
+- Een agent die de bevindingen weegt, krijgt er hooguit drie tegelijk in plaats van zes. Met zes dacht een agent soms door tot zijn antwoord vol was, zonder iets op te schrijven, vooral bij het eerste deel.
+- Een agent die de bevindingen weegt, krijgt na zes delen geen volgend deel meer tot er een nieuwe agent is gestart. Eerder vroeg `audit check-weigh` alleen om te stoppen, en ging een agent soms door.
+- Een agent die een commando van loep geeft vanuit een map die hij niet mag lezen, zoals de map boven het onderzoek, krijgt nu antwoord. Eerst stopte het commando met `EPERM: process.cwd failed`. Het telt dan vanaf de map van het onderzoek, met dezelfde grenzen als altijd.
+- Op Vennewaard en Hollerwoude blijft de uitleg bij "bloktijd" op een smal scherm in beeld, ook met een ruimere tekstafstand.
+
 ## 0.51.0 (2026-12-30)
 
 ### Wat een uitkomst kan veranderen
