@@ -1,4 +1,5 @@
 import type { Page, Request, Response } from "playwright";
+import { MAX_QUEUED_MS, queuedMs } from "./pictures.ts";
 
 /*
  * A browser without a protocol session to watch each step of a redirect gets a page that does nothing
@@ -69,8 +70,15 @@ export async function gotoEnd(page: Page, url: string, options?: Parameters<Page
   };
   page.on("response", watch);
   page.on("requestfailed", failed);
+  const queuedBefore = queuedMs(page);
   try {
-    const opening = page.goto(url, options);
+    const opening = page.goto(url, options).catch(async (error: Error) => {
+      // The time its pictures waited for their turn in loep was not time of the site: a page that answered gets that on top.
+      const waited = queuedMs(page) - queuedBefore;
+      if (error.name !== "TimeoutError" || last === null || waited === 0) throw error;
+      await page.waitForLoadState("load", { timeout: Math.min(MAX_QUEUED_MS, waited) });
+      return last;
+    });
     // The answer that ends it can come before the navigation is done with the page that sent it on, and then that navigation never ends.
     const first = await Promise.race([opening, stopped.then(() => null)]);
     if (first === null) opening.catch(() => undefined);

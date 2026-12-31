@@ -897,6 +897,12 @@ export class Blockade {
     return this.heldUp();
   }
 
+  /** Whether this origin answered 429 in this run, to this process or to another. */
+  hadTooMany(origin: string): boolean {
+    this.sync();
+    return this.entries.some((entry) => entry.origin === origin && entry.reason === "429");
+  }
+
   /** Entries noted since this time: what a command tells its agent. */
   since(time: number): BlockadeEntry[] {
     return this.entries.filter((entry) => Date.parse(entry.at) >= time);

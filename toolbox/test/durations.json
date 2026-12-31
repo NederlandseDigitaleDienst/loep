@@ -113,6 +113,7 @@
   "test/part-not-loaded.test.ts": 125,
   "test/paste.test.ts": 14,
   "test/pending-order.test.ts": 1,
+  "test/pictures.test.ts": 30,
   "test/portrait.test.ts": 1,
   "test/probe.test.ts": 42,
   "test/probes.test.ts": 263,

@@ -1,5 +1,6 @@
 import type { Page, Request } from "playwright";
 import { call } from "./call.ts";
+import { isQueued, leftQueueAt, MAX_QUEUED_MS, queuedMs } from "./pictures.ts";
 
 /**
  * When the network of a page is quiet. Playwright's `networkidle` waits for 500 ms without any
@@ -7,6 +8,9 @@ import { call } from "./call.ts";
  * script retries) holds it until the cap. Here a request that has been in flight for longer than
  * `LONG_REQUEST_MS` stops counting, and the requests that did so, or that held the page until the
  * cap, are noted so the load that reports the time also says what took it.
+ *
+ * A picture that waits for its turn in loep (pictures.ts) is still to come, however long that takes: it counts, its
+ * time starts when it leaves, and the cap moves along with the wait.
  */
 
 /** How long the network must be quiet. */
@@ -76,11 +80,12 @@ class RequestTracker {
     const long: Flight[] = [];
     let quietFrom = this.lastChange;
     for (const flight of this.flights.values()) {
-      if (now - flight.started < LONG_REQUEST_MS) counted.push(flight);
+      const started = leftQueueAt(flight.request) ?? flight.started;
+      if (isQueued(flight.request) || now - started < LONG_REQUEST_MS) counted.push(flight);
       else {
         long.push(flight);
         // The moment it stopped counting is when its share in the quiet begins.
-        quietFrom = Math.max(quietFrom, flight.started + LONG_REQUEST_MS);
+        quietFrom = Math.max(quietFrom, started + LONG_REQUEST_MS);
       }
     }
     return { counted, long, quietFrom };
@@ -124,7 +129,7 @@ const withoutQuery = (url: string): string => {
   }
 };
 
-const slowOf = (flight: Flight, now: number): SlowRequest => ({ method: flight.request.method(), resourceType: flight.request.resourceType(), url: withoutQuery(flight.request.url()), ms: Math.round((flight.ended ?? now) - flight.started) });
+const slowOf = (flight: Flight, now: number): SlowRequest => ({ method: flight.request.method(), resourceType: flight.request.resourceType(), url: withoutQuery(flight.request.url()), ms: Math.round((flight.ended ?? now) - (leftQueueAt(flight.request) ?? flight.started)) });
 
 /** Requests once per method and address, the longest first. */
 function noteList(flights: Flight[], now: number): SlowRequest[] {
@@ -147,6 +152,7 @@ export async function waitForQuietNetwork(page: Page, capMs: number): Promise<Se
   const tracker = trackers.get(page);
   if (!tracker) return null;
   const began = performance.now();
+  const queuedBefore = queuedMs(page);
   const dropped: Flight[] = [];
   const seen = new Set<Request>();
   for (;;) {
@@ -161,7 +167,7 @@ export async function waitForQuietNetwork(page: Page, capMs: number): Promise<Se
       for (const flight of dropped) tracker.note(flight.request);
       return dropped.length > 0 ? { quietAfterMs: Math.round(Math.max(0, quietFrom + QUIET_MS - began)), slowRequests: noteList(dropped, now) } : null;
     }
-    if (now - began >= capMs || page.isClosed()) {
+    if (now - began >= capMs + Math.min(MAX_QUEUED_MS, queuedMs(page) - queuedBefore) || page.isClosed()) {
       if (page.isClosed()) return null;
       for (const flight of dropped) tracker.note(flight.request);
       // What held the page: the long ones, what is still going, and what came and went just before the cap.
