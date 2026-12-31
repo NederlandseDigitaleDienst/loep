@@ -20,6 +20,8 @@ Gemeten met het lichtere model `vlam-code-vast`, op bestaande evaluaties van twe
 | Met vragen die naar het vaste geval leiden | 1 en 2, zelfde kerntaken | 105 | 1 | 49 | 2 |
 | Ook per stap waar het gebrek zit | 1 en 2, zelfde kerntaken | 110 | 0 | 48 | 0 |
 | Een tabblad of knop telt als het deel, kortere opdracht | 1 en 2, zelfde kerntaken | 109 | 0 | 51 | 2 |
+| Delen van drie, een nieuwe agent na twaalf delen | 1 en 2, zelfde kerntaken | 110 | 0 | 48 | 2 |
+| Delen van drie, een nieuwe agent na zes delen | 1 en 2, zelfde kerntaken | 109 | 0 | 50 | 0 |
 
 **De vaste kerntaken en afgedwongen gevallen maakten de ernst niet aantoonbaar stabieler.** Op Lindewaard kwamen er zeven gelijke bij, maar van de twee eerdere versies is er maar één paar, en de vaste gevallen zijn mede op die site geschreven. Op Hollerwoude, waar ze niet voor zijn geschreven, veranderde er niets. Grote verschillen werden op geen van beide sites zeldzamer.
 
@@ -32,6 +34,10 @@ Met dezelfde kerntaken komen zeven van de acht verschillen op Lindewaard doordat
 - Het is één paar per site. Vier bevindingen meer gelijk kan deels toeval zijn.
 - In de versie daarvoor telde een tabblad als één stuk inhoud. Daardoor werd een tabblad op Hollerwoude dat niet met het toetsenbord te kiezen is, in één weging hoog in plaats van blokkerend. Dat is hersteld, en daarna was het twee keer blokkerend. Voor die bevinding is Hollerwoude dus geen onafhankelijke toets meer.
 - Agents dachten vaker door tot hun antwoord vol was: 6 van de 18 en 7 van de 19 starts, tegen 1 van de 13 met alleen de vragen. Drie van die veertien begonnen nog wel aan hun antwoord, maar kregen het niet af. loep start dan een nieuwe agent en er gaat niets verloren, maar het kost tijd. Een kortere opdracht hielp niet. Bij negen van de veertien ging het mis bij het eerste deel dat de agent kreeg: daarover denken agents het langst na, vaak tot dicht bij de grens van 32.000 tokens.
+
+**Kleinere delen verhelpen de volle antwoorden, en laten de ernst zoals die was.** Een agent krijgt nu drie bevindingen tegelijk in plaats van zes. Na twaalf van zulke delen liep geen van de 12 starts vol, maar bij 4 ervan kortte opencode het gesprek in, rond 208.000 tokens. Daarna kan de agent de opdracht kwijt zijn. Met een nieuwe agent na zes delen gebeurde dat niet meer, en liep 1 van de 23 starts vol. De vier wegingen kostten samen 5363 seconden, tegen 4921 met delen van zes.
+
+Vier paren stellen nu dezelfde vraag over de plaats in de stap: 158, 160, 158 en 159 van de 167 gelijk. De 160 hierboven was dus deels toeval, en de winst op de vaste kerntaken (156, één paar) is klein. Ook werd niet meer elke blokkerende bevinding dat in beide wegingen: bij de laatste meting verschilden er twee. Eén bevinding op Lindewaard was met delen van zes telkens hoog en met delen van drie telkens blokkerend. Hoe groot een deel is, kan dus meetellen in de uitkomst.
 
 Bevindingen die één stuk inhoud raken terwijl de rest te gebruiken is, staan nu op hoog en niet op blokkerend. Alle bevindingen waarbij een groep zo'n stuk niet kan gebruiken, zijn door een taalmodel nagelezen en, op het tabblad na, terecht op hoog bevonden. Geen deskundige heeft dat nagelopen.
 

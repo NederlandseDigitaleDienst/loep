@@ -1,0 +1,1 @@
+Een agent die de bevindingen weegt, krijgt er hooguit drie tegelijk in plaats van zes. Met zes dacht een agent soms door tot zijn antwoord vol was, zonder iets op te schrijven, vooral bij het eerste deel.
