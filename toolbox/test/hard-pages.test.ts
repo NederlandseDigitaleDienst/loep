@@ -356,7 +356,8 @@ describe("elk geval in een gewone browser", { concurrency: 4 }, () => {
     await low.locator("#menuknop").click();
     const last = low.locator("#menu a").last();
     await last.scrollIntoViewIfNeeded();
-    assert.ok((await last.evaluate((link) => link.getBoundingClientRect().bottom - innerHeight)) <= 0, "de laatste link van het menu is te bereiken in een laag venster (1.4.10)");
+    // Scrolling into view stops at a fraction of a pixel, and how large that is depends on the system font.
+    assert.ok((await last.evaluate((link) => link.getBoundingClientRect().bottom - innerHeight)) < 1, "de laatste link van het menu is te bereiken in een laag venster (1.4.10)");
     const ring = await low.evaluate(async () => {
       const outside: string[] = [];
       const box = document.querySelector("#menu")!.getBoundingClientRect();
