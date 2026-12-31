@@ -333,3 +333,26 @@ test("4.1.2: fields that look wrong after a submission while the code says nothi
   assert.deepEqual(found([attempt("leeg verstuurd", { styleChangedOnly: { notMeasured: true, reasonNl: "niet gelezen" } })]), []);
   assert.deepEqual(found([attempt("leeg verstuurd", { styleChangedOnly: undefined })]), [], "an older run");
 });
+
+const clickable = (html: string, text: string, path: string, signals = ["click-listener"]): object => ({ tag: /^<(\w+)/.exec(html)![1], html, text, path: [path], signals, tabindex: null, focusable: false, region: "main", box: null });
+const pageWith = (label: string, ...clickables: object[]): object => ({ label, dir: `pages/${label}`, item: { url: `http://site.test/${label}` }, tabwalk: { stops: [] }, facts: { clickables } });
+const clicked = (...pages: object[]) => sweepCandidates(runWith([], { pages } as unknown as Partial<RunData>));
+
+test("4.1.2: what responds to a click without being a control is one candidate per kind of element", () => {
+  const top = clickable('<a class="naar-boven">', "Naar boven", "footer > a", ["click-listener", "a-without-href"]);
+  const found = clicked(
+    pageWith("P01", top, clickable('<div class="tab actief">', "Papier", "#t1"), clickable('<div class="tab">', "Glas", "#t2")),
+    pageWith("P02", top, clickable('<a id="wijzigen">', "Wijzigen", "h2 > a", ["a-without-href"])),
+  );
+  assert.deepEqual(found.map((candidate) => [candidate.id, candidate.criterion, candidate.page, candidate.where, candidate.locatedOn, candidate.places?.length]), [
+    ["S-D01", "4.1.2", "P01", 'a.naar-boven ("Naar boven") op P01, P02', ["P01", "P02"], 2],
+    ["S-D02", "4.1.2", "P01", 'div.tab ("Papier", "Glas") op P01', ["P01"], 2],
+  ], "a jump target without a handler is none");
+  assert.deepEqual(sweepCandidates(runWith([])), [], "an older run without clickables");
+});
+
+test("4.1.2: a site full of clickable elements gives a limited number of candidates and leaves no page out", () => {
+  const found = clicked(...Array.from({ length: 30 }, (_, index) => pageWith(`P${index}`, clickable(`<div class="soort-${index}">`, "", `#e${index}`))));
+  assert.equal(found.length, 12);
+  assert.equal(new Set(found.flatMap((candidate) => candidate.locatedOn!)).size, 30);
+});

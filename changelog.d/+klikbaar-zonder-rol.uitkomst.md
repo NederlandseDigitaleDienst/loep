@@ -1,0 +1,1 @@
+Onderdelen die op een klik reageren maar geen knop of link zijn, zoals een klikbare kaart, legt loep nu een voor een voor aan de agent die 4.1.2 beoordeelt. Voegt de agent gebreken samen in één bevinding, dan kan zo'n onderdeel er niet meer ongemerkt uit vallen.

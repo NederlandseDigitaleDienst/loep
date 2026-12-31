@@ -225,3 +225,9 @@ test("a candidate from another criterion is decided, or passed on with the passa
   // A candidate of the walk was placed here by nobody.
   assert.doesNotMatch(problems("otherCriterion", "Dat hoort bij 2.4.3.", { ...context({ id: "P03-K01", support: "bekeken" }, "2.4.11"), procedureText }), /placed here/);
 });
+
+test("a finding that takes several elements together has a location for each candidate it answers", () => {
+  const finding = tooltip("Kaarten zijn geen links", "De kaarten hebben geen rol.");
+  assert.match(validateJudgeVerdict(finding, context({ id: "S-A02", where: "div.kaart", locatedOn: ["P10"] }, "1.4.13")).join(), /has no location where "S-A02" stands \(div\.kaart\).*P10/);
+  assert.deepEqual(validateJudgeVerdict(finding, context({ id: "S-A02", where: "div.kaart", locatedOn: ["P10", "P03"] }, "1.4.13")), []);
+});

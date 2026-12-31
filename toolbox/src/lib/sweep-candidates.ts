@@ -1,7 +1,7 @@
 import type { Candidate } from "./verdict.ts";
 import { isNotMeasured, measuredOr } from "./not-measured.ts";
 import type { AppearedText, DialogState, Facts, PageData, RunData } from "./rundata.ts";
-import { colourOnly, helpLinksOf, isRepeatedRegion, landmarkSignature, pageOfState, radioSets, regionOrders, type HelpLink, type RadioSet } from "./extractors.ts";
+import { clickableNotFocusable, clickablesOf, colourOnly, helpLinksOf, isRepeatedRegion, landmarkSignature, pageOfState, radioSets, regionOrders, type HelpLink, type RadioSet } from "./extractors.ts";
 import { orderChange, type OrderChange, type OrderVariant } from "./item-order.ts";
 import { STAYS_UNKNOWN_NL } from "../instruments/hover.ts";
 import { whyCandidateNl } from "./statusmessages.ts";
@@ -204,6 +204,63 @@ export function silentErrorCandidates(run: RunData): SweepCandidate[] {
       support: "gemeten",
     }];
   });
+}
+
+/** More kinds than this on a site are a pattern of its code: the rest goes into one candidate. */
+const MAX_CLICKABLE_KINDS = 12;
+
+/** The tag and the first class of an opening tag: "div.kaart". Classes after it often say a state, such as the chosen tab. */
+const kindOf = (tag: string, html: string): string => {
+  const first = /\sclass="\s*([^"\s]+)/.exec(html)?.[1];
+  return first ? `${tag}.${first}` : tag;
+};
+
+/**
+ * What responds to a click without being a control (4.1.2), one candidate per kind of element. These stood only in
+ * `controls.clickableNotFocusable`, where no ruling is asked: a judge that put several defects into one finding dropped
+ * the cards that no walk had named, and nothing noticed. An anchor without an address and without a handler is a target
+ * to jump to and is no candidate.
+ */
+export function clickableCandidates(run: RunData): SweepCandidate[] {
+  const labels = new Set(run.pages.map((page) => page.label));
+  const jumpTarget = (because: string[], anchorOnly: string): boolean => because.every((reason) => reason === anchorOnly);
+  const kinds = new Map<string, { texts: Set<string>; pages: Set<string>; places: Set<string>; evidence: string[] }>();
+  const add = (tag: string, html: string, text: string, page: string, place: string, evidence: string[]): void => {
+    const kind = kindOf(tag, html);
+    const known = kinds.get(kind) ?? { texts: new Set(), pages: new Set(), places: new Set(), evidence };
+    kinds.set(kind, known);
+    if (text) known.texts.add(text.slice(0, 40));
+    known.pages.add(page);
+    known.places.add(place);
+  };
+  for (const page of run.pages) {
+    if (!page.facts?.clickables) continue;
+    for (const item of clickablesOf(page)) {
+      if (jumpTarget(item.signals, "a-without-href")) continue;
+      add(item.tag, item.html, item.text, page.label, `${page.label}: ${item.path.join(" >>> ")}${item.seenAt.includes("1280x800") ? "" : `, alleen op ${item.seenAt.join(", ")}`}`, [`${page.dir}/screenshot-light.png`]);
+    }
+  }
+  if (run.pages.every((page) => page.facts?.clickables)) {
+    const rows = clickableNotFocusable(run)["rows"] as { tag: string; html: string; visibleText: string | null; clickableBecause: string[]; states?: string[]; capturedOn?: string[]; screenshots?: string[]; where: string }[];
+    for (const row of rows) {
+      const page = row.capturedOn?.find((label) => labels.has(label));
+      if (!row.states || !page || jumpTarget(row.clickableBecause, "a zonder href")) continue;
+      add(row.tag, row.html, row.visibleText ?? "", page, `${page} in toestand ${row.states.join(", ")}: ${row.where}`, (row.screenshots ?? []).slice(0, 1));
+    }
+  }
+  const all = [...kinds].map(([kind, found]) => ({ kinds: [kind], ...found }));
+  const [own, rest] = all.length > MAX_CLICKABLE_KINDS ? [all.slice(0, MAX_CLICKABLE_KINDS - 1), all.slice(MAX_CLICKABLE_KINDS - 1)] : [all, []];
+  const pooled = rest.length > 0 ? [{ kinds: rest.flatMap((entry) => entry.kinds), texts: new Set<string>(), pages: new Set(rest.flatMap((entry) => [...entry.pages])), places: new Set(rest.flatMap((entry) => [...entry.places])), evidence: rest[0]!.evidence }] : [];
+  return [...own, ...pooled].map(({ kinds: names, texts, pages, places, evidence }) => ({
+    criterion: "4.1.2",
+    page: [...pages][0]!,
+    where: `${names.slice(0, 20).join(", ")}${texts.size > 0 ? ` (${quotedNl([...texts])})` : ""} op ${pagesNl([...pages])}`,
+    ...(places.size > 1 ? { places: [...places].slice(0, 40) } : {}),
+    evidence,
+    noteNl: "Dit reageert op een klik en is in de code geen knop, link of veld. Dat is een aanwijzing, nog geen gebrek: het kan ook een laag, een omhulsel of een lijst met losse onderdelen zijn. Ga na wat een klik doet en welke rol en naam het heeft (stap 13). Is het een gebrek, dan noemt de bevinding dit onderdeel in locations, ook als ze meer onderdelen samenneemt.",
+    support: "gemeten",
+    locatedOn: [...pages],
+  }));
 }
 
 /** A ratio as the report writes it: a decimal comma. */
@@ -491,9 +548,10 @@ const SOURCES: [prefix: string, find: (run: RunData) => SweepCandidate[]][] = [
   ["S-B", pictureFileCandidates],
   ["S-U", boldInRevealedCandidates],
   ["S-F", silentErrorCandidates],
+  ["S-D", clickableCandidates],
 ];
 
-/** Every candidate that code found in the sweep, numbered per source: `S-K01`, `S-M01`, `S-C01`, `S-G01`, `S-V01`, `S-H01`, `S-A01`, `S-T01`, `S-B01`, `S-U01`, `S-F01` and on. */
+/** Every candidate that code found in the sweep, numbered per source: `S-K01`, `S-M01`, `S-C01`, `S-G01`, `S-V01`, `S-H01`, `S-A01`, `S-T01`, `S-B01`, `S-U01`, `S-F01`, `S-D01` and on. */
 export function sweepCandidates(run: RunData): Candidate[] {
   return SOURCES.flatMap(([prefix, find]) => find(run).map((candidate, index) => ({ id: `${prefix}${String(index + 1).padStart(2, "0")}`, ...candidate })));
 }
