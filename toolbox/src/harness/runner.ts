@@ -14,7 +14,8 @@ import { continueNl, listFile, regiePrompt, writeBrief } from "./regie.ts";
 import { isSealed, lastErrorLine, readQuestion, runSnapshot, startRegie, transcriptSince } from "./run.ts";
 import { changeSite, readStateOrThrow, regieRuns, siteState, updateSite, type Question, type SiteState } from "./state.ts";
 import { groupRuns, letSignalsIn } from "./process.ts";
-import { closeStarted, openStarted, STARTED_ENV, startedNl, startedRuns, stopStarted } from "./started.ts";
+import { runsOfSite, stopRunOfSite } from "./left-behind.ts";
+import { closeStarted, openStarted, STARTED_ENV, startedNl, startedRuns } from "./started.ts";
 import { checkoutVersion, sameVersion, versionNl } from "./version.ts";
 
 /*
@@ -499,9 +500,9 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
     sweepDataHomes(runDataDir(run), log);
     return state;
   };
-  // After a stop the commands of the regie go as well. What does not stop in time keeps the site from starting.
+  // After a stop the commands of the regie go as well, and the session process with its browser. What does not stop in time keeps the site from starting.
   const endCommands = (): void => {
-    const problems = stopStarted(site.slug);
+    const problems = stopRunOfSite(site.slug);
     try {
       for (const problem of problems) log(problem);
     } catch {
@@ -510,7 +511,7 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
   };
   const commandsRun = (): boolean => {
     try {
-      return startedRuns(site.slug).length > 0;
+      return runsOfSite(site.slug).length > 0;
     } catch {
       // The start refuses on the same problem, so there is nothing to wait for here.
       return false;
@@ -518,7 +519,8 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
   };
   const waitWhile = async (runs: () => boolean): Promise<void> => {
     for (const until = Date.now() + STOP_MS; runs() && Date.now() < until; ) await new Promise((done) => setTimeout(done, 100));
-    if (commandsRun()) log(`er loopt nog ${startedNl(startedRuns(site.slug))}; hervatten kan pas als dat weg is`);
+    const left = commandsRun() ? runsOfSite(site.slug) : [];
+    if (left.length > 0) log(`er loopt nog ${startedNl(left)}; hervatten kan pas als dat weg is`);
   };
   const sleep = (ms: number): Promise<void> =>
     new Promise((done) => {

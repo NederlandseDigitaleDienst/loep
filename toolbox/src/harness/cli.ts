@@ -24,7 +24,8 @@ import { momentNl } from "./time.ts";
 import { takeoverNl } from "./opencode-config.ts";
 import { askModel, probeProblemNl } from "./probe.ts";
 import { letSignalsIn, signalGroup } from "./process.ts";
-import { startedNl, startedRuns, stopStarted, type Started } from "./started.ts";
+import { runsOfSite, stopRunOfSite } from "./left-behind.ts";
+import { startedNl, startedRuns, type Started } from "./started.ts";
 import { readSettings, settingsPath, writeSettings } from "./settings.ts";
 import { versionNl } from "./version.ts";
 import { watch } from "./watch.ts";
@@ -825,9 +826,9 @@ async function settledAfterRegieStop(slug: string, stopped: SiteState): Promise<
   );
 }
 
-/** Stop what the regie started, and say what went wrong with that. */
+/** Stop what the regie started and the session process, and say what went wrong with that. */
 function stopCommands(slug: string): void {
-  for (const problem of stopStarted(slug)) process.stderr.write(`loep: ${problem}\n`);
+  for (const problem of stopRunOfSite(slug)) process.stderr.write(`loep: ${problem}\n`);
 }
 
 /**
@@ -835,13 +836,13 @@ function stopCommands(slug: string): void {
  * the site cannot start while that runs.
  */
 async function settledCommands(slug: string): Promise<Started[]> {
-  if (holderOf(slug) !== null) return startedRuns(slug);
+  if (holderOf(slug) !== null) return runsOfSite(slug);
   stopCommands(slug);
   // What the last look saw: a look after that one can meet a command that a moment later refuses (#923).
-  let left = startedRuns(slug);
+  let left = runsOfSite(slug);
   for (let attempt = 0; attempt < 50 && left.length > 0; attempt++) {
     await new Promise((done) => setTimeout(done, 100));
-    left = startedRuns(slug);
+    left = runsOfSite(slug);
   }
   return left;
 }
@@ -1052,8 +1053,8 @@ async function main(argv: string[]): Promise<void> {
         process.stdout.write(`${site.slug}: loep kreeg het stopsignaal in proces ${String(holder.pid)}, dat de site ging starten; ${ended}\n`);
         return;
       }
-      // Both can be gone while a command the regie detached works on.
-      const beside = startedRuns(site.slug);
+      // Both can be gone while a command the regie detached works on, or the session process.
+      const beside = runsOfSite(site.slug);
       if (beside.length > 0) {
         const left = await settledCommands(site.slug);
         process.stdout.write(`${site.slug}: loep en de regie waren al weg, maar er liep nog ${startedNl(beside)}. ${goOnNl(site.slug, left)}\n`);

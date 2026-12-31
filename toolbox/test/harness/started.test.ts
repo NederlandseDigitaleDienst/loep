@@ -5,6 +5,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, wr
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
+import { isZombie, signalGroup } from "../../src/harness/process.ts";
 import { readState } from "../../src/harness/state.ts";
 import { closeStarted, openStarted, putAgent, startedRuns, STARTED_ENV, stopStarted } from "../../src/harness/started.ts";
 import { SEE } from "./see.ts";
@@ -435,5 +436,109 @@ test("een proces waarvan de start niet te zien is krijgt geen signaal, en telt w
   } finally {
     process.env["PATH"] = path;
     restore();
+  }
+});
+
+/**
+ * A regie that opens a session of the run and sets a command waiting, as she does in a real run. The command is
+ * under her, or on its own when the shell that started it ended. Next to it runs one that names another run.
+ */
+function regieThatWaits({ dir, call }: Home, loose: boolean): void {
+  writeFileSync(
+    join(dir, "wait.mjs"),
+    `import { spawn } from "node:child_process";
+import { appendFileSync } from "node:fs";
+const [run] = process.argv.slice(2);
+for (const [name, where] of [["wacht", run], ["ander", run + "-2"]]) {
+  const child = spawn("/bin/sh", ["-c", "sleep 120; echo " + where], { detached: true, stdio: "ignore" });
+  appendFileSync(${JSON.stringify(join(dir, "pids"))}, name + " " + child.pid + "\\n");
+  child.unref();
+}
+${loose ? "" : "setInterval(() => {}, 1000);"}
+`,
+  );
+  writeFileSync(
+    join(dir, "bin", "claude"),
+    `#!/bin/sh
+case "$*" in *--append-system-prompt-file*) ;; *) echo "{\\"type\\":\\"result\\",\\"result\\":\\"${SEE}\\"}"; exit 0 ;; esac
+run=$(ls -d ${dir}/voorbeeld.nl/*)
+node ${cli} session start --run "$run" --scope http://127.0.0.1:9/ --single-browser > ${dir}/sessie 2>&1
+node ${dir}/wait.mjs "$run" ${loose ? "" : "&"}
+echo "regie $$" >> ${dir}/pids
+sleep 120
+`,
+    { mode: 0o755 },
+  );
+  const added = call("add", "https://www.voorbeeld.nl/", "--agent", "claude", "--model", "proefmodel", "--organisation", "Voorbeeld", "--name", "Voorbeeld");
+  assert.equal(added.status, 0, String(added.stderr));
+}
+
+/** Whether a process still does something: one that ended and was not cleaned up yet does not. */
+const works = (pid: number): boolean => isAlive(pid) && !isZombie(pid);
+
+/** The shells of `regieThatWaits` with the `sleep` under each. */
+function endWaiting({ pids }: Home): void {
+  for (const pid of [...pids("wacht"), ...pids("ander")]) signalGroup(pid, "SIGKILL");
+}
+
+const sessionPid = (run: string): number => (JSON.parse(readFileSync(join(run, "session-daemon.json"), "utf8")) as { pid: number }).pid;
+
+for (const loose of [true, false]) {
+  test(`loep stop stopt ook het sessieproces en een wachtende opdracht, en niets van een andere run (${loose ? "ouder weg" : "onder de regie"})`, { timeout: 120_000 }, async () => {
+    const here = home();
+    const { dir, env, call, pids } = here;
+    regieThatWaits(here, loose);
+    const child = spawn("node", [cli, "run"], { env, stdio: "ignore" });
+    const closed = new Promise((done) => child.on("close", done));
+    let session: number | null = null;
+    try {
+      await until("de regie werkt", () => pids("regie").length === 1 && pids("ander").length === 1 && stateOf(dir)?.regiePid != null);
+      session = sessionPid(stateOf(dir)!.run!);
+      const [wait, other] = [pids("wacht")[0]!, pids("ander")[0]!];
+      for (const pid of [session, wait, other]) assert.equal(isAlive(pid), true);
+      const stopped = call("stop", "voorbeeld.nl");
+      await closed;
+      assert.match(String(stopped.stdout), /stand gepauzeerd\. De run blijft staan; ga verder met: loep resume/);
+      // A process whose parent is gone is cleaned up by the machine, a moment after its end.
+      assert.deepEqual([works(session), works(wait)], [false, false]);
+      // Under the regie the other one is hers as well; on its own only the name of the run tells whose it is.
+      assert.equal(isAlive(other), loose);
+      assert.match(String(call("stop", "voorbeeld.nl").stderr), /loopt niet/);
+    } finally {
+      child.kill("SIGKILL");
+      if (session !== null && isAlive(session)) process.kill(session, "SIGKILL");
+      endWaiting(here);
+      here.clean();
+    }
+  });
+}
+
+test("een tweede stop noemt wat nog loopt, tot het weg is", { timeout: 120_000 }, async () => {
+  const here = home();
+  const { dir, env, call, pids } = here;
+  // Een sessieproces dat het stopsignaal niet volgt, van een run waarvan loep en de regie al weg zijn.
+  regieThatWaits(here, true);
+  const child = spawn("node", [cli, "run"], { env, stdio: "ignore" });
+  const closed = new Promise((done) => child.on("close", done));
+  try {
+    await until("de regie werkt", () => pids("regie").length === 1 && stateOf(dir)?.regiePid != null);
+    const run = stateOf(dir)!.run!;
+    call("stop", "voorbeeld.nl");
+    await closed;
+    const stubborn = spawn("node", ["-e", `process.on("SIGTERM",()=>{});require("fs").appendFileSync("${dir}/pids","sessie "+process.pid+"\\n");setInterval(()=>{},1000)`], { stdio: "ignore" });
+    await until("het sessieproces loopt", () => pids("sessie").length === 1);
+    writeFileSync(join(run, "session-daemon.json"), JSON.stringify({ pid: stubborn.pid, socket: join(dir, "geen.sock"), startedAt: new Date().toISOString() }));
+    for (let turn = 0; turn < 2; turn += 1) {
+      const stopped = call("stop", "voorbeeld.nl");
+      assert.equal(stopped.status, 0, String(stopped.stderr));
+      assert.match(String(stopped.stdout), new RegExp(`Er loopt nog sessieproces \\(proces ${String(stubborn.pid)}\\)`));
+    }
+    stubborn.kill("SIGKILL");
+    await new Promise((done) => (stubborn.exitCode === null && stubborn.signalCode === null ? stubborn.on("exit", done) : done(null)));
+    assert.match(String(call("stop", "voorbeeld.nl").stderr), /loopt niet/);
+  } finally {
+    child.kill("SIGKILL");
+    endWaiting(here);
+    here.clean();
   }
 });

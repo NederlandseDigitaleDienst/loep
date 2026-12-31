@@ -198,6 +198,18 @@ interface ServeOptions {
   secondBrowsers?: boolean | undefined;
 }
 
+/** How long a session process gets to close its browser after a signal; less than `loep stop` waits for it. */
+const SHUTDOWN_MS = 7_000;
+
+/** Whether the file in the run is of another session process than this one. */
+function pointerOfAnother(runDir: string): boolean {
+  try {
+    return (JSON.parse(readFileSync(pointerPath(runDir), "utf8")) as { pid?: number }).pid !== process.pid;
+  } catch {
+    return false;
+  }
+}
+
 /** The long-running process: holds the browser and answers one request per connection until it is stopped or left idle. */
 export async function serve(runDir: string, options: ServeOptions): Promise<void> {
   mkdirSync(runDir, { recursive: true });
@@ -224,6 +236,8 @@ export async function serve(runDir: string, options: ServeOptions): Promise<void
     clearInterval(idle);
     server.close();
     await daemon.close();
+    // A start after a stop does not wait for this process: what is there by now can be of the next one.
+    if (pointerOfAnother(runDir)) process.exit(0);
     rmSync(socket, { force: true });
     // The log is for a process that died; one that stops in an orderly way leaves nothing behind.
     rmSync(logPath(runDir), { force: true });
@@ -258,10 +272,17 @@ export async function serve(runDir: string, options: ServeOptions): Promise<void
   }, 30_000);
   // Work that was cut off by a time limit may still fail later; that must not take the other sessions down.
   process.on("unhandledRejection", (reason) => process.stderr.write(`${new Date().toISOString()} ${String(reason).split("\n")[0]}\n`));
-  process.on("SIGTERM", () => void shutdown());
-  process.on("SIGINT", () => void shutdown());
+  // A page that keeps the browser busy can hold up closing it. The end of this process takes the browser with it.
+  const stopNow = (): void => {
+    setTimeout(() => process.exit(1), SHUTDOWN_MS).unref();
+    void shutdown();
+  };
+  process.on("SIGTERM", stopNow);
+  process.on("SIGINT", stopNow);
   await new Promise<void>((resolve, reject) => server.once("error", reject).listen(socket, resolve));
   writeFileSync(pointerPath(runDir), `${JSON.stringify({ pid: process.pid, socket, log: logPath(runDir), startedAt: new Date().toISOString() }, null, 2)}\n`);
+  // A stop that came while the browser started did not find this process yet: its file says where it is, and that is only there now.
+  if ((await import("../harness/started.ts")).startedClosed()) await shutdown();
 }
 
 /** Make sure the process for this run is up, starting it in the background when it is not. */
