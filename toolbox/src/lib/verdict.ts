@@ -496,6 +496,7 @@ function validateShape(input: unknown, context: ShapeContext): string[] {
     checkEvidence(observation.evidence, at);
   });
 
+  if (!Array.isArray(verdict.findings)) problems.push("findings is missing: list the findings, or give an empty list ([]) when there are none");
   const findings = Array.isArray(verdict.findings) ? verdict.findings : [];
   if (verdict.outcome === "failed" && findings.length === 0) problems.push('a "failed" outcome needs at least one finding');
   if (verdict.outcome !== "failed" && findings.length > 0) problems.push(`a "${verdict.outcome}" outcome cannot carry findings; use "failed", or "cantTell" if the problem cannot be pointed at`);
