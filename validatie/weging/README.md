@@ -22,6 +22,7 @@ Gemeten met het lichtere model `vlam-code-vast`, op bestaande evaluaties van twe
 | Een tabblad of knop telt als het deel, kortere opdracht | 1 en 2, zelfde kerntaken | 109 | 0 | 51 | 2 |
 | Delen van drie, een nieuwe agent na twaalf delen | 1 en 2, zelfde kerntaken | 110 | 0 | 48 | 2 |
 | Delen van drie, een nieuwe agent na zes delen | 1 en 2, zelfde kerntaken | 109 | 0 | 50 | 0 |
+| Dezelfde versie, op 31 december | 1 en 3, nieuwe kerntaken | 102 | 0 | 45 | 3 |
 
 **De vaste kerntaken en afgedwongen gevallen maakten de ernst niet aantoonbaar stabieler.** Op Lindewaard kwamen er zeven gelijke bij, maar van de twee eerdere versies is er maar één paar, en de vaste gevallen zijn mede op die site geschreven. Op Hollerwoude, waar ze niet voor zijn geschreven, veranderde er niets. Grote verschillen werden op geen van beide sites zeldzamer.
 
@@ -38,6 +39,8 @@ Met dezelfde kerntaken komen zeven van de acht verschillen op Lindewaard doordat
 **Kleinere delen verhelpen de volle antwoorden, en laten de ernst zoals die was.** Een agent krijgt nu drie bevindingen tegelijk in plaats van zes. Na twaalf van zulke delen liep geen van de 12 starts vol, maar bij 4 ervan kortte opencode het gesprek in, rond 208.000 tokens. Daarna kan de agent de opdracht kwijt zijn. Met een nieuwe agent na zes delen gebeurde dat niet meer, en liep 1 van de 23 starts vol. De vier wegingen kostten samen 5363 seconden, tegen 4921 met delen van zes.
 
 Vier paren stellen nu dezelfde vraag over de plaats in de stap: 158, 160, 158 en 159 van de 167 gelijk. De 160 hierboven was dus deels toeval, en de winst op de vaste kerntaken (156, één paar) is klein. Ook werd niet meer elke blokkerende bevinding dat in beide wegingen: bij de laatste meting verschilden er twee. Eén bevinding op Lindewaard was met delen van zes telkens hoog en met delen van drie telkens blokkerend. Hoe groot een deel is, kan dus meetellen in de uitkomst.
+
+**Met een nieuwe lijst kerntaken is de ernst niet stabieler dan bij 0.51.0.** Een nieuw onderzoek heeft nog geen lijst, dus op 31 december is per site één weging gedaan die haar zelf maakte. De eerste agent kreeg de lijst in één keer goedgekeurd, na 28 en 38 seconden. Geen van de 11 starts liep vol. Samen kregen 147 van de 167 bevindingen dezelfde ernst als in weging 1. Bij 0.51.0, waar elke weging haar eigen kerntaken maakte, waren dat er 149. Op Lindewaard daalde het aantal blokkerende bevindingen van 23 naar 17. Bij vier van die zes komt dat vrijwel zeker doordat de nieuwe lijst de tabbladen, een schuifregelaar en een venster met details niet als deel van een stap noemt. Hoe vaak een lijst zoiets mist, is met één weging per site niet te zeggen, en `check-weigh` merkt het nog niet.
 
 Bevindingen die één stuk inhoud raken terwijl de rest te gebruiken is, staan nu op hoog en niet op blokkerend. Alle bevindingen waarbij een groep zo'n stuk niet kan gebruiken, zijn door een taalmodel nagelezen en, op het tabblad na, terecht op hoog bevonden. Geen deskundige heeft dat nagelopen.
 
