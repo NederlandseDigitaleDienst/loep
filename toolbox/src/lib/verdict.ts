@@ -668,7 +668,7 @@ interface InstrumentContext {
   /** Ids of the candidates of the walk-through that name this criterion. Each needs a ruling. */
   candidateIds: string[];
   /** What the check asks more of for some of those candidates (`candidateProblems`). Without it, each only needs a ruling. */
-  candidates?: (Pick<Candidate, "id" | "support" | "sides" | "aspect" | "foundUnder" | "locatedOn"> & Partial<Pick<Candidate, "where">>)[];
+  candidates?: Pick<Candidate, "id" | "support" | "sides" | "aspect" | "foundUnder">[];
   /** Commands the procedure wants to see cited in a pass (`pass_observations` in its front matter). */
   passCommands: string[];
   /** Commands the procedure wants to see cited in a failure (`fail_observations`), such as the one instrument that measures every way the norm accepts (#318). Absent: none. */
@@ -1883,11 +1883,6 @@ function candidateProblems(verdict: Partial<Verdict>, context: InstrumentContext
       const elsewhere = ruling.ruling === "noIssue" ? [...ruling.reasonNl.matchAll(BELONGS_TO)].map((match) => match[1]!).find((id) => id !== context.criterion) : undefined;
       if (elsewhere && !quotesProcedure(ruling.reasonNl, context.procedureText, elsewhere)) problems.push(`${at}: "noIssue" says that nothing is wrong, and reasonNl says that it belongs to ${elsewhere}. Is something wrong, then rule "finding" here, or "otherCriterion" with the passage of the procedure that places it there; is nothing wrong, say what you saw that makes it no defect`);
     }
-    if (ruling.ruling === "finding" && candidate.locatedOn !== undefined) {
-      // A finding that takes several elements together says each of them, or the one left out reaches nobody.
-      const finding = (Array.isArray(verdict.findings) ? verdict.findings : []).find((entry) => entry?.key === ruling.finding);
-      if (finding && Array.isArray(finding.locations) && !finding.locations.some((location) => candidate.locatedOn!.includes(location?.page))) problems.push(`${at}: finding "${ruling.finding}" has no location where "${candidate.id}" stands (${(candidate.where ?? "").slice(0, 120)}). Add the element to locations, with one of these pages: ${candidate.locatedOn.slice(0, 6).join(", ")}; or give it a finding of its own`);
-    }
     if (ruling.ruling === "finding" && candidate.aspect !== undefined) {
       const aspect = CANDIDATE_ASPECTS[candidate.aspect];
       const finding = (Array.isArray(verdict.findings) ? verdict.findings : []).find((entry) => entry?.key === ruling.finding);
@@ -1913,8 +1908,6 @@ export interface Candidate {
   sides?: string[][];
   /** Only from code that measured one requirement of several: which one. A finding that answers it says so. */
   aspect?: CandidateAspect;
-  /** Only for an element with a place of its own: the pages it stands on. A finding that answers it has a location on one of them. */
-  locatedOn?: string[];
   /** Only for a finding of a criterion that asks nearly the same (`NEIGHBOURS`): the criterion it is a finding of. */
   foundUnder?: string;
 }
@@ -2031,7 +2024,7 @@ export function validateCandidates(input: unknown, context: CandidateContext): s
  * a rule changes, so a refusal can say that the verdict was accepted under an earlier one. `evaluate` applies
  * the rules again whatever the stamp says, so a version that was not raised lets nothing through.
  */
-export const VERDICT_RULES_VERSION = 8;
+export const VERDICT_RULES_VERSION = 7;
 
 /** Every observation id a verdict leans on, sorted: what a stamp binds the verdict to. */
 export function citedObservations(verdict: Verdict, observations: { has(ref: string): boolean }): string[] {

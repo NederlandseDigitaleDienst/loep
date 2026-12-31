@@ -1,7 +1,7 @@
 import type { Candidate } from "./verdict.ts";
 import { isNotMeasured, measuredOr } from "./not-measured.ts";
 import type { AppearedText, DialogState, Facts, PageData, RunData } from "./rundata.ts";
-import { clickableNotFocusable, clickablesOf, colourOnly, helpLinksOf, isRepeatedRegion, landmarkSignature, pageOfState, radioSets, regionOrders, type HelpLink, type RadioSet } from "./extractors.ts";
+import { colourOnly, helpLinksOf, isRepeatedRegion, landmarkSignature, pageOfState, radioSets, regionOrders, type HelpLink, type RadioSet } from "./extractors.ts";
 import { orderChange, type OrderChange, type OrderVariant } from "./item-order.ts";
 import { STAYS_UNKNOWN_NL } from "../instruments/hover.ts";
 import { whyCandidateNl } from "./statusmessages.ts";
@@ -165,102 +165,6 @@ export function boldInRevealedCandidates(run: RunData): SweepCandidate[] {
       });
   }
   return [...byPart.values()].map(({ places, ...candidate }) => ({ ...candidate, ...(places.size > 1 ? { places: [...places] } : {}) }));
-}
-
-/** Whether a field changed in more than its height: a taller field alone shows no error. */
-const showsMore = (field: { changes: string[] }): boolean => field.changes.some((change) => !change.startsWith("height:"));
-
-/**
- * Candidates for 4.1.2 from sending a form empty or with invalid input: fields that look different afterwards while the
- * code does not say they are wrong. The judge of 4.1.2 has to notice this in the table of attempts among all other forms, and
- * missed it in three of five measurements of the same page. Only a hint: a look can also change for another reason. Left out
- * are a field whose new text is linked to it, a field whose new text a live region told, and an attempt of which the form
- * itself went out and was held back: that input was no error to the page. One candidate per form, with all fields in it.
- */
-export function silentErrorCandidates(run: RunData): SweepCandidate[] {
-  const labels = new Set(run.pages.map((page) => page.label));
-  const states = new Map((run.siteStates?.states ?? []).map((state) => [state.id, state]));
-  return (run.states?.formErrors ?? []).flatMap((form): SweepCandidate[] => {
-    const state = form.state ? states.get(form.state) : undefined;
-    const page = labels.has(form.page) ? form.page : state ? pageOfState(run, state)?.label : undefined;
-    if (!page) return [];
-    const seen = form.attempts.flatMap((attempt) => {
-      if (attempt.confirmation?.seen === "write" && attempt.confirmation.heldBack) return [];
-      const told = attempt.liveRegionMessages.join(" ");
-      const fields = [
-        ...measuredOr(attempt.styleChangedOnly ?? [], []),
-        ...(attempt.styleChangedWithText ?? []).filter((field) => !field.linked && !field.newText.some((text) => told.includes(text))),
-      ].filter(showsMore);
-      return fields.length > 0 ? [{ attempt, fields }] : [];
-    });
-    if (seen.length === 0) return [];
-    const names = [...new Set(seen.flatMap(({ fields }) => fields.map((field) => (field.name ? `"${field.name}"` : "een veld zonder naam"))))];
-    return [{
-      criterion: "4.1.2",
-      page,
-      where: `${names.slice(0, 8).join(", ")}${names.length > 8 ? ` en ${names.length - 8} andere` : ""} in ${form.form}${form.state ? `, toestand ${form.state}` : ""}, na: ${seen.map(({ attempt }) => attempt.input).join(" en ")}`,
-      evidence: seen.map(({ attempt }) => attempt.screenshot).filter((shot): shot is string => Boolean(shot)).slice(0, 2),
-      noteNl: "Deze velden zien er na het versturen anders uit, en de code meldt geen fout: geen aria-invalid, geen ongeldige toestand van de browser en geen nieuwe tekst die aan het veld is gekoppeld. Dat is een aanwijzing, nog geen gebrek. Kijk of het nieuwe uiterlijk een fout aangeeft, en lees dan met loep ax wat het veld meldt.",
-      support: "gemeten",
-    }];
-  });
-}
-
-/** More kinds than this on a site are a pattern of its code: the rest goes into one candidate. */
-const MAX_CLICKABLE_KINDS = 12;
-
-/** The tag and the first class of an opening tag: "div.kaart". Classes after it often say a state, such as the chosen tab. */
-const kindOf = (tag: string, html: string): string => {
-  const first = /\sclass="\s*([^"\s]+)/.exec(html)?.[1];
-  return first ? `${tag}.${first}` : tag;
-};
-
-/**
- * What responds to a click without being a control (4.1.2), one candidate per kind of element. These stood only in
- * `controls.clickableNotFocusable`, where no ruling is asked: a judge that put several defects into one finding dropped
- * the cards that no walk had named, and nothing noticed. An anchor without an address and without a handler is a target
- * to jump to and is no candidate.
- */
-export function clickableCandidates(run: RunData): SweepCandidate[] {
-  const labels = new Set(run.pages.map((page) => page.label));
-  const jumpTarget = (because: string[], anchorOnly: string): boolean => because.every((reason) => reason === anchorOnly);
-  const kinds = new Map<string, { texts: Set<string>; pages: Set<string>; places: Set<string>; evidence: string[] }>();
-  const add = (tag: string, html: string, text: string, page: string, place: string, evidence: string[]): void => {
-    const kind = kindOf(tag, html);
-    const known = kinds.get(kind) ?? { texts: new Set(), pages: new Set(), places: new Set(), evidence };
-    kinds.set(kind, known);
-    if (text) known.texts.add(text.slice(0, 40));
-    known.pages.add(page);
-    known.places.add(place);
-  };
-  for (const page of run.pages) {
-    if (!page.facts?.clickables) continue;
-    for (const item of clickablesOf(page)) {
-      if (jumpTarget(item.signals, "a-without-href")) continue;
-      add(item.tag, item.html, item.text, page.label, `${page.label}: ${item.path.join(" >>> ")}${item.seenAt.includes("1280x800") ? "" : `, alleen op ${item.seenAt.join(", ")}`}`, [`${page.dir}/screenshot-light.png`]);
-    }
-  }
-  if (run.pages.every((page) => page.facts?.clickables)) {
-    const rows = clickableNotFocusable(run)["rows"] as { tag: string; html: string; visibleText: string | null; clickableBecause: string[]; states?: string[]; capturedOn?: string[]; screenshots?: string[]; where: string }[];
-    for (const row of rows) {
-      const page = row.capturedOn?.find((label) => labels.has(label));
-      if (!row.states || !page || jumpTarget(row.clickableBecause, "a zonder href")) continue;
-      add(row.tag, row.html, row.visibleText ?? "", page, `${page} in toestand ${row.states.join(", ")}: ${row.where}`, (row.screenshots ?? []).slice(0, 1));
-    }
-  }
-  const all = [...kinds].map(([kind, found]) => ({ kinds: [kind], ...found }));
-  const [own, rest] = all.length > MAX_CLICKABLE_KINDS ? [all.slice(0, MAX_CLICKABLE_KINDS - 1), all.slice(MAX_CLICKABLE_KINDS - 1)] : [all, []];
-  const pooled = rest.length > 0 ? [{ kinds: rest.flatMap((entry) => entry.kinds), texts: new Set<string>(), pages: new Set(rest.flatMap((entry) => [...entry.pages])), places: new Set(rest.flatMap((entry) => [...entry.places])), evidence: rest[0]!.evidence }] : [];
-  return [...own, ...pooled].map(({ kinds: names, texts, pages, places, evidence }) => ({
-    criterion: "4.1.2",
-    page: [...pages][0]!,
-    where: `${names.slice(0, 20).join(", ")}${texts.size > 0 ? ` (${quotedNl([...texts])})` : ""} op ${pagesNl([...pages])}`,
-    ...(places.size > 1 ? { places: [...places].slice(0, 40) } : {}),
-    evidence,
-    noteNl: "Dit reageert op een klik en is in de code geen knop, link of veld. Dat is een aanwijzing, nog geen gebrek: een omhulsel om een echte link of knop is geen gebrek, en een laag of het beeld van een video ook niet als een knop met rol en naam hetzelfde doet. Het kan ook een lijst met losse onderdelen zijn. Ga na wat een klik doet en welke rol en naam het heeft (stap 13). Is het een gebrek, dan noemt de bevinding dit onderdeel in locations, ook als ze meer onderdelen samenneemt.",
-    support: "gemeten",
-    locatedOn: [...pages],
-  }));
 }
 
 /** A ratio as the report writes it: a decimal comma. */
@@ -547,11 +451,9 @@ const SOURCES: [prefix: string, find: (run: RunData) => SweepCandidate[]][] = [
   ["S-T", silentExpanderCandidates],
   ["S-B", pictureFileCandidates],
   ["S-U", boldInRevealedCandidates],
-  ["S-F", silentErrorCandidates],
-  ["S-D", clickableCandidates],
 ];
 
-/** Every candidate that code found in the sweep, numbered per source: `S-K01`, `S-M01`, `S-C01`, `S-G01`, `S-V01`, `S-H01`, `S-A01`, `S-T01`, `S-B01`, `S-U01`, `S-F01`, `S-D01` and on. */
+/** Every candidate that code found in the sweep, numbered per source: `S-K01`, `S-M01`, `S-C01`, `S-G01`, `S-V01`, `S-H01`, `S-A01`, `S-T01`, `S-B01`, `S-U01` and on. */
 export function sweepCandidates(run: RunData): Candidate[] {
   return SOURCES.flatMap(([prefix, find]) => find(run).map((candidate, index) => ({ id: `${prefix}${String(index + 1).padStart(2, "0")}`, ...candidate })));
 }

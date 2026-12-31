@@ -52,30 +52,19 @@ const LOOK_COMPARED: ReadonlySet<string> = new Set(["leeg verstuurd", "ongeldige
  * that went away again does not.
  */
 export function lookOnlyChanges(pristine: FieldLook[], after: FieldLook[], invalid: boolean[]): { index: number; changes: string[] }[] {
-  return lookChanges(pristine, after, invalid).flatMap(({ newText, ...field }) => (newText.length === 0 ? [field] : []));
-}
-
-/** The same comparison, with the fields that got new text in their group, label or description as well: `newText` is that text. */
-export function lookChanges(pristine: FieldLook[], after: FieldLook[], invalid: boolean[]): { index: number; changes: string[]; newText: string[] }[] {
   if (pristine.length !== after.length) return [];
-  const found: { index: number; changes: string[]; newText: string[] }[] = [];
+  const found: { index: number; changes: string[] }[] = [];
   for (const [index, now] of after.entries()) {
     const was = pristine[index]!;
     if (invalid[index] || was.focused !== now.focused || now.focused) continue;
     const known = new Set(was.text);
+    if (now.text.some((chunk) => !known.has(chunk))) continue;
     const changes = Object.keys(now.look)
       .filter((property) => now.look[property] !== was.look[property])
       .map((property) => `${property}: ${was.look[property] ?? "geen"} -> ${now.look[property] ?? "geen"}`);
-    if (changes.length > 0) found.push({ index, changes, newText: now.text.filter((chunk) => !known.has(chunk)) });
+    if (changes.length > 0) found.push({ index, changes });
   }
   return found;
-}
-
-/** Whether any of the new text next to a field is in its accessible name or description, so that a screen reader reads it with the field. */
-export function textIsLinked(newText: string[], spoken: (string | null | undefined)[]): boolean {
-  const flat = (text: string): string => text.replace(/\s+/g, " ").trim().toLowerCase();
-  const read = spoken.map((text) => flat(text ?? ""));
-  return newText.some((chunk) => flat(chunk) !== "" && read.some((text) => text.includes(flat(chunk))));
 }
 
 /** How the fields of a form look with the pointer away from them, read without focus (see `fieldLooks`). */
@@ -409,14 +398,12 @@ async function attemptSubmit(page: Page, input: Input, state: FormErrorState, re
   const compareLooks = !navigated && LOOK_COMPARED.has(input) && (isNotMeasured(pristine) || pristine.length > 0);
   const looksAfter = !compareLooks ? null : isNotMeasured(pristine) ? pristine : await readLooks(page, formRef);
   let styleChangedOnly: Attempt["styleChangedOnly"];
-  const styleChangedWithText: NonNullable<Attempt["styleChangedWithText"]> = [];
   if (isNotMeasured(looksAfter)) styleChangedOnly = looksAfter;
   else if (looksAfter && !isNotMeasured(pristine)) {
     styleChangedOnly = [];
-    for (const { index, changes, newText } of lookChanges(pristine, looksAfter, fieldsAfter.map((field) => field.ariaInvalid || field.nativeInvalid))) {
+    for (const { index, changes } of lookOnlyChanges(pristine, looksAfter, fieldsAfter.map((field) => field.ariaInvalid || field.nativeInvalid))) {
       const info = fieldsAfter[index] ? await axInfo(cdpAfter, fieldsAfter[index].ref) : null;
-      if (newText.length === 0) styleChangedOnly.push({ name: info?.name ?? null, changes });
-      else if (info) styleChangedWithText.push({ name: info.name ?? null, changes, newText: newText.slice(0, 5), linked: textIsLinked(newText, [info.name, info.description]) });
+      styleChangedOnly.push({ name: info?.name ?? null, changes });
     }
   }
   await cdpAfter.detach();
@@ -459,7 +446,6 @@ async function attemptSubmit(page: Page, input: Input, state: FormErrorState, re
     ...(navigated ? { urlAfterSubmit: page.url(), titleAfterSubmit: await page.title() } : {}),
     invalidFields,
     ...(styleChangedOnly ? { styleChangedOnly } : {}),
-    ...(styleChangedWithText.length > 0 ? { styleChangedWithText } : {}),
     newVisibleMessages,
     liveRegionMessages,
     ...(confirmation ? { confirmation: { ...confirmation, control } } : {}),

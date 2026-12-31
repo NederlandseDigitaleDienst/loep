@@ -43,7 +43,7 @@ async function open(url: string): Promise<Page> {
 }
 
 const runOf = (facts: Facts): RunData =>
-  ({ pages: [{ label: "P01", dir: "pages/p1", item: { url: facts.url }, tabwalk: { stops: [] }, facts } as unknown as PageData], inventory: { totals: {} }, states: null, siteModel: null, siteStates: null }) as unknown as RunData;
+  ({ pages: [{ label: "P01", dir: "pages/p1", item: { url: facts.url }, facts } as unknown as PageData], inventory: { totals: {} }, states: null, siteModel: null, siteStates: null }) as unknown as RunData;
 
 async function runOn(page: Page): Promise<RunData> {
   const facts = (await collectFacts(page)) as unknown as Facts;
@@ -64,7 +64,7 @@ const options = (name: string | null, labels = ["Ja", "Nee"]): string => labels.
 test("the contact form of Lindewaard gives one candidate, that of Berkenveen none", async () => {
   const defect = await runOn(await open(`${fixture.origins.defect}/contact.html`));
   const found = sweepCandidates(defect);
-  assert.deepEqual(found.map((candidate) => [candidate.id, candidate.criterion]), [["S-G01", "1.3.1"], ["S-D01", "4.1.2"]], "the choice without a group, and the link to the top that has no address");
+  assert.deepEqual(found.map((candidate) => [candidate.id, candidate.criterion]), [["S-G01", "1.3.1"]]);
   assert.match(found[0]!.where, /^3 keuzerondjes \("Vraag", "Melding", "Klacht"\)/);
   const clean = await runOn(await open(`${fixture.origins.clean}/contact.html`));
   assert.deepEqual(sweepCandidates(clean), []);

@@ -1338,28 +1338,26 @@ export function reachedByKeyboard(page: PageData): Set<string> {
   return new Set([...(page.tabwalk.initialFocus ? [where(page.tabwalk.initialFocus)] : []), ...page.tabwalk.stops.map((stop) => where(stop)), ...(page.tabwalk.arrowReach ?? []).flatMap((entry) => entry.reached.map((item) => item.where))]);
 }
 
-/** What responds to a click on a page without being a control, once per element, with the windows it was seen in. */
-export function clickablesOf(page: PageData): (Clickable & { seenAt: string[]; tabStop: boolean })[] {
-  const reached = reachedByKeyboard(page);
-  const seen = new Map<string, Clickable & { seenAt: string[]; tabStop: boolean }>();
-  const add = (items: Clickable[] | undefined, viewport: string): void => {
-    for (const item of items ?? []) {
-      const existing = seen.get(where(item));
-      if (existing) existing.seenAt.push(viewport);
-      else seen.set(where(item), { ...item, seenAt: [viewport], tabStop: reached.has(where(item)) });
-    }
-  };
-  add(page.facts.clickables, "1280x800");
-  for (const [probe, viewport] of VIEWPORT_PROBES) add(page[probe]?.clickables, viewport);
-  return [...seen.values()];
-}
-
 /** Elements that respond to a click without being a control, at the standard width and at the narrower ones. */
-export function clickableNotFocusable(run: RunData): Record<string, unknown> {
+function clickableNotFocusable(run: RunData): Record<string, unknown> {
   if (!run.pages.every((page) => page.facts.clickables !== undefined)) {
     return { examined: false, note: "Klikbare elementen die geen standaardelement zijn (een div met een klik-handler, een a zonder href), zijn in deze run niet verzameld. Dat de lijst leeg is, zegt dus niets.", rows: [] };
   }
-  const rows = group(run, clickablesOf, (item) => [item.tag, item.text.slice(0, 40), item.html, item.region, item.seenAt.join(","), item.tabStop].join("|")).map((entry) => {
+  const perPage = (page: PageData) => {
+    const reached = reachedByKeyboard(page);
+    const seen = new Map<string, Clickable & { seenAt: string[]; tabStop: boolean }>();
+    const add = (items: Clickable[] | undefined, viewport: string): void => {
+      for (const item of items ?? []) {
+        const existing = seen.get(where(item));
+        if (existing) existing.seenAt.push(viewport);
+        else seen.set(where(item), { ...item, seenAt: [viewport], tabStop: reached.has(where(item)) });
+      }
+    };
+    add(page.facts.clickables, "1280x800");
+    for (const [probe, viewport] of VIEWPORT_PROBES) add(page[probe].clickables, viewport);
+    return [...seen.values()];
+  };
+  const rows = group(run, perPage, (item) => [item.tag, item.text.slice(0, 40), item.html, item.region, item.seenAt.join(","), item.tabStop].join("|")).map((entry) => {
     const item = entry.example;
     return {
       tag: item.tag,
@@ -1381,11 +1379,11 @@ export function clickableNotFocusable(run: RunData): Record<string, unknown> {
       box: item.box,
     };
   });
-  const inStates = clickablesInStates(run, new Map(run.pages.map((page) => [page.item.url, indexOnLoad(clickablesOf(page))])));
+  const inStates = clickablesInStates(run, new Map(run.pages.map((page) => [page.item.url, indexOnLoad(perPage(page))])));
   return {
     examined: true,
     method: "Op elke pagina is elk zichtbaar element verzameld dat op een klik reageert zonder een bedieningselement te zijn: het heeft een klik-listener, een onclick-attribuut, een attribuut als data-toggle of een handje als muisaanwijzer, of het is een a zonder href. Niet meegenomen zijn echte bedieningselementen (a met href, button, invoervelden, elementen met een bedieningsrol of tabindex), wat daarbinnen staat, en omhulsels om een echt bedieningselement. `role` en `accessibleName` komen uit de toegankelijkheidsboom. `tabStop` zegt of de Tab-proef of de pijltjestoetsen het element bereikten (gemeten op 1280 pixels breed). `seenAt` noemt de vensterafmetingen waarop het element zichtbaar was; op de smallere afmetingen is niet met Tab gelopen, daar zegt `focusable` of het element focus kan krijgen. Een handler die op een omringend element of op het document is gezet, is alleen via het attribuut of de muisaanwijzer herkend. Hetzelfde is verzameld in elke geopende toestand uit het sitemodel, zoals een chatvenster, een dialoog of een uitgeklapt menu. Een rij met `states` stond niet op de pagina's zoals ze laadden en verscheen pas in de genoemde toestanden; `capturedOn` noemt de pagina waarop de toestand werd geopend, `seenAt` het venster van de toestand en `screenshots` de schermafbeelding van dat venster en van de hele pagina in die toestand. Of een element al op de pagina stond, volgt uit de code van de pagina en niet uit de toegankelijkheidsboom, want een geopende dialoog verbergt de rest van de pagina daarin: tag, tekst, label, aria-label, linkdoel, gebied en de openingstag zonder gegenereerde id's. Gelijke elementen zijn geteld: had de pagina vier keer dezelfde link en de toestand vijf keer, dan is er één nieuw. Een element met tekst dat op dezelfde plek staat met dezelfde tekst, telt ook als al aanwezig; een element zonder tekst alleen met dezelfde openingstag onder hetzelfde omringende element. Bij zo'n rij is `tabStop` waar als een Tab-loop in de toestand het element bereikte; dat bewijst ook dat de toestand toen open was. Onwaar is het alleen als de lopen de hele toestand zagen (`sawAllOfState`): de loop vooruit kwam terug bij zijn eerste stop, of verliet het document terwijl de loop terug met Shift+Tab vanaf dezelfde plek het document ook verliet, en de toestand stond voor en direct na de loop nog open. Anders is `tabStop` null, bijvoorbeeld na 60 stops, als de loop vastliep of als de toestand voor of na de loop dicht was. `statesExamined` zegt per toestand hoe de lopen eindigden, met in `why` waarom ze niet de hele toestand zagen, hoeveel klikbare elementen nieuw waren (`newClickables`) en, boven de 30 per toestand, hoeveel er zijn weggelaten (`leftOut`, met de openingstags in `leftOutHtml`); wat op een plek staat waar de pagina niets had, gaat daarbij voor. Per pagina en per toestand verzamelt de browser hoogstens 150 klikbare elementen, in de volgorde van de code; `collectorLimitReached` zegt dat die grens is bereikt en dat er verderop meer kan staan.",
-    elementsExamined: run.pages.reduce((sum, page) => sum + clickablesOf(page).length, 0) + inStates.examined,
+    elementsExamined: run.pages.reduce((sum, page) => sum + perPage(page).length, 0) + inStates.examined,
     uniqueElements: rows.length + inStates.rows.length,
     ...(inStates.states.length > 0 ? { statesExamined: inStates.states } : {}),
     rows: [...rows, ...inStates.rows],
@@ -3538,7 +3536,7 @@ function regularPath(forms: FormErrorState[]): { note: string; silentForms: numb
 /** What a form does when it is submitted empty, with invalid input and the way a visitor fills it in; without permission the request itself is blocked. */
 export const formErrors: Extractor = (run) =>
   run.states
-    ? { examined: true, method: "Elk formulier is leeg en met ongeldige invoer verstuurd, en daarna zoals een bezoeker het doet: de verplichte velden gevuld met de vaste testwaarden en de optionele leeg (zie `regularPath`). Het verzoek naar de server is tegengehouden, behalve op een testomgeving waar versturen mag. Vastgelegd is welke velden als ongeldig zijn gemarkeerd, welke tekst erbij kwam, wat er in live-regio's werd gemeld, waar de focus heen ging en of het versturen een uitkomst had (`outcome`). Na leeg en ongeldig versturen staat in `styleChangedOnly` welke velden alleen van uiterlijk veranderden ten opzichte van vóór de eerste poging (rand, omlijning, schaduw, achtergrond, tekstkleur, hoogte of kleur van het label), gelezen zonder focus en met de muis weg, zonder aria-invalid, zonder ongeldige toestand van de browser en zonder nieuwe tekst bij het veld; `fieldsOnlyChangedLook` zet de eerste 25 op een rij, `count` zegt hoeveel er zijn. Kwam er bij zo'n veld wel tekst bij, dan staat het in `styleChangedWithText`, en `linked` zegt of die tekst in de naam of de beschrijving van het veld zit. Een formulier dat alleen in een toestand van het sitemodel staat (een latere stap, een geopend paneel) is daar op dezelfde manier getest en heeft `state`; een formulier dat al op een pagina is getest, is niet nog eens verstuurd (`inStates`).", formsExamined: run.states.examined.forms, stepsNotExamined: notExaminedSteps(run, ["forms"]), regularPath: regularPath(run.states.formErrors), afterFilledSubmit: afterFilledSubmit(run), fieldsOnlyChangedLook: fieldsOnlyChangedLook(run.states.formErrors), inStates: inStatesSummary(run, run.states.formsInStates, (row) => row.forms > 0), forms: run.states.formErrors, confirmation: run.states.confirmationProbe ? confirmationRows(run.states.formErrors) : { examined: false, note: "De run is van voor deze meting: van geen formulier is vastgelegd of er een stap voor het versturen is." } }
+    ? { examined: true, method: "Elk formulier is leeg en met ongeldige invoer verstuurd, en daarna zoals een bezoeker het doet: de verplichte velden gevuld met de vaste testwaarden en de optionele leeg (zie `regularPath`). Het verzoek naar de server is tegengehouden, behalve op een testomgeving waar versturen mag. Vastgelegd is welke velden als ongeldig zijn gemarkeerd, welke tekst erbij kwam, wat er in live-regio's werd gemeld, waar de focus heen ging en of het versturen een uitkomst had (`outcome`). Na leeg en ongeldig versturen staat in `styleChangedOnly` welke velden alleen van uiterlijk veranderden ten opzichte van vóór de eerste poging (rand, omlijning, schaduw, achtergrond, tekstkleur, hoogte of kleur van het label), gelezen zonder focus en met de muis weg, zonder aria-invalid, zonder ongeldige toestand van de browser en zonder nieuwe tekst bij het veld; `fieldsOnlyChangedLook` zet de eerste 25 op een rij, `count` zegt hoeveel er zijn. Een formulier dat alleen in een toestand van het sitemodel staat (een latere stap, een geopend paneel) is daar op dezelfde manier getest en heeft `state`; een formulier dat al op een pagina is getest, is niet nog eens verstuurd (`inStates`).", formsExamined: run.states.examined.forms, stepsNotExamined: notExaminedSteps(run, ["forms"]), regularPath: regularPath(run.states.formErrors), afterFilledSubmit: afterFilledSubmit(run), fieldsOnlyChangedLook: fieldsOnlyChangedLook(run.states.formErrors), inStates: inStatesSummary(run, run.states.formsInStates, (row) => row.forms > 0), forms: run.states.formErrors, confirmation: run.states.confirmationProbe ? confirmationRows(run.states.formErrors) : { examined: false, note: "De run is van voor deze meting: van geen formulier is vastgelegd of er een stap voor het versturen is." } }
     : NOT_EXAMINED;
 
 /** How much a result says, to keep the strongest of one form seen on several pages: a step seen by an attempt, a step in the markup, no step seen by an attempt, no step by the markup, and nothing. */
