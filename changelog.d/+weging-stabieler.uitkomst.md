@@ -1,0 +1,1 @@
+Twee wegingen van hetzelfde onderzoek geven vaker dezelfde ernst, maar niet altijd. Met `vlam-code-vast` en dezelfde kerntaken was dat op testsite Lindewaard bij 109 van de 113 bevindingen, tegen 98 bij 0.51.0. Op testsite Hollerwoude was het bij 50 van de 54, tegen 51. Het is één paar wegingen per site, en de vaste gevallen zijn mede op Lindewaard geschreven.
