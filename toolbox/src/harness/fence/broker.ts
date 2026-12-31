@@ -100,7 +100,7 @@ const FROM_AGENT = ["LOEP_RUN", "LOEP_SESSION"];
 
 function asRequest(given: unknown): Request {
   const { argv, cwd, env } = (given ?? {}) as { argv?: unknown; cwd?: unknown; env?: unknown };
-  if (!Array.isArray(argv) || !argv.every((word) => typeof word === "string") || typeof cwd !== "string") throw new Error("dit is geen commando");
+  if (!Array.isArray(argv) || !argv.every((word) => typeof word === "string") || (typeof cwd !== "string" && cwd !== null)) throw new Error("dit is geen commando");
   const kept = Object.entries((env ?? {}) as Record<string, unknown>).filter((pair): pair is [string, string] => FROM_AGENT.includes(pair[0]) && typeof pair[1] === "string");
   return { argv, cwd, env: Object.fromEntries(kept) };
 }

@@ -2,13 +2,13 @@
 
 De weegstap (`weigh`, `check-weigh`, opdracht `templates/weeg.md`) legt per bevinding vast welke groepen bezoekers ze hindert, wat er voor elke groep gebeurt en of bezoekers dit deel nodig hebben voor een kerntaak. De ernst volgt daar met een vaste tabel uit. Zie [docs/methode.md](../../docs/methode.md#ernst-en-eigenaar-van-een-bevinding).
 
-Dit verslag gaat over de stap zoals ze in november 2026 was. Daarna is ze op twee plekken veranderd: de kerntaken liggen één keer per onderzoek vast in `verdicts/kerntaken.json`, en `check-weigh` weigert een weging waarin een groep ontbreekt of die een vast geval tegenspreekt. Wat dat deed, staat in [De meting van 30 december 2026](#de-meting-van-30-december-2026).
+Dit verslag gaat over de stap zoals ze in november 2026 was. Daarna is ze op drie plekken veranderd: de kerntaken liggen één keer per onderzoek vast in `verdicts/kerntaken.json`, en `check-weigh` weigert een weging waarin een groep ontbreekt of die een vast geval tegenspreekt, en de agent kiest zo'n geval niet meer zelf maar beantwoordt vragen die ernaartoe leiden en die zeggen waar in een stap het gebrek zit. Wat dat deed, staat in [De meting van 30 december 2026](#de-meting-van-30-december-2026).
 
 Dit verslag zegt wat er op 14 november 2026 is gemeten, in negen ronden, en wat niet. Ronde 9 draaide op de opdracht zoals ze is uitgebracht.
 
 ## De meting van 30 december 2026
 
-Gemeten met het lichtere model `vlam-code-vast`, op bestaande evaluaties van twee testsites. Per versie zijn dezelfde bevindingen twee keer gewogen, en met de laatste versie drie keer: weging 1 en 2 met dezelfde kerntaken, weging 3 met kerntaken die opnieuw zijn gemaakt. De tabel telt per paar hoeveel bevindingen dezelfde ernst kregen, en bij hoeveel de ernst twee of drie treden verschilt.
+Gemeten met het lichtere model `vlam-code-vast`, op bestaande evaluaties van twee testsites. Per versie zijn dezelfde bevindingen twee keer gewogen, en met de versie met vaste kerntaken drie keer: weging 1 en 2 met dezelfde kerntaken, weging 3 met kerntaken die opnieuw zijn gemaakt. De tabel telt per paar hoeveel bevindingen dezelfde ernst kregen, en bij hoeveel de ernst twee of drie treden verschilt.
 
 | Versie | Paar | Lindewaard (113) | Twee of meer | Hollerwoude (54) | Twee of meer |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -17,12 +17,25 @@ Gemeten met het lichtere model `vlam-code-vast`, op bestaande evaluaties van twe
 | Vaste kerntaken, elke groep, afgedwongen gevallen | 1 en 2, zelfde kerntaken | 105 | 4 | 51 | 1 |
 | Dezelfde versie | 1 en 3, andere kerntaken | 101 | 3 | 51 | 0 |
 | Dezelfde versie | 2 en 3, andere kerntaken | 103 | 3 | 50 | 1 |
+| Met vragen die naar het vaste geval leiden | 1 en 2, zelfde kerntaken | 105 | 1 | 49 | 2 |
+| Ook per stap waar het gebrek zit | 1 en 2, zelfde kerntaken | 110 | 0 | 48 | 0 |
+| Een tabblad of knop telt als het deel, kortere opdracht | 1 en 2, zelfde kerntaken | 109 | 0 | 51 | 2 |
 
-**Dit toont niet aan dat de ernst stabieler werd.** Op Lindewaard kwamen er zeven gelijke bij, maar van de twee eerdere versies is er maar één paar, en de vaste gevallen zijn mede op die site geschreven. Op Hollerwoude, waar ze niet voor zijn geschreven, veranderde er niets. Grote verschillen werden op geen van beide sites zeldzamer.
+**De vaste kerntaken en afgedwongen gevallen maakten de ernst niet aantoonbaar stabieler.** Op Lindewaard kwamen er zeven gelijke bij, maar van de twee eerdere versies is er maar één paar, en de vaste gevallen zijn mede op die site geschreven. Op Hollerwoude, waar ze niet voor zijn geschreven, veranderde er niets. Grote verschillen werden op geen van beide sites zeldzamer.
 
 Met dezelfde kerntaken komen zeven van de acht verschillen op Lindewaard doordat de agents een ander vast geval kozen. Meestal paste maar één van de twee goed bij de bevinding. Met andere kerntaken verschuiven er bevindingen omdat de ene lijst een stap heeft die de andere mist, zoals voor afval sorteren of voor video.
 
-Een weging kostte 12 à 13 minuten en 2 agents op Hollerwoude (was 34 en 16 minuten, 4 agents), en 17 tot 23 minuten en 4 à 5 agents op Lindewaard (de versie ervoor 27 à 29 minuten, 5 en 7 agents).
+**De vragen maken de keuze van het geval gelijker, en de ernst niet.** Op Lindewaard kregen nog 3 bevindingen een ander geval, waar dat er 8 waren, en op Hollerwoude bleven het er 3. Van de 157 vragen in beide wegingen kregen er 6 een ander antwoord, en van de 49 aanhalingen werd er één geweigerd. Van de 13 bevindingen met een andere ernst verschilden er 6 over de vraag of het gebrek een kerntaak tegenhoudt, vaak bij een video of geluid naast een tekst. Vier hadden geen vast geval, en bij drie kozen de agents een ander geval. Het is één paar per site, dus kleine verschillen zeggen niets.
+
+**Zeggen waar het gebrek zit, haalt de meeste verschillen bij blokkerend weg.** Met de laatste versie gaven de twee wegingen samen bij 160 van de 167 bevindingen dezelfde ernst, tegen 156 met alleen vaste kerntaken. Dezelfde bevindingen werden in beide wegingen blokkerend: 21 op Lindewaard en 4 op Hollerwoude. Van de zeven verschillen hebben er vijf geen vast geval. Drie kanttekeningen:
+
+- Het is één paar per site. Vier bevindingen meer gelijk kan deels toeval zijn.
+- In de versie daarvoor telde een tabblad als één stuk inhoud. Daardoor werd een tabblad op Hollerwoude dat niet met het toetsenbord te kiezen is, in één weging hoog in plaats van blokkerend. Dat is hersteld, en daarna was het twee keer blokkerend. Voor die bevinding is Hollerwoude dus geen onafhankelijke toets meer.
+- Agents dachten vaker door tot hun antwoord vol was: 6 van de 18 en 7 van de 19 starts, tegen 1 van de 13 met alleen de vragen. Drie van die veertien begonnen nog wel aan hun antwoord, maar kregen het niet af. loep start dan een nieuwe agent en er gaat niets verloren, maar het kost tijd. Een kortere opdracht hielp niet. Bij negen van de veertien ging het mis bij het eerste deel dat de agent kreeg: daarover denken agents het langst na, vaak tot dicht bij de grens van 32.000 tokens.
+
+Bevindingen die één stuk inhoud raken terwijl de rest te gebruiken is, staan nu op hoog en niet op blokkerend. Alle bevindingen waarbij een groep zo'n stuk niet kan gebruiken, zijn door een taalmodel nagelezen en, op het tabblad na, terecht op hoog bevonden. Geen deskundige heeft dat nagelopen.
+
+Met vaste kerntaken kostte een weging 12 à 13 minuten en 2 agents op Hollerwoude (was 34 en 16 minuten, 4 agents), en 17 tot 23 minuten en 4 à 5 agents op Lindewaard (de versie ervoor 27 à 29 minuten, 5 en 7 agents). Met de vragen erbij was Lindewaard in 15 en 16 minuten klaar, en met de laatste versie in 24 en 21 minuten. Hollerwoude duurde daarmee 15 en 16 minuten.
 
 ## Wat is gemeten en wat niet
 

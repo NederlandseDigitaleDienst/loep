@@ -6,7 +6,7 @@ import { EVERYONE, GROUPS, groupsFor, isGroupId, type AffectedGroup, type GroupI
 import { stepsFor, type CoreTasks } from "./core-tasks.ts";
 import { comparableText, quotedFragments, severityRank, type Severity } from "./verdict.ts";
 import { criterionById } from "./wcag.ts";
-import { casesFor, type FixedCase } from "./weighing-cases.ts";
+import { caseFrom, casesFor, firstQuestion, questionsFor, type FixedCase, type GivenAnswer } from "./weighing-cases.ts";
 
 /**
  * How heavy a finding is, and with it the defect it belongs to. The judgment per criterion says
@@ -102,11 +102,11 @@ export interface WeighingProposal {
   together?: Together[];
 }
 
-/** Which fixed case a finding is. Only for a criterion that has cases. */
+/** What leads to the fixed case of a finding. Only for a criterion that has cases. */
 export interface CaseChoice {
-  /** The id of the case, or null when none of them is this finding. */
-  case?: string | null;
-  /** With null: what is different here. */
+  /** The questions of the criterion with their answers, in the order in which they come (`caseFrom`). */
+  answers?: GivenAnswer[];
+  /** When the answers lead to no case: what is different here. */
   whyNoCaseNl?: string;
 }
 
@@ -278,15 +278,17 @@ export function validateWeighing(input: unknown, evaluation: Evaluation, only?: 
     }
     // The highest severity is a claim about the task, not about the part: it has to be made in so many words.
     const stops = entry.task !== null && entry.affected.some((affected) => isObject(affected) && affected.consequence === "cannot");
-    if (stops) problems.push(...sentenceProblems(entry.blocksNl, `${name}: blocksNl (a group can not do this and task names a core task: say why that task can not be finished without this part, or set task to null when it can)`, source));
-    else if (entry.blocksNl !== undefined) problems.push(`${name}: blocksNl is only for a finding where a group can not do something (cannot) and task names a core task`);
+    if (stops) problems.push(...sentenceProblems(entry.blocksNl, `${name}: blocksNl (a group can not do this and the finding is in a step: say why that task can not be finished without this part)`, source));
+    else if (entry.blocksNl !== undefined) problems.push(`${name}: blocksNl is only for a finding where a group can not do something (cannot) and that is in a step`);
     // The step below the highest is a claim about the task as well: that it can be finished without the part.
     const beside = entry.task === null && entry.affected.some((affected) => isObject(affected) && affected.consequence === "cannot");
-    if (beside) problems.push(...sentenceProblems(entry.withoutNl, `${name}: withoutNl (a group can not do this and task is null: say how the core tasks still work without this part, or name the task that stops)`, source));
-    else if (entry.withoutNl !== undefined) problems.push(`${name}: withoutNl is only for a finding where a group can not do something (cannot) and task is null`);
+    if (beside) problems.push(...sentenceProblems(entry.withoutNl, `${name}: withoutNl (a group can not do this and the finding stops no step: say how the core tasks still work without this part)`, source));
+    else if (entry.withoutNl !== undefined) problems.push(`${name}: withoutNl is only for a finding where a group can not do something (cannot) and that stops no step`);
     const allowed = new Set<string>([...criterionGroups(finding.criterion), EVERYONE]);
-    const cases = casesFor(finding.criterion);
-    const fixed = cases.find((known) => known.id === entry.case);
+    const asks = firstQuestion(finding.criterion) !== undefined;
+    const own = comparableText([finding.titleNl, finding.observedNl, finding.impactNl].join("\n"));
+    const { fixed, problems: unanswered } = asks ? caseFrom(finding.criterion, entry.answers, (quote) => own.includes(comparableText(quote))) : { fixed: undefined, problems: [] };
+    problems.push(...unanswered.map((problem) => `${name}: ${problem}`));
     const groups = new Set<string>();
     for (const [position, affected] of entry.affected.entries()) {
       const here = `${name}: affected[${position}]`;
@@ -311,10 +313,10 @@ export function validateWeighing(input: unknown, evaluation: Evaluation, only?: 
       }
     }
     if (fixed) problems.push(...caseProblems(fixed, consequenceOf, name));
-    else if (cases.length > 0 && entry.case !== null) problems.push(`${name}: case must be one of ${cases.map((known) => known.id).join(", ")}, or null when none of them is this finding`);
-    else if (cases.length === 0 && entry.case !== undefined && entry.case !== null) problems.push(`${name}: ${finding.criterion} has no fixed cases; leave case out`);
-    if (cases.length > 0 && entry.case === null) problems.push(...sentenceProblems(entry.whyNoCaseNl, `${name}: whyNoCaseNl (case is null: say what is different from the cases of ${finding.criterion})`, source));
-    else if (entry.whyNoCaseNl !== undefined) problems.push(`${name}: whyNoCaseNl is only for a finding with case null`);
+    if (!asks && entry.answers !== undefined) problems.push(`${name}: ${finding.criterion} has no questions; leave answers out`);
+    if (entry.case !== undefined) problems.push(`${name}: leave case out; the answers lead to the case`);
+    if (fixed === null) problems.push(...sentenceProblems(entry.whyNoCaseNl, `${name}: whyNoCaseNl (the answers lead to no fixed case: say what this finding is about)`, source));
+    else if (entry.whyNoCaseNl !== undefined && (fixed || !asks)) problems.push(`${name}: whyNoCaseNl is only for a finding whose answers lead to no fixed case`);
     // Where the standard set a measured limit, some group is hindered.
     if (entry.affected.length === 0 && MEASURED_LIMIT.has(finding.criterion)) problems.push(`${name}: affected is empty, but ${finding.criterion} sets a measured limit; name the group and what happens to it`);
     const unaffected = entry.unaffected ?? [];
@@ -349,7 +351,7 @@ function caseProblems(fixed: FixedCase, consequenceOf: Map<string, unknown>, nam
   const settled = Object.entries(fixed.groups);
   for (const [group, consequence] of settled) {
     const given = consequenceOf.get(group) ?? consequenceOf.get(EVERYONE);
-    if (given !== consequence) problems.push(`${name}: the case "${fixed.id}" gives "${group}" the consequence ${consequence}, and ${given === undefined ? "this group is not under affected" : `here it is ${String(given)}`}; follow the case, or choose another case or null when the finding itself shows that it is not this one`);
+    if (given !== consequence) problems.push(`${name}: the answers lead to the case "${fixed.id}", which gives "${group}" the consequence ${consequence}, and ${given === undefined ? "this group is not under affected" : `here it is ${String(given)}`}; take over what the case gives`);
   }
   const hardest = Math.min(CONSEQUENCES.length, ...settled.map(([, consequence]) => CONSEQUENCES.indexOf(consequence)));
   for (const [group, consequence] of consequenceOf) {
@@ -540,7 +542,7 @@ export function weighingParts(evaluation: Evaluation): { findings: string[]; inp
   });
 }
 
-/** A part as the agent gets it: with the core tasks, per finding the steps on its pages, and the fixed cases of the criteria in it. */
+/** A part as the agent gets it: with the core tasks, per finding the steps on its pages and its first question, and the questions and fixed cases of the criteria in it. */
 export function partInput(evaluation: Evaluation, core: CoreTasks, index: number): Record<string, unknown> {
   const part = weighingParts(evaluation)[index]!;
   const findings = new Map(findingsOf(evaluation).map((finding) => [finding.id, finding]));
@@ -549,11 +551,15 @@ export function partInput(evaluation: Evaluation, core: CoreTasks, index: number
     ...place,
     findings: place.findings.map((entry) => {
       const finding = findings.get(entry.finding)!;
-      return { ...entry, steps: stepsFor(finding, core), cases: casesFor(finding.criterion).map((known) => known.id) };
+      return { ...entry, steps: stepsFor(finding, core), ...(firstQuestion(finding.criterion) ? { firstQuestion: firstQuestion(finding.criterion)!.id } : {}) };
     }),
   }));
-  const cases = [...new Set(own.flatMap((finding) => casesFor(finding.criterion)))].map(({ criteria: _criteria, ...known }) => known);
-  return { ...part.input, coreTasks: { tasks: core.tasks, everywhereNl: core.everywhereNl }, cases, places };
+  const questions = [...new Set(own.flatMap((finding) => questionsFor(finding.criterion)))];
+  const cases = [...new Set(own.flatMap((finding) => casesFor(finding.criterion)))];
+  // Only what this part asks about: the steps on the pages of its findings, with their parts.
+  const asked = new Set(own.flatMap((finding) => stepsFor(finding, core)));
+  const tasks = core.tasks.map(({ id, nameNl, steps }) => ({ id, nameNl, steps: steps.filter((step) => asked.has(`${id}/${step.id}`)).map(({ pages: _pages, ...step }) => step) }));
+  return { ...part.input, coreTasks: { tasks, everywhereNl: core.everywhereNl }, questions, cases, places };
 }
 
 /**

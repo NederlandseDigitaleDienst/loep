@@ -9,13 +9,13 @@ import { mergeFindings } from "../src/lib/defects.ts";
 import { summarise, type Evaluation, type ReportFinding } from "../src/lib/evaluation.ts";
 import { EVERYONE, GROUP_IDS, GROUPS, groupLabelNl, groupsFor } from "../src/lib/groups.ts";
 import { ON_THE_WAY, resolveSteps, validateCoreTasks, type CoreTasks } from "../src/lib/core-tasks.ts";
-import { casesFor, FIXED_CASES } from "../src/lib/weighing-cases.ts";
-import { applyWeighing, clearWeighing, criterionGroups, MEASURED_LIMIT, PART_MAX, PARTS_PER_AGENT, severityOf, validateWeighing, weighingInput, weighingParts, type Affected, type Weighing, type WeighingProposal } from "../src/lib/weighing.ts";
+import { CASE_QUESTIONS, caseFrom, casesFor, FIRST_QUESTION, FIXED_CASES, questionsFor } from "../src/lib/weighing-cases.ts";
+import { applyWeighing, clearWeighing, criterionGroups, MEASURED_LIMIT, partInput, PART_MAX, PARTS_PER_AGENT, severityOf, validateWeighing, weighingInput, weighingParts, type Affected, type Weighing, type WeighingProposal } from "../src/lib/weighing.ts";
 import { renderHtml } from "../src/lib/report-html.ts";
 import { renderMarkdown } from "../src/lib/report-markdown.ts";
 import { CRITERIA } from "../src/lib/wcag.ts";
 import { exampleEvaluation } from "./fixtures/example-evaluation.ts";
-import { answerParts, complete, coreTasksWith, weighAsAgent } from "./fixtures/weighed.ts";
+import { answersTo, answerParts, complete, coreTasksWith, weighAsAgent } from "./fixtures/weighed.ts";
 import { tempDir } from "./temp-dir.ts";
 
 type Draft = Partial<ReportFinding> & { where: string };
@@ -203,13 +203,13 @@ test("a sentence that weighs a group away is refused", () => {
 test("that a group can not finish a core task is said in so many words, and only then", () => {
   const evaluation = weighCase();
   // The highest step is a claim about the task: without the sentence it is refused.
-  assert.match(refused(evaluation, (proposal) => delete proposal.findings[WINDOW_NAME]!.blocksNl), /blocksNl \(a group can not do this and task names a core task: say why that task can not be finished without this part, or set task to null when it can\) is missing/);
+  assert.match(refused(evaluation, (proposal) => delete proposal.findings[WINDOW_NAME]!.blocksNl), /blocksNl \(a group can not do this and the finding is in a step: say why that task can not be finished without this part\) is missing/);
   // Beside the tasks the group still can not use the part. That the tasks work without it is a claim too, and is said.
   const beside = (proposal: WeighingProposal): void => {
     proposal.findings[WINDOW_NAME]!.task = null;
     delete proposal.findings[WINDOW_NAME]!.blocksNl;
   };
-  assert.match(refused(evaluation, beside), /withoutNl \(a group can not do this and task is null: say how the core tasks still work without this part, or name the task that stops\) is missing/);
+  assert.match(refused(evaluation, beside), /withoutNl \(a group can not do this and the finding stops no step: say how the core tasks still work without this part\) is missing/);
   assert.equal(
     refused(evaluation, (proposal) => {
       beside(proposal);
@@ -217,8 +217,8 @@ test("that a group can not finish a core task is said in so many words, and only
     }),
     "",
   );
-  assert.match(refused(evaluation, (proposal) => (proposal.findings[WINDOW_HEADING]!.withoutNl = "Zonder de kop is het venster nog te gebruiken voor het zoeken.")), /withoutNl is only for a finding where a group can not do something \(cannot\) and task is null/);
-  assert.match(refused(evaluation, (proposal) => (proposal.findings[WINDOW_NAME]!.task = null)), /blocksNl is only for a finding where a group can not do something \(cannot\) and task names a core task/);
+  assert.match(refused(evaluation, (proposal) => (proposal.findings[WINDOW_HEADING]!.withoutNl = "Zonder de kop is het venster nog te gebruiken voor het zoeken.")), /withoutNl is only for a finding where a group can not do something \(cannot\) and that stops no step/);
+  assert.match(refused(evaluation, (proposal) => (proposal.findings[WINDOW_NAME]!.task = null)), /blocksNl is only for a finding where a group can not do something \(cannot\) and that is in a step/);
   // A detour at a core task stops nobody.
   assert.match(refused(evaluation, (proposal) => (proposal.findings[WINDOW_HEADING]!.blocksNl = "Zonder kop is het venster niet te vinden voor deze bezoeker.")), /blocksNl is only for a finding where a group can not do something/);
   // The sentence is held to the same rules as the others.
@@ -270,46 +270,95 @@ test("something is said about every group the standard names for the criterion",
   assert.match(refused(evaluation, (proposal) => (proposal.findings[LINK]!.affected = [])), /affected is empty, but 1\.4\.3 sets a measured limit; name the group and what happens to it/);
 });
 
-test("the fixed cases name criteria and groups that exist, and no case speaks for a criterion it does not name", () => {
-  assert.equal(new Set(FIXED_CASES.map((known) => known.id)).size, FIXED_CASES.length);
+test("every question leads to a fixed case or to none, and every criterion can end without one", () => {
+  const unique = (ids: string[]): void => assert.equal(new Set(ids).size, ids.length);
+  unique(FIXED_CASES.map((known) => known.id));
+  unique(CASE_QUESTIONS.map((question) => question.id));
   const criteria = new Set(CRITERIA.map((criterion) => criterion.id));
-  for (const known of FIXED_CASES) {
-    assert.match(known.id, /^[a-z0-9]+(?:-[a-z0-9]+)*$/);
-    assert.ok(known.criteria.length > 0 && known.criteria.every((id) => criteria.has(id)), known.id);
-    for (const [group, consequence] of Object.entries(known.groups)) assert.ok(([...GROUP_IDS, EVERYONE] as string[]).includes(group) && ["cannot", "detour", "effort"].includes(consequence), known.id);
-    // A limit the standard measured hinders some group.
-    if (known.criteria.some((id) => MEASURED_LIMIT.has(id))) assert.ok(Object.keys(known.groups).length > 0, known.id);
-    assert.doesNotMatch(`${known.whenNl} ${known.whyNl ?? ""}`, /\b(?:hij|hem|zijn eigen|haar eigen)\b/, known.id);
+  const asked = new Set<string>();
+  const reached = new Set<string>();
+  for (const criterion of Object.keys(FIRST_QUESTION)) {
+    assert.ok(criteria.has(criterion), criterion);
+    for (const question of questionsFor(criterion)) asked.add(question.id);
+    for (const known of casesFor(criterion)) {
+      reached.add(known.id);
+      const { fixed, problems } = caseFrom(criterion, answersTo(criterion, known.id), () => true);
+      assert.deepEqual([fixed?.id, problems], [known.id, []]);
+      // A limit the standard measured hinders some group.
+      if (MEASURED_LIMIT.has(criterion)) assert.ok(Object.keys(known.groups).length > 0, known.id);
+    }
+    assert.deepEqual(caseFrom(criterion, answersTo(criterion, null), () => true), { fixed: null, problems: [] });
   }
+  assert.deepEqual([asked.size, reached.size], [CASE_QUESTIONS.length, FIXED_CASES.length], "no question and no case that nothing leads to");
+  for (const question of CASE_QUESTIONS) {
+    unique(question.answers.map((answer) => answer.id));
+    for (const answer of question.answers) {
+      const at = `${question.id}/${answer.id}`;
+      assert.equal((answer.next === undefined) !== (answer.case === undefined), true, `${at} has a next question or a case, and not both`);
+      if (answer.next !== undefined) assert.ok(CASE_QUESTIONS.some((known) => known.id === answer.next), at);
+      if (typeof answer.case === "string") assert.ok(FIXED_CASES.some((known) => known.id === answer.case), at);
+    }
+    // Whoever finds no words to quote has to be able to answer.
+    assert.equal(question.answers.at(-1)!.quote, undefined, question.id);
+    assert.doesNotMatch(`${question.askNl} ${question.answers.map((answer) => answer.whenNl).join(" ")}`, /\b(?:hij|hem|zijn eigen|haar eigen)\b/, question.id);
+  }
+  for (const known of FIXED_CASES) for (const [group, consequence] of Object.entries(known.groups)) assert.ok(([...GROUP_IDS, EVERYONE] as string[]).includes(group) && ["cannot", "detour", "effort"].includes(consequence), known.id);
   assert.ok(!casesFor("1.4.13").some((known) => casesFor("1.4.10").includes(known)), "text that falls away when zoomed says nothing about a hint that covers the page");
 });
 
-test("a weighing that contradicts its fixed case is refused, and none of the cases is said with a reason", () => {
+test("the answers are held to the questions, and a claim about the finding to its own words", () => {
+  const says = (quote: string): boolean => "De knop is niet te bereiken met Tab.".includes(quote);
+  const wrong = (criterion: string, given: unknown): string => {
+    const { fixed, problems } = caseFrom(criterion, given, says);
+    return `${String(fixed?.id)}: ${problems.join("; ")}`;
+  };
+  assert.match(wrong("4.1.2", undefined), /^undefined: answers\[0\] is missing: answer the question "naam-rol-waarde" with one of onbruikbaar, /);
+  assert.match(wrong("4.1.2", "veld"), /answers must be a list/);
+  assert.match(wrong("4.1.2", [{ question: "toetsenbord", answer: "ja" }]), /here the question is "naam-rol-waarde", not "toetsenbord"/);
+  assert.match(wrong("4.1.2", [{ question: "naam-rol-waarde", answer: "misschien" }]), /the answer to "naam-rol-waarde" must be one of/);
+  assert.match(wrong("4.1.2", [{ question: "naam-rol-waarde", answer: "veld" }]), /^undefined: answers\[1\] is missing: answer the question "veld-voorgelezen"/);
+  assert.match(wrong("4.1.2", [{ question: "naam-rol-waarde", answer: "knop" }, { question: "veld-voorgelezen", answer: "niet" }]), /^knop-zonder-naam: answers\[1\]: there is no question after "knop"/);
+  const unusable = (quote?: string): string => wrong("2.1.1", [{ question: "toetsenbord", answer: "ja", ...(quote === undefined ? {} : { quote }) }]);
+  assert.equal(unusable("niet te bereiken"), "niet-te-bedienen-met-toetsenbord: ");
+  assert.match(unusable(), /holds only when the finding itself says so/);
+  assert.match(unusable("niet"), /at least two/);
+  assert.match(unusable("niet te sluiten"), /the quote "niet te sluiten" is not found literally/);
+  assert.match(wrong("2.1.1", [{ question: "toetsenbord", answer: "anders", quote: "niet te bereiken" }]), /"anders" takes no quote/);
+});
+
+test("a weighing that contradicts the case its answers lead to is refused, and none of the cases is said with a reason", () => {
   const evaluation = weighCase();
   const name = (change: (entry: WeighingProposal["findings"][number]) => void): string => refused(evaluation, (proposal) => {
     const entry = proposal.findings[WINDOW_NAME]!;
     entry.task = null;
     delete entry.blocksNl;
-    entry.case = "venster-of-frame-zonder-naam";
+    entry.answers = answersTo("4.1.2", "venster-of-frame-zonder-naam");
     entry.affected = [affected("no-vision", "detour")];
     change(entry);
   });
   assert.equal(name(() => {}), "");
-  assert.match(name((entry) => (entry.affected[0]!.consequence = "effort")), /the case "venster-of-frame-zonder-naam" gives "no-vision" the consequence detour, and here it is effort/);
+  assert.match(name((entry) => (entry.affected[0]!.consequence = "effort")), /lead to the case "venster-of-frame-zonder-naam", which gives "no-vision" the consequence detour, and here it is effort/);
   assert.match(name((entry) => (entry.affected = [affected("low-vision", "effort")])), /gives "no-vision" the consequence detour, and this group is not under affected/);
   // Another group may be hindered as well, but the finding is never heavier than its case.
   assert.equal(name((entry) => entry.affected.push(affected("low-vision", "detour"))), "");
   assert.match(name((entry) => { entry.affected.push(affected("low-vision", "cannot")); entry.withoutNl = "Zonder het venster is alles nog via het menu te vinden."; }), /"low-vision" is hit harder \(cannot\) than the case "venster-of-frame-zonder-naam" allows \(detour at most\)/);
-  // The case of another criterion does not count here, and leaving it out is no answer.
-  assert.match(name((entry) => (entry.case = "contrast-onder-3")), /case must be one of .*venster-of-frame-zonder-naam.*, or null when none of them is this finding/);
-  assert.match(validateWeighing({ ...weighingFor() }, evaluation).join("\n"), /\(T-4\.1\.2-1\): case must be one of/);
-  assert.match(name((entry) => { entry.case = null; entry.whyNoCaseNl = "Anders."; }), /whyNoCaseNl .* is missing or shorter than 4 words/);
-  assert.match(name((entry) => (entry.whyNoCaseNl = "Geen van de gevallen beschrijft dit venster.")), /whyNoCaseNl is only for a finding with case null/);
+  // The questions of another criterion do not count here, the case is not for the agent to name, and leaving the answers out is none.
+  assert.match(name((entry) => (entry.answers = answersTo("1.4.3", "contrast-onder-3"))), /here the question is "naam-rol-waarde", not "contrast-van-tekst"/);
+  assert.match(name((entry) => ((entry as { case?: string }).case = "venster-of-frame-zonder-naam")), /leave case out; the answers lead to the case/);
+  assert.match(validateWeighing({ ...weighingFor() }, evaluation).join("\n"), /\(T-4\.1\.2-1\): answers\[0\] is missing/);
+  assert.match(name((entry) => { entry.answers = answersTo("4.1.2", null); entry.whyNoCaseNl = "Anders."; }), /whyNoCaseNl .* is missing or shorter than 4 words/);
+  assert.match(name((entry) => (entry.whyNoCaseNl = "Geen van de gevallen beschrijft dit venster.")), /whyNoCaseNl is only for a finding whose answers lead to no fixed case/);
+  // The words have to be of this finding, and not of the one next to it.
+  const { titleNl, fixNl } = evaluation.criteria.flatMap((criterion) => criterion.findings).find((finding) => finding.id === "T-4.1.2-1")!;
+  const cannotUse = (quote: string): string => name((entry) => { entry.answers = answersTo("4.1.2", "niet-te-bedienen-met-toetsenbord", quote); entry.affected = [affected("no-vision", "cannot"), affected("limited-manipulation", "cannot")]; entry.withoutNl = "Zonder het venster is alles nog via het menu te vinden."; });
+  assert.equal(cannotUse(titleNl), "");
+  assert.match(cannotUse(fixNl), /is not found literally in titleNl, observedNl or impactNl of this finding/);
   // A case without a group: the deviation hinders none, and then no group is named.
-  assert.equal(refused(evaluation, (proposal) => { proposal.findings[LOGO]!.case = "naam-bijna-gelijk"; }), "");
-  assert.match(refused(evaluation, (proposal) => { proposal.findings[LOGO]!.case = "naam-bijna-gelijk"; proposal.findings[LOGO]!.affected = [affected("cognitive", "effort")]; }), /"cognitive" is hit harder \(effort\) than the case "naam-bijna-gelijk" allows; it hinders no group/);
+  const almost = answersTo("2.5.3", "naam-bijna-gelijk");
+  assert.equal(refused(evaluation, (proposal) => { proposal.findings[LOGO]!.answers = almost; }), "");
+  assert.match(refused(evaluation, (proposal) => { proposal.findings[LOGO]!.answers = almost; proposal.findings[LOGO]!.affected = [affected("cognitive", "effort")]; }), /"cognitive" is hit harder \(effort\) than the case "naam-bijna-gelijk" allows; it hinders no group/);
   // A group of the case that the standard does not name for this criterion counts, without a reason of its own.
-  const heading = (groups: Affected[]): string => refused(evaluation, (proposal) => { const entry = proposal.findings[WINDOW_HEADING]!; entry.task = null; entry.case = "naam-vraagt-iets-anders"; entry.affected = groups; });
+  const heading = (groups: Affected[]): string => refused(evaluation, (proposal) => { const entry = proposal.findings[WINDOW_HEADING]!; entry.task = null; entry.answers = answersTo("1.3.1", "naam-vraagt-iets-anders"); entry.affected = groups; });
   assert.equal(heading([affected("no-vision", "detour"), affected("limited-manipulation", "detour")]), "");
   assert.match(heading([affected("no-vision", "detour")]), /gives "limited-manipulation" the consequence detour, and this group is not under affected/);
 });
@@ -330,7 +379,6 @@ test("the core tasks name steps with parts, and every page and document stands i
   assert.match(wrong((core) => (core.tasks[0]!.id = "all")), /id "all" is the name for every core task together/);
   assert.match(wrong((core) => (core.tasks[0]!.steps = [])), /tasks\[0\]: steps must be a list of 1 to 6 steps/);
   assert.match(wrong((core) => (core.tasks[0]!.steps[0]!.partsNl = [])), /tasks\[0\]\.steps\[0\]\.partsNl is empty/);
-  assert.match(wrong((core) => (core.tasks[0]!.steps[0]!.partsNl = [ON_THE_WAY])), /"onderweg" is no part/);
   assert.match(wrong((core) => (core.tasks[0]!.steps[0]!.pages = ["P99"])), /"P99" is not a page or document of this run/);
   // A page nobody thought of is a fault; set aside with a reason it is none.
   const without = (core: CoreTasks): void => core.tasks.forEach((task) => (task.steps[0]!.pages = task.steps[0]!.pages.filter((page) => page !== "P02")));
@@ -340,27 +388,45 @@ test("the core tasks name steps with parts, and every page and document stands i
   assert.match(wrong((core) => (core.outside = [{ pages: ["P02"], whyNl: "Voor geen taak nodig." }])), /P02 is in a step as well/);
 });
 
-test("the core task of a finding follows from a recorded step on its page and a recorded part of that step", () => {
+test("the core task of a finding follows from where it is in each step on its pages", () => {
   const evaluation = weighCase();
   const core = coreTasksWith(weighingFor().tasks, evaluation);
   core.tasks[1]!.steps[0]!.pages = ["P02"];
-  const one = (answer: Record<string, unknown>): { problems: string; task: unknown } => {
-    const { problems, findings } = resolveSteps([{ finding: "T-1.4.3-1", ...answer }], evaluation, core);
+  const one = (steps: unknown, more: Record<string, unknown> = {}): { problems: string; task: unknown } => {
+    const { problems, findings } = resolveSteps([{ finding: "T-1.4.3-1", steps, ...more }], evaluation, core);
     return { problems: problems.join("\n"), task: (findings[0] as { task?: unknown }).task };
   };
-  assert.deepEqual(one({ step: "zoeken/stap", part: "het onderdeel" }), { problems: "", task: "zoeken" });
-  assert.deepEqual(one({ step: "zoeken/stap", part: ON_THE_WAY }), { problems: "", task: "zoeken" });
-  assert.deepEqual(one({ step: "all", part: "het hoofdmenu" }), { problems: "", task: "all" });
-  assert.deepEqual(one({ step: null }), { problems: "", task: null });
-  // A part of one's own, a step on another page and a task without a step are refused.
-  assert.match(one({ step: "zoeken/stap", part: "de voet" }).problems, /part must be, word for word, one of "het onderdeel", "onderweg"/);
-  assert.match(one({ step: "zoeken/stap" }).problems, /part must be, word for word/);
-  assert.match(one({ step: "afspraak/stap", part: "het onderdeel" }).problems, /step must be one of zoeken\/stap \(the steps on the pages of this finding\), "all" or null/);
-  assert.match(one({ step: null, part: "het onderdeel" }).problems, /part is only for a finding with a step/);
-  assert.match(one({ task: "zoeken", step: null }).problems, /task is not asked for/);
+  const part = "het onderdeel";
+  assert.deepEqual(one({ all: "ernaast", "zoeken/stap": "deel" }, { part }), { problems: "", task: "zoeken" });
+  assert.deepEqual(one({ all: "ernaast", "zoeken/stap": "onderweg" }), { problems: "", task: "zoeken" });
+  assert.deepEqual(one({ all: "deel" }, { part: "het hoofdmenu" }), { problems: "", task: "all" });
+  // One piece of a part stops nobody, no more than something beside it.
+  assert.deepEqual(one({ all: "ernaast", "zoeken/stap": "stuk" }), { problems: "", task: null });
+  assert.deepEqual(one({ all: "ernaast", "zoeken/stap": "ernaast" }), { problems: "", task: null });
+  // No step is passed over: not one before the step that counts, and none when no step counts.
+  assert.match(one({ "zoeken/stap": "deel" }, { part }).problems, /steps must say of "all" where the finding is: one of deel, onderweg, stuk, ernaast/);
+  assert.match(one({ all: "ernaast" }).problems, /steps must say of "zoeken\/stap"/);
+  assert.match(one({ all: "ernaast", "zoeken/stap": "misschien" }).problems, /steps must say of "zoeken\/stap"/);
+  assert.match(one(undefined).problems, /steps must say of "all"/);
+  // A part of one's own, a step on another page and a step or task the agent picks itself are refused.
+  assert.match(one({ all: "ernaast", "zoeken/stap": "deel" }, { part: "de voet" }).problems, /part must be, word for word, one of "het onderdeel"/);
+  assert.match(one({ all: "ernaast", "zoeken/stap": "deel" }).problems, /part must be, word for word/);
+  assert.match(one({ all: "ernaast", "zoeken/stap": "stuk" }, { part }).problems, /part is only for a finding whose first step that counts says deel/);
+  assert.match(one({ all: "ernaast", "zoeken/stap": "ernaast", "afspraak/stap": "deel" }).problems, /steps names afspraak\/stap; on the pages of this finding are all, zoeken\/stap/);
+  for (const name of ["task", "step"]) assert.match(one({ all: "ernaast", "zoeken/stap": "ernaast" }, { [name]: "zoeken" }).problems, new RegExp(`${name} is not asked for`));
   // The judge may name more pages than the places it points at.
   evaluation.criteria.find((criterion) => criterion.id === "1.4.3")!.findings[0]!.pagesAffected = "gemeten op P01, ook op P02";
-  assert.equal(one({ step: "afspraak/stap", part: "het onderdeel" }).problems, "");
+  assert.deepEqual(one({ all: "ernaast", "zoeken/stap": "stuk", "afspraak/stap": "deel" }, { part }), { problems: "", task: "afspraak" });
+  core.everywhereNl = [];
+  assert.match(one({ all: "deel" }, { part }).problems, /"all" has no parts, so the finding can not be in one/);
+});
+
+test("a part holds only the steps its findings are asked about", () => {
+  const evaluation = weighCase();
+  const core = coreTasksWith(weighingFor().tasks, evaluation);
+  core.tasks[1]!.steps[0]!.pages = ["P99"];
+  const { coreTasks } = partInput(evaluation, core, 0) as { coreTasks: { tasks: { id: string; steps: unknown[] }[] } };
+  assert.deepEqual(coreTasks.tasks.map((task) => [task.id, task.steps]), [["zoeken", [{ id: "stap", nameNl: core.tasks[0]!.nameNl, partsNl: ["het onderdeel"] }]], [core.tasks[1]!.id, []]]);
 });
 
 test("the core tasks are recorded once, before any finding is given, and stay when the findings change", async () => {
@@ -388,9 +454,10 @@ test("the core tasks are recorded once, before any finding is given, and stay wh
   await weigh(dir);
   assert.deepEqual(given(), ["deel-01.json"]);
   const first = JSON.parse(readFileSync(join(dir, "tasks", "weeg", "deel-01.json"), "utf8"));
-  assert.deepEqual(first.coreTasks.tasks, JSON.parse(recorded).tasks);
-  assert.deepEqual(first.places[0].findings[0].steps, ["lezen/stap"]);
-  assert.deepEqual(first.places[0].findings[0].cases, first.cases.map((known: { id: string }) => known.id));
+  assert.deepEqual(first.coreTasks.tasks, (JSON.parse(recorded) as CoreTasks).tasks.map(({ id, nameNl, steps }) => ({ id, nameNl, steps: steps.map(({ id, nameNl, partsNl }) => ({ id, nameNl, partsNl })) })));
+  assert.deepEqual(first.places[0].findings[0].steps, ["all", "lezen/stap"]);
+  assert.equal(first.places[0].findings[0].firstQuestion, first.questions[0].id);
+  assert.deepEqual(first.cases, casesFor(first.places[0].findings[0].criterion.id));
   assert.deepEqual(await weighAsAgent(dir, weighingOf(7)), DONE);
   assert.equal((await weigh(dir)).weighing, "applied");
   assert.equal(readFileSync(join(dir, "verdicts", "kerntaken.json"), "utf8"), recorded);
@@ -412,13 +479,24 @@ test("the examples in the task pass the check it describes", () => {
   const text = readFileSync(new URL("../../templates/weeg.md", import.meta.url), "utf8").replaceAll("{{onTheWay}}", ON_THE_WAY);
   const [core, answer] = [...text.matchAll(/^```json\n([\s\S]*?)^```/gm)].map((found) => JSON.parse(found[1]!)) as [CoreTasks, { findings: Record<string, unknown>[] }];
   const evaluation = evaluationWith({ "1.4.10": [{ where: "a" }], "4.1.2": [{ where: "b" }], "2.1.1": [{ where: "c" }], "2.5.3": [{ where: "d" }] });
-  const steps = new Set(core.tasks.flatMap((task) => task.steps.map((step) => `${task.id}/${step.id}`)));
+  // What the example quotes stands in the findings it is about.
+  for (const entry of answer.findings) {
+    const finding = evaluation.criteria.flatMap((criterion) => criterion.findings).find(({ criterion }) => String(entry["finding"]).includes(`-${criterion}-`))!;
+    finding.observedNl += ` ${(entry["answers"] as { quote?: string }[]).map(({ quote }) => quote ?? "").join(" ")}`;
+  }
   const findings = answer.findings.map((entry) => {
     const criterion = /-(\d+\.\d+\.\d+)-/.exec(String(entry["finding"]))![1]!;
-    assert.ok(entry["step"] === null || steps.has(String(entry["step"])));
-    return { ...entry, finding: `T-${criterion}-1`, task: entry["step"] === null ? null : String(entry["step"]).split("/")[0] };
+    // The page of the finding is that of the last step the example answers for.
+    const last = Object.keys(entry["steps"] as object).at(-1);
+    const page = core.tasks.flatMap((task) => task.steps.map((step) => ({ ref: `${task.id}/${step.id}`, page: step.pages[0]! }))).find((step) => step.ref === last)!.page;
+    const finding = evaluation.criteria.flatMap((known) => known.findings).find((known) => known.criterion === criterion)!;
+    finding.locations.forEach((location) => (location.page = page));
+    finding.pagesAffected = page;
+    return { ...entry, finding: `T-${criterion}-1` };
   });
-  assert.deepEqual(validateWeighing({ tasks: core.tasks, findings }, evaluation), []);
+  const resolved = resolveSteps(findings, evaluation, core);
+  assert.deepEqual(resolved.problems, []);
+  assert.deepEqual(validateWeighing({ tasks: core.tasks, findings: resolved.findings }, evaluation), []);
 });
 
 test("a weighing sets the severity of each finding, a defect takes the heaviest, and it can be taken back", () => {

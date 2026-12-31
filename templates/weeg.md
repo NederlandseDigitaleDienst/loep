@@ -16,11 +16,11 @@ Dit zijn de groepen uit EN 301 549, de norm waar de wet naar verwijst. Een groep
 
 Eerst de kerntaken van de site, als die nog niet vastliggen. Daarna per bevinding:
 
-1. `step` en `part`: bij welke stap van een kerntaak de plek van het gebrek hoort, en welk deel van die stap het is. Hoort ze nergens bij, dan is `step` `null`.
-2. `case`: welk vast geval het is, of `null` met in `whyNoCaseNl` wat hier anders is.
+1. `steps` en `part`: waar het gebrek zit in elke stap op de pagina's van de bevinding, en welk deel van de stap het raakt. De stap en de kerntaak volgen daaruit.
+2. `answers`: de antwoorden op de vragen bij het criterium. Die leiden naar een vast geval. Leiden ze naar geen geval, dan zeg je in `whyNoCaseNl` waar de bevinding over gaat.
 3. `affected` en `unaffected`: elke groep die de invoer bij het criterium noemt, in een van de twee. Onder `affected` staat wat er voor de groep gebeurt, onder `unaffected` hoe de groep hier hetzelfde krijgt.
-4. `blocksNl`: alleen als een groep iets niet kan en je een stap noemt. Eén zin die zegt waarom de taak zonder dit deel niet af te maken is.
-5. `withoutNl`: alleen als een groep iets niet kan en `step` `null` is. Eén zin die zegt hoe de kerntaken zonder dit deel nog lukken.
+4. `blocksNl`: alleen als een groep iets niet kan en er een stap telt. Eén zin die zegt waarom de taak zonder dit deel niet af te maken is.
+5. `withoutNl`: alleen als een groep iets niet kan en er geen stap telt. Eén zin die zegt hoe de kerntaken zonder dit deel nog lukken.
 
 Aan het eind kijk je per kerntaak wat samen tegenhoudt; zie verderop.
 
@@ -68,20 +68,20 @@ Daarna veranderen de kerntaken niet meer. Je past ze niet aan bij een bevinding,
 
 ### De stap bij een bevinding
 
-De kerntaken staan in elk deel onder `coreTasks`. Bij elke bevinding zegt `steps` welke stappen op haar pagina's horen, zoals `"afspraak/formulier"`. Je zoekt dit op en bedenkt het niet. Loop de stappen in die volgorde langs met twee vragen.
+Bij elke bevinding staat onder `steps` welke stappen op haar pagina's horen, zoals `"afspraak/formulier"`; onder `coreTasks` staan hun delen. Je zegt van elke stap, in die volgorde, waar het gebrek zit. De eerste stap die `deel` of `{{onTheWay}}` krijgt, telt, en daarna mag je stoppen. Neem bij elke stap het eerste antwoord dat klopt:
 
-1. Zit het gebrek in een van de delen onder `partsNl` van die stap? Dan is dit de stap, en is `part` dat deel, woord voor woord overgenomen. Het deel is waar de bezoeker iets mee wil, zoals het venster, het formulier of de knop, en niet het ene element in de code. Raakt het gebrek maar een onderdeel naast dat deel, zoals een vinkje dat niet hoeft in hetzelfde formulier, dan is het antwoord nee. Raakt het een van vele stukken inhoud, zoals één afbeelding, één alinea of één document terwijl de rest te gebruiken is, dan ook.
-2. Houdt het gebrek de bezoeker op die pagina's tegen voordat die bij zo'n deel is? Iets wat over de pagina ligt, wat de focus vasthoudt, of wat vanzelf geluid maakt of beweegt, moet de bezoeker eerst voorbij. Dan is dit de stap, en is `part` `"{{onTheWay}}"`. Dat geldt alleen als de hindernis er vanzelf is. Komt ze pas als de bezoeker iets opent wat geen stap nodig heeft, zoals een chat of een uitleg bij een pictogram, dan is het antwoord nee. Kan de bezoeker de hindernis zelf wegdoen en daarna verder, met Escape of met een knop om te sluiten die de bezoeker kan bereiken, dan ook. De pagina opnieuw laden telt niet als wegdoen: de bezoeker verliest wat er al was gedaan, en een hindernis die bij het laden verschijnt, komt terug.
+1. `deel`: het gebrek raakt een deel onder `partsNl` als geheel, of een veld, keuze, tabblad of knop waarmee de bezoeker dat deel gebruikt of de inhoud ervan opent. Wat zo'n veld of knop als antwoord geeft, hoort bij het deel. Zet het deel in `part`, woord voor woord.
+2. `{{onTheWay}}`: het gebrek houdt de bezoeker op die pagina's tegen voordat die bij zo'n deel is: iets wat over de pagina ligt, de focus vasthoudt, of vanzelf geluid maakt of beweegt. Dit is het antwoord niet als de bezoeker de hindernis zelf kan wegdoen, met Escape of met een knop die te bereiken is, en ook niet als ze pas komt na het openen van iets wat geen stap nodig heeft, zoals een chat. De pagina opnieuw laden telt niet als wegdoen.
+3. `stuk`: het gebrek raakt één stuk inhoud, zoals een video, een afbeelding, een alinea of een document, en de rest van het deel is voor de groep te gebruiken. Een video bij een bericht dat ook tekst heeft, is zo'n stuk.
+4. `ernaast`: al het andere, zoals een vinkje dat niet hoeft in hetzelfde formulier. Dat een gebrek op een belangrijke pagina staat, is niet genoeg voor `deel`.
 
-De eerste stap met een ja is het antwoord. Noemt de bevinding meer plekken, dan is één plek met een ja genoeg.
+`"all"` staat altijd vooraan: elke kerntaak tegelijk. Dat is `deel` bij een deel onder `everywhereNl`, `{{onTheWay}}` als het gebrek de bezoeker op elke pagina of op de startpagina tegenhoudt, en anders `ernaast`.
 
-Geldt het voor elke kerntaak, dan is `step` `"all"`: het gebrek zit in een deel onder `everywhereNl`, en `part` is dat deel, of het houdt de bezoeker op elke pagina of op de startpagina tegen, en `part` is `"{{onTheWay}}"`.
+Je antwoord zegt waar het gebrek zit, niet hoe zwaar het weegt. `stuk` en `ernaast` geven dezelfde ernst: denk over dat verschil niet na.
 
-Is het antwoord overal nee, dan is `step` `null` en laat je `part` weg. Dat een gebrek op een belangrijke pagina staat, is niet genoeg. De stap zegt waar het gebrek zit, niet hoe zwaar het weegt: kies hem ook als het een groep alleen extra moeite kost, en laat hem niet weg omdat het gevolg je te zwaar lijkt.
+Kan een groep iets niet (`cannot`) en telt er een stap, dan komt de bevinding op de hoogste trede en bovenaan het rapport: daar staat dat deze groep de taak niet kan afmaken. Schrijf daarom in `blocksNl` waarom de taak zonder dit deel niet af te maken is.
 
-Kan een groep iets niet (`cannot`) en noem je een stap, dan komt de bevinding op de hoogste trede en bovenaan het rapport: daar staat dat deze groep de taak niet kan afmaken. Schrijf daarom in `blocksNl` waarom de taak zonder dit deel niet af te maken is.
-
-Is `step` `null` bij een groep die iets niet kan, schrijf dan in `withoutNl` hoe de kerntaken zonder dit deel nog lukken: "Zonder het filter is de lijst met documenten nog van boven naar beneden te doorlopen." Weet je niet of er een andere weg naar dezelfde taak is, zoals hetzelfde formulier op een webpagina, kies dan op wat er staat en noem het in `unsureNl`.
+Telt er geen stap bij een groep die iets niet kan, schrijf dan in `withoutNl` hoe de kerntaken zonder dit deel nog lukken: "Zonder het filter is de lijst met documenten nog van boven naar beneden te doorlopen." Weet je niet of er een andere weg naar dezelfde taak is, zoals hetzelfde formulier op een webpagina, kies dan op wat er staat en noem het in `unsureNl`.
 
 ## Het gevolg
 
@@ -93,13 +93,14 @@ Kies per groep één van de drie.
 
 ## Vaste gevallen
 
-Bij gebreken die vaak voorkomen ligt het gevolg vast, zodat hetzelfde gebrek elke keer hetzelfde weegt. Elk deel van de invoer heeft onder `cases` de gevallen die bij de criteria in dat deel horen. `cases` bij een bevinding zegt welke daarvan voor haar kunnen gelden. `whenNl` zegt wanneer een geval past, `groups` wat er dan met welke groep gebeurt, en `whyNl` waarom.
+Bij gebreken die vaak voorkomen ligt het gevolg vast, zodat hetzelfde gebrek elke keer hetzelfde weegt. Welk geval een bevinding is, kies je niet zelf. Je beantwoordt vragen over wat de bevinding zegt, en de antwoorden leiden naar één geval. Elk deel van de invoer heeft onder `questions` de vragen en onder `cases` de gevallen die bij de criteria in dat deel horen. `groups` zegt wat er met welke groep gebeurt, en `whyNl` waarom.
 
-1. Lees de bevinding en zoek het geval waarvan `whenNl` klopt met wat zij zelf zegt. Passen er twee, neem dan het geval met het zwaarste gevolg, en bij gelijk gevolg het eerste in de lijst.
-2. Zet het `id` in `case` en neem voor de groepen onder `groups` precies dat gevolg over. Staat er een groep bij die de norm bij dit criterium niet noemt, dan hoort ze er toch bij; `whyGroupNl` hoeft dan niet. Is `groups` leeg, dan hindert de afwijking geen groep.
-3. Loop daarna de andere groepen onder `criterion.groups` af. Die wegen nooit zwaarder dan het zwaarste gevolg van het geval.
+1. Begin bij de vraag die `firstQuestion` bij de bevinding noemt. Loop haar `answers` van boven naar beneden langs en neem het eerste antwoord waarvan `whenNl` klopt met wat de bevinding zelf zegt. Heeft het antwoord een `next`, beantwoord dan die vraag. Heeft het een `case`, dan ben je er.
+2. Staat bij een antwoord `quote`, dan geldt het alleen als de bevinding het zelf zegt. Neem dan de woorden waaruit dat blijkt letterlijk over uit `titleNl`, `observedNl` of `impactNl`, minstens twee. Staan die woorden er niet, dan klopt het antwoord niet en kijk je naar het volgende.
+3. Zet elke vraag met je antwoord in `answers`, in de volgorde waarin je ze tegenkwam, en neem voor de groepen onder `groups` van het geval precies dat gevolg over. Staat er een groep bij die de norm bij dit criterium niet noemt, dan hoort ze er toch bij; `whyGroupNl` hoeft dan niet. Is `groups` leeg, dan hindert de afwijking geen groep.
+4. Loop daarna de andere groepen onder `criterion.groups` af. Die wegen nooit zwaarder dan het zwaarste gevolg van het geval.
 
-Past er geen geval, dan is `case` `null` en zeg je in `whyNoCaseNl` wat er in de bevinding anders is. Dat een gevolg uit een geval je te zwaar of te licht lijkt, is geen reden. Heeft een bevinding geen `cases`, laat `case` dan weg en kies het gevolg met de drie omschrijvingen hierboven en de regels hieronder.
+Beantwoord de vragen voordat je over het gevolg nadenkt, en verander een antwoord niet omdat het gevolg je te zwaar of te licht lijkt. Staat er bij je laatste antwoord `"case": null`, zeg dan in `whyNoCaseNl` waar de bevinding over gaat. Heeft een bevinding geen `firstQuestion`, laat `answers` dan weg. In beide gevallen kies je het gevolg met de drie omschrijvingen hierboven en de regels hieronder.
 
 Bij iets wat voor iedereen misgaat (`everyone`) is een functie die niet werkt `cannot`. Treft hetzelfde een groep zwaarder, noem die groep er dan apart bij met haar eigen, zwaardere gevolg. Een groep met hetzelfde of een lichter gevolg dan `everyone` noem je niet apart. Komt alleen wie op een bepaalde manier bedient het tegen, zoals bij een link om naar de inhoud te springen, noem dan die groepen en niet `everyone`.
 
@@ -109,7 +110,7 @@ Bij iets wat voor iedereen misgaat (`everyone`) is een functie die niet werkt `c
 2. **De grootte van een groep telt niet.** Of het veel of weinig mensen zijn, staat nergens in je antwoord. De controle weigert woorden als "niemand", "randgeval", "bijzaak" en "valt mee".
 3. **Moeite is een gevolg.** Een extra toets, een woord dat verkeerd wordt uitgesproken, een veld dat met de hand moet worden ingevuld: dat is `effort`, niet niets. Voor wie met een schakelaar werkt of moeilijk typt, is elke stap werk.
 4. **Onzekerheid is een gevolg.** Blijkt iets pas bij de volgende toets of door verder te lezen, dan is dat `effort`, niet niets. Moet de bezoeker opnieuw beginnen, naar een andere pagina of de hele pagina doorzoeken, dan is het `detour`. Een paar toetsen terug is `effort`.
-5. **Wat de bezoeker belangrijk vindt, bepaal jij niet.** Schrijf niet dat een functie er weinig toe doet. Heeft de bezoeker het deel niet nodig voor een kerntaak, dan zeg je dat met `step: null` en met niets anders. Het gevolg voor de groep blijft wat het is: wie een filter niet kan bedienen, kan dat filter niet gebruiken (`cannot`), ook als de lijst zonder filter te doorlopen is.
+5. **Wat de bezoeker belangrijk vindt, bepaal jij niet.** Schrijf niet dat een functie er weinig toe doet. Heeft de bezoeker het deel niet nodig voor een kerntaak, dan zeg je dat onder `steps` en nergens anders. Het gevolg voor de groep blijft wat het is: wie een filter niet kan bedienen, kan dat filter niet gebruiken (`cannot`), ook als de lijst zonder filter te doorlopen is.
 6. **Verzin geen gevolg.** Je hebt de pagina niet gezien en geen hulpsoftware gehoord. Schrijf alleen wat uit de bevinding blijkt, en zet alleen tussen aanhalingstekens wat letterlijk in de bevinding staat: de controle weigert een aanhaling die daar niet staat. Schrijf dus niet wat een schermlezer "zegt" als de bevinding dat niet meldt. Hangt je keuze af van een feit dat er niet staat (heeft het venster wel een naam, staat dezelfde tekst ook elders), kies dan op wat er wel staat en noem het ontbrekende feit in `unsureNl`.
 7. **Geen groep gehinderd.** Het komt voor dat een afwijking voor geen enkele groep iets verandert: wie de zichtbare tekst van een link uitspreekt, bereikt de link ook als er in de verborgen naam een letter ontbreekt. Dan is `affected` leeg en staan alle groepen onder `unaffected`. De bevinding blijft een bevinding en blijft in de lijst. Bij een criterium met een gemeten grens (contrast, de grootte van een aanwijsgebied, flitsen) kan dit niet: de norm zegt daar zelf waar de hinder begint.
 8. **Het zwaarste gevolg per groep.** Een groep staat één keer bij een bevinding, met het zwaarste gevolg dat de bevinding laat zien.
@@ -128,7 +129,7 @@ Wees hier even streng als bij `blocksNl`. Alleen bevindingen die de bezoeker op 
 De {{findings}} bevindingen zijn verdeeld over {{partCount}} delen. Je krijgt het volgende deel pas als je antwoord op de vorige klopt. Zo hoef je nooit over alle bevindingen tegelijk na te denken: doe je dat wel, dan is je beurt vol voordat er iets is opgeschreven.
 
 1. Draai eerst de controle van stap 4. Liggen de kerntaken nog niet vast, dan zegt ze dat. Leg ze dan vast zoals hierboven staat, schrijf ze naar `{{parts}}/kerntaken.json` en draai de controle opnieuw. Had een eerdere agent zijn delen af, dan legt ze het volgende voor je klaar. Kijk daarna welke delen er al zijn, in `{{input}}` (`deel-01.json`, `deel-02.json`) en in `{{parts}}`. Een eerdere agent kan halverwege zijn gestopt. Wat die schreef, blijft staan: jij gaat verder.
-2. Lees het laatste deel in `{{input}}` (JSON) helemaal. `part` en `of` zeggen het hoeveelste deel het is en hoeveel er zijn. Onder `site` staat wat de site is en wat een bezoeker er kan doen. Onder `pages` staan de pagina's bij hun label, onder `documents` de documenten. Onder `places` staat elke plek met haar bevindingen: nummer, criterium met de groepen die de norm daarbij noemt, de volledige tekst, de stappen op haar pagina's en de vaste gevallen die kunnen gelden.
+2. Lees het laatste deel in `{{input}}` (JSON) helemaal. `part` en `of` zeggen het hoeveelste deel het is en hoeveel er zijn. Onder `site` staat wat de site is en wat een bezoeker er kan doen. Onder `pages` staan de pagina's bij hun label, onder `documents` de documenten. Onder `places` staat elke plek met haar bevindingen: nummer, criterium met de groepen die de norm daarbij noemt, de volledige tekst, de stappen op haar pagina's en de vraag waarmee je begint.
 3. Weeg de bevindingen van dat deel en schrijf ze als JSON naar het bestand met dezelfde naam in `{{parts}}`.
 4. Controleer met: `{{check}}`
    Meldt die controle fouten, herstel ze in het deel dat ze noemt, zoals `deel-03.json findings[4]`, en controleer opnieuw. Klopt alles, dan legt ze het volgende deel klaar en zegt ze waar het staat. Ga dan terug naar stap 2. Na elke {{partsPerAgent}} delen zegt ze dat je moet stoppen: een nieuwe agent gaat dan verder, en jouw werk is klaar. Het volgende deel komt er pas als die agent is gestart, dus opnieuw controleren helpt niet.
@@ -138,18 +139,7 @@ Je bent pas klaar als de controle zegt dat de weging af is of dat je moet stoppe
 
 {{workRules}}
 
-De controle weigert een antwoord waarin:
-
-- een bevinding uit een deel ontbreekt, twee keer staat of in een ander deel staat;
-- een groep, een gevolg, een stap of een deel van een stap niet bestaat;
-- een groep die de norm bij het criterium noemt ontbreekt, of onder `affected` en onder `unaffected` staat;
-- een groep een ander gevolg krijgt dan het vaste geval geeft, of zwaarder weegt dan dat geval;
-- `case` ontbreekt bij een bevinding met `cases`, of `whyNoCaseNl` bij `case` `null`;
-- een groep die de norm bij het criterium niet noemt en het vaste geval ook niet, geen `whyGroupNl` heeft;
-- `blocksNl` ontbreekt bij een groep die iets niet kan bij een stap, of `withoutNl` bij een groep die iets niet kan zonder stap;
-- naast `everyone` een groep staat met hetzelfde of een lichter gevolg;
-- een tekst een groep klein of onbelangrijk noemt;
-- iets tussen aanhalingstekens staat wat niet letterlijk in de invoer bij die bevinding staat.
+De controle zegt bij elke fout wat er mis is. Je hoeft je antwoord dus niet eerst zelf langs alle regels te leggen: schrijf het op en laat het controleren.
 
 ## Vorm van het antwoord
 
@@ -160,9 +150,12 @@ Elke bevinding uit een deel staat precies één keer in het antwoord op dat deel
   "findings": [
     {
       "finding": "SITE-1.4.10-1a2b",
-      "step": "afspraak/inloggen",
+      "steps": { "all": "ernaast", "afspraak/inloggen": "deel" },
       "part": "de knop Inloggen",
-      "case": "weg-maar-elders-te-vinden",
+      "answers": [
+        { "question": "smal-scherm", "answer": "weg" },
+        { "question": "wat-valt-weg", "answer": "staat-elders", "quote": "op de pagina Contact staat de knop wel" }
+      ],
       "affected": [
         {
           "group": "low-vision",
@@ -173,9 +166,12 @@ Elke bevinding uit een deel staat precies één keer in het antwoord op dat deel
     },
     {
       "finding": "SITE-4.1.2-5e6f",
-      "step": "afspraak/formulier",
+      "steps": { "all": "ernaast", "afspraak/formulier": "deel" },
       "part": "de velden voor datum en tijd",
-      "case": "veld-zonder-naam",
+      "answers": [
+        { "question": "naam-rol-waarde", "answer": "veld" },
+        { "question": "veld-voorgelezen", "answer": "niet" }
+      ],
       "blocksNl": "Zonder de namen weet de bezoeker niet welk veld de datum en welk de tijd vraagt, en zonder die twee is er geen afspraak.",
       "affected": [
         {
@@ -193,8 +189,8 @@ Elke bevinding uit een deel staat precies één keer in het antwoord op dat deel
     },
     {
       "finding": "SITE-2.1.1-7a8b",
-      "step": null,
-      "case": "niet-te-bedienen-met-toetsenbord",
+      "steps": { "all": "ernaast", "opzoeken/lezen": "ernaast" },
+      "answers": [{ "question": "toetsenbord", "answer": "ja", "quote": "slaat de focus over" }],
       "withoutNl": "Zonder het filter is de lijst met documenten nog van boven naar beneden te doorlopen.",
       "affected": [
         {
@@ -215,8 +211,8 @@ Elke bevinding uit een deel staat precies één keer in het antwoord op dat deel
     },
     {
       "finding": "SITE-2.5.3-3c4d",
-      "step": null,
-      "case": "naam-bijna-gelijk",
+      "steps": { "all": "ernaast", "opzoeken/lezen": "ernaast" },
+      "answers": [{ "question": "naam-en-tekst", "answer": "bijna-gelijk" }],
       "affected": [],
       "unaffected": [
         { "group": "limited-manipulation", "sameNl": "Ze zeggen de tekst die op de link staat. De naam van de link begint met dezelfde woorden, dus de link gaat open." },
@@ -236,12 +232,13 @@ Elke bevinding uit een deel staat precies één keer in het antwoord op dat deel
 }
 ```
 
-- `step`: een van de stappen onder `steps` bij de bevinding, `"all"` voor elke kerntaak, of `null`.
-- `part`: het deel van die stap, woord voor woord, of `"{{onTheWay}}"`. Alleen als `step` niet `null` is.
-- `case`: het `id` van het vaste geval, of `null` met `whyNoCaseNl`. Laat het weg als de bevinding geen `cases` heeft.
+- `steps`: per stap onder `steps` bij de bevinding, in die volgorde, `"stuk"`, `"deel"`, `"{{onTheWay}}"` of `"ernaast"`. Na de eerste stap met `"deel"` of `"{{onTheWay}}"` mag je stoppen: die telt.
+- `part`: het deel van de stap die telt, woord voor woord. Alleen als daar `"deel"` staat.
+- `answers`: per vraag het `id` van de vraag en van het antwoord, en `quote` alleen bij een antwoord waar `quote` bij staat. Laat het weg als de bevinding geen `firstQuestion` heeft.
+- `whyNoCaseNl`: alleen als de antwoorden naar geen vast geval leiden.
 - `affected`: de groepen die de bevinding hindert, elk met `group`, `consequence` en `textNl`.
-- `blocksNl`: alleen als een groep iets niet kan (`cannot`) en `step` een stap of `"all"` is. Laat het anders weg.
-- `withoutNl`: alleen als een groep iets niet kan (`cannot`) en `step` `null` is. Laat het anders weg.
+- `blocksNl`: alleen als een groep iets niet kan (`cannot`) en er een stap telt. Laat het anders weg.
+- `withoutNl`: alleen als een groep iets niet kan (`cannot`) en er geen stap telt. Laat het anders weg.
 - `whyGroupNl`: alleen bij een groep die de norm bij het criterium niet noemt en het vaste geval ook niet.
 - `unaffected`: elke andere groep onder `criterion.groups`, met `group` en `sameNl`.
 - `unsureNl`: alleen als je keuze afhangt van een feit dat niet in de invoer staat.

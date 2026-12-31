@@ -572,6 +572,42 @@ const asked = (policy: Policy, ...argv: string[]): string => {
   return "refusedNl" in decision ? decision.refusedNl : "ja";
 };
 
+test("een commando uit een map die de agent niet mag lezen telt vanaf de run, met dezelfde grenzen", () => {
+  const policy = policyOf();
+  const run = policy.run!;
+  const from = (cwd: string | null, ...argv: string[]) => decide(policy, { argv, cwd, env: {} }, { outside: (path) => path });
+  assert.deepEqual(from(null, "audit", "check-weigh", "--run", run), { argv: ["audit", "check-weigh", "--run", run], cwd: run });
+  assert.deepEqual(from(null, "audit", "check-weigh", "--run", run), from(dirname(run), "audit", "check-weigh", "--run", run), "zoals uit de map boven de run");
+  for (const path of ["..", "/", join(run, "..", "andere-run"), "../andere-run"]) assert.ok("refusedNl" in from(null, "audit", "check-weigh", "--run", path), path);
+  assert.ok("refusedNl" in from(null, "audit", "sign", "--run", run));
+});
+
+test("node stuurt een commando ook door als het de eigen map niet kan lezen", async (t) => {
+  const dir = realpathSync(tempDir("grens-map-"));
+  const socket = join(dir, "loep.sock");
+  let received = "";
+  const server = createServer((connection) => {
+    connection.on("data", (data) => {
+      received += data.toString();
+      if (received.endsWith("\n")) connection.end(`${JSON.stringify({ code: 7 })}\n`);
+    });
+  });
+  t.after(() => server.close());
+  server.listen(socket);
+  await once(server, "listening");
+  // A folder that is gone gives the same error as one behind the fence: process.cwd() throws.
+  const gone = join(dir, "weg");
+  mkdirSync(gone);
+  const relay = join(repoRoot, "toolbox", "src", "harness", "fence", "relay.ts");
+  const script = `process.chdir(${JSON.stringify(gone)}); (await import("node:fs")).rmdirSync(${JSON.stringify(gone)}); process.exitCode = await (await import(${JSON.stringify(relay)})).relay(${JSON.stringify(socket)}, ["audit", "check-weigh"]);`;
+  const child = spawn(process.execPath, ["--input-type=module", "--eval", script], { cwd: dir, stdio: ["ignore", "ignore", "pipe"] });
+  let errors = "";
+  child.stderr.on("data", (data) => (errors += data));
+  const [code] = await once(child, "close");
+  assert.equal(code, 7, errors);
+  assert.deepEqual(JSON.parse(received), { argv: ["audit", "check-weigh"], cwd: null, env: {} });
+});
+
 test("een agent met één taak mag zijn sessie en zijn controle draaien, en niets waarmee hij verder komt", () => {
   const policy = policyOf();
   const run = policy.run!;
