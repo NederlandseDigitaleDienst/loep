@@ -503,13 +503,16 @@ export function weighingInput(evaluation: Evaluation): Record<string, unknown> {
 }
 
 /**
- * How many findings the step gets at a time. With ten, vlam-code-vast thought for up to 28,123 tokens about one part,
- * and its answer ends at 32,000.
+ * How many findings the step gets at a time. The answer of vlam-code-vast ends at 32,000 tokens, thinking included.
+ * With six findings and the questions to a fixed case it spent about 28,000 of them on the first part of an agent
+ * (the median) and 10,000 to 18,000 on the parts after it, and 13 of 37 agents ran out before they had answered.
+ * With three it was 1 of 35.
  */
-export const PART_MAX = 6;
+export const PART_MAX = 3;
 /**
  * After how many parts a new agent goes on. Everything an agent read and wrote stays in its conversation: 56 to 117
- * findings took one agent to 183,000 and 200,000 of the 240,000 tokens that fit.
+ * findings took one agent to 183,000 and 200,000 of the 240,000 tokens that fit. With twelve parts of three, opencode cut the conversation
+ * short at about 208,000 in four of twelve agents, after nine to eleven parts, and the task itself is in what it cuts.
  */
 export const PARTS_PER_AGENT = 6;
 
