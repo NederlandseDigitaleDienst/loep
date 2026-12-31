@@ -225,3 +225,10 @@ test("a candidate from another criterion is decided, or passed on with the passa
   // A candidate of the walk was placed here by nobody.
   assert.doesNotMatch(problems("otherCriterion", "Dat hoort bij 2.4.3.", { ...context({ id: "P03-K01", support: "bekeken" }, "2.4.11"), procedureText }), /placed here/);
 });
+
+test("a verdict without a list of findings is refused with what is missing, whatever its outcome", () => {
+  for (const outcome of ["passed", "cantTell"]) {
+    const { findings: _findings, ...without } = { ...pass(["b-1-0001", "b-1-0002"]), outcome };
+    assert.match(validateJudgeVerdict(without, context(SIDES)).join("\n"), /findings is missing: list the findings, or give an empty list/);
+  }
+});
