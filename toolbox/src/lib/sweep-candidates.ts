@@ -257,7 +257,7 @@ export function clickableCandidates(run: RunData): SweepCandidate[] {
     where: `${names.slice(0, 20).join(", ")}${texts.size > 0 ? ` (${quotedNl([...texts])})` : ""} op ${pagesNl([...pages])}`,
     ...(places.size > 1 ? { places: [...places].slice(0, 40) } : {}),
     evidence,
-    noteNl: "Dit reageert op een klik en is in de code geen knop, link of veld. Dat is een aanwijzing, nog geen gebrek: het kan ook een laag, een omhulsel of een lijst met losse onderdelen zijn. Ga na wat een klik doet en welke rol en naam het heeft (stap 13). Is het een gebrek, dan noemt de bevinding dit onderdeel in locations, ook als ze meer onderdelen samenneemt.",
+    noteNl: "Dit reageert op een klik en is in de code geen knop, link of veld. Dat is een aanwijzing, nog geen gebrek: een omhulsel om een echte link of knop is geen gebrek, en een laag of het beeld van een video ook niet als een knop met rol en naam hetzelfde doet. Het kan ook een lijst met losse onderdelen zijn. Ga na wat een klik doet en welke rol en naam het heeft (stap 13). Is het een gebrek, dan noemt de bevinding dit onderdeel in locations, ook als ze meer onderdelen samenneemt.",
     support: "gemeten",
     locatedOn: [...pages],
   }));
