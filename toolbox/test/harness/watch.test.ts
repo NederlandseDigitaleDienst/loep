@@ -41,7 +41,9 @@ function watching(env: NodeJS.ProcessEnv, args: string[] = []): Watcher {
 
 /** Wait for a line the watch should have written, and fail with what it wrote instead. */
 async function until(watcher: Watcher, text: string): Promise<void> {
-  for (let attempt = 0; attempt < 300; attempt++) {
+  // Starting the watch takes about two seconds on an idle machine, and more than three on a busy runner.
+  const deadline = Date.now() + 60_000;
+  while (Date.now() < deadline) {
     if (watcher.output().includes(text)) return;
     await new Promise((done) => setTimeout(done, 10));
   }
