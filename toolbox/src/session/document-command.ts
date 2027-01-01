@@ -6,7 +6,7 @@ import { PNG } from "pngjs";
 import { Bounds } from "../instruments/documents/bounds.ts";
 import { renderPage } from "../instruments/documents/pdf.ts";
 import { readJson } from "../lib/canonical.ts";
-import { charsetNoteNl, KIND_NAME_NL, loadDocuments, originalPath, pagesOfOption, PAGES_AT_ONCE, pagesToLookAt, type DocumentData, type PdfColours, type PdfTextContrast, type SampleDocument } from "../lib/documents.ts";
+import { charsetNoteNl, type DocumentField, formatNotSaid, KIND_NAME_NL, loadDocuments, originalPath, pagesOfOption, PAGES_AT_ONCE, pagesToLookAt, type DocumentData, type PdfColours, type PdfTextContrast, type SampleDocument } from "../lib/documents.ts";
 import { contrastRatio, floorRatio, type Rgb } from "../lib/contrast.ts";
 import { UsageError, type Options, type Outcome } from "./commands.ts";
 import type { Images } from "./observations.ts";
@@ -48,6 +48,13 @@ export function tagsOfPage(tree: string, page: number): string[] {
 
 const rgbOf = (hex: string): Rgb => [1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16)) as Rgb;
 const cut = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max)}\n(+${text.length - max} tekens; zie het bestand)` : text);
+
+/** A field on a line: what a visitor sees, what assistive technology gets, and what stands out. */
+const fieldLine = (field: DocumentField): string => {
+  if (!field.kind) return `${field.type} ${field.id}: ${field.name ?? "(geen naam)"}`;
+  const notes = [field.hidden && "verborgen", field.required && (field.requiredNotSaid ? "verplicht, staat er niet bij" : "verplicht"), field.readOnly && "alleen lezen", field.check?.asks && `vraagt ${field.check.asks.join(", ")}${formatNotSaid(field) ? ", staat er niet bij" : ""}`, field.tag === null && "zonder tag", field.looksLikeCheckbox && "ziet eruit als een vakje om aan te kruisen", field.onlyOnMouse && `script alleen bij ${field.onlyOnMouse.join(", ")}`].filter(Boolean);
+  return `pagina ${field.page ?? "?"}, ${field.kind} ${field.id}: naam ${field.name === null ? "(geen)" : `"${field.name.slice(0, 80)}"`}, in beeld ${field.labelNotMeasured ? "niet gemeten" : field.label ? `"${field.label.slice(0, 80)}"` : "(geen tekst)"}${notes.length > 0 ? ` (${notes.join("; ")})` : ""}`;
+};
 
 /** One combination of colours on a line. */
 const contrastLine = (row: PdfTextContrast): string => `pagina ${row.pages.slice(0, 8).join(", ")}${row.pages.length > 8 ? ", ..." : ""}: "${row.examples[0]?.text ?? ""}" (${row.foreground} op ${row.background ?? "een ongelijke achtergrond"}, ${row.ratio === null ? `${row.examples[0]?.worstRatio ?? "?"} tot ${row.examples[0]?.bestRatio ?? "?"}` : row.ratio}:1, nodig ${row.required}:1${row.reasonNl ? `; ${row.reasonNl}` : ""})`;
@@ -147,6 +154,7 @@ export async function documentOutcome(runDir: string, args: string[], options: O
         page,
         ...(tables.length > 0 ? { tables } : {}),
         ...(looksLikeHeading.length > 0 ? { looksLikeHeading } : {}),
+        ...(facts.fields.some((entry) => entry.page === page) ? { fields: facts.fields.filter((entry) => entry.page === page).map(fieldLine) } : {}),
         ...(without && facts.pdf?.tagged ? { withoutTag: without } : {}),
         ...(facts.pdf?.colours ? coloursOf(facts.pdf.colours, page) : {}),
         order: facts.pdf?.pageText.find((entry) => entry.page === page)?.order ?? null,
@@ -209,6 +217,7 @@ export async function documentOutcome(runDir: string, args: string[], options: O
       tables: facts.tables.filter((entry) => entry.page === page),
       links: facts.links.filter((entry) => entry.page === page),
       fields: facts.fields.filter((entry) => entry.page === page),
+      ...(facts.pdf?.forms ? { choices: facts.pdf.forms.groups.filter((entry) => entry.page === page), tabOrder: facts.pdf.forms.tabOrder.find((entry) => entry.page === page) ?? null } : {}),
       ...(facts.pdf ? { text: facts.pdf.pageText.find((entry) => entry.page === page) ?? null } : {}),
       ...(facts.pdf?.colours ? coloursOf(facts.pdf.colours, page) : {}),
       ...(facts.pdf?.unreadableText?.pages.some((entry) => entry.page === page) ? { textThatCannotBeRead: facts.pdf.unreadableText.pages.find((entry) => entry.page === page) } : {}),
@@ -275,7 +284,7 @@ export async function documentOutcome(runDir: string, args: string[], options: O
       ...(facts.pdf?.visualHeadings ? { linesThatLookLikeAHeading: first(facts.pdf.visualHeadings.notTagged.map((line) => `pagina ${[line.page, ...(line.alsoOn ?? [])].join(", ")}: "${line.text}" (tag ${line.tag}, ${line.timesBodySize} keer zo groot als de lopende tekst${line.bold ? ", vet" : ""})`), 25) } : {}),
       tables: first(facts.tables.map((table) => `${table.page !== null ? `${unit} ${table.page}: ` : ""}${table.rows ?? "?"} rijen, ${table.hasHeader ? `${table.headerCells} kopcellen` : "geen kopcellen"}; eerste rij: ${table.firstRow.join(" | ").slice(0, 100)}`), 15),
       links: first(facts.links.map((link) => `${link.text || "(geen tekst)"}${link.href ? ` -> ${link.href.slice(0, 80)}` : ""}`), 25),
-      ...(facts.fields.length > 0 ? { fields: first(facts.fields.map((field) => `${field.type} ${field.id}: ${field.name ?? "(geen naam)"}`), 25) } : {}),
+      ...(facts.fields.length > 0 ? { fields: first(facts.fields.map(fieldLine), 40) } : {}),
       ...(facts.office ? { paragraphsThatLookLikeAHeading: first(facts.office.fakeHeadings.map((entry) => entry.text), 15), lists: facts.office.lists, ...(facts.office.slides ? { slideTitles: first(facts.office.slides.map((slide) => `${slide.slide}: ${slide.title ?? "(geen titel)"}`), 40) } : {}), ...(facts.office.sheets ? { sheetList: facts.office.sheets.map((sheet) => `${sheet.name}: ${sheet.headerRowDefined ? "kopregel vastgelegd" : "geen kopregel vastgelegd"}; eerste rij: ${sheet.firstRow.join(" | ").slice(0, 100)}`) } : {}), partsWithOwnLanguage: first(facts.office.languageParts, 8) } : {}),
       ...(facts.image ? { picture: facts.image } : {}),
       ...(facts.plain ? { plainText: { format: facts.plain.format, contentType: facts.plain.contentType, charset: facts.plain.charset ?? "(geen)", validUtf8: facts.plain.validUtf8, lines: facts.plain.lines, ...(charsetNoteNl(facts.plain) ? { charsetNote: charsetNoteNl(facts.plain) } : {}) } } : {}),

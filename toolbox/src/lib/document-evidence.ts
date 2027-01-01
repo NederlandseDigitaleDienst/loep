@@ -1,4 +1,4 @@
-import { charsetNoteNl, headersUnclear, PAGES_PER_DOCUMENT, PAGES_PER_RUN, pagesForColour, pagesToCompare, shareOut, IMAGE_LANGUAGE_NOT_APPLICABLE_NL, IMAGE_TITLE_NOT_APPLICABLE_NL, KIND_NAME_NL, PLAIN_LANGUAGE_NOT_APPLICABLE_NL, pagesToLookAt, PLAIN_TITLE_NOT_APPLICABLE_NL, type DocumentFacts, type PdfColours } from "./documents.ts";
+import { charsetNoteNl, FORM_CRITERIA, formatNotSaid, isFillable, pagesForForm, headersUnclear, PAGES_PER_DOCUMENT, PAGES_PER_RUN, pagesForColour, pagesToCompare, shareOut, IMAGE_LANGUAGE_NOT_APPLICABLE_NL, IMAGE_TITLE_NOT_APPLICABLE_NL, KIND_NAME_NL, PLAIN_LANGUAGE_NOT_APPLICABLE_NL, pagesToLookAt, PLAIN_TITLE_NOT_APPLICABLE_NL, type DocumentFacts, type DocumentField, type PdfColours } from "./documents.ts";
 import type { RunData } from "./rundata.ts";
 
 /**
@@ -146,7 +146,7 @@ const structure: Part = (facts, room) => ({
   tables: { total: inAll(facts.pdf?.counts.tables, facts.tables.length), withoutHeader: inAll(facts.pdf?.counts.tablesWithoutHeader, facts.tables.filter((table) => !table.hasHeader).length), // What has to be looked at first: the list stops at a limit.
     rows: capped([...facts.tables].sort((a, b) => Number(a.hasHeader) - Number(b.hasHeader) || Number(headersUnclear(b)) - Number(headersUnclear(a))).map((table) => (headersUnclear(table) ? { ...table, headersUnclear: true } : table)), facts.pdf?.counts.tables) },
   ...(facts.office ? { paragraphsThatLookLikeAHeading: capped(facts.office.fakeHeadings), lists: facts.office.lists, ...(facts.office.slides ? { slidesWithoutTitle: facts.office.slides.filter((slide) => !slide.title).map((slide) => slide.slide), slides: facts.office.slides.length } : {}), ...(facts.office.sheets ? { sheets: facts.office.sheets } : {}) } : {}),
-  fields: { total: inAll(facts.pdf?.counts.fields, facts.fields.length), withoutName: inAll(facts.pdf?.counts.fieldsWithoutName, facts.fields.filter((field) => !field.name).length) },
+  fields: { total: inAll(facts.pdf?.counts.fields, facts.fields.length), withoutName: inAll(facts.pdf?.counts.fieldsWithoutName, facts.fields.filter((field) => !field.name && !field.hidden).length) },
 });
 
 const order: Part = (facts, room) => ({
@@ -178,25 +178,84 @@ const headings: Part = (facts, room) => ({
 
 const language: Part = (facts) => ({ language: facts.language, partsWithOwnLanguage: capped(facts.pdf?.languageParts ?? facts.office?.languageParts ?? []), ...(facts.plain ? { languageProperty: false, notApplicableNl: PLAIN_LANGUAGE_NOT_APPLICABLE_NL } : facts.image ? { languageProperty: false, notApplicableNl: IMAGE_LANGUAGE_NOT_APPLICABLE_NL } : {}) });
 
-const nameRoleValue: Part = (facts) => ({
-  fields: { total: inAll(facts.pdf?.counts.fields, facts.fields.length), withoutName: capped(facts.fields.filter((field) => !field.name), facts.pdf?.counts.fieldsWithoutName), withName: capped(facts.fields.filter((field) => field.name)) },
-  ...(facts.pdf ? { tagged: facts.pdf.tagged, encryption: facts.pdf.encryption, linkAnnotationsOnPages: facts.pdf.linkAnnotations, linksInTags: facts.pdf.counts.links + facts.pdf.nestedLinks, nestedLinks: facts.pdf.nestedLinks } : {}),
+/** Of a field what bears on a criterion, without what is not there. */
+const fieldRow = (field: DocumentField, keys: readonly (keyof DocumentField)[]): Record<string, unknown> => Object.fromEntries((["page", "kind", "label", ...keys] as const).filter((key) => field[key] !== undefined).map((key) => [key, field[key]]));
+/** The rows somebody has to judge first. */
+const first = (rows: readonly DocumentField[], odd: (field: DocumentField) => boolean): DocumentField[] => [...rows].sort((a, b) => Number(odd(b)) - Number(odd(a)));
+
+/** What the criteria on forms need of a pdf. Nothing was filled in and nothing was sent: it is all read from the file. */
+const form = (criterion: string, measured: (facts: DocumentFacts, room: Room) => Record<string, unknown>): Part => (facts, room) => {
+  if (facts.office) return { formExamined: false, formNote: "Formulieren in een kantoorbestand zijn niet gelezen. Dit is een grens van loep, geen goedkeuring en geen bevinding." };
+  if (!facts.pdf) return {};
+  if (facts.pdf.forms === undefined) return { formExamined: false };
+  return { formExamined: true, fieldsInTotal: facts.pdf.counts.fields, ...(facts.pdf.forms?.xfa ? { xfa: facts.pdf.forms.xfa } : {}), ...measured(facts, room), pagesToLookAt: capped(pagesForForm(facts, criterion), undefined, PAGES_PER_DOCUMENT) };
+};
+
+const instructions = form("3.3.2", (facts, room) => {
+  const shown = facts.fields.filter(isFillable);
+  const odd = (field: DocumentField): boolean => (field.label === null && !field.labelNotMeasured) || Boolean(field.requiredNotSaid) || formatNotSaid(field);
+  const groups = facts.pdf!.forms?.groups ?? [];
+  return {
+    textAboutRequired: facts.pdf!.forms?.aboutRequired ?? [],
+    fields: capped(first(shown, odd).map((field) => ({ ...fieldRow(field, ["around", "labelNotMeasured", "required", "requiredNotSaid", "maxLength", "value"]), ...(field.label === null ? { name: field.name, id: field.id } : {}), ...(field.check?.asks ? { asks: field.check.asks } : {}), ...(formatNotSaid(field) ? { formatNotSaid: true } : {}) })), undefined, room.texts),
+    choices: capped([...groups].sort((a, b) => Number(a.question !== null) - Number(b.question !== null)).map(({ page, question, questionNotMeasured, options }) => ({ page, question, ...(questionNotMeasured ? { questionNotMeasured } : {}), options }))),
+  };
 });
 
-const PARTS: Record<string, Part> = { "1.1.1": images, "1.3.1": structure, "1.3.2": order, "1.4.1": useOfColour, "1.4.3": textContrast, "1.4.11": graphics, "1.4.5": imagesOfText, "2.4.2": title, "2.4.4": links, "2.4.6": headings, "3.1.1": language, "3.1.2": language, "4.1.2": nameRoleValue };
+const errors = form("3.3.1", (facts, room) => {
+  const own = (field: DocumentField): boolean => field.check?.tells !== undefined && field.check.tells !== "program";
+  const checked = facts.fields.filter((field) => field.check && field.kind !== "button");
+  return {
+    fieldsWithCheck: capped(first(checked, own).map((field) => ({ ...fieldRow(field, ["name", "required"]), ...field.check })), undefined, Math.min(room.texts, 80)),
+    requiredFields: facts.fields.filter((field) => field.required && isFillable(field)).length,
+    buttonsThatSend: capped(facts.fields.filter((field) => field.sends).map((field) => ({ ...fieldRow(field, []), ...field.check }))),
+  };
+});
+
+const keyboardUse = form("2.1.1", (facts) => ({
+  onlyOnMouse: capped(facts.fields.filter((field) => field.onlyOnMouse && !field.hidden).map((field) => fieldRow(field, ["name", "onlyOnMouse", "mouseScript"]))),
+  buttons: capped(facts.fields.filter((field) => field.kind === "button" && !field.hidden).map((field) => fieldRow(field, ["name", "sends", "onlyOnMouse", "doesNothing"]))),
+}));
+
+const focusOrder = form("2.4.3", (facts) => {
+  const pages = facts.pdf!.forms?.tabOrder ?? [];
+  return { tabOrder: capped([...pages].sort((a, b) => b.back.length - a.back.length || a.page - b.page)) };
+});
+
+/** What stands out about the role, the name or the tag of a field. */
+const oddRole = (field: DocumentField): boolean => Boolean(field.nameSaysNothing || field.looksLikeCheckbox || field.tag === null);
+
+const nameRoleValue: Part = (facts, room) => ({
+  ...(facts.pdf?.forms?.xfa ? { xfa: facts.pdf.forms.xfa } : {}),
+  fields: {
+    total: inAll(facts.pdf?.counts.fields, facts.fields.length),
+    withoutName: capped(facts.fields.filter((field) => !field.name && !field.hidden), facts.pdf?.counts.fieldsWithoutName),
+    withName: capped(first(facts.fields.filter((field) => field.name && !field.hidden), oddRole).map((field) => (field.kind ? { ...fieldRow(field, ["name", "tag", "value", "checked", "required", "readOnly", "nameSaysNothing", "looksLikeCheckbox"]), type: field.type } : field)), undefined, room.texts),
+  },
+  ...(facts.pdf ? { tagged: facts.pdf.tagged, encryption: facts.pdf.encryption, linkAnnotationsOnPages: facts.pdf.linkAnnotations, linksInTags: facts.pdf.counts.links + facts.pdf.nestedLinks, nestedLinks: facts.pdf.nestedLinks } : {}),
+  ...(facts.pdf?.forms ? { pagesToLookAt: capped(pagesForForm(facts, "4.1.2"), undefined, PAGES_PER_DOCUMENT) } : {}),
+});
+
+const PARTS: Record<string, Part> = { "1.1.1": images, "1.3.1": structure, "1.3.2": order, "1.4.1": useOfColour, "1.4.3": textContrast, "1.4.11": graphics, "1.4.5": imagesOfText, "2.4.2": title, "2.4.4": links, "2.4.6": headings, "3.1.1": language, "3.1.2": language, "4.1.2": nameRoleValue, "2.1.1": keyboardUse, "2.4.3": focusOrder, "3.3.1": errors, "3.3.2": instructions };
 
 /** Of a pdf whose objects were not read, an empty list or a missing language says nothing: only what other programs said of it goes along. */
 const withoutStructure: Part = (facts) => ({ tagged: facts.pdf!.tagged, structureRead: false, scanPages: facts.pdf!.scanPages, note: "De taal, tags, koppen, afbeeldingen, tabellen, links en formuliervelden van dit bestand zijn niet gelezen (zie partlyReadNl). Dat ze hier ontbreken, is geen bevinding en geen goedkeuring. Bekijk de pagina's met `document <label> --page n`." });
 /** The criteria whose facts about a pdf come from its objects. The title comes from another program. */
-const NEEDS_STRUCTURE = new Set(["1.1.1", "1.3.1", "1.3.2", "1.4.5", "2.4.4", "2.4.6", "3.1.1", "3.1.2", "4.1.2"]);
+const NEEDS_STRUCTURE = new Set(["1.1.1", "1.3.1", "1.3.2", "1.4.5", "2.4.4", "2.4.6", "3.1.1", "3.1.2", ...FORM_CRITERIA]);
+/** The criteria that ask nothing of a document without a form. */
+const ONLY_FORMS = new Set(FORM_CRITERIA.filter((criterion) => criterion !== "4.1.2"));
+/** Whether a document that was read has no form for sure: of an office file nobody knows. */
+const hasNoForm = (facts: DocumentFacts): boolean => !facts.office && !(facts.pdf && (facts.pdf.structureRead === false || facts.pdf.forms !== null));
 
 export function documents(run: RunData, criterion: string): unknown {
   const all = run.documents ?? [];
   const population = run.sample.documentPopulation;
   const part = PARTS[criterion];
   const read = all.filter((document) => document.facts?.status === "read");
-  const pages = shareOut(read.map(({ facts }) => (facts!.pdf ? Math.min(facts!.pages ?? 0, PAGES_PER_DOCUMENT) : 0)), PAGES_PER_RUN);
-  const texts = Math.max(LIMIT, Math.min(TEXT_LIMIT.document, Math.floor(TEXT_LIMIT.run / Math.max(1, read.length))));
+  const withoutForm = ONLY_FORMS.has(criterion) ? read.filter((document) => hasNoForm(document.facts!)).map((document) => document.label) : [];
+  const shown = read.filter((document) => !withoutForm.includes(document.label));
+  const pages = shareOut(shown.map(({ facts }) => (facts!.pdf ? Math.min(facts!.pages ?? 0, PAGES_PER_DOCUMENT) : 0)), PAGES_PER_RUN);
+  const texts = Math.max(LIMIT, Math.min(TEXT_LIMIT.document, Math.floor(TEXT_LIMIT.run / Math.max(1, shown.length))));
   return {
     documentsInSample: all.length,
     ...(population ? { documentsOnSite: population.onSite, notChosen: population.notChosen, onOtherOrigins: population.elsewhere } : {}),
@@ -204,7 +263,8 @@ export function documents(run: RunData, criterion: string): unknown {
     notRead: all.filter((document) => document.facts?.status !== "read").map((document) => ({ document: document.label, kind: document.item.kind, reasonNl: document.facts?.reasonNl ?? "het document is nog niet gemeten; draai documents" })),
     note:
       "Feiten uit de bestanden zelf, gelezen zonder kantoorpakket en zonder schermlezer. Een document dat niet is ingelezen is een open punt, geen goedkeuring. Een bevinding in een document wijst het document aan met zijn label (page), zegt in where de pagina, de dia of het blad, en neemt in text tekst uit het document over. Bekijk een document zelf met het commando document <label> [--page n] [--tags].",
-    documents: read
+    ...(ONLY_FORMS.has(criterion) ? { withoutForm } : {}),
+    documents: shown
       .map((document, index) => {
         const facts = document.facts!;
         return {

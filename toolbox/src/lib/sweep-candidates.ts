@@ -1,5 +1,5 @@
 import type { Candidate } from "./verdict.ts";
-import { headersUnclear } from "./documents.ts";
+import { type DocumentField, formatNotSaid, headersUnclear } from "./documents.ts";
 import { isNotMeasured, measuredOr } from "./not-measured.ts";
 import type { AppearedText, DialogState, Facts, PageData, RunData } from "./rundata.ts";
 import { colourOnly, helpLinksOf, isRepeatedRegion, landmarkSignature, pageOfState, radioSets, regionOrders, type HelpLink, type RadioSet } from "./extractors.ts";
@@ -210,6 +210,31 @@ export function pdfColourCandidates(run: RunData): SweepCandidate[] {
       ...candidate("1.4.3", low, colours?.failed.total ?? 0, "tekst met te weinig contrast", "Elke rij is een combinatie van kleuren, met de eerste plek. Bekijk de pagina en ga na of de tekst onder een uitzondering valt, zoals een logo of versiering."),
       ...candidate("1.4.1", links.map((link) => `pagina ${link.page}: "${link.text.slice(0, 80)}" (${ratioNl(link.ratio)} op 1 met de tekst ernaast)`), links.length, "links in lopende tekst die alleen in kleur verschillen", "Er loopt geen lijn onder en de letters zijn even dik als die ernaast. Bekijk de pagina en ga na of iets anders de link herkenbaar maakt."),
       ...candidate("1.1.1", (unreadableText?.pages ?? []).map((page) => `pagina ${page.page}: in het bestand staat "${page.textLayer.slice(0, 80)}"`), unreadableText?.pages.length ?? 0, "tekst die hulpsoftware niet kan lezen", "De letters zijn goed te zien, en het bestand zegt niet welke letters het zijn. Bekijk de pagina en leg de tekst van het dossier ernaast."),
+    ];
+  });
+}
+
+/** What was read of the form in a pdf and is likely a defect: one candidate per document and kind. */
+export function pdfFormCandidates(run: RunData): SweepCandidate[] {
+  return (run.documents ?? []).flatMap(({ label, facts }) => {
+    const forms = facts?.status === "read" ? facts.pdf?.forms : null;
+    if (!facts || !forms) return [];
+    const shown = facts.fields.filter((field) => !field.hidden);
+    const called = (field: DocumentField): string => `pagina ${field.page}: ${field.label ? `"${field.label.slice(0, 80)}"` : `veld "${field.name ?? field.id}" zonder tekst erbij`}`;
+    const candidate = (criterion: string, rows: string[], what: string, noteNl: string): SweepCandidate[] =>
+      rows.length === 0 ? [] : [{ criterion, page: label, where: `${what} in ${label}: ${rows.slice(0, MAX_NAMED).join(", ")}${rows.length > MAX_NAMED ? ` en ${rows.length - MAX_NAMED} andere, zie het dossier` : ""}`, evidence: [], noteNl, support: "gemeten" }];
+    const fields = (criterion: string, which: (field: DocumentField) => boolean, what: string, noteNl: string): SweepCandidate[] => candidate(criterion, shown.filter(which).map(called), what, noteNl);
+    return [
+      ...fields("3.3.2", (field) => field.label === null && !field.labelNotMeasured && !field.readOnly, "velden zonder zichtbaar label", "Loep vond geen tekst bij het veld. Bekijk de pagina en ga na of iets anders zegt wat erin moet."),
+      ...fields("3.3.2", (field) => Boolean(field.requiredNotSaid), "verplichte velden zonder aanduiding", "Het bestand zegt dat het veld verplicht is. De tekst bij het veld en zijn naam zeggen dat niet. Ga na of een zin elders in het document het zegt."),
+      ...fields("3.3.2", formatNotSaid, "velden die een vorm eisen die er niet bij staat", "Een script keurt een andere vorm af. Ga na of de vorm ergens te lezen is voordat iemand iets invult."),
+      ...candidate("3.3.2", forms.groups.filter((group) => group.question === null && !group.questionNotMeasured).map((group) => `pagina ${group.page}: ${group.options.map((option) => `"${option.slice(0, 40)}"`).join(", ")}`), "keuzes zonder vraag erboven", "Bekijk de pagina en ga na of duidelijk is waar de keuze over gaat."),
+      ...fields("3.3.1", (field) => field.check?.tells === "nothing" || field.check?.tells === "colourOnly", "velden die invoer afkeuren zonder tekst", "Het script weigert een waarde of geeft het veld een kleur, en zegt niets. Lees het script in het dossier."),
+      ...fields("4.1.2", (field) => !field.name, "velden zonder naam", "Hulpsoftware leest alleen de soort veld voor. Bekijk de pagina en neem de tekst bij het veld over."),
+      ...fields("4.1.2", (field) => Boolean(field.nameSaysNothing), "velden met een naam die een programma heeft ingevuld", "Leg de naam naast de tekst bij het veld."),
+      ...fields("4.1.2", (field) => Boolean(field.looksLikeCheckbox), "velden die eruitzien als een vakje om aan te kruisen", "Het is in het bestand een knop of een tekstveld. Bekijk de pagina en ga na of iemand er een keuze mee maakt."),
+      ...fields("2.1.1", (field) => Boolean(field.onlyOnMouse), "velden en knoppen met een script dat alleen op de muis reageert", "Ga na wat het script doet en of dat ook zonder muis te bereiken is."),
+      ...candidate("2.4.3", forms.tabOrder.filter((order) => order.back.length > 0 && order.setBy !== "file").map((order) => `pagina ${order.page}: ${order.back.slice(0, 3).join("; ")}`), "pagina's waar Tab terugspringt", "Bekijk de pagina en loop de velden na in de volgorde van het dossier."),
     ];
   });
 }
@@ -497,9 +522,10 @@ const SOURCES: [prefix: string, find: (run: RunData) => SweepCandidate[]][] = [
   ["S-U", boldInRevealedCandidates],
   ["S-P", pdfStructureCandidates],
   ["S-Q", pdfColourCandidates],
+  ["S-F", pdfFormCandidates],
 ];
 
-/** Every candidate that code found in the sweep, numbered per source: `S-K01`, `S-M01`, `S-C01`, `S-G01`, `S-V01`, `S-H01`, `S-A01`, `S-T01`, `S-B01`, `S-U01`, `S-P01`, `S-Q01` and on. */
+/** Every candidate that code found in the sweep, numbered per source: `S-K01`, `S-M01`, `S-C01`, `S-G01`, `S-V01`, `S-H01`, `S-A01`, `S-T01`, `S-B01`, `S-U01`, `S-P01`, `S-Q01`, `S-F01` and on. */
 export function sweepCandidates(run: RunData): Candidate[] {
   return SOURCES.flatMap(([prefix, find]) => find(run).map((candidate, index) => ({ id: `${prefix}${String(index + 1).padStart(2, "0")}`, ...candidate })));
 }
