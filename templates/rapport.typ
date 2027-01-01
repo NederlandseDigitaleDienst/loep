@@ -955,7 +955,7 @@
 #facts(
   ("Werkwijze", t.sampleMethod.at(evaluation.sample.method)),
   ("Unieke pagina's in de inventaris", str(evaluation.sample.populationSize)),
-  ("Onderzochte pagina's", str(sample-items.len())),
+  ("Onderzochte pagina's", derived.examinedPagesNl),
   ("Seed voor de willekeurige keuze", mono(evaluation.sample.seed)),
 )
 
@@ -972,6 +972,11 @@
       if item.aliases.len() > 0 {
         linebreak()
         text(size: 0.9em, fill: muted)[Dezelfde inhoud staat ook op: #item.aliases.map(alias => mono(alias, size: 0.95em)).join(", ")]
+      }
+      let unmeasured = derived.unmeasuredNl.at(page-labels.at(index), default: none)
+      if unmeasured != none {
+        linebreak()
+        text(size: 0.9em, weight: 600, unmeasured)
       }
       let states = measured-states.at(page-labels.at(index), default: ())
       if states.len() > 0 {

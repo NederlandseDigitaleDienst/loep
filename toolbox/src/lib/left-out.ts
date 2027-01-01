@@ -41,3 +41,10 @@ export function leftOutNl(skipped: readonly { url: string; reason: string }[]): 
     ...(elsewhere.length > 0 ? [`Buiten de afbakening: ${named(elsewhere)} ${elsewhere.length === 1 ? "verwijst" : "verwijzen"} door naar een inlogscherm op een andere site.`] : []),
   ];
 }
+
+/** The pages of the sample the sweep could not measure, as a limitation of the evaluation: which, how many of how many, why, and what a verdict without a finding is then worth. */
+export function unmeasuredPagesNl(pages: readonly { label: string; reasonNl: string }[], inSample: number): string {
+  const reasons = [...new Set(pages.map((page) => page.reasonNl.replace(/[.\s]+$/, "")))];
+  const one = pages.length === 1;
+  return `${pages.length} van de ${inSample} pagina's van de steekproef ${one ? "is" : "zijn"} niet gemeten: ${pages.map((page) => page.label).join(", ")}. loep kon ${one ? "die pagina" : "die pagina's"} niet meten (${reasons.slice(0, 3).join("; ")}${reasons.length > 3 ? `; en ${reasons.length - 3} andere fouten` : ""}). Dat zegt niets over de toegankelijkheid van ${one ? "die pagina" : "die pagina's"}. Een criterium zonder bevinding steunt daar hooguit op wat een beoordelaar zelf bekeek.`;
+}
