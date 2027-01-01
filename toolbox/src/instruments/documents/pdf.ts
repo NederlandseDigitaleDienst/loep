@@ -9,6 +9,7 @@ import { type BoundedResult, type Bounds, stoppedNl } from "./bounds.ts";
 import { readableTagCopy } from "./marked-content.ts";
 import { compareHeadings, drawnLines } from "./visual-headings.ts";
 import { measureColours } from "./colours.ts";
+import { measureForms } from "./forms.ts";
 import { measureUnreadable } from "./unreadable-text.ts";
 import { contentKey, type ContentTag, type ContentTags, measureContent } from "./page-content.ts";
 import { type Dict, isDict, type Json, type PdfObjects, QpdfJson } from "./qpdf-json.ts";
@@ -489,11 +490,8 @@ async function measureObjects(pdf: string, bounds: Bounds, info: BoundedResult, 
     const annotations = deref((deref(page.object) as Dict | undefined)?.["/Annots"]);
     for (const annotation of Array.isArray(annotations) ? annotations : []) if (name((deref(annotation) as Dict | undefined)?.["/Subtype"]) === "Link") linkAnnotations++;
   }
-  const form = objects?.whole.acroform;
-  const acroform = isDict(form) && Array.isArray(form.fields) ? (form.fields as Dict[]) : [];
-  const fields = acroform
-    .filter((entry) => name(entry.fieldtype) !== null && !Array.isArray(entry.kids))
-    .map((entry) => ({ page: typeof entry.pageposfrom1 === "number" ? entry.pageposfrom1 : null, type: name(entry.fieldtype) ?? "?", name: text((deref(String(entry.object)) as Dict | undefined)?.["/TU"]) ?? text((deref(String(entry.parent)) as Dict | undefined)?.["/TU"]), id: String(entry.fullname ?? entry.partialname ?? "") }));
+  const { fields, forms, textNotReadNl } = objects ? await measureForms(pdf, pages, catalog, lookup, tagged && !structure.treeCut ? structure.content : null, bounds, TOOL_MS) : { fields: [], forms: null, textNotReadNl: null };
+  if (textNotReadNl) notMeasured.push(sentence(textNotReadNl));
   const outlineTitles: string[] = [];
   const outline = (items: Json | undefined): void => {
     for (const item of Array.isArray(items) ? items : []) {
@@ -624,6 +622,7 @@ async function measureObjects(pdf: string, bounds: Bounds, info: BoundedResult, 
         },
         colours,
         unreadableText: measuredOr(letters, null),
+        ...(objects ? { forms } : {}),
         linkAnnotations,
         nestedLinks,
         counts: {
@@ -635,7 +634,7 @@ async function measureObjects(pdf: string, bounds: Bounds, info: BoundedResult, 
           imagesWithoutAlternative: images.filter((image) => !image.alt && !image.decorative).length,
           imagesDecorative: images.filter((image) => image.decorative).length,
           tablesWithoutHeader: tables.filter((table) => !table.hasHeader).length,
-          fieldsWithoutName: fields.filter((entry) => !entry.name).length,
+          fieldsWithoutName: fields.filter((entry) => !entry.name && !entry.hidden).length,
         },
       },
     },

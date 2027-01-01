@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "baseUrl": "{origin}/",
+  "descriptionNl": "Dit is de website van een gemeente over evenementen in de open lucht. De site heeft één pagina, met een korte inleiding en een link naar het formulier om een vergunning aan te vragen. Dat formulier is een pdf van 12 pagina's met invulvelden en is de belangrijkste inhoud van de site. Op de webpagina zelf staan geen formulieren, geen menu en geen films.",
+  "pageTypes": [
+    {
+      "id": "start",
+      "descriptionNl": "Startpagina met de link naar het formulier",
+      "representative": "{origin}/",
+      "pages": ["{origin}/"]
+    },
+    {
+      "id": "niet-gevonden",
+      "descriptionNl": "Foutpagina voor een onbekend adres",
+      "representative": "{origin}/deze-pagina-bestaat-niet-toegankelijkheidsonderzoek",
+      "pages": ["{origin}/deze-pagina-bestaat-niet-toegankelijkheidsonderzoek"]
+    }
+  ],
+  "blockers": [],
+  "components": [],
+  "processes": [],
+  "content": [],
+  "frames": [],
+  "notesNl": []
+}

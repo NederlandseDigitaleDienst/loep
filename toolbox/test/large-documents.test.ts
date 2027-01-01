@@ -120,7 +120,7 @@ test("an object of the JSON of qpdf read from disk is the object of the whole JS
     for (const [key, value] of Object.entries(whole.qpdf[1])) assert.deepEqual(read.get(key.replace(/^obj:/, "")), value, `${name} ${key}`);
     assert.deepEqual(read.header, whole.qpdf[0]);
     assert.deepEqual(read.pages, whole.pages.map((page) => ({ object: page.object, number: page.pageposfrom1, contents: page.contents, images: page.images.length })));
-    for (const key of ["acroform", "encrypt", "outlines"]) assert.deepEqual(read.whole[key], whole[key], `${name} ${key}`);
+    for (const key of ["encrypt", "outlines"]) assert.deepEqual(read.whole[key], whole[key], `${name} ${key}`);
     read.close();
     // What qpdf did not finish is no answer.
     writeFileSync(path, readFileSync(path).subarray(0, -200));

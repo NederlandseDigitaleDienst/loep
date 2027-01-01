@@ -120,7 +120,7 @@ export const DOCUMENT_STAMP = "document.stamp.json";
  * Raise when what `measureDocument` reads from a file changes, so that a document measured before is read again.
  * The versions of the programs it calls are in the stamp as well.
  */
-export const DOCUMENTS_STAMP_VERSION = 7;
+export const DOCUMENTS_STAMP_VERSION = 8;
 
 export const PAGE_STAMP = "sweep.stamp.json";
 export const STATE_STAMP = "sweep.stamp.json";

@@ -327,10 +327,78 @@ export interface DocumentLink {
 export interface DocumentField {
   page: number | null;
   type: string;
-  /** The name assistive technology reads (TU in PDF); null when there is none. */
+  /** The name assistive technology reads (TU in PDF, of a button else its caption); null when there is none. */
   name: string | null;
   /** The internal name of the field. */
   id: string;
+  // What follows is absent in a measurement from before forms were read, and `label` is what shows that.
+  kind?: "text" | "checkbox" | "radio" | "button" | "combo" | "list" | "signature";
+  /** The text a visitor sees with the field, by its place on the page; null when there is none, or when it was not measured. */
+  label?: string | null;
+  labelAt?: "left" | "above" | "right" | "below";
+  labelNotMeasured?: true;
+  /** All text close to the field, when that is more than the label. */
+  around?: string;
+  /** Not on the page until a script shows it. */
+  hidden?: true;
+  required?: true;
+  /** Required, and neither the text with the field nor its name says so. */
+  requiredNotSaid?: true;
+  readOnly?: true;
+  /** Of a radio button or a checkbox: its value in the file. */
+  option?: string;
+  checked?: boolean;
+  value?: string;
+  maxLength?: number;
+  /** The tag that holds the field; null in a tagged file when none does. Absent in a file without tags. */
+  tag?: string | null;
+  /** The name is what a program fills in by itself, such as "Text12". */
+  nameSaysNothing?: true;
+  /** A button or a field for one letter with the size and place of a checkbox. */
+  looksLikeCheckbox?: true;
+  check?: FieldCheck;
+  /** A button that sends the form. */
+  sends?: true;
+  /** A script that only an event of the mouse starts. */
+  onlyOnMouse?: string[];
+  mouseScript?: string;
+  doesNothing?: true;
+}
+
+/** What a script of a field does with what was filled in, as far as its text tells. */
+export interface FieldCheck {
+  /** What the functions built into the program ask, such as "datum als dd-mm-yyyy". */
+  asks?: string[];
+  /** A script of the document itself refuses a value. */
+  refuses?: boolean;
+  /** How a visitor gets to know: a message of the document, something that is shown or filled in, only a colour, nothing, or what the program says by itself. */
+  tells?: "message" | "showsSomething" | "colourOnly" | "nothing" | "program";
+  messages?: string[];
+  script?: string;
+}
+
+/** How Tab goes through the fields of one page. */
+export interface PdfTabOrder {
+  page: number;
+  /** What the file says the order follows; "file": nothing, and then programs take the order of the fields in the file. */
+  setBy: "tags" | "rows" | "columns" | "file";
+  /** In the order of Tab, each with its number in the order of reading. */
+  stops: string[];
+  stopsNotShown?: number;
+  /** Where Tab goes back up or to the left. */
+  back: string[];
+}
+
+export interface PdfForms {
+  /** An XFA form next to the fields, or instead of them ("dynamic"): most programs cannot show that one. */
+  xfa: "static" | "dynamic" | null;
+  /** How many buttons send the form. */
+  sends: number;
+  /** Lines anywhere in the document on what has to be filled in. */
+  aboutRequired: { page: number; text: string }[];
+  tabOrder: PdfTabOrder[];
+  /** Radio buttons that are one choice, with the text over them. */
+  groups: { page: number; id: string; question: string | null; questionNotMeasured?: true; options: string[] }[];
 }
 
 /** A paragraph that looks like a heading (short, all bold) but has no heading style. */
@@ -459,6 +527,8 @@ export interface PdfFacts {
   colours?: PdfColours | null;
   /** Text that no program can read because the file does not say which letters it stands for; null when that was not measured, absent in an older measurement. `notChecked` counts pages whose font and words give reason for doubt and that were not laid next to text recognition. */
   unreadableText?: { pages: UnreadablePage[]; notChecked: number } | null;
+  /** The form in the file; null when it has none, absent in an older measurement. */
+  forms?: PdfForms | null;
   /** Link annotations on the pages, tagged or not. */
   linkAnnotations: number;
   /** Link tags without text inside a link tag with the same href; they are counted as part of the outer link and not listed in `links`. */
@@ -671,6 +741,36 @@ export function pagesForColour(facts: DocumentFacts, criterion: string): PageFor
   return [...pages.values()].sort((a, b) => Number(signs.has(b.page)) - Number(signs.has(a.page)) || a.page - b.page);
 }
 
+/** The criteria for which the form in a pdf is judged. */
+export const FORM_CRITERIA = ["2.1.1", "2.4.3", "3.3.1", "3.3.2", "4.1.2"];
+
+/** Whether a field is there for a visitor to fill in or press. */
+export const isFillable = (field: DocumentField): boolean => !field.hidden && !field.readOnly;
+
+/** The pages of a pdf to look at for a criterion on its form: for 3.3.1 those with a field that is checked, for 2.4.3 those with more than one field, else every page with one. */
+export function pagesForForm(facts: DocumentFacts, criterion: string): { page: number; fields: number }[] {
+  const pages = new Map<number, number>();
+  const counts = criterion === "3.3.1" ? facts.fields.filter((field) => field.check || field.sends) : facts.fields;
+  for (const field of counts) if (field.page !== null && !field.hidden) pages.set(field.page, (pages.get(field.page) ?? 0) + 1);
+  return [...pages].filter(([page]) => criterion !== "2.4.3" || (facts.pdf?.forms?.tabOrder.some((order) => order.page === page) ?? true)).map(([page, fields]) => ({ page, fields })).sort((a, b) => a.page - b.page);
+}
+
+/** Whether what a check asks for can be read next to the field: a pattern, an example or a limit. */
+export function saysFormat(asks: readonly string[], texts: readonly (string | null | undefined)[]): boolean {
+  const text = texts.filter(Boolean).join(" ");
+  if (/\b(?:bijv|bijvoorbeeld|voorbeeld|zoals|formaat|notatie)\b/i.test(text)) return true;
+  return asks.every((asked) => {
+    if (asked.startsWith("datum")) return /\b[dj]{1,2}[-/. ]+m{1,4}[-/. ]+[jy]{2,4}|[jy]{4}[-/. ]+m{1,2}[-/. ]+d{1,2}|\b\d{1,2}[-/. ]+\d{1,2}[-/. ]+\d{2,4}/i.test(text);
+    if (asked.startsWith("tijd")) return /\bu{1,2}[:.]m{2}|\bh{1,2}[:.]m{2}|\d{1,2}[:.]\d{2}/i.test(text);
+    if (asked.startsWith("vorm")) return /\d/.test(text);
+    if (/^(?:vanaf|tot)/.test(asked)) return (asked.match(/\d+/g) ?? []).every((number) => text.replace(/(?<=\d)[. ](?=\d{3}\b)/g, "").includes(number));
+    return asked === "getal" ? true : /\d/.test(text);
+  });
+}
+
+/** What a visitor should know before filling in and cannot read at the field: the form a value has to have. */
+export const formatNotSaid = (field: DocumentField): boolean => isFillable(field) && !field.labelNotMeasured && (field.check?.asks?.length ?? 0) > 0 && !saysFormat(field.check!.asks!, [field.label, field.around, field.name]);
+
 /** A page of a PDF to lay next to its tags, with what the measurement saw there that asks for a closer look. */
 export interface PageToCompare {
   page: number;
@@ -741,7 +841,7 @@ export function pagesToCompare(facts: DocumentFacts, most: number): PageToCompar
   for (const line of pdf.visualHeadings?.notTagged ?? []) for (const page of [line.page, ...(line.alsoOn ?? [])]) add(page, "looksLikeHeading");
   for (const heading of pdf.visualHeadings?.drawnAsText ?? []) add(heading.page, "headingDrawnAsText");
   for (const table of facts.tables) if (!table.hasHeader || headersUnclear(table)) add(table.page, "tablesToCheck");
-  for (const field of facts.fields) if (!field.name) add(field.page, "fieldsWithoutName");
+  for (const field of facts.fields) if (!field.name && !field.hidden) add(field.page, "fieldsWithoutName");
   for (const page of pdf.pageText) if (page.order === "andere volgorde" || page.order === "verschilt") on(page.page)!.order = page.order;
   // The same words on page after page are its running head and foot.
   const words = (text: string | null): string => (text ?? "").replace(/\d+/g, "#").trim();
@@ -905,7 +1005,8 @@ export function documentScopeNl(documents: EvaluationDocuments | null, origins: 
   const needed = documents.items.filter((item) => item.needed);
   const limitations = [
     `Documenten: op de site staan ${plural(documents.onSite, "document", "documenten")} (${kindsNl(documents.byKind)}). De toolbox leest de soorten ${readKinds} in. ${plural(read.length, "document is", "documenten zijn")} ingelezen en beoordeeld${read.length > 0 ? ` (${read.map((item) => item.label).join(", ")})` : ""}. Gelezen is wat in het bestand staat: tags, titel, taal, koppen, tekstalternatieven, tabellen, lijsten, links en formuliervelden, en bij een pdf de uitkomst van veraPDF (PDF/UA-1). Er is geen kantoorpakket en geen schermlezer gebruikt, en van een kantoorbestand is er geen beeld.`,
-    `Documenten zijn beoordeeld op de criteria ${listNl(documents.criteria)}. Op de andere criteria zijn ze niet beoordeeld, bijvoorbeeld bediening met het toetsenbord en foutmeldingen in formulieren.`,
+    `Documenten zijn beoordeeld op de criteria ${listNl(documents.criteria)}. Op de andere criteria zijn ze niet beoordeeld, bijvoorbeeld het vergroten van tekst en de weergave op een smal scherm.`,
+    ...(["2.1.1", "2.4.3", "3.3.1", "3.3.2"].some((criterion) => documents.criteria.includes(criterion)) ? [`Formulieren zijn alleen in pdf's beoordeeld, niet in kantoorbestanden. De toolbox leest de velden, hun scripts en de Tab-volgorde uit het bestand. Er is niets ingevuld en niets verstuurd, dus een melding die het leesprogramma of de server geeft, is niet gezien.`] : []),
     ...(COLOUR_CRITERIA.some((criterion) => documents.criteria.includes(criterion)) && documents.items.some((item) => item.status === "read" && item.kind !== "pdf" && item.kind !== "image" && item.kind !== "text") ? [`Contrast en het gebruik van kleur (${listNl(COLOUR_CRITERIA.filter((criterion) => documents.criteria.includes(criterion)))}) zijn alleen in pdf's en afbeeldingen beoordeeld. Van een kantoorbestand is er geen beeld, dus daar zegt een uitkomst "voldoet" op deze criteria niets over.`] : []),
     ...(partial.length > 0 ? [`${partial.map((item) => `Document ${item.label} is voor een deel ingelezen. ${item.partialNl!.join(" ")}`).join(" ")} Een uitkomst "voldoet" geldt niet voor wat niet is gelezen.`] : []),
     ...(tagText.length > 0 ? [`Van ${plural(tagText.length, "pdf-document", "pdf-documenten")} kon de toolbox de tekst bij de tags niet lezen (${tagText.map((item) => item.label).join(", ")}). Van de tags is dan alleen bekend welke er zijn, niet welke tekst erbij hoort. De koppen, links en tabellen in ${tagText.length === 1 ? "dit document zijn" : "deze documenten zijn"} daardoor minder zeker beoordeeld. Dat geldt voor de criteria 1.3.1, 1.3.2, 2.4.2, 2.4.4, 2.4.6 en 3.1.2. Een document zonder bevinding is hier dus geen goedkeuring.`] : []),
