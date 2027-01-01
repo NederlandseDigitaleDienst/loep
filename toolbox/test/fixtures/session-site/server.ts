@@ -102,6 +102,11 @@ export async function startServer(port = 0): Promise<FixtureServer> {
       }
       // A reading service, as the player of ReadSpeaker asks it: the text goes along in the body, sound comes back in pieces.
       if (path === "/cgi-bin/rsent") {
+        // With logid=2 it sends the browser on to the server that made the sound, as ReadSpeaker's own description says.
+        if (new URL(request.url ?? "/", "http://fixture").searchParams.get("logid") === "2") {
+          response.writeHead(303, { location: `${otherOrigin.replace("localhost", "geluid.localhost")}/voorgelezen.mp3`, "access-control-allow-origin": "*" }).end();
+          return;
+        }
         response.writeHead(200, { "content-type": "audio/mpeg", "access-control-allow-origin": "*", "cache-control": "no-store" });
         for (let piece = 0; piece < 3; piece++) {
           response.write(Buffer.alloc(1000, piece));
@@ -151,6 +156,10 @@ export async function startServer(port = 0): Promise<FixtureServer> {
       return;
     }
     // An address of the site itself that sends the visitor to another host.
+    if (path === "/voorgelezen.mp3") {
+      response.writeHead(200, { "content-type": "audio/mpeg", "access-control-allow-origin": "*" }).end(Buffer.alloc(2000));
+      return;
+    }
     if (path === "/redirect-out") {
       response.writeHead(302, { location: `${otherOrigin}/elsewhere.html` }).end();
       return;

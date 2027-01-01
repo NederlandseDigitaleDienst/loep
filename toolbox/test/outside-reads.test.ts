@@ -287,11 +287,17 @@ test("the reading player of another party gets its sound in a session and in the
     assert.equal(await says("Voorlezen gestart: 3000 bytes"), 1, "the player read all its sound");
     assert.deepEqual([asked(), kept()], [1, 0]);
 
+    // The service may send the browser on to another host, where the sound is: a read, as any GET of the page.
+    await loep("open", `${READER}?logid=2`);
+    await press("Lees voor");
+    assert.equal(await says("Voorlezen gestart: 2000 bytes"), 1, "the player followed to the server with the sound");
+    assert.deepEqual([asked(), kept()], [2, 0]);
+
     await loep("open", READER);
     const saved = await press("Geluid downloaden");
     assert.match(JSON.stringify(saved.print.blocked), /cgi-bin\/rsent/);
     assert.equal(await says("Er ging iets mis met voorlezen"), 1);
-    assert.deepEqual([asked(), kept()], [1, 0], "neither the download nor the window that keeps the text was sent anything");
+    assert.deepEqual([asked(), kept()], [2, 0], "neither the download nor the window that keeps the text was sent anything");
 
     const sweepOnce = async (button: string): Promise<string> => {
       const context = await newContext(browser, { writes: null, runDir: run });
@@ -307,7 +313,7 @@ test("the reading player of another party gets its sound in a session and in the
     setRunScope(run);
     assert.equal(await sweepOnce("#lees"), "Voorlezen gestart: 3000 bytes");
     assert.equal(await sweepOnce("#download"), "Er ging iets mis met voorlezen");
-    assert.deepEqual([asked(), kept()], [2, 0]);
+    assert.deepEqual([asked(), kept()], [3, 0]);
 
     // With a login the text of the page may be a text only that person may read.
     writeFileSync(join(run, LOGIN_SESSION_FILE), "{}");
@@ -316,7 +322,7 @@ test("the reading player of another party gets its sound in a session and in the
     const behind = await press("Lees voor");
     assert.equal(behind.print.read, undefined);
     assert.match(JSON.stringify(behind.print.blocked), /cgi-bin\/rsent/);
-    assert.deepEqual([asked(), kept()], [2, 0], "nothing left in a run with a login");
+    assert.deepEqual([asked(), kept()], [3, 0], "nothing left in a run with a login");
   } finally {
     rmSync(join(run, LOGIN_SESSION_FILE), { force: true });
     setRunScope(null);

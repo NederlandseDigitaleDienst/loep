@@ -44,7 +44,7 @@
       "path": "/cgi-bin/rsent",
       "body": { "has": ["customerid"], "without": ["save"] },
       "publicOnly": true,
-      "reasonNl": "De voorleesspeler van ReadSpeaker vraagt hiermee het geluid op van de tekst die hij gaat voorlezen. Het verzoek stuurt de tekst, het adres van de pagina en het klantnummer van de site naar ReadSpeaker, niet naar de site. Volgens de productbeschrijving bewaart ReadSpeaker het geluid op servers die het sneller leveren en telt het hoe vaak en wanneer een pagina is beluisterd; een luisterbeurt van loep kan daarin meetellen."
+      "reasonNl": "De voorleesspeler van ReadSpeaker vraagt hiermee het geluid op van de tekst die hij gaat voorlezen. Het verzoek stuurt de tekst, het adres van de pagina en het klantnummer van de site naar ReadSpeaker, niet naar de site. Volgens ReadSpeaker zelf blijft de tekst alleen tijdelijk bewaard en het geluid hooguit ongeveer een dag. ReadSpeaker telt elke druk op de knop, met het adres van de pagina, en gebruikt die telling voor de facturering; drukken van loep kunnen daarin meetellen."
     },
     {
       "id": "google-waa-integrity",

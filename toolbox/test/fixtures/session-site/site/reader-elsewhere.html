@@ -27,7 +27,7 @@ const listen = async (extra, done) => {
   const body = order(extra);
   const shown = document.getElementById("speler");
   try {
-    const answer = await fetch("__OTHER_ORIGIN__/cgi-bin/rsent?logid=1", { method: "POST", body });
+    const answer = await fetch(`__OTHER_ORIGIN__/cgi-bin/rsent?logid=${new URLSearchParams(location.search).get("logid") ?? 1}`, { method: "POST", body });
     shown.textContent = `${done}: ${(await answer.arrayBuffer()).byteLength} bytes`;
   } catch {
     shown.textContent = "Er ging iets mis met voorlezen";

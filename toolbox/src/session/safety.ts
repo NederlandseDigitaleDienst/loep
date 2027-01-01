@@ -574,8 +574,8 @@ export async function guardContext(context: BrowserContext, scope: Scope, guard:
           return refuse();
         }
         (guard.reads ??= []).push({ at: new Date().toISOString(), method, url: url.slice(0, MAX_URL), rule: fixed.id, fixed: true });
-        // Repeated only to the address of the same rule; followed only inside the scope or on the origin of the rule.
-        return passOn(route, context, keepsSecrets((target) => fixedReadFor(method, target)?.id === fixed.id), keepsSecrets((target) => inScope(scope, target) || onFixedOrigin(fixed, target))).then(() => undefined);
+        // Repeated only to the address of the same rule. Followed where a GET of the page itself may go: ReadSpeaker sends the browser on to the server that made the sound.
+        return passOn(route, context, keepsSecrets((target) => fixedReadFor(method, target)?.id === fixed.id), keepsSecrets((target) => inScope(scope, target) || onFixedOrigin(fixed, target) || readsOutside(scope, target))).then(() => undefined);
       }
       const body = bodyOf(request);
       const read = readDecision(reads, method, url, request.headers(), body);
