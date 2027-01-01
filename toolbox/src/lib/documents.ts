@@ -308,6 +308,11 @@ export interface DocumentTable {
   /** Header cells (TH in PDF) or a row marked as header. */
   headerCells: number;
   hasHeader: boolean;
+  /** Of a table with header cells in a PDF: rows of only header cells, rows with header cells next to other cells, header cells without a direction (Scope), and cells that name their header cells (Headers). */
+  headerRows?: number;
+  rowsThatMixHeaders?: number;
+  headersWithoutScope?: number;
+  cellsNamingHeaders?: number;
   /** The text of the first row, to find the table back. */
   firstRow: string[];
 }
@@ -375,6 +380,8 @@ export interface PdfFacts {
   /** Elements with a language of their own. */
   languageParts: { lang: string; text: string; page: number | null }[];
   lists: number;
+  /** How the text is drawn next to how it is tagged: lines that look like a heading and have another tag, and headings drawn as running text. Null when that was not measured, absent without tags and in an older measurement. */
+  visualHeadings?: { total: number; notTagged: { page: number; alsoOn?: number[]; text: string; timesBodySize: number; bold: boolean; tag: string }[]; drawnAsText: { page: number; text: string }[] } | null;
   /** Pictures in the content of the pages, tagged or not; one that returns on more pages counts once. */
   imageObjects: number;
   /** What the pages paint outside the tags; null when that was not measured, absent in an older measurement. In a file without tags `untagged` is empty: there nothing is tagged. */
@@ -536,6 +543,96 @@ export function pagesToLookAt(facts: DocumentFacts): PageToLookAt[] {
   for (const page of facts.pdf?.scanPages ?? []) on(page).scan = true;
   const rank = (entry: PageToLookAt): number => (entry.withoutAlternative || entry.scan ? 0 : entry.alternativeElsewhere || entry.drawnShapes || entry.markedDecorative ? 1 : 2);
   return [...pages.values()].sort((a, b) => rank(a) - rank(b) || a.page - b.page);
+}
+
+/** A page of a PDF to lay next to its tags, with what the measurement saw there that asks for a closer look. */
+export interface PageToCompare {
+  page: number;
+  /** Lines that look like a heading and have another tag. */
+  looksLikeHeading?: number;
+  /** Headings of the tags that are drawn as running text. */
+  headingDrawnAsText?: number;
+  /** Tables without header cells, or whose header cells do not say whether they belong to a row or a column while both occur. */
+  tablesToCheck?: number;
+  /** How the order of the tags compares with that of the content, when they differ. */
+  order?: string;
+  textWithoutTag?: true;
+  fieldsWithoutName?: number;
+}
+
+/** How many pages of one document an agent has to see, and how many of all documents of a run together for one criterion. */
+export const PAGES_PER_DOCUMENT = 40;
+export const PAGES_PER_RUN = 160;
+/** How many pages `document <label> --page a-b` shows at once. */
+export const PAGES_AT_ONCE = 4;
+
+/** The pages `--page` asks for: "7", or "5-8". Empty when it is neither. */
+export function pagesOfOption(value: unknown): number[] {
+  const match = /^(\d{1,6})(?:-(\d{1,6}))?$/.exec(String(value));
+  const from = Number(match?.[1]);
+  const to = Number(match?.[2] ?? match?.[1]);
+  return match && from >= 1 && to >= from ? Array.from({ length: Math.min(to - from + 1, 1000) }, (_page, index) => from + index) : [];
+}
+
+/** Divide `most` over what each asks: who asks little gets all of it, and the others get as much as each other. */
+export function shareOut(asked: readonly number[], most: number): number[] {
+  const given = asked.map(() => 0);
+  for (let left = most; left > 0; ) {
+    const open = asked.flatMap((want, index) => (given[index]! < want ? [index] : []));
+    if (open.length === 0) break;
+    for (const index of open) {
+      if (left === 0) break;
+      given[index]!++;
+      left--;
+    }
+  }
+  return given;
+}
+
+/** Whether the header cells of a table leave open what they belong to: rows and columns both have them, and nothing says which is which. */
+export const headersUnclear = (table: DocumentTable): boolean => (table.headersWithoutScope ?? 0) > 0 && (table.cellsNamingHeaders ?? 0) === 0 && ((table.headerRows ?? 0) > 1 || (table.rowsThatMixHeaders ?? 0) > 0);
+
+/**
+ * The pages of a PDF to lay next to the tags: all of them, or `most`. First those where the measurement saw something
+ * that asks for a look, then the rest spread over the whole document. Counts alone say nothing about a page, and the
+ * first page says nothing about the last.
+ */
+export function pagesToCompare(facts: DocumentFacts, most: number): PageToCompare[] {
+  const { pdf } = facts;
+  const count = facts.pages ?? 0;
+  if (!pdf || count === 0) return [];
+  const pages = new Map<number, PageToCompare>();
+  const on = (page: number | null): PageToCompare | null => {
+    if (page === null) return null;
+    const known = pages.get(page) ?? { page };
+    pages.set(page, known);
+    return known;
+  };
+  const add = (page: number | null, key: "looksLikeHeading" | "headingDrawnAsText" | "tablesToCheck" | "fieldsWithoutName"): void => {
+    const entry = on(page);
+    if (entry) entry[key] = (entry[key] ?? 0) + 1;
+  };
+  for (const line of pdf.visualHeadings?.notTagged ?? []) for (const page of [line.page, ...(line.alsoOn ?? [])]) add(page, "looksLikeHeading");
+  for (const heading of pdf.visualHeadings?.drawnAsText ?? []) add(heading.page, "headingDrawnAsText");
+  for (const table of facts.tables) if (!table.hasHeader || headersUnclear(table)) add(table.page, "tablesToCheck");
+  for (const field of facts.fields) if (!field.name) add(field.page, "fieldsWithoutName");
+  for (const page of pdf.pageText) if (page.order === "andere volgorde" || page.order === "verschilt") on(page.page)!.order = page.order;
+  // The same words on page after page are its running head and foot.
+  const words = (text: string | null): string => (text ?? "").replace(/\d+/g, "#").trim();
+  const often = new Map<string, number>();
+  for (const page of pdf.content?.untagged ?? []) often.set(words(page.text), (often.get(words(page.text)) ?? 0) + 1);
+  for (const page of pdf.content?.untagged ?? []) if (page.textPieces > 0 && often.get(words(page.text))! < 3) on(page.page)!.textWithoutTag = true;
+
+  // The order is compared on words, and a hyphen can make it differ: that comes after what was measured more precisely.
+  const all = Array.from({ length: count }, (_page, index) => pages.get(index + 1) ?? { page: index + 1 });
+  const onlyOrder = (entry: PageToCompare): boolean => Object.keys(entry).length === 2 && entry.order !== undefined;
+  const plain = (entry: PageToCompare): boolean => Object.keys(entry).length === 1;
+  const chosen: PageToCompare[] = [];
+  for (const group of [all.filter((entry) => !plain(entry) && !onlyOrder(entry)), all.filter(onlyOrder), all.filter(plain)]) {
+    const room = Math.min(group.length, most - chosen.length);
+    chosen.push(...Array.from({ length: room }, (_page, index) => group[Math.floor((index * group.length) / room)]!));
+  }
+  return chosen;
 }
 
 export const emptyFacts = (label: string, url: string, kind: DocumentKind, status: DocumentFacts["status"], reasonNl: string | null): DocumentFacts => ({

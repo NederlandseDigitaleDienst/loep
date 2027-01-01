@@ -7,6 +7,7 @@ import { notSpoken } from "../methods/listen.ts";
 import { ocr } from "../methods/ocr.ts";
 import { type BoundedResult, type Bounds, stoppedNl } from "./bounds.ts";
 import { readableTagCopy } from "./marked-content.ts";
+import { compareHeadings, drawnLines } from "./visual-headings.ts";
 import { contentKey, type ContentTag, type ContentTags, measureContent } from "./page-content.ts";
 import { type Dict, isDict, type Json, type PdfObjects, QpdfJson } from "./qpdf-json.ts";
 import { isNotMeasured, measuredOr } from "../../lib/not-measured.ts";
@@ -116,6 +117,8 @@ export interface TagNode {
   actualText: string | null;
   lang: string | null;
   scope: string | null;
+  /** Whether a cell names its header cells (Headers). */
+  namesHeaders?: true;
   /** Where a link leads, from the annotation it holds. */
   href: string | null;
   /** Text and child tags in reading order. */
@@ -219,6 +222,14 @@ export function buildStructure(objects: PdfObjects, catalog: Dict, pageOf: Map<s
     }
     return null;
   };
+  const has = (element: Dict, key: string): boolean => {
+    const attributes = get(element["/A"]);
+    return (Array.isArray(attributes) ? attributes : [attributes]).some((entry) => {
+      const dict = get(entry);
+      const value = isDict(dict) ? get(dict[key]) : undefined;
+      return Array.isArray(value) && value.length > 0;
+    });
+  };
   let count = 0;
   let treeCut = false;
   const content: ContentTags = new Map();
@@ -235,7 +246,7 @@ export function buildStructure(objects: PdfObjects, catalog: Dict, pageOf: Map<s
     if (!isDict(element) || !name(element["/S"]) || depth > 200) return null;
     count++;
     const page = (isRef(element["/Pg"]) ? pageOf.get(element["/Pg"]) : undefined) ?? inheritedPage;
-    const node: TagNode = { type: standard(name(element["/S"])!), page, alt: text(element["/Alt"]), actualText: text(element["/ActualText"]), lang: text(element["/Lang"]), scope: attribute(element, "/Scope"), href: null, children: [] };
+    const node: TagNode = { type: standard(name(element["/S"])!), page, alt: text(element["/Alt"]), actualText: text(element["/ActualText"]), lang: text(element["/Lang"]), scope: attribute(element, "/Scope"), ...(has(element, "/Headers") ? { namesHeaders: true as const } : {}), href: null, children: [] };
     const ownAlt = node.alt?.trim() || node.actualText?.trim() || null;
     const tag: ContentTag = { type: node.type, described: Boolean(above?.described) || PICTURE_TAGS.has(node.type) || ownAlt !== null, alt: ownAlt ?? above?.alt ?? null };
     const kids = get(element["/K"]);
@@ -339,7 +350,11 @@ export function compareOrder(byTags: string, byContent: string): string | null {
   if (squeeze(tags) === squeeze(content)) return "gelijk";
   let at = 0;
   for (const word of content) if (at < tags.length && word === tags[at]) at++;
-  if (at === tags.length) return "gelijk; de inhoud heeft tekst die niet in de tags zit";
+  // Poppler puts the lines of a tag together without a space, so a word at the end of a line runs into the next.
+  const run = squeeze(tags);
+  let letters = 0;
+  for (const word of content) if (run.startsWith(word, letters)) letters += word.length;
+  if (at === tags.length || letters === run.length) return "gelijk; de inhoud heeft tekst die niet in de tags zit";
   if ([...tags].sort().join(" ") === [...content].sort().join(" ")) return "andere volgorde";
   return "verschilt";
 }
@@ -460,7 +475,11 @@ async function measureObjects(pdf: string, bounds: Bounds, info: BoundedResult, 
     const inside = [...walk(node)];
     const rows = inside.filter((entry) => entry.type === "TR");
     const headers = inside.filter((entry) => entry.type === "TH");
-    return { page: node.page, rows: rows.length, headerCells: headers.length, hasHeader: headers.length > 0, firstRow: (rows[0]?.children ?? []).filter((cell): cell is TagNode => typeof cell !== "string").map((cell) => clean(tagText(cell)).slice(0, 60)) };
+    const cellsOf = (row: TagNode): TagNode[] => row.children.filter((cell): cell is TagNode => typeof cell !== "string");
+    const headerRows = rows.filter((row) => cellsOf(row).length > 0 && cellsOf(row).every((cell) => cell.type === "TH")).length;
+    const headersWithoutScope = headers.filter((cell) => !cell.scope).length;
+    const headings = headers.length > 0 ? { headerRows, rowsThatMixHeaders: rows.filter((row) => cellsOf(row).some((cell) => cell.type === "TH")).length - headerRows, headersWithoutScope, cellsNamingHeaders: inside.filter((entry) => entry.namesHeaders).length } : {};
+    return { page: node.page, rows: rows.length, headerCells: headers.length, hasHeader: headers.length > 0, ...headings, firstRow: (rows[0]?.children ?? []).filter((cell): cell is TagNode => typeof cell !== "string").map((cell) => clean(tagText(cell)).slice(0, 60)) };
   });
   const { links, nested: nestedLinks } = linksOf(structure.roots, structure.read);
   let linkAnnotations = 0;
@@ -540,6 +559,16 @@ async function measureObjects(pdf: string, bounds: Bounds, info: BoundedResult, 
   });
   if (!ua.available) notMeasured.push(ua.reasonNl!);
 
+  // What is drawn as a heading, next to what is tagged as one. Only with the text of every tag: of a text that was not read, nobody knows its tag.
+  let visual: PdfFacts["visualHeadings"] = null;
+  if (tagged && structure.textRead && structure.read === null) {
+    const drawn = await bounds.run("pdftohtml", ["-xml", "-i", "-hidden", "-nodrm", "-stdout", pdf], TOOL_MS);
+    if (drawn.ok && !drawn.cut) {
+      const { notTagged, drawnAsText } = compareHeadings(drawnLines(drawn.stdout), structure.roots);
+      visual = { total: notTagged.length, notTagged: notTagged.slice(0, MAX_ITEMS), drawnAsText: drawnAsText.slice(0, MAX_ITEMS) };
+    } else notMeasured.push(`Of er tekst is die eruitziet als kop en geen koptag heeft, is niet gemeten: ${!drawn.found ? "pdftohtml (poppler) is niet geïnstalleerd" : drawn.stopped ? `pdftohtml is gestopt, omdat ${stoppedNl(drawn.stopped)}` : drawn.cut ? "er is meer tekst dan loep inleest" : "pdftohtml gaf een fout"}.`);
+  }
+
   const textParts = contentPages.map((content, index) => `=== pagina ${index + 1}, volgorde van de inhoud ===\n${content.trim()}\n`);
   if (structure.textRead) for (const page of [...tagPages.keys()].sort((a, b) => a - b)) textParts.push(`=== pagina ${page}, volgorde van de tags ===\n${tagPages.get(page)!.map(clean).filter(Boolean).join("\n")}\n`);
   const alternatives = images.filter((image) => image.alt).map((image) => image.alt!);
@@ -574,6 +603,7 @@ async function measureObjects(pdf: string, bounds: Bounds, info: BoundedResult, 
         scanNotCheckedNl: scanNotChecked,
         languageParts: cap(read.filter((node) => node.lang && node.lang !== language).map((node) => ({ lang: node.lang!, text: clean(tagText(node)).slice(0, 160), page: node.page }))),
         lists: tags.L ?? 0,
+        ...(tagged ? { visualHeadings: visual } : {}),
         imageObjects,
         content: content && {
           total: { pages: content.untagged.length, ...sumOf(content.untagged), drawings: content.drawings.length },
