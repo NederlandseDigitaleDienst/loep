@@ -8,11 +8,11 @@ import { CHALLENGE_RULE, isChallenge, servedByCloudflare } from "../lib/challeng
 import { LoginExpired, loginForRun, logsOut, registerSessionSecrets, runLoginMark, runLoginState, runOfLogin, sessionWithAliases, throwIfLoginExpired, watchLogin } from "../lib/login.ts";
 import { environmentReadFor, inTestEnvironment, type EnvironmentRead, type TestEnvironment } from "../lib/environment-reads.ts";
 import { recordReceived } from "../lib/received.ts";
-import { addressOf, fixedReadFor, noteFixedRead, noteRefusedRead, readDecision, readRuleFor, runReads, type ReadRequest } from "../lib/reads.ts";
+import { addressOf, fixedReadFor, fixedReadRefusalNl, noteFixedRead, noteRefusedRead, readDecision, readRuleFor, runReads, type ReadRequest } from "../lib/reads.ts";
 import { claimInTurn, claimLink, isThisMachine, isWriteOrigin, runWrites, testEnvironmentsForRun, SocketFrames, type PassedWrite, type SendDeadline, type WriteAccess } from "../lib/writes.ts";
 import { NO_ANSWER } from "../lib/no-answer.ts";
 import { OriginBlocked, REFUSAL_STATUSES, runBlockade, throwIfSiteUnavailable } from "../session/blockade.ts";
-import { excludedPageNl, guardSecretRedirects, loginScopeOf, siteHostsOfRun, MESSAGE_VALUES, noteRefusedByBlockade, onSite, runScope, secretLeavesRunNl, secretRedirectsWatched } from "../session/safety.ts";
+import { excludedPageNl, guardSecretRedirects, loginScopeOf, siteHostsOfRun, MESSAGE_VALUES, noteRefusedByBlockade, onSite, runHasSecrets, runScope, secretLeavesRunNl, secretRedirectsWatched } from "../session/safety.ts";
 import { answerRefusalNl, httpRecordings, httpReplayNl, httpSendOf, keptHeaders, playRecording, socketRecordings, type HttpRecordings, type PassedReplay, type Recorder } from "../lib/recordings.ts";
 import { shieldForRun, type Shield } from "../lib/secrets.ts";
 import { readableFrame } from "./call.ts";
@@ -791,6 +791,11 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
     const fixed = route.request().isNavigationRequest() ? null : fixedReadFor(method, route.request().url(), route.request().headers());
     // What passed is noted for the report, which names every fixed rule that let something through.
     if (fixed) {
+      const other = fixedReadRefusalNl(fixed, { method, url, body: bodyOf(route.request()) }, login !== undefined || (runDir !== undefined && runHasSecrets(runDir)));
+      if (other) {
+        noteRefusedRead({ method, address: addressOf(url), rule: fixed.id, reasonNl: other });
+        return refuse();
+      }
       const onTheSite = onSite(fixedScope, route.request().url());
       return (onTheSite ? Promise.resolve(false) : refuseLeaving(route, context, fixedScope)).then((refused) => {
         if (refused) return undefined;

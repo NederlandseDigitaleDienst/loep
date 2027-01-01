@@ -26,6 +26,14 @@
     { "rule": "readspeaker-simple-text", "method": "POST", "url": "https://wrapi-eu.readspeaker.com/v1/", "passes": false },
     { "rule": "readspeaker-simple-text", "method": "POST", "url": "https://wrapi-eu.readspeaker.com/v1/?cat=Translate", "passes": false },
     { "rule": "readspeaker-simple-text", "method": "POST", "url": "https://wrapi-eu.readspeaker.com/v1/?cat=Summary&cat=Translate", "passes": false },
+    { "rule": "readspeaker-listen", "method": "POST", "url": "https://app-eu.readspeaker.com/cgi-bin/rsent?logid=1&ver=3.8.11", "body": "customerid=1&lang=nl_nl&html_base64=PHA%2B&audioformat=mp3", "passes": true },
+    { "rule": "readspeaker-listen", "method": "OPTIONS", "url": "https://app-eu.readspeaker.com/cgi-bin/rsent", "headers": { "access-control-request-method": "POST" }, "passes": true },
+    { "rule": "readspeaker-listen", "method": "POST", "url": "https://app-eu.readspeaker.com/cgi-bin/rsent?logid=1", "body": "customerid=1&html_base64=PHA%2B&save=1", "passes": false },
+    { "rule": "readspeaker-listen", "method": "POST", "url": "https://app-eu.readspeaker.com/cgi-bin/rsent?save=1", "body": "customerid=1&lang=nl_nl&html_base64=PHA%2B&audioformat=mp3", "passes": false },
+    { "rule": "readspeaker-listen", "method": "POST", "url": "https://app-eu.readspeaker.com/cgi-bin/rsent?logid=1", "passes": false },
+    { "rule": "readspeaker-listen", "method": "POST", "url": "https://app-eu.readspeaker.com/enterprise/iframeproxy.php", "body": "customerid=1&lang=nl_nl&html_base64=PHA%2B&audioformat=mp3", "passes": false },
+    { "rule": "readspeaker-listen", "method": "POST", "url": "https://app-eu.readspeaker.com/cgi-bin/rsent/save", "body": "customerid=1&lang=nl_nl&html_base64=PHA%2B&audioformat=mp3", "passes": false },
+    { "rule": "readspeaker-listen", "method": "POST", "url": "https://app-na.readspeaker.com/cgi-bin/rsent", "body": "customerid=1&lang=nl_nl&html_base64=PHA%2B&audioformat=mp3", "passes": false },
     { "rule": "google-waa-integrity", "method": "POST", "url": "https://jnn-pa.googleapis.com/$rpc/google.internal.waa.v1.Waa/GenerateIT", "passes": true },
     { "rule": "google-waa-integrity", "method": "POST", "url": "https://jnn-pa.googleapis.com/$rpc/google.internal.waa.v1.Waa/Create", "passes": false }
   ]
