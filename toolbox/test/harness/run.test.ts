@@ -30,6 +30,8 @@ const site = (overrides: Partial<Site> = {}): Site => ({
   outsideOrigins: [],
   excludePaths: [], urls: null, chosen: null, maxPages: null, previous: null,
   neverOpen: [],
+  forbidden: [],
+  neverPress: [],
   login: null,
   atOnce: 3,
   navigationDelay: null,

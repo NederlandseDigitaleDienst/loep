@@ -86,7 +86,7 @@ Een melding kan ook pas komen nadat de bezoeker iets doet. Druk daarom op een ve
 - tabbladen (open één tabblad dat niet al open staat);
 - carrousel (de knop naar de volgende dia);
 - dialoog of venster dat over de pagina opent;
-- chatvenster (alleen openen);
+- chatvenster ({{chat}});
 - alles wat verder iets toont na een klik, een toets of aanwijzen.
 
 Voor elk onderdeel: begin met een verse `open`, doe de handeling, lees in het antwoord of er iets veranderde, en bewaar: `state save component-<id>`. Staat hetzelfde onderdeel op meer paginatypen (het hoofdmenu), leg het dan één keer vast en noem alle typen in `pageTypes`. Staat het op elke pagina (een menuknop op een smal scherm, een vaste chatknop), schrijf dan `"pageTypes": "all"` in plaats van een lijst. De controle opent het dan op een paar paginatypen, de veegronde op alle, en de bewijspoort weet dat het overal staat. Vindt het gereedschap het element van een stap bij het afspelen niet terug via de selector (een id dat bij elke lading anders is), dan zoekt het zelf verder op rol, naam en plek; je hoeft daarvoor geen Tab-tellingen te gebruiken.

@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { bansNl, bansOfRun } from "../lib/bans.ts";
 import { AGENTS_LOG, recordJudgedOn } from "../lib/judged-on.ts";
 import { OWNER_ENV, ownerOfAgent, releaseSessionsOf } from "../session/client.ts";
 import { agentArgs, choiceNl, dataHomeFor, finalTextOf, gateFor, isClaude, notReadyNl, programOf, regieEnvOf, sameChoice, secretValues, streamErrorsOf, toChoice, toolsUsed, type Choice, type RawChoice } from "./backend.ts";
@@ -221,6 +222,9 @@ interface Ended {
  */
 export async function runAgent(choice: Choice, prompt: string, options: AgentOptions, cwd: string, run: string, log: (line: string) => void = unread): Promise<string> {
   const program = programOf(choice);
+  // Here and nowhere else: every agent starts through this function, whoever wrote its task.
+  const bans = bansNl(bansOfRun(run));
+  const asked = bans === "" ? prompt : `${bans}\n\n${prompt}`;
   for (let restarts = 0; ; restarts++) {
     // Never settled: the process ends as soon as the agents that run are gone.
     if (stopping) return new Promise(() => {});
@@ -230,7 +234,7 @@ export async function runAgent(choice: Choice, prompt: string, options: AgentOpt
     const owner = ownerOfAgent(randomUUID());
     let ended: Ended;
     try {
-      ended = await startAgent(choice, prompt, options, cwd, run, owner);
+      ended = await startAgent(choice, asked, options, cwd, run, owner);
     } finally {
       // An agent that is gone cannot stop its session, and the next agent needs the place (#972).
       const left = await releaseSessionsOf(options.sessionsIn ?? run, owner);

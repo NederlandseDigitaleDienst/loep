@@ -461,6 +461,21 @@ test("the gate flags a walk that went round inside a banner and called itself co
   assert.equal(commonBlock(["html > body > a", "html > body > main > a"]), null);
 });
 
+test("a chat loep was not allowed to open is in the report as not examined, and sends nobody back to open it", () => {
+  const withChat = (notOpenedNl: string): RunData => {
+    const model = validModel();
+    model.components = [{ id: "chat", type: "chat", descriptionNl: "Chat met een medewerker.", pageTypes: ["start"], viewport: null, recipe: null, postcondition: null, notOpenedNl }];
+    const state = { id: "component-chat", kind: "component", modelId: "chat", pageTypes: ["start"], url: null, viewport: null, reached: false, reasonNl: `de verkenner kon het niet openen: ${notOpenedNl}`, stillReachedAfterMeasuring: null, dir: null, files: {}, engineSummary: null, contrast: null, largestOverlayShare: null } as unknown as SiteStates["states"][number];
+    return gateRun([gatePage("P1", "https://site.nl/")], { siteModel: model, siteStates: { siteSha256: "", seeded: { blockers: [], cookies: 0, storedValues: 0 }, dismissals: [], states: [state] } });
+  };
+  const shut = gateChecks(withChat("niet toegestaan: op deze site mag niets worden verstuurd."));
+  assert.deepEqual(shut.gaps, []);
+  assert.deepEqual(shut.warnings, []);
+  assert.deepEqual(shut.limitations.map((gap) => [gap.check, gap.state]), [["not-allowed-to-open", "component-chat"]]);
+  assert.equal(shut.limitations[0]!.missingNl, 'Niet onderzocht: "Chat met een medewerker" is niet geopend, want dat was niet toegestaan (op deze site mag niets worden verstuurd). Wat daarna verschijnt, staat niet in dit onderzoek.');
+  assert.deepEqual(names(withChat("de knop deed niets")), ["components-opened:P1"], "any other reason still goes back to the explorer");
+});
+
 test("the gate reports missing coverage, and what needs a write request as a limitation", () => {
   const withModel = (pages: PageData[], extra: Partial<SiteStates> = {}): RunData => gateRun(pages, { siteModel: validModel(), siteStates: { siteSha256: "", seeded: { blockers: [], cookies: 0, storedValues: 0 }, dismissals: [], states: [], ...extra } });
   const complete = (label: string): PageData => gatePage(label, `https://site.nl/${label}`);

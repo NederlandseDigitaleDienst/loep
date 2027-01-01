@@ -8,6 +8,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readJson, sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
+import { BANS_FILE } from "../lib/bans.ts";
 import { CHANGE_FILE, parseChange, TRIAL_FILE, type Change } from "../lib/change.ts";
 import { ignoreSecrets, LOGIN_SESSION_FILE, loginForRun, RUN_SECRETS_FILE, siteOriginOfRun } from "../lib/login.ts";
 import { RECEIVED_DIR } from "../lib/received.ts";
@@ -33,7 +34,7 @@ export const DEFECTS_FILE = "gebreken.json";
 export const JUDGEMENT_FILE = "beoordeling.json";
 export const PROPOSAL_FILE = "voorstel.md";
 /** With the pace a 429 left behind and what the site refused: a trial asks no more of a site than the run may. */
-const COPIED_FILES = ["inventory.json", EXTRA_FIXED_READS_FILE, SLOWED_FILE, BLOCKADES_FILE];
+const COPIED_FILES = ["inventory.json", BANS_FILE, EXTRA_FIXED_READS_FILE, SLOWED_FILE, BLOCKADES_FILE];
 const LINKED_FILES = [LOGIN_SESSION_FILE, RUN_SECRETS_FILE];
 type Sample = { items: { url: string }[] } & Record<string, unknown>;
 

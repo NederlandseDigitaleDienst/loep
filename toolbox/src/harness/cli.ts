@@ -46,6 +46,7 @@ const USAGE = `loep setup|add|run|status|pause|resume|stop|log|watch|doctor: het
             [--allow-sending] [--max-sends <n>] [--sending-to <origin>]...
             [--also-origin <url>]... [--outside-origin <url>]... [--exclude-path <pad>]... [--max-pages <n>] [--urls <bestand>]
             [--chosen <bestand>] [--previous <run|evaluation.json>] [--never-open <host>]...
+            [--forbid <tekst>]... [--never-press <naam>]...
             [--login-page <url> --login-role <rol> | --no-login] [--at-once <n>] [--navigation-delay <s>] [--mailbox <url>]
             [--vendor-tag <prefix>]... [--note <tekst>]
                                          Zet een site in de backlog. Wat je weglaat vraagt loep als er een
@@ -57,6 +58,9 @@ const USAGE = `loep setup|add|run|status|pause|resume|stop|log|watch|doctor: het
                                          --previous is een eerder onderzoek van deze site: een bevinding op
                                          dezelfde plek houdt haar nummer. --sending-to noemt de adressen
                                          waar berichten heen mogen, als dat niet alleen de site is
+                                         --forbid is wat op deze site niet mag, in je eigen woorden: elke
+                                         agent krijgt het. --never-press noemt woorden in de naam van een
+                                         link of knop waar niemand op drukt, ook loep zelf niet
   run [--sites <n>] [--only <site>] [--new]
                                          De backlog afwerken: een regie per site, in de orde van het
                                          bestand. Met --sites <n> lopen er tot n tegelijk, en is er
@@ -131,6 +135,8 @@ const OPTIONS = {
   "also-origin": { type: "string", multiple: true },
   "outside-origin": { type: "string", multiple: true },
   "never-open": { type: "string", multiple: true },
+  forbid: { type: "string", multiple: true },
+  "never-press": { type: "string", multiple: true },
   "login-page": { type: "string" },
   "login-role": { type: "string" },
   "no-login": { type: "boolean" },
@@ -957,6 +963,8 @@ async function main(argv: string[]): Promise<void> {
         chosen: values.chosen,
         previous: values.previous,
         neverOpen: values["never-open"] ?? [],
+        forbidden: values.forbid ?? [],
+        neverPress: values["never-press"] ?? [],
         login: filled.login,
         atOnce: values["at-once"] === undefined ? 2 : Number(values["at-once"]),
         navigationDelay: values["navigation-delay"] === undefined ? null : Number(values["navigation-delay"]),
