@@ -1,4 +1,4 @@
-import { charsetNoteNl, IMAGE_LANGUAGE_NOT_APPLICABLE_NL, IMAGE_TITLE_NOT_APPLICABLE_NL, KIND_NAME_NL, PLAIN_LANGUAGE_NOT_APPLICABLE_NL, PLAIN_TITLE_NOT_APPLICABLE_NL, type DocumentFacts } from "./documents.ts";
+import { charsetNoteNl, IMAGE_LANGUAGE_NOT_APPLICABLE_NL, IMAGE_TITLE_NOT_APPLICABLE_NL, KIND_NAME_NL, PLAIN_LANGUAGE_NOT_APPLICABLE_NL, pagesToLookAt, PLAIN_TITLE_NOT_APPLICABLE_NL, type DocumentFacts } from "./documents.ts";
 import type { RunData } from "./rundata.ts";
 
 /**
@@ -36,7 +36,7 @@ const NAME_ROLE_VALUE_RULES: ReadonlySet<string> = new Set([
 
 /** Which failed rules of veraPDF bear on a criterion, by the words of the rule or by its number. Null: all of them. */
 const UA_RULES: Record<string, RegExp | ReadonlySet<string> | null> = {
-  "1.1.1": /alternat|figure|formula|actualtext/i,
+  "1.1.1": /alternat|figure|formula|actualtext|tagged as real content/i,
   "1.3.1": null,
   "1.3.2": /order|artifact|real content|tagged|structure/i,
   "2.4.2": /title/i,
@@ -83,14 +83,26 @@ function captionsOf(run: RunData, url: string): { figureCaptions?: string[] } {
 /** How many of a list have something, in the whole document: the lists themselves stop at a limit. */
 const inAll = (counted: number | undefined, listed: number): number => counted ?? listed;
 
+/** Which pages of a pdf to look at for its pictures, and whether it was measured what has no tag. */
+const toLookAt = (facts: DocumentFacts): Record<string, unknown> => (facts.pdf ? { pagesToLookAt: capped(pagesToLookAt(facts)), ...(facts.pdf.tagged ? { contentWithoutTagExamined: Boolean(facts.pdf.content) } : {}) } : {});
+
+/** What the pages of a tagged pdf show that no tag holds. */
+const withoutTag = (facts: DocumentFacts): Record<string, unknown> => {
+  if (!facts.pdf?.tagged) return {};
+  const content = facts.pdf.content;
+  if (!content) return { withoutTag: { examined: false } };
+  const pages = content.untagged.filter((page) => page.textPieces > 0).map(({ page, text, textPieces }) => ({ page, text, textPieces }));
+  return { withoutTag: { examined: true, total: content.total, textPerPage: capped(pages) } };
+};
+
 const images: Part = (facts) => ({
   ...pictureFile(facts),
-  images: { total: facts.pdf?.counts.images ?? facts.images.length, withAlternative: facts.pdf?.counts.imagesWithoutAlternative !== undefined ? facts.pdf.counts.images - facts.pdf.counts.imagesWithoutAlternative : facts.images.filter((image) => image.alt).length, decorative: facts.images.filter((image) => image.decorative).length, withoutAlternative: capped(facts.images.filter((image) => !image.alt && !image.decorative).map((image) => ({ page: image.page, context: image.context })), facts.pdf?.counts.imagesWithoutAlternative), alternatives: capped(facts.images.filter((image) => image.alt).map((image) => ({ page: image.page, alt: image.alt }))) },
-  ...(facts.pdf ? { tagged: facts.pdf.tagged, imageObjectsInContent: facts.pdf.imageObjects, scanPages: facts.pdf.scanPages, ...(facts.pdf.scanNotCheckedNl ? { scanNotCheckedNl: facts.pdf.scanNotCheckedNl } : {}) } : {}),
+  images: { total: facts.pdf?.counts.images ?? facts.images.length, withAlternative: facts.pdf?.counts.imagesWithoutAlternative !== undefined ? facts.pdf.counts.images - facts.pdf.counts.imagesWithoutAlternative - (facts.pdf.counts.imagesDecorative ?? 0) : facts.images.filter((image) => image.alt).length, decorative: facts.pdf?.counts.imagesDecorative ?? facts.images.filter((image) => image.decorative).length, withoutAlternative: capped(facts.images.filter((image) => !image.alt && !image.decorative).map((image) => ({ page: image.page, ...(image.alsoOn ? { onOtherPages: image.alsoOn.length } : {}), context: image.context })), facts.pdf?.counts.imagesWithoutAlternative), alternatives: capped(facts.images.filter((image) => image.alt).map((image) => ({ page: image.page, alt: image.alt }))) },
+  ...(facts.pdf ? { tagged: facts.pdf.tagged, imageObjectsInContent: facts.pdf.imageObjects, ...toLookAt(facts), scanPages: facts.pdf.scanPages, ...(facts.pdf.scanNotCheckedNl ? { scanNotCheckedNl: facts.pdf.scanNotCheckedNl } : {}) } : {}),
 });
 
 const structure: Part = (facts) => ({
-  ...(facts.pdf ? { tagged: facts.pdf.tagged, tags: facts.pdf.tags, tagTextRead: facts.pdf.tagTextRead, lists: facts.pdf.lists } : {}),
+  ...(facts.pdf ? { tagged: facts.pdf.tagged, tags: facts.pdf.tags, tagTextRead: facts.pdf.tagTextRead, lists: facts.pdf.lists, ...withoutTag(facts) } : {}),
   headings: capped(facts.headings, facts.pdf?.counts.headings),
   tables: { total: inAll(facts.pdf?.counts.tables, facts.tables.length), withoutHeader: inAll(facts.pdf?.counts.tablesWithoutHeader, facts.tables.filter((table) => !table.hasHeader).length), rows: capped(facts.tables, facts.pdf?.counts.tables) },
   ...(facts.office ? { paragraphsThatLookLikeAHeading: capped(facts.office.fakeHeadings), lists: facts.office.lists, ...(facts.office.slides ? { slidesWithoutTitle: facts.office.slides.filter((slide) => !slide.title).map((slide) => slide.slide), slides: facts.office.slides.length } : {}), ...(facts.office.sheets ? { sheets: facts.office.sheets } : {}) } : {}),
@@ -106,8 +118,8 @@ const order: Part = (facts) => ({
 
 const imagesOfText: Part = (facts) => ({
   ...pictureFile(facts),
-  ...(facts.pdf ? { scanPages: facts.pdf.scanPages, pagesWithoutText: facts.pdf.pageText.filter((page) => page.characters < 20).map((page) => ({ page: page.page, characters: page.characters, recognisedWords: page.recognisedWords, notInTextLayer: page.notInTextLayer ?? null, scanOnly: page.scanOnly })), ...(facts.pdf.scanNotCheckedNl ? { scanNotCheckedNl: facts.pdf.scanNotCheckedNl } : {}), imageObjectsInContent: facts.pdf.imageObjects } : {}),
-  images: capped(facts.images.map((image) => ({ page: image.page, alt: image.alt, context: image.context }))),
+  ...(facts.pdf ? { scanPages: facts.pdf.scanPages, pagesWithoutText: facts.pdf.pageText.filter((page) => page.characters < 20).map((page) => ({ page: page.page, characters: page.characters, recognisedWords: page.recognisedWords, notInTextLayer: page.notInTextLayer ?? null, scanOnly: page.scanOnly })), ...(facts.pdf.scanNotCheckedNl ? { scanNotCheckedNl: facts.pdf.scanNotCheckedNl } : {}), imageObjectsInContent: facts.pdf.imageObjects, ...toLookAt(facts) } : {}),
+  images: capped(facts.images.map((image) => ({ page: image.page, alt: image.alt, context: image.context })), facts.pdf?.counts.images),
   note: facts.image ? "Tekstherkenning is op het hele bestand gedaan; zie pictureFile." : "Of een afbeelding tekst bevat, is niet per afbeelding gemeten. Bekijk de pagina's met `document <label> --page n`.",
 });
 

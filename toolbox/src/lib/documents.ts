@@ -292,6 +292,8 @@ export interface DocumentImage {
   page: number | null;
   /** The text alternative; null when there is none. */
   alt: string | null;
+  /** The other pages of a PDF that show the same picture, such as a logo on every page. Absent when there are none. */
+  alsoOn?: number[];
   /** Marked as decoration by the author (an artifact in PDF, "decorative" in an office file). */
   decorative?: boolean;
   /** What the file calls it, or the text around it, to find it back. */
@@ -330,6 +332,25 @@ export interface FakeHeading {
   page: number | null;
 }
 
+/** What a page of a tagged PDF shows that no tag holds and that is not marked as decoration: assistive technology passes over it. */
+export interface UntaggedPage {
+  page: number;
+  /** How often text is painted. */
+  textPieces: number;
+  /** The text itself, cut off at a limit; null when it could not be read. */
+  text: string | null;
+  pictures: number;
+  /** Drawn shapes, without lines. */
+  shapes: number;
+}
+
+/** A page with a drawing of shapes that no figure holds: a chart or a map is often drawn that way. Of a drawing that returns on page after page only the first. */
+export interface PdfDrawing {
+  page: number;
+  shapes: number;
+  marking: "decoration" | "none";
+}
+
 export interface PdfFacts {
   tagged: boolean;
   /** Whether the viewer shows the title in its title bar (ViewerPreferences/DisplayDocTitle). */
@@ -352,14 +373,16 @@ export interface PdfFacts {
   /** Elements with a language of their own. */
   languageParts: { lang: string; text: string; page: number | null }[];
   lists: number;
-  /** Pictures in the content of the pages, tagged or not. More of them than figures in the tags can mean pictures without a tag, or decoration. */
+  /** Pictures in the content of the pages, tagged or not; one that returns on more pages counts once. */
   imageObjects: number;
+  /** What the pages paint outside the tags; null when that was not measured, absent in an older measurement. In a file without tags `untagged` is empty: there nothing is tagged. */
+  content?: { /** Counts of the whole document: `untagged` and `drawings` stop at a limit. */ total: { pages: number; textPieces: number; pictures: number; shapes: number; drawings: number }; untagged: UntaggedPage[]; drawings: PdfDrawing[] } | null;
   /** Link annotations on the pages, tagged or not. */
   linkAnnotations: number;
   /** Link tags without text inside a link tag with the same href; they are counted as part of the outer link and not listed in `links`. */
   nestedLinks: number;
   /** How many there are of each, before the lists were cut off at their limit. */
-  counts: { headings: number; images: number; tables: number; links: number; fields: number; /** Of all of them; absent in an older measurement. */ imagesWithoutAlternative?: number; tablesWithoutHeader?: number; fieldsWithoutName?: number };
+  counts: { headings: number; images: number; tables: number; links: number; fields: number; /** Of all of them; absent in an older measurement. */ imagesWithoutAlternative?: number; imagesDecorative?: number; tablesWithoutHeader?: number; fieldsWithoutName?: number };
   /** False when the objects of the file were not read, so that an empty list or a missing language says nothing. Absent when they were. */
   structureRead?: false;
 }
@@ -467,6 +490,44 @@ export interface DocumentFacts {
   partialNl?: string[];
   /** With "read": time or disk space ran out, so the next `documents` reads the file again. Absent otherwise. */
   readAgain?: true;
+}
+
+/** A page of a PDF that has to be looked at to judge its pictures, with how many of each kind are on it. */
+export interface PageToLookAt {
+  page: number;
+  withoutAlternative?: number;
+  /** Shapes drawn without a tag, or marked as decoration. */
+  drawnShapes?: number;
+  scan?: true;
+  markedDecorative?: number;
+  withAlternative?: number;
+}
+
+/**
+ * The pages of a PDF on which there is something to look at: every picture on one page where it is shown, every
+ * drawing no figure holds and every scan. First the pages with a picture nobody gets to hear of, then those with
+ * pictures that are called decoration, then those with only alternatives to compare with the picture.
+ */
+export function pagesToLookAt(facts: DocumentFacts): PageToLookAt[] {
+  const pages = new Map<number, PageToLookAt>();
+  const on = (page: number): PageToLookAt => {
+    const known = pages.get(page) ?? { page };
+    pages.set(page, known);
+    return known;
+  };
+  for (const image of facts.images) {
+    if (image.page === null) continue;
+    const kind = image.alt ? "withAlternative" : image.decorative ? "markedDecorative" : "withoutAlternative";
+    const entry = on(image.page);
+    entry[kind] = (entry[kind] ?? 0) + 1;
+  }
+  for (const drawing of facts.pdf?.content?.drawings ?? []) {
+    const entry = on(drawing.page);
+    entry.drawnShapes = (entry.drawnShapes ?? 0) + drawing.shapes;
+  }
+  for (const page of facts.pdf?.scanPages ?? []) on(page).scan = true;
+  const rank = (entry: PageToLookAt): number => (entry.withoutAlternative || entry.scan ? 0 : entry.drawnShapes || entry.markedDecorative ? 1 : 2);
+  return [...pages.values()].sort((a, b) => rank(a) - rank(b) || a.page - b.page);
 }
 
 export const emptyFacts = (label: string, url: string, kind: DocumentKind, status: DocumentFacts["status"], reasonNl: string | null): DocumentFacts => ({

@@ -1,12 +1,13 @@
 import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
-import { BeyondLimit, type DocumentFacts, type DocumentHeading, type DocumentImage, type DocumentLink, type DocumentTable, MissingProgram, type PdfFacts } from "../../lib/documents.ts";
+import { BeyondLimit, type DocumentFacts, type DocumentHeading, type DocumentImage, type DocumentLink, type DocumentTable, MissingProgram, type PdfFacts, type UntaggedPage } from "../../lib/documents.ts";
 import { pdfinfoField as field, pdfUa } from "../../lib/typst.ts";
 import { notSpoken } from "../methods/listen.ts";
 import { ocr } from "../methods/ocr.ts";
 import { type BoundedResult, type Bounds, stoppedNl } from "./bounds.ts";
 import { readableTagCopy } from "./marked-content.ts";
+import { contentKey, type ContentTag, type ContentTags, measureContent } from "./page-content.ts";
 import { type Dict, isDict, type Json, type PdfObjects, QpdfJson } from "./qpdf-json.ts";
 import { isNotMeasured, measuredOr } from "../../lib/not-measured.ts";
 
@@ -88,6 +89,13 @@ export function isScan(page: { textLayer: string; recognised: { hasText: boolean
 export const PREVIEW_PAGES = 3;
 const PREVIEW_DPI = 80;
 const MAX_ITEMS = 400;
+/** How much of the text without a tag on one page is kept: enough to see what it is. */
+const MAX_UNTAGGED_TEXT = 300;
+
+const sumOf = (pages: readonly UntaggedPage[]): { textPieces: number; pictures: number; shapes: number } => pages.reduce((sum, page) => ({ textPieces: sum.textPieces + page.textPieces, pictures: sum.pictures + page.pictures, shapes: sum.shapes + page.shapes }), { textPieces: 0, pictures: 0, shapes: 0 });
+
+/** The tags that stand for a picture: what is in one is counted by its tag. */
+const PICTURE_TAGS = new Set(["Figure", "Formula"]);
 
 const isRef = (value: Json | undefined): value is string => typeof value === "string" && /^\d+ \d+ R$/.test(value);
 /** A PDF string in qpdf's JSON: "u:" and text, or "b:" and bytes in hex. */
@@ -180,6 +188,8 @@ interface Structure {
   read: ReadonlySet<TagNode> | null;
   /** Whether there are more tags than were read. */
   treeCut: boolean;
+  /** Which marked content and which objects the tags hold, by the keys of `contentKey`. */
+  content: ContentTags;
 }
 
 /**
@@ -193,7 +203,7 @@ export function buildStructure(objects: PdfObjects, catalog: Dict, pageOf: Map<s
     return entry ? ((entry.value as Json | undefined) ?? (isDict(entry.stream) ? entry.stream.dict : undefined)) : undefined;
   };
   const root = get(catalog["/StructTreeRoot"]);
-  if (!isDict(root)) return { roots: [], textRead: false, read: null, treeCut: false };
+  if (!isDict(root)) return { roots: [], textRead: false, read: null, treeCut: false, content: new Map() };
   const roleMap = get(root["/RoleMap"]);
   const standard = (type: string): string => {
     let current = type;
@@ -211,7 +221,8 @@ export function buildStructure(objects: PdfObjects, catalog: Dict, pageOf: Map<s
   };
   let count = 0;
   let treeCut = false;
-  const build = (reference: Json | undefined, inheritedPage: number | null, depth: number): TagNode | null => {
+  const content: ContentTags = new Map();
+  const build = (reference: Json | undefined, inheritedPage: number | null, depth: number, describedAbove = false): TagNode | null => {
     if (count >= maxTags) {
       treeCut = true;
       return null;
@@ -225,18 +236,25 @@ export function buildStructure(objects: PdfObjects, catalog: Dict, pageOf: Map<s
     count++;
     const page = (isRef(element["/Pg"]) ? pageOf.get(element["/Pg"]) : undefined) ?? inheritedPage;
     const node: TagNode = { type: standard(name(element["/S"])!), page, alt: text(element["/Alt"]), actualText: text(element["/ActualText"]), lang: text(element["/Lang"]), scope: attribute(element, "/Scope"), href: null, children: [] };
+    const tag: ContentTag = { type: node.type, described: describedAbove || PICTURE_TAGS.has(node.type) || Boolean(node.alt?.trim() || node.actualText?.trim()) };
     const kids = get(element["/K"]);
     for (const kid of Array.isArray(kids) ? kids : kids === undefined ? [] : [kids]) {
       if (treeCut) break;
       const value = get(kid);
+      if (typeof value === "number") content.set(contentKey(page, value), tag);
       if (!isDict(value)) continue;
       if (name(value["/Type"]) === "OBJR") {
+        if (isRef(value["/Obj"])) content.set(value["/Obj"], tag);
         const action = get((get(value["/Obj"]) as Dict | undefined)?.["/A"]);
         if (isDict(action) && text(action["/URI"])) node.href = text(action["/URI"]);
         continue;
       }
-      if (name(value["/Type"]) === "MCR") continue;
-      const child = build(kid, page, depth + 1);
+      if (name(value["/Type"]) === "MCR") {
+        const on = isRef(value["/Stm"]) ? value["/Stm"] : ((isRef(value["/Pg"]) ? pageOf.get(value["/Pg"]) : undefined) ?? page);
+        if (typeof value["/MCID"] === "number") content.set(contentKey(on, value["/MCID"]), tag);
+        continue;
+      }
+      const child = build(kid, page, depth + 1, tag.described);
       if (child) node.children.push(child);
     }
     return node;
@@ -269,8 +287,8 @@ export function buildStructure(objects: PdfObjects, catalog: Dict, pageOf: Map<s
   // Of a cut text the last tag may miss a part of its own: it does not count as read.
   const both = Math.min(ours.length, structTextCut ? theirs.length - 1 : theirs.length);
   const sameLength = ours.length === theirs.length;
-  if (both <= 0 || (!sameLength && !(structTextCut && theirs.length < ours.length) && !(treeCut && theirs.length > ours.length))) return { roots, textRead: false, read: null, treeCut };
-  for (let index = 0; index < both; index++) if (theirs[index]!.type !== ours[index]!.type) return { roots, textRead: false, read: null, treeCut };
+  if (both <= 0 || (!sameLength && !(structTextCut && theirs.length < ours.length) && !(treeCut && theirs.length > ours.length))) return { roots, textRead: false, read: null, treeCut, content };
+  for (let index = 0; index < both; index++) if (theirs[index]!.type !== ours[index]!.type) return { roots, textRead: false, read: null, treeCut, content };
   const byParsed = new Map<Parsed, TagNode>();
   for (let index = 0; index < both; index++) byParsed.set(theirs[index]!, ours[index]!);
   for (const [parsed, node] of byParsed) {
@@ -279,7 +297,7 @@ export function buildStructure(objects: PdfObjects, catalog: Dict, pageOf: Map<s
     const tags = laid.filter((child) => typeof child !== "string").length;
     node.children = [...laid, ...own.slice(tags)];
   }
-  if (!treeCut && both === ours.length) return { roots, textRead: true, read: null, treeCut };
+  if (!treeCut && both === ours.length) return { roots, textRead: true, read: null, treeCut, content };
   // Read whole is a tag with everything under it before the cut. In a tree that was cut, the last branch may go on.
   const read = new Set<TagNode>();
   let at = 0;
@@ -290,7 +308,7 @@ export function buildStructure(objects: PdfObjects, catalog: Dict, pageOf: Map<s
     if (at <= both && !(treeCut && last)) read.add(node);
   };
   roots.forEach((node, index) => visit(node, index === roots.length - 1));
-  return { roots, textRead: true, read, treeCut };
+  return { roots, textRead: true, read, treeCut, content };
 }
 
 /** The tag tree as indented text, one line per tag, for an agent to read a part of. */
@@ -420,8 +438,23 @@ async function measureObjects(pdf: string, bounds: Bounds, info: BoundedResult, 
 
   const headings: DocumentHeading[] = read.filter((node) => /^H[1-6]?$/.test(node.type)).map((node) => ({ level: node.type === "H" ? 0 : Number(node.type[1]), text: clean(tagText(node)), page: node.page }));
   const images: DocumentImage[] = all.filter((node) => node.type === "Figure" || node.type === "Formula").map((node) => ({ page: node.page, alt: node.alt ?? node.actualText, context: `${node.type}${clean(tagText(node)) ? `: ${clean(tagText(node)).slice(0, 80)}` : ""}` }));
-  const imageObjects = pages.reduce((sum, page) => sum + page.images, 0);
-  if (!tagged) for (const page of pages) for (let image = 0; image < page.images; image++) images.push({ page: page.number, alt: null, context: "afbeelding in de inhoud; het bestand heeft geen tags" });
+  // What the pages paint, tagged or not. Of a tree that was cut nobody knows whether a tag further on holds it.
+  const painted = objects && !structure.treeCut ? await measureContent(pdf, pages, lookup, tagged ? structure.content : null, bounds, TOOL_MS) : null;
+  if (isNotMeasured(painted)) leftOut(sentence(painted.reasonNl));
+  const content = measuredOr(painted, null);
+  const UNTAGGED_FILE_NL = "afbeelding in de inhoud; het bestand heeft geen tags";
+  const outside: DocumentImage[] = (content?.pictures ?? [])
+    .filter((picture) => !tagged || picture.marking !== "described")
+    .map((picture) => {
+      const decorative = tagged && picture.marking === "decoration";
+      const what = !tagged ? UNTAGGED_FILE_NL : decorative ? "afbeelding die als versiering is gemerkt" : picture.marking === "tagged" ? `afbeelding in een tag ${picture.tag}, zonder eigen tag en zonder alternatief` : "afbeelding zonder tag: hulpsoftware slaat haar over";
+      return { page: picture.pages[0]!, alt: null, ...(picture.pages.length > 1 ? { alsoOn: picture.pages.slice(1) } : {}), ...(decorative ? { decorative } : {}), context: `${what} (${picture.width} bij ${picture.height} punten)` };
+    });
+  // What nobody gets to hear of first: the list stops at a limit.
+  images.unshift(...outside.filter((image) => !image.decorative));
+  images.push(...outside.filter((image) => image.decorative));
+  const imageObjects = content ? content.pictures.length : pages.reduce((sum, page) => sum + page.images, 0);
+  if (!tagged && !content) for (const page of pages) for (let image = 0; image < page.images; image++) images.push({ page: page.number, alt: null, context: UNTAGGED_FILE_NL });
   const tables: DocumentTable[] = all.filter((node) => node.type === "Table").map((node) => {
     const inside = [...walk(node)];
     const rows = inside.filter((entry) => entry.type === "TR");
@@ -541,6 +574,12 @@ async function measureObjects(pdf: string, bounds: Bounds, info: BoundedResult, 
         languageParts: cap(read.filter((node) => node.lang && node.lang !== language).map((node) => ({ lang: node.lang!, text: clean(tagText(node)).slice(0, 160), page: node.page }))),
         lists: tags.L ?? 0,
         imageObjects,
+        content: content && {
+          total: { pages: content.untagged.length, ...sumOf(content.untagged), drawings: content.drawings.length },
+          // The pages with the most text first: that is no page number, but something a reader misses.
+          untagged: cap([...content.untagged].sort((a, b) => (b.text?.length ?? b.textPieces) - (a.text?.length ?? a.textPieces) || a.page - b.page)).map((page) => ({ ...page, text: page.text && page.text.length > MAX_UNTAGGED_TEXT ? `${page.text.slice(0, MAX_UNTAGGED_TEXT)}…` : page.text })),
+          drawings: cap(content.drawings),
+        },
         linkAnnotations,
         nestedLinks,
         counts: {
@@ -549,7 +588,8 @@ async function measureObjects(pdf: string, bounds: Bounds, info: BoundedResult, 
           tables: tables.length,
           links: structure.read ? (tags.Link ?? 0) - nestedLinks : links.length,
           fields: fields.length,
-          imagesWithoutAlternative: images.filter((image) => !image.alt).length,
+          imagesWithoutAlternative: images.filter((image) => !image.alt && !image.decorative).length,
+          imagesDecorative: images.filter((image) => image.decorative).length,
           tablesWithoutHeader: tables.filter((table) => !table.hasHeader).length,
           fieldsWithoutName: fields.filter((entry) => !entry.name).length,
         },
