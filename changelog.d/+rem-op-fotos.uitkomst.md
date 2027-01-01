@@ -1,0 +1,1 @@
+loep haalt van een site hooguit zes foto's tegelijk op, en na een 429 hooguit twintig per seconde. Een pagina met veel foto's vroeg ze eerst allemaal in één keer op. loep wacht zo veel langer op de pagina als de foto's op hun beurt wachtten, zodat er geen ontbreken in de meting.

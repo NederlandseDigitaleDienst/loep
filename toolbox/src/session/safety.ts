@@ -3,6 +3,7 @@ import { noteTimelineWait, timelineBound } from "../lib/timeline.ts";
 import { join } from "node:path";
 import type { BrowserContext, CDPSession, Frame, Page, Request, Route } from "playwright";
 import { answeredByCloudflare, bodyOf, environmentFollow, environmentReadOf, fulfillAnswer, opensNoConnection, markRefused, PAUSE_IN_PAGE_SECONDS, passOn, proceed, sendOrReplay, setTestEnvironment } from "../browser/session.ts";
+import { pictureTurn } from "../browser/pictures.ts";
 import { LOCAL_ONLY_ENV, REFUSED_HEADER, REFUSED_STATUS, requireBoundary, shieldedFetch, shieldOf } from "../browser/boundary.ts";
 import { REFUSED_ANSWER } from "../browser/onward.ts";
 import { holdsConnection, holdsFrame } from "../browser/hold.ts";
@@ -521,7 +522,14 @@ export async function guardContext(context: BrowserContext, scope: Scope, guard:
     // A request to an origin the run is not asking now is refused. A caller that waits out a short pause, as the sweep
     // does for a page that is already open, lets it go through once the pause is over; a pause that is longer, or for the
     // rest of the run, still refuses. What is refused is noted, and a stylesheet or script among it as not arrived.
-    const refusedBy = blockade ? (waitOutPause ? await blockade.pause(url, PAUSE_IN_PAGE_SECONDS, PAUSE_IN_PAGE_SECONDS * 1000) : blockade.refuses(url)) : null;
+    const refusal = async (): Promise<BlockadeEntry | null> => (blockade ? (waitOutPause ? await blockade.pause(url, PAUSE_IN_PAGE_SECONDS, PAUSE_IN_PAGE_SECONDS * 1000) : blockade.refuses(url)) : null);
+    let refusedBy = await refusal();
+    // A picture waits for its turn, and a 429 can come in while it does. After that pause it waits again, or all of them would go at once.
+    if (!refusedBy) await pictureTurn(request, blockade);
+    while (!refusedBy && blockade?.refuses(url)) {
+      refusedBy = await refusal();
+      if (!refusedBy) await pictureTurn(request, blockade);
+    }
     if (refusedBy) {
       guard.blocked.push({ at: new Date().toISOString(), kind: "blockade", method, url: url.slice(0, MAX_URL), resourceType: type, reasonNl: refusalNl(refusedBy) });
       noteRefusedByBlockade(request, refusedBy);

@@ -23,6 +23,7 @@ import { gotoEnd, ONWARD_HEADER, onwardPage, passOnwardPage, REFUSED_ANSWER } fr
 import { boundaryForContext, markInsideBoundary, shieldedFetch, shieldOf } from "./boundary.ts";
 import { privateFromPublicSite } from "../lib/origins.ts";
 import { answerWorkerScript, asksWorkerScript, socketWantedBy, watchWorkers } from "./workers.ts";
+import { pictureDone, pictureTurn } from "./pictures.ts";
 import { scriptsInFlight, trackRequests, waitForQuietNetwork, type SettleNote } from "./settle.ts";
 
 /** The read-only helper library that is injected into every page under test. */
@@ -678,6 +679,8 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
   await watchWorkers(context);
   // Settling counts the requests of a page, also those from before it was asked to settle.
   context.on("page", trackRequests);
+  context.on("requestfinished", pictureDone);
+  context.on("requestfailed", pictureDone);
   const viaCloudflare = new Set<string>();
   cloudflareHosts.set(context, viaCloudflare);
   // The blockade of the run, in a command of the sweep: a site that refused the evaluation is asked nothing, and a 429 it gives ends the asking.
@@ -749,7 +752,14 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
     if (logsOut(route.request().url()) && !personal) return refuse();
     // Nor does one to an origin that refused the evaluation. A short pause the site asked for is waited out, as before a navigation:
     // a page that was loading when another page got the 429 would otherwise lose its stylesheet or script. What is still refused, the page notes as not arrived.
-    const refusedBy = blockade?.blockade.refuses(route.request().url()) ? await blockade.blockade.pause(route.request().url(), PAUSE_IN_PAGE_SECONDS) : null;
+    const url = route.request().url();
+    let refusedBy = blockade?.blockade.refuses(url) ? await blockade.blockade.pause(url, PAUSE_IN_PAGE_SECONDS) : null;
+    // A picture waits for its turn, and a 429 can come in while it does. After that pause it waits again, or all of them would go at once.
+    if (!refusedBy) await pictureTurn(route.request(), blockade?.blockade);
+    while (!refusedBy && blockade?.blockade.refuses(url)) {
+      refusedBy = await blockade.blockade.pause(url, PAUSE_IN_PAGE_SECONDS);
+      if (!refusedBy) await pictureTurn(route.request(), blockade.blockade);
+    }
     if (refusedBy) {
       noteRefusedByBlockade(route.request(), refusedBy);
       return refuse().catch(() => undefined);
