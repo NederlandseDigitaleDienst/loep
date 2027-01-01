@@ -1460,8 +1460,17 @@ test("an evaluation is described as it was made: a judge and a verifier, both wi
   const reviewed = withInstruments();
   reviewed.chain!.gate!.review = { sheets: 12, pageTypesWithoutSheet: 4 };
   assert.ok(renderMarkdown(reviewed).includes("Daarna heeft het model 12 overzichtsbladen met beelden van de paginatypen bekeken; van 4 paginatypen zijn de beelden niet bekeken. 9 van de 9 controles"));
-  assert.ok(markdown.includes("9 van de 9 controles waren in orde en het bewijs is voldoende bevonden; 1 gat is aanvaard als eigenschap van de site."));
+  assert.ok(markdown.includes("9 van de 9 controles waren in orde en het bewijs is voldoende bevonden; 1 gat is aanvaard; hieronder staat bij elk waarom."));
   assert.ok(markdown.includes("Wat de bewijspoort heeft vastgesteld:\n\n- P03: het menu opent niet met het toetsenbord."));
+  // Pages that were not measured stand in the first sentence, next to the count and with the page itself.
+  const missing = withInstruments();
+  missing.unmeasuredPages = [{ label: "P02", url: missing.sample.items[1]!.url, reasonNl: "de browser crashte" }];
+  const told = renderMarkdown(missing);
+  const count = missing.sample.items.length;
+  assert.equal(told.split(`1 van de ${count} pagina's van de steekproef is niet gemeten; zie de steekproef.`).length - 1, 2, "in the first sentence and about the evaluation");
+  assert.ok(told.includes(`- Onderzochte pagina's: ${count}, waarvan 1 niet gemeten`));
+  assert.match(told, /- \*\*P02\*\* .*\n(?:  - .*\n)*?  - Niet gemeten: loep kon deze pagina niet meten\./);
+  assert.ok(!markdown.includes("niet gemeten; zie de steekproef"));
   // An accepted gap says who accepted it; a limitation, and a gate from before that was asked, do not.
   const gap = { page: "P03", missingNl: "Het menu ging op dit paginatype niet open.", reasonNl: "Het menu reageert hier op geen enkele klik" };
   assert.equal(gateLineNl({ ...gap, decidedBy: "verkenner" }), "P03: Het menu ging op dit paginatype niet open. Het menu reageert hier op geen enkele klik. Aanvaard door de verkenner, niet door een persoon.");

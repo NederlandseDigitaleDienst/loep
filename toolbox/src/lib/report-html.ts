@@ -970,7 +970,7 @@ function sample(context: Context): string {
       `<p>${inline(evaluation.sample.note)}</p>${facts([
         ["Werkwijze", attr(REPORT_TEXT.sampleMethod[evaluation.sample.method])],
         ["Unieke pagina's in de inventaris", String(evaluation.sample.populationSize)],
-        ["Onderzochte pagina's", String(evaluation.sample.items.length)],
+        ["Onderzochte pagina's", derived.examinedPagesNl],
         ["Seed voor de willekeurige keuze", `<code>${attr(evaluation.sample.seed)}</code>`],
       ])}`,
     ),
@@ -984,7 +984,8 @@ function sample(context: Context): string {
       ],
       evaluation.sample.items.map((item, index) => {
         const states = evaluation.measuredStates?.[labels[index]!] ?? [];
-        const extra = [...(item.aliases.length > 0 ? [`Dezelfde inhoud staat ook op: ${item.aliases.join(", ")}`] : []), ...(states.length > 0 ? [`${REPORT_TEXT.measuredStates}: ${states.join(", ")}`] : [])];
+        const unmeasured = derived.unmeasuredNl[labels[index]!];
+        const extra = [...(unmeasured ? [unmeasured.replace(/\.$/, "")] : []), ...(item.aliases.length > 0 ? [`Dezelfde inhoud staat ook op: ${item.aliases.join(", ")}`] : []), ...(states.length > 0 ? [`${REPORT_TEXT.measuredStates}: ${states.join(", ")}`] : [])];
         return {
           cells: [
             { text: `${labels[index]!} ${item.title || "(geen titel)"}`, supporting: item.url },

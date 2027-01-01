@@ -389,6 +389,10 @@ export interface DisputedItem {
 }
 
 export interface ReportDerived {
+  /** How many pages the sample has, and how many of those were not measured. */
+  examinedPagesNl: string;
+  /** Per page label, what the sample says of a page that was not measured. Empty when all were. */
+  unmeasuredNl: Record<string, string>;
   /** The findings on a disputed reading, in the order of the criteria. Empty when there is none. */
   disputed: DisputedItem[];
   hash: string;
@@ -707,8 +711,18 @@ function sortedFindings(evaluation: Evaluation): ReportFinding[] {
 const criteriaCount = (count: number): string => (count === 1 ? "1 criterium" : `${count} criteria`);
 const isAre = (count: number): string => (count === 1 ? "is" : "zijn");
 
+const UNMEASURED_PAGE_NL = "Niet gemeten: loep kon deze pagina niet meten.";
+
+/** The pages of the sample without measurements, for next to the count of pages and in the first sentence. Empty when all were measured. */
+const unmeasuredCountNl = (evaluation: Evaluation): string => {
+  const count = evaluation.unmeasuredPages?.length ?? 0;
+  return count === 0 ? "" : ` ${count} van de ${plural(evaluation.sample.items.length, "pagina", "pagina's")} van de steekproef ${isAre(count)} niet gemeten; zie de steekproef.`;
+};
+
+const statusSentence = (evaluation: Evaluation): string => `${outcomeSentence(evaluation)}${unmeasuredCountNl(evaluation)}`;
+
 /** The outcome in one sentence. With `withPartly` false it leaves out what stands between brackets, for the summary for the leadership. */
-export function statusSentence(evaluation: Evaluation, withPartly = true): string {
+export function outcomeSentence(evaluation: Evaluation, withPartly = true): string {
   const tally = evaluation.summary["2.2"];
   const open = tally.cantTell + tally.untested;
   const norm = "WCAG 2.2 niveau A en AA";
@@ -918,7 +932,7 @@ function chainText(evaluation: Evaluation): ChainText {
               nameNl: "Bewijspoort",
               textNl:
                 `Voordat er wordt geoordeeld, toetsen vaste controles of het bewijs bruikbaar is. ${gate.review ? `Daarna heeft het model ${gate.review.sheets} ${gate.review.sheets === 1 ? "overzichtsblad" : "overzichtsbladen"} met beelden van de paginatypen bekeken${gate.review.pageTypesWithoutSheet > 0 ? `; van ${gate.review.pageTypesWithoutSheet} ${gate.review.pageTypesWithoutSheet === 1 ? "paginatype zijn" : "paginatypen zijn"} de beelden niet bekeken` : ""}. ` : ""}${gate.checksPassed} van de ${gate.checks} controles waren in orde en het bewijs is ${gate.sufficient ? "voldoende" : "onvoldoende"} bevonden` +
-                `${gate.acceptedNl.length > 0 ? `; ${gate.acceptedNl.length} ${gate.acceptedNl.length === 1 ? "gat is" : "gaten zijn"} aanvaard als eigenschap van de site` : ""}` +
+                `${gate.acceptedNl.length > 0 ? `; ${gate.acceptedNl.length} ${gate.acceptedNl.length === 1 ? "gat is" : "gaten zijn"} aanvaard; hieronder staat bij elk waarom` : ""}` +
                 `${gate.limitationsNl.length > 0 ? `; ${gate.limitationsNl.length} ${gate.limitationsNl.length === 1 ? "beperking staat" : "beperkingen staan"} hieronder` : ""}.`,
             },
           ]
@@ -1726,7 +1740,9 @@ export function deriveReport(input: Evaluation, decisions: DecisionLayer = { dec
     signatureStale: stale,
     status: { "2.1": complianceStatus(evaluation, "2.1"), "2.2": complianceStatus(evaluation, "2.2") },
     statusSentenceNl: statusSentence(evaluation),
-    executive: evaluation.executiveSummary?.status === "applied" ? { paragraphs: evaluation.executiveSummary.paragraphs, beforeDecisions: decidedDefects(evaluation, decisions).size > 0, noteNl: REPORT_TEXT.executiveNote.replace("{model}", evaluation.executiveSummary.model ? ` (${evaluation.executiveSummary.model})` : "").replace("{reader}", evaluation.executiveSummary.readerModel ? ` (${evaluation.executiveSummary.readerModel})` : "") + (evaluation.executiveSummary.cut ? ` ${REPORT_TEXT.executiveCut}` : "") } : null,
+    examinedPagesNl: `${evaluation.sample.items.length}${evaluation.unmeasuredPages?.length ? `, waarvan ${evaluation.unmeasuredPages.length} niet gemeten` : ""}`,
+    unmeasuredNl: Object.fromEntries((evaluation.unmeasuredPages ?? []).map((page) => [page.label, UNMEASURED_PAGE_NL])),
+    executive: evaluation.executiveSummary?.status === "applied" ? { paragraphs: [...evaluation.executiveSummary.paragraphs, ...(unmeasuredCountNl(evaluation) ? [unmeasuredCountNl(evaluation).trim()] : [])], beforeDecisions: decidedDefects(evaluation, decisions).size > 0, noteNl: REPORT_TEXT.executiveNote.replace("{model}", evaluation.executiveSummary.model ? ` (${evaluation.executiveSummary.model})` : "").replace("{reader}", evaluation.executiveSummary.readerModel ? ` (${evaluation.executiveSummary.readerModel})` : "") + (evaluation.executiveSummary.cut ? ` ${REPORT_TEXT.executiveCut}` : "") } : null,
     forB: forStatusB(evaluation, decisions),
     statusLine: statusLine(evaluation, stale),
     followsUpNl: evaluation.followsUp ? `Dit is een heronderzoek. Het vorige onderzoek is van ${dateNl(evaluation.followsUp.evaluatedAt)}, afgetekend op ${dateNl(evaluation.followsUp.signedAt)}, met kenmerk ${evaluation.followsUp.sha256.slice(0, 12)}.` : null,
@@ -1744,7 +1760,7 @@ export function deriveReport(input: Evaluation, decisions: DecisionLayer = { dec
     speechModels: speechModelsOf(evaluation),
     meaningNl: meaning(evaluation, stale),
     aboutNl: [
-      `Onderzocht zijn ${evaluation.sample.items.length} van de ${plural(evaluation.sample.populationSize, "unieke pagina", "unieke pagina's")} die loep op de site vond, volgens ${listNl([...evaluation.standards.wcag, evaluation.standards.en301549])}.${chain.writesNl ? ` Versturen van formulieren: ${chain.writesNl.replace(/^./, (letter) => letter.toLowerCase())}` : ""}`,
+      `Onderzocht zijn ${evaluation.sample.items.length} van de ${plural(evaluation.sample.populationSize, "unieke pagina", "unieke pagina's")} die loep op de site vond, volgens ${listNl([...evaluation.standards.wcag, evaluation.standards.en301549])}.${unmeasuredCountNl(evaluation)}${chain.writesNl ? ` Versturen van formulieren: ${chain.writesNl.replace(/^./, (letter) => letter.toLowerCase())}` : ""}`,
       chain.honestNl,
       REPORT_TEXT.aboutMore,
     ],
@@ -2267,7 +2283,7 @@ function reportBlocks(input: Evaluation, decisions: DecisionLayer = { decisions:
     ...bullets([
       `Werkwijze: ${REPORT_TEXT.sampleMethod[evaluation.sample.method].toLowerCase()}`,
       `Unieke pagina's in de inventaris: ${evaluation.sample.populationSize}`,
-      `Onderzochte pagina's: ${evaluation.sample.items.length}`,
+      `Onderzochte pagina's: ${derived.examinedPagesNl}`,
       `Seed voor de willekeurige keuze: ${code(evaluation.sample.seed)}`,
     ]),
     "",
@@ -2276,6 +2292,8 @@ function reportBlocks(input: Evaluation, decisions: DecisionLayer = { decisions:
     lines.push(`- **${labels[index]}** ${esc(item.title || "(geen titel)")}, <${item.url}>. Soort: ${REPORT_TEXT.sampleKind[item.kind].toLowerCase()}. Reden: ${esc(item.reason)}.`);
     if (item.aliases.length > 0) lines.push(`  - Dezelfde inhoud staat ook op: ${item.aliases.map((alias) => `<${alias}>`).join(", ")}`);
     const states = evaluation.measuredStates?.[labels[index]!] ?? [];
+    const unmeasured = derived.unmeasuredNl[labels[index]!];
+    if (unmeasured) lines.push(`  - ${esc(unmeasured)}`);
     if (states.length > 0) lines.push(`  - ${REPORT_TEXT.measuredStates}: ${states.map(esc).join(", ")}`);
   });
   lines.push("");

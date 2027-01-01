@@ -89,3 +89,17 @@ test("the measurement of one element gives the same answer as the walk, and leav
   assert.equal((await focusIndicatorOf(page, ["#verborgen"], images))!.clipVerified, false);
   await page.context().close();
 });
+
+test("what shows the focus can stick out of the box around the element, or stand outside it", async () => {
+  const page = await open("/focus-outside.html");
+  const dir = tempDir("loep-focus-outside-");
+  const walk = (await tabWalk(page, { fromTop: true, focusDir: join(dir, "focus"), focusPath: "focus" })) as unknown as { stops: Stop[] };
+  for (const id of ["net", "zoek", "ver"]) {
+    const stop = walk.stops.find((entry) => entry.path.at(-1) === `#${id}`)!;
+    assert.equal(stop.clipVerified, true, `${id} is gemeten: ${stop.focusNotMeasured}`);
+    assert.match(stop.indicatorOn!, /button/, id);
+    // The whole button is in the picture: nearly all of it changes, next to the margin around it.
+    assert.ok(stop.focusPixelShare! > 0.5, `${id}: ${stop.focusPixelShare}`);
+  }
+  await page.context().close();
+});

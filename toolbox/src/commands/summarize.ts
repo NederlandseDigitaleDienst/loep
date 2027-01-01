@@ -13,7 +13,7 @@ import { clearSummary, cutSummary, readingSentences, SUMMARY_PARAGRAPHS_MAX, SUM
 import { stepStart, writeManifest } from "../lib/manifest.ts";
 import { cleanModel } from "../lib/models.ts";
 import { cliCall } from "../lib/commands.ts";
-import { deriveReport, statusSentence, summarySourceText } from "../lib/report-markdown.ts";
+import { deriveReport, outcomeSentence, summarySourceText } from "../lib/report-markdown.ts";
 import { readTemplate } from "../lib/templates.ts";
 import { makeWorkDir } from "../lib/workdir.ts";
 import { readEvaluation, signatureIsCurrent, writeEvaluation } from "./sign.ts";
@@ -255,7 +255,7 @@ function ownOutcome(evaluation: Evaluation): string {
   const status = summaryStatusOf(evaluation, "2.2");
   const tally = evaluation.summary["2.2"];
   const whyNl = status !== "C" ? "" : tally.cantTell + tally.untested === 1 ? ", omdat er nog een criterium open staat" : ", omdat er nog criteria open staan";
-  return [statusSentence(evaluation, false), ...(status === "geen" ? [] : [`Voor WCAG 2.2 is het status ${status}${whyNl}.`])].join(" ");
+  return [outcomeSentence(evaluation, false), ...(status === "geen" ? [] : [`Voor WCAG 2.2 is het status ${status}${whyNl}.`])].join(" ");
 }
 
 /** Put the summary without its refuted sentences in place of the one that stands, checked; the earlier text goes to the work folder of the writer. Returns how many sentences went, 0 when nothing is left that passes. */

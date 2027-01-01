@@ -29,8 +29,9 @@ import { secretLimitationsNl } from "../lib/secrets.ts";
 import { challengesOfSweep, fixedReadsOfSweep, fixedReadsUsed, heldBackSearches, heldBackSearchNl, readsAllowedNl, refusedCoveredReads } from "../lib/reads.ts";
 import { LOCAL_TEST_ENVIRONMENT_NL, WRITES_BLOCKED_NL, writesAllowedNl } from "../lib/writes.ts";
 import { blockadesNl } from "../session/blockade.ts";
-import { leftOutNl } from "../lib/left-out.ts";
+import { leftOutNl, unmeasuredPagesNl } from "../lib/left-out.ts";
 import { slowedAfter429Nl } from "../lib/pace.ts";
+import { unmeasuredPagesOf } from "../lib/sweep-coverage.ts";
 import { METHODS } from "../instruments/methods/registry.ts";
 import type { Gate } from "./gate.ts";
 import { refuseWhileSealed } from "./verify.ts";
@@ -344,6 +345,7 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
   ]);
   // A 429 that made the run go slower: the site asked for less traffic, and the run gave it (#749).
   const slowedNl = slowedAfter429Nl(options.run);
+  const unmeasuredPages = unmeasuredPagesOf(run).map((entry) => ({ label: entry.label, url: entry.item.url, reasonNl: entry.error.slice(0, 160) }));
   const limitations = [
     browsersNl,
     screenReader.limitationNl,
@@ -358,6 +360,7 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
     // Whose observations these are, and which verdicts the rules of now would refuse: what could not be checked is said (#178).
     ...observations.origin.notesNl(),
     ...(olderRules.length > 0 ? [olderRulesNl(olderRules.map((entry) => entry.split(":")[0]!))] : []),
+    ...(unmeasuredPages.length > 0 ? [unmeasuredPagesNl(unmeasuredPages, run.sample.items.length)] : []),
     ...leftOutNl(run.inventory.skipped ?? []),
     run.login ? `${loginNl(run.login)}.` : NOT_LOGGED_IN_NL,
     ...mailboxLimitationsNl(options.run),
@@ -440,6 +443,7 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
       ...(scopeFrames.length > 0 ? { frames: scopeFrames } : {}),
     },
     sample: run.sample,
+    ...(unmeasuredPages.length > 0 ? { unmeasuredPages } : {}),
     purpose: purposeForRun(options.run),
     ...(trial ? { trial } : {}),
     baseline: {

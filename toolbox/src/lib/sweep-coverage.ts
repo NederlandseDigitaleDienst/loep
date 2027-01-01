@@ -24,7 +24,18 @@ export interface SweepCoverageGap {
   measured?: Record<string, unknown>;
   fixedBy?: "sweep" | "explorer";
   limitationNl?: string;
+  /** Only a person can accept it: the explorer calls a gap a property of the site, and more than half of the sample without measurements is no evaluation of it. */
+  personOnly?: true;
 }
+
+/** The pages of the sample that collect could not measure. An embedded window counts apart: it is also measured on the page it stands in. */
+export const unmeasuredPagesOf = (run: Pick<RunData, "collectFailed">): NonNullable<RunData["collectFailed"]> => (run.collectFailed ?? []).filter((entry) => entry.item.kind !== "embedded");
+
+/** Whether `missing` pages are more than half of the sample: the measured pages and the ones collect could not measure. */
+export const mostOfSample = (run: Pick<RunData, "pages" | "collectFailed">, missing: number): boolean => missing * 2 > run.pages.length + unmeasuredPagesOf(run).length;
+
+/** Said with a gap that only a person can accept, so that the explorer does not spend a round on accepting it. */
+export const PERSON_ONLY_NL = "Meer dan de helft van de steekproef is niet gemeten. Dat kan de verkenner niet aanvaarden: een regel in acceptedGaps telt hier alleen als een persoon dat besloot. Schrijf nooit zelf dat een persoon het besloot.";
 
 /** The file key of a state for a key of its coverage, where the two differ: a failed measurement is recorded under its file. */
 const FILE_OF_COVERAGE: Record<string, string> = { reflow320: "reflow", orderCompared: "order", textAndLanguage: "languages", imageTextRecognised: "pictures", targetSize: "targets" };
@@ -206,17 +217,18 @@ export function sweepRunGaps(run: RunData): { sweepComplete: SweepCoverageGap[];
   if (!run.states) sweepComplete.push({ check: "sweep-complete", page: null, url: null, state: "default", measured: { stage: "states" }, missingNl: "De interactieproef (states) heeft niet gedraaid.", fixedBy: "sweep" });
   if (!run.contrast) sweepComplete.push({ check: "sweep-complete", page: null, url: null, state: "default", measured: { stage: "contrast" }, missingNl: "De contrastmeting (contrast) heeft niet gedraaid.", fixedBy: "sweep" });
   if (run.siteModel && !run.siteStates) sweepComplete.push({ check: "sweep-complete", page: null, url: null, state: "default", measured: { stage: "siteStates" }, missingNl: "Er is een sitemodel, maar de toestanden daaruit zijn niet vastgelegd; draai collect opnieuw.", fixedBy: "sweep" });
-  const pagesLoaded = (run.collectFailed ?? [])
-    .filter((entry) => entry.item.kind !== "embedded")
-    .map((entry) => ({
-      check: "pages-loaded",
-      page: entry.label,
-      url: entry.item.url,
-      state: "default",
-      missingNl: `De veegronde kon deze pagina ook bij een tweede poging niet meten (${entry.error.slice(0, 160)}). Er is geen bewijs van deze pagina; ${gaveNoAnswer(entry.error) ? "de site gaf geen antwoord, dus wacht eerst een kwartier en draai collect dan" : "draai collect"} opnieuw voor deze pagina.`,
-      measured: { collectError: entry.error },
-      fixedBy: "sweep" as const,
-    }));
+  const unmeasured = unmeasuredPagesOf(run);
+  const most = mostOfSample(run, unmeasured.length);
+  const pagesLoaded = unmeasured.map((entry) => ({
+    check: "pages-loaded",
+    page: entry.label,
+    url: entry.item.url,
+    state: "default",
+    missingNl: `De veegronde kon deze pagina ook bij een tweede poging niet meten (${entry.error.slice(0, 160)}). Er is geen bewijs van deze pagina; ${gaveNoAnswer(entry.error) ? "de site gaf geen antwoord, dus wacht eerst een kwartier en draai collect dan" : "draai collect"} opnieuw voor deze pagina.`,
+    measured: { collectError: entry.error },
+    fixedBy: "sweep" as const,
+    ...(most ? { personOnly: true as const } : {}),
+  }));
   return { sweepComplete, pagesLoaded };
 }
 
@@ -274,7 +286,7 @@ export function sweepIncompleteNl(run: RunData): string | null {
       !precise.has(gapKey(gap)) &&
       !coarse.has(shapeKey(gap)) &&
       // The gate matches an accepted gap on the address of the page, not on its label in the sample (#765).
-      acceptedGapFor(run.siteModel, { check: gap.check, page: gap.url, component: gap.component, state: gap.state }) === undefined,
+      acceptedGapFor(run.siteModel, { check: gap.check, page: gap.url, component: gap.component, state: gap.state, personOnly: gap.personOnly }) === undefined,
   );
   if (open.length === 0) return null;
   const parts: string[] = [];

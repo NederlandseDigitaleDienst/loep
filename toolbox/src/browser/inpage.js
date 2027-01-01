@@ -2788,8 +2788,13 @@
       for (let current = composedParent(element); current && current !== document.documentElement; current = composedParent(current)) {
         if (current.scrollWidth > current.clientWidth || current.scrollHeight > current.clientHeight) scrolled.push({ box: current, left: current.scrollLeft, top: current.scrollTop });
       }
-      looksKept.set(ref, { parts: [...chosen].map(reading), scrolled });
-      return { ...now, around: isVisible(ground) ? windowRect(ground.getBoundingClientRect()) : now.box };
+      const parts = [...chosen].map(reading);
+      looksKept.set(ref, { parts, scrolled });
+      // What is inside can stick out of it, such as a button that is higher than the bar it stands in.
+      const boxes = [now.box, ...parts.filter(({ part, visible }) => visible && isComposedAncestor(ground, part)).map(({ box }) => box)];
+      const x = Math.min(...boxes.map((box) => box.x));
+      const y = Math.min(...boxes.map((box) => box.y));
+      return { ...now, around: { x, y, width: Math.max(...boxes.map((box) => box.x + box.width)) - x, height: Math.max(...boxes.map((box) => box.y + box.height)) - y } };
     }
     const changed = [];
     for (const before of looksKept.get(ref)?.parts ?? []) {
