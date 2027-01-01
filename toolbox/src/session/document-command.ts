@@ -6,7 +6,8 @@ import { PNG } from "pngjs";
 import { Bounds } from "../instruments/documents/bounds.ts";
 import { renderPage } from "../instruments/documents/pdf.ts";
 import { readJson } from "../lib/canonical.ts";
-import { charsetNoteNl, KIND_NAME_NL, loadDocuments, originalPath, pagesOfOption, PAGES_AT_ONCE, pagesToLookAt, type DocumentData, type SampleDocument } from "../lib/documents.ts";
+import { charsetNoteNl, KIND_NAME_NL, loadDocuments, originalPath, pagesOfOption, PAGES_AT_ONCE, pagesToLookAt, type DocumentData, type PdfColours, type PdfTextContrast, type SampleDocument } from "../lib/documents.ts";
+import { contrastRatio, floorRatio, type Rgb } from "../lib/contrast.ts";
 import { UsageError, type Options, type Outcome } from "./commands.ts";
 import type { Images } from "./observations.ts";
 
@@ -45,7 +46,31 @@ export function tagsOfPage(tree: string, page: number): string[] {
   return [...keep].sort((a, b) => a - b).map((index) => lines[index]!);
 }
 
+const rgbOf = (hex: string): Rgb => [1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16)) as Rgb;
 const cut = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max)}\n(+${text.length - max} tekens; zie het bestand)` : text);
+
+/** One combination of colours on a line. */
+const contrastLine = (row: PdfTextContrast): string => `pagina ${row.pages.slice(0, 8).join(", ")}${row.pages.length > 8 ? ", ..." : ""}: "${row.examples[0]?.text ?? ""}" (${row.foreground} op ${row.background ?? "een ongelijke achtergrond"}, ${row.ratio === null ? `${row.examples[0]?.worstRatio ?? "?"} tot ${row.examples[0]?.bestRatio ?? "?"}` : row.ratio}:1, nodig ${row.required}:1${row.reasonNl ? `; ${row.reasonNl}` : ""})`;
+
+/** What was measured of the colours on one page. */
+function coloursOf(colours: PdfColours, page: number): Record<string, unknown> {
+  if (colours.pagesNotMeasured?.includes(page)) return { colours: "niet gemeten" };
+  const on = (rows: PdfTextContrast[]): string[] => rows.filter((row) => row.pages.includes(page)).map(contrastLine);
+  const drawn = colours.pages.find((entry) => entry.page === page);
+  const between = (drawn?.colours ?? []).flatMap((one, index, all) => all.slice(index + 1).flatMap((other) => {
+    const ratio = floorRatio(contrastRatio(rgbOf(one.colour), rgbOf(other.colour)));
+    return ratio < 3 ? [`${one.colour} en ${other.colour}: ${ratio}:1`] : [];
+  }));
+  return {
+    colours: {
+      contrastTooLow: on(colours.failed.rows),
+      contrastToJudge: on(colours.cantTell.rows),
+      linksByColourAlone: colours.linksByColour.rows.filter((link) => link.page === page),
+      colouredText: colours.colouredText.filter((row) => row.pages.includes(page)).map((row) => `${row.colour}: "${row.examples.find((example) => example.page === page)?.text ?? row.examples[0]?.text ?? ""}"`),
+      ...(drawn ? { drawn: drawn.colours.map(({ colour, ratio }) => `${colour}: ${ratio}:1 met de pagina (${drawn.paper})`), drawnBelow3to1WithEachOther: between } : { drawn: "niets buiten de tekst, behalve wat op elke pagina staat" }),
+    },
+  };
+}
 
 /** Pictures of pages on one sheet, two next to each other, in reading order. */
 async function onOneSheet(pictures: string[], to: string): Promise<void> {
@@ -123,6 +148,7 @@ export async function documentOutcome(runDir: string, args: string[], options: O
         ...(tables.length > 0 ? { tables } : {}),
         ...(looksLikeHeading.length > 0 ? { looksLikeHeading } : {}),
         ...(without && facts.pdf?.tagged ? { withoutTag: without } : {}),
+        ...(facts.pdf?.colours ? coloursOf(facts.pdf.colours, page) : {}),
         order: facts.pdf?.pageText.find((entry) => entry.page === page)?.order ?? null,
         ...(tree ? { tags } : { tags: null, text: cut(sectionsOf(text, page).join("\n").trim(), TOGETHER_TEXT) }),
       };
@@ -184,6 +210,8 @@ export async function documentOutcome(runDir: string, args: string[], options: O
       links: facts.links.filter((entry) => entry.page === page),
       fields: facts.fields.filter((entry) => entry.page === page),
       ...(facts.pdf ? { text: facts.pdf.pageText.find((entry) => entry.page === page) ?? null } : {}),
+      ...(facts.pdf?.colours ? coloursOf(facts.pdf.colours, page) : {}),
+      ...(facts.pdf?.unreadableText?.pages.some((entry) => entry.page === page) ? { textThatCannotBeRead: facts.pdf.unreadableText.pages.find((entry) => entry.page === page) } : {}),
       ...(facts.pdf?.tagged ? { withoutTag: facts.pdf.content ? (facts.pdf.content.untagged.find((entry) => entry.page === page) ?? (facts.pdf.content.untagged.length < facts.pdf.content.total.pages ? "deze pagina staat niet in de lijst, die bij een grens stopt" : "niets")) : "niet gemeten" } : {}),
       ...(facts.office?.slides ? { slide: facts.office.slides.find((entry) => entry.slide === page) ?? null } : {}),
       ...(facts.office?.sheets ? { sheet: facts.office.sheets[page - 1] ?? null } : {}),
@@ -231,6 +259,15 @@ export async function documentOutcome(runDir: string, args: string[], options: O
             ...(facts.pdf.tagged ? { withoutTag: facts.pdf.content ? { ...facts.pdf.content.total, text: first(facts.pdf.content.untagged.filter((page) => page.text).map((page) => `pagina ${page.page}: ${page.text!.slice(0, 100)}`), 10) } : "niet gemeten" } : {}),
             order: first(facts.pdf.pageText.filter((page) => page.order !== null && page.order !== "gelijk").map((page) => `pagina ${page.page}: ${page.order}`), 10),
             partsWithOwnLanguage: first(facts.pdf.languageParts, 8),
+            ...(facts.pdf.unreadableText?.pages.length ? { textThatCannotBeRead: first(facts.pdf.unreadableText.pages.map((page) => `pagina ${page.page}: in het bestand staat "${page.textLayer.slice(0, 100)}", te lezen is "${page.onPage?.slice(0, 100) ?? "(niet herkend)"}"`), 8) } : {}),
+            ...(facts.pdf.colours
+              ? {
+                  contrastTooLow: first(facts.pdf.colours.failed.rows.map(contrastLine), 20),
+                  contrastToJudge: first(facts.pdf.colours.cantTell.rows.map(contrastLine), 20),
+                  linksByColourAlone: first(facts.pdf.colours.linksByColour.rows.map((link) => `pagina ${link.page}: "${link.text}" (${link.link} naast ${link.around}, ${link.ratio}:1)`), 15),
+                  colouredText: first(facts.pdf.colours.colouredText.map((row) => `${row.colour}, pagina ${row.pages.slice(0, 8).join(", ")}: "${row.examples[0]?.text ?? ""}"`), 15),
+                }
+              : { contrast: "niet gemeten" }),
           }
         : {}),
       headings: first(facts.headings.map((heading) => `${heading.level > 0 ? `H${heading.level}` : "H"}${heading.page !== null ? ` p${heading.page}` : ""}: ${heading.text.slice(0, 80)}`), 40),

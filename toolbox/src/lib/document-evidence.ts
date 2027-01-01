@@ -1,4 +1,4 @@
-import { charsetNoteNl, headersUnclear, PAGES_PER_DOCUMENT, PAGES_PER_RUN, pagesToCompare, shareOut, IMAGE_LANGUAGE_NOT_APPLICABLE_NL, IMAGE_TITLE_NOT_APPLICABLE_NL, KIND_NAME_NL, PLAIN_LANGUAGE_NOT_APPLICABLE_NL, pagesToLookAt, PLAIN_TITLE_NOT_APPLICABLE_NL, type DocumentFacts } from "./documents.ts";
+import { charsetNoteNl, headersUnclear, PAGES_PER_DOCUMENT, PAGES_PER_RUN, pagesForColour, pagesToCompare, shareOut, IMAGE_LANGUAGE_NOT_APPLICABLE_NL, IMAGE_TITLE_NOT_APPLICABLE_NL, KIND_NAME_NL, PLAIN_LANGUAGE_NOT_APPLICABLE_NL, pagesToLookAt, PLAIN_TITLE_NOT_APPLICABLE_NL, type DocumentFacts, type PdfColours } from "./documents.ts";
 import type { RunData } from "./rundata.ts";
 
 /**
@@ -104,9 +104,31 @@ const withoutTag = (facts: DocumentFacts): Record<string, unknown> => {
 
 const images: Part = (facts) => ({
   ...pictureFile(facts),
+  ...unreadable(facts),
   images: { total: facts.pdf?.counts.images ?? facts.images.length, withAlternative: facts.pdf?.counts.imagesWithoutAlternative !== undefined ? facts.pdf.counts.images - facts.pdf.counts.imagesWithoutAlternative - (facts.pdf.counts.imagesDecorative ?? 0) : facts.images.filter((image) => image.alt).length, decorative: facts.pdf?.counts.imagesDecorative ?? facts.images.filter((image) => image.decorative).length, withoutAlternative: capped(facts.images.filter((image) => !image.alt && !image.decorative).map((image) => ({ page: image.page, ...(image.alsoOn ? { onOtherPages: image.alsoOn.length } : {}), ...(image.alternativeElsewhere ? { alternativeElsewhere: image.alternativeElsewhere } : {}), context: image.context })), facts.pdf?.counts.imagesWithoutAlternative), alternatives: capped(facts.images.filter((image) => image.alt).map((image) => ({ page: image.page, alt: image.alt }))) },
   ...(facts.pdf ? { tagged: facts.pdf.tagged, imageObjectsInContent: facts.pdf.imageObjects, ...toLookAt(facts), scanPages: facts.pdf.scanPages, ...(facts.pdf.scanNotCheckedNl ? { scanNotCheckedNl: facts.pdf.scanNotCheckedNl } : {}) } : {}),
 });
+
+/** Pages whose text layer gives assistive technology something else than what is to be read on them. */
+const unreadable = (facts: DocumentFacts): Record<string, unknown> => {
+  const found = facts.pdf?.unreadableText;
+  return facts.pdf ? { textThatCannotBeRead: found ? { examined: true, ...capped(found.pages), ...(found.notChecked > 0 ? { pagesInDoubt: found.notChecked } : {}) } : { examined: false } } : {};
+};
+
+/** What a criterion on colour needs of a document: nothing of an office file, of which there is no picture. */
+const colour = (criterion: string, measured: (colours: PdfColours) => Record<string, unknown>): Part => (facts) => {
+  if (facts.image) return pictureFile(facts);
+  if (!facts.pdf) return facts.plain ? { coloursNote: "Platte tekst heeft geen kleuren: het programma van de lezer kiest ze. Hier valt voor dit criterium niets te beoordelen." } : { coloursExamined: false, coloursNote: "Van een kantoorbestand is er geen beeld, en de kleuren zijn niet gemeten. Dit is een grens van loep, geen goedkeuring en geen bevinding." };
+  const { colours } = facts.pdf;
+  return {
+    coloursExamined: Boolean(colours),
+    ...(colours ? { pagesMeasured: colours.pagesMeasured, ...(colours.pagesNotMeasured ? { pagesNotMeasured: colours.pagesNotMeasured.slice(0, LIMIT) } : {}), ...measured(colours) } : {}),
+    pagesToLookAt: capped(pagesForColour(facts, criterion)),
+  };
+};
+const textContrast = colour("1.4.3", ({ pieces, failed, cantTell, lowestPassing }) => ({ textPieces: pieces, contrastTooLow: capped(failed.rows, failed.total), contrastToJudge: capped(cantTell.rows, cantTell.total), lowestPassing }));
+const useOfColour = colour("1.4.1", ({ links, linksInText, linksByColour, colouredText }) => ({ links, linksInText, linksByColourAlone: capped(linksByColour.rows, linksByColour.total), colouredText: capped(colouredText) }));
+const graphics = colour("1.4.11", () => ({}));
 
 /** The pages to lay next to the tags. */
 const toCompare = (facts: DocumentFacts, room: Room): Record<string, unknown> => (facts.pdf ? { pagesToCompare: capped(pagesToCompare(facts, room.pages), facts.pages ?? 0, room.pages) } : {});
@@ -161,7 +183,7 @@ const nameRoleValue: Part = (facts) => ({
   ...(facts.pdf ? { tagged: facts.pdf.tagged, encryption: facts.pdf.encryption, linkAnnotationsOnPages: facts.pdf.linkAnnotations, linksInTags: facts.pdf.counts.links + facts.pdf.nestedLinks, nestedLinks: facts.pdf.nestedLinks } : {}),
 });
 
-const PARTS: Record<string, Part> = { "1.1.1": images, "1.3.1": structure, "1.3.2": order, "1.4.5": imagesOfText, "2.4.2": title, "2.4.4": links, "2.4.6": headings, "3.1.1": language, "3.1.2": language, "4.1.2": nameRoleValue };
+const PARTS: Record<string, Part> = { "1.1.1": images, "1.3.1": structure, "1.3.2": order, "1.4.1": useOfColour, "1.4.3": textContrast, "1.4.11": graphics, "1.4.5": imagesOfText, "2.4.2": title, "2.4.4": links, "2.4.6": headings, "3.1.1": language, "3.1.2": language, "4.1.2": nameRoleValue };
 
 /** Of a pdf whose objects were not read, an empty list or a missing language says nothing: only what other programs said of it goes along. */
 const withoutStructure: Part = (facts) => ({ tagged: facts.pdf!.tagged, structureRead: false, scanPages: facts.pdf!.scanPages, note: "De taal, tags, koppen, afbeeldingen, tabellen, links en formuliervelden van dit bestand zijn niet gelezen (zie partlyReadNl). Dat ze hier ontbreken, is geen bevinding en geen goedkeuring. Bekijk de pagina's met `document <label> --page n`." });

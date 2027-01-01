@@ -1297,6 +1297,12 @@ test("a document that ran into a limit of loep is not blamed on the site, and a 
   assert.match(html, /Niet ingelezen door een grens van loep, want het bestand is met 300 MB/);
 });
 
+test("the report says that the colours of an office file were not judged", () => {
+  const limitations = (kind: "docx" | "pdf"): string => documentScopeNl({ ...REPORTED, criteria: ["1.1.1", "1.4.1", "1.4.3", "1.4.11"], items: [{ ...REPORTED.items[0]!, kind, status: "read" }] }, "https://voorbeeld.overheid.example", 4).limitationsNl.join("\n");
+  assert.match(limitations("docx"), /Contrast en het gebruik van kleur \(1\.4\.1, 1\.4\.3 en 1\.4\.11\) zijn alleen in pdf's en afbeeldingen beoordeeld/);
+  assert.doesNotMatch(limitations("pdf"), /gebruik van kleur/);
+});
+
 test("without open criteria the status line says that this does not hold for documents that were not read", () => {
   const evaluation = exampleEvaluation();
   for (const criterion of evaluation.criteria) if (criterion.outcome === "cantTell") criterion.outcome = "passed";
