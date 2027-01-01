@@ -1,1 +1,0 @@
-De verkenner kan niet meer aanvaarden dat meer dan de helft van de steekproef niet is gemeten; dan komt er geen beoordeling, tenzij een persoon besluit dat het onderzoek zo doorgaat. Zijn het er minder, dan staan die pagina's bij de beperkingen die de beoordelaars lezen. Het rapport noemt niet gemeten pagina's nu in de eerste alinea, bij de steekproef en bij de beperkingen.
