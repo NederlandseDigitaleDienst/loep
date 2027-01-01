@@ -167,6 +167,7 @@ test("carry shows that a window moves without dragging, where a click alone show
   const carried = await loep("carry", [await ref("css:#verplaats"), 120, 60]);
   assert.equal(carried.followedPointer, "120, 60 pixels", JSON.stringify(carried));
   assert.equal(carried.elementMoved, "120, 60 pixels");
+  assert.equal("changed" in carried || "changed" in dragged, false, "a window that stands elsewhere is not an answer that nothing changed");
   const record = observation(carried.id);
   assert.equal(record.images.length, 2);
   assert.deepEqual((record.result as { elementMoved: unknown }).elementMoved, { x: 120, y: 60 });

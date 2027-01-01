@@ -474,7 +474,10 @@ const moveWith = (how: "drag" | "carry"): Handler => async (context, args, optio
     return { result: { ...result, followed }, print: { carried: `klik, ${moved.x}, ${moved.y} pixels in ${steps} stappen zonder knop, klik`, followedPointer: shiftNl(followed) } };
   });
   const elementMoved = await shiftSince(handle, from!);
-  const told = { ...outcome, result: { ...(outcome.result as Record<string, unknown>), elementMoved }, print: { ...outcome.print, elementMoved: shiftNl(elementMoved) } };
+  const print: Record<string, unknown> = { ...outcome.print, elementMoved: shiftNl(elementMoved) };
+  // No text changed, but the element stands elsewhere: that is a change, and the answer may not deny it. Where that is not known, it does not say that nothing changed either.
+  if (elementMoved === null || isNotMeasured(elementMoved) || elementMoved.x !== 0 || elementMoved.y !== 0) delete print.changed;
+  const told = { ...outcome, result: { ...(outcome.result as Record<string, unknown>), elementMoved }, print };
   return to ? { ...told, step: { args: step, options: Object.fromEntries(Object.entries(options).filter(([name]) => name !== "to")) } } : told;
 };
 const drag = moveWith("drag");
