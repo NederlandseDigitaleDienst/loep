@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="nl">
+  <head>
+    <meta charset="utf-8">
+    <title>Wat een tekst een naam geeft - Testsite sessie</title>
+  </head>
+  <body>
+    <main>
+      <h1>Contact</h1>
+      <form>
+        <!-- The words of a legend in a span, around a part of another party. -->
+        <fieldset id="goed"><legend><span id="in-legend">Controle (verplicht)</span></legend><iframe title="Controlevraag" srcdoc="&lt;p&gt;Controle&lt;/p&gt;"></iframe></fieldset>
+        <label for="postcode"><span id="in-label">Postcode</span></label> <input id="postcode" type="text" aria-describedby="uitleg"> <span id="uitleg">Zonder spaties</span>
+        <!-- Wrong: words next to the part and tied to nothing, a legend that is no child of its fieldset, a label without a field, a group with another name. -->
+        <div><span id="los">Controle (verplicht)</span><iframe title="Controlevraag" srcdoc="&lt;p&gt;Controle&lt;/p&gt;"></iframe></div>
+        <fieldset id="diep"><div><legend><span id="in-losse-legend">Bezorging</span></legend></div><input type="text" aria-label="Straat"></fieldset>
+        <label><span id="in-los-label">Opmerking</span></label><div contenteditable="true"></div>
+        <fieldset id="overstemd" aria-label="Iets anders"><legend><span id="in-overstemd">Uw adres</span></legend><input type="text" aria-label="Huisnummer"></fieldset>
+      </form>
+      <table id="tarieven"><caption><span id="in-caption">Tarieven</span></caption><tr><th>Soort</th><th>Prijs</th></tr><tr><td>Klein</td><td>10</td></tr></table>
+    </main>
+  </body>
+</html>

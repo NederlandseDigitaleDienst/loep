@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<title>Vakjes die CSS tekent</title>
+<style>
+  body { font: 16px/1.5 sans-serif; margin: 20px; }
+  .rij { position: relative; padding-left: 40px; margin: 12px 0; }
+  .rij input { position: absolute; left: 0; width: 24px; height: 24px; margin: 0; opacity: 0; }
+  label { position: relative; display: inline-block; width: 600px; }
+  .vak::before { content: ""; position: absolute; left: -40px; top: 0; width: 22px; height: 22px; border: 1px solid #6f7780; background: #fff; }
+  #dik:focus + label::before, #fout-plek:focus + label::before { border-width: 2px; left: -41px; top: -1px; }
+  #inline + label { display: inline; }
+  #inline:focus + label::before { box-shadow: 0 0 0 2px #06c; }
+  #midden + label::before { top: 50%; transform: translateY(-50%); box-sizing: border-box; }
+  #midden:focus + label::before { border-color: #06c; border-width: 3px; }
+  #omvat + label { position: static; }
+  #omvat + label::before { left: 0; }
+  #omvat:focus + label::before { outline: 2px solid #06c; }
+  #stroom + label::before { position: static; display: inline-block; margin-left: -40px; margin-right: 16px; }
+  #stroom:focus + label::before { background: #06c; }
+  #spanvak + label span { position: relative; display: inline-block; }
+  #spanvak + label span::before { content: ""; position: absolute; left: -40px; top: 0; width: 22px; height: 22px; border: 1px solid #6f7780; }
+  #spanvak:focus + label span::before { border-width: 2px; }
+  #niets:focus { outline: 2px solid #06c; }
+  .plat { padding-left: 40px; }
+  .plat input { position: absolute; width: 24px; height: 24px; opacity: 0; }
+  #plat-een:focus + label::before { border-width: 2px; }
+  .afgeknipt { overflow: hidden; margin-left: 60px; padding: 0; }
+  .afgeknipt label { width: 300px; }
+  #afgeknipt:focus + label::before { border-width: 6px; }
+  .kaart { position: relative; width: 500px; height: 140px; background: #f4f4f4; margin: 20px 0; }
+  .kaart h2 { margin: 0; padding: 50px; }
+  .kaart a:focus { outline: none; }
+  .kaart a::after { content: ""; position: absolute; inset: 0; }
+  #gerekt:focus::after { outline: 3px solid #06c; }
+</style>
+</head>
+<body>
+<h1>Filters</h1>
+<div class="rij"><input type="checkbox" id="dik"><label class="vak" for="dik">ondernemer (158)</label></div>
+<div class="rij"><input type="checkbox" id="inline"><label class="vak" for="inline">inwoner (12)</label></div>
+<div class="rij"><input type="radio" name="r" id="midden"><label class="vak" for="midden">een lange keuze die over twee regels loopt omdat er meer bij staat dan in de breedte van dit vak past</label></div>
+<div class="rij"><input type="checkbox" id="omvat"><label class="vak" for="omvat">vereniging (3)</label></div>
+<div class="rij"><input type="checkbox" id="stroom"><label class="vak" for="stroom">stichting (4)</label></div>
+<div class="rij"><input type="checkbox" id="spanvak"><label for="spanvak"><span>school (5)</span></label></div>
+<div class="rij"><input type="checkbox" id="niets"><label class="vak" for="niets">geen enkel teken (6)</label></div>
+<div class="rij afgeknipt"><input type="checkbox" id="afgeknipt"><label class="vak" for="afgeknipt">teken buiten beeld (7)</label></div>
+<div class="plat">
+  <input type="checkbox" id="plat-een"><label class="vak" for="plat-een">zonder eigen vak (8)</label>
+  <input type="checkbox" id="plat-niets"><label class="vak" for="plat-niets">zonder eigen vak en zonder teken (9)</label>
+</div>
+<div class="kaart"><h2><a href="#k" id="gerekt">Kaart met een rand om het geheel</a></h2></div>
+<div class="kaart"><h2><a href="#k" id="gerekt-niets">Kaart zonder teken</a></h2></div>
+</body>
+</html>

@@ -240,6 +240,41 @@
     return element ? loep().registry.push(element) - 1 : -1;
   }
 
+  /** How far up is looked for what a piece of text names. */
+  const NAMES_LEVELS = 8;
+  /** What in a group is named, for whoever has to tell what the words above it belong to. */
+  const IN_GROUP = "input:not([type=hidden]),select,textarea,button,iframe,[role=checkbox],[role=radio],[role=combobox],[role=textbox]";
+
+  /**
+   * What an element, or an element around it, gives a name or a description to: the group of a `legend`, the field of a
+   * `label`, the table of a `caption`, whatever points at it with `aria-labelledby` or `aria-describedby`. The text of a
+   * legend often stands in a span without a role, and that span says nothing of its own about what it belongs to. A
+   * `target` of null: the element has the tag for it and names nothing, such as a label without a field.
+   */
+  function namesWhat(ref) {
+    const element = get(ref);
+    if (!element) return [];
+    const found = [];
+    const add = (by, target, holds) => found.push({ by, target: target ? loep().registry.push(target) - 1 : null, path: target ? loep().describe(target).path : null, ...(holds ? { holds } : {}) });
+    let level = 0;
+    for (let current = element; current && level < NAMES_LEVELS; current = composedParent(current), level++) {
+      const parent = current.parentElement;
+      if (current.localName === "legend") {
+        // Only the first legend that is a child of the fieldset itself names it.
+        const group = parent?.localName === "fieldset" && parent.querySelector(":scope > legend") === current ? parent : null;
+        const holds = group ? [...group.querySelectorAll(IN_GROUP)].slice(0, 6).map((part) => [part.localName, part.getAttribute("type"), part.getAttribute("title")].filter(Boolean).join(" ").slice(0, 60)) : null;
+        add("legend", group, holds);
+      } else if (current.localName === "label") add("label", current.control);
+      else if (current.localName === "caption") add("caption", current.closest("table"));
+      else if (current.localName === "figcaption") add("figcaption", current.closest("figure"));
+      if (!current.id) continue;
+      for (const attribute of ["aria-labelledby", "aria-describedby"]) {
+        for (const other of current.getRootNode().querySelectorAll(`[${attribute}~="${CSS.escape(current.id)}"]`)) if (found.length < 10) add(attribute, other);
+      }
+    }
+    return found;
+  }
+
   /** Something else is painted over the centre of the element, such as a cookie notice. */
   function coveredBy(element) {
     const rect = element.getBoundingClientRect();
@@ -531,6 +566,6 @@
     return { length: outer.length, html: outer.slice(0, max), truncated: outer.length > max, shadowRoot: shadow ? shadow.slice(0, max) : null };
   }
 
-  const api = { sync, get, rebind, info, refFor, refForPath, refsForPaths, locatorsFor, resolveStep, toRegistry, identity, outline, pageState, changeState, find, style, html, role, coveredBy, within, composedParent, frameHop, frames, focused, holdStart, restoreStart, takeLostStart };
+  const api = { sync, get, rebind, info, refFor, refForPath, refsForPaths, locatorsFor, resolveStep, toRegistry, namesWhat, identity, outline, pageState, changeState, find, style, html, role, coveredBy, within, composedParent, frameHop, frames, focused, holdStart, restoreStart, takeLostStart };
   window.__loeps = { ...api, numbered };
 })();

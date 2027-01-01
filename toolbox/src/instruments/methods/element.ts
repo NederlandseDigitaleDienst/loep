@@ -172,6 +172,8 @@ export interface FocusStyles {
   own: Record<string, string>;
   ancestors: { where: string; style: Record<string, string> }[];
   generated: Record<string, Record<string, string>>;
+  /** The label and what is in it, when the label shows the control because the input itself is not to be seen. Empty otherwise. */
+  label: { where: string; style: Record<string, string>; generated: Record<string, Record<string, string>> }[];
   focused: boolean;
   focusVisible: boolean;
 }
@@ -187,6 +189,8 @@ export interface StyleChange {
   /** Ancestors whose style differs with focus, as with :focus-within. */
   ancestors: { where: string; changed: string[] }[];
   generated: string[];
+  /** Parts of the label that shows the control whose style differs, with `::before` or `::after` for what CSS draws there. */
+  label?: string[];
   /** Whether any of it is a change a user could see. */
   visibleChange: boolean;
   focusVisible: boolean;
@@ -204,9 +208,17 @@ export function styleChange(before: FocusStyles, after: FocusStyles): StyleChang
   const ancestors = after.ancestors
     .map((ancestor, index) => ({ where: ancestor.where, changed: Object.keys(diff(before.ancestors[index]?.style ?? {}, ancestor.style)) }))
     .filter((ancestor) => ancestor.changed.length > 0);
-  const generated = Object.keys(after.generated).filter((pseudo) => Object.keys(diff(before.generated[pseudo] ?? {}, after.generated[pseudo]!)).length > 0);
-  const ownVisible = Object.keys(changed).length > 0 && !(outlineOnly && !outlineDrawn);
-  return { changed, ancestors, generated, visibleChange: ownVisible || ancestors.length > 0 || generated.length > 0, focusVisible: after.focusVisible };
+  const generatedOf = (was: FocusStyles["generated"], is: FocusStyles["generated"]): string[] => Object.keys(is).filter((pseudo) => Object.keys(diff(was[pseudo] ?? {}, is[pseudo]!)).length > 0);
+  const generated = generatedOf(before.generated, after.generated);
+  const label = after.label.flatMap((part) => {
+    const was = before.label.find((entry) => entry.where === part.where);
+    if (!was) return [];
+    return [...(Object.keys(diff(was.style, part.style)).length > 0 ? [part.where] : []), ...generatedOf(was.generated, part.generated).map((pseudo) => `${part.where}${pseudo}`)];
+  });
+  // What changes on an input that is not to be seen, nobody sees.
+  const painted = after.label.length === 0;
+  const ownVisible = painted && Object.keys(changed).length > 0 && !(outlineOnly && !outlineDrawn);
+  return { changed, ancestors, generated, ...(after.label.length > 0 ? { label } : {}), visibleChange: ownVisible || ancestors.length > 0 || (painted && generated.length > 0) || label.length > 0, focusVisible: after.focusVisible };
 }
 
 /** A method of the toolbox itself, in the form of the record. */
