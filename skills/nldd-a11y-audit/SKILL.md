@@ -40,6 +40,8 @@ Een run duurt uren en de gebruiker is er dan niet bij. Stel de vragen hieronder 
 - **Agents tegelijk.** Standaard werken er twee agents tegelijk. Is de gebruiker de eigenaar, of heeft die van de eigenaar toestemming, dan mogen het er meer zijn (`--at-once`). Vroeg de eigenaar om een lager tempo, geef dan `--navigation-delay <seconden>`.
 - **Eerder onderzoek.** Is deze site al eens met loep onderzocht, en waar staat dat onderzoek? Met `--previous <map van die run>` houdt een bevinding op dezelfde plek haar nummer, en toont het rapport de vorige ronde als die is afgetekend. Wil de gebruiker na afloop een vergelijking, dan schrijft `LOEP dev diff --previous <evaluation.json van toen> --current RUN/evaluation.json --out <map>` een werkdocument `verschil.md`.
 
+- **Wat niet mag.** Is er iets wat loep op deze site niet mag doen? Geef elk verbod met `--forbid "<tekst>"`: alle agents krijgen het. Gaat het om een knop of link, geef dan ook `--never-press "<deel van de naam>"`, dan drukt loep er zelf ook niet op. Waar niets verstuurd mag worden, opent loep uit zichzelf geen chat.
+
 Wat nergens in past, geef je mee met `--note`.
 
 ## Starten en volgen

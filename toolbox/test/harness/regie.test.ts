@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { Site } from "../../src/harness/backlog.ts";
 import { regieArgs, regieEnvOf } from "../../src/harness/backend.ts";
 import { toolboxCli } from "../../src/harness/paths.ts";
 import { maxAnswer, SHELL_OUTPUT_DEFAULT } from "../../src/lib/dossier-view.ts";
-import { isLocalHost, listFile, regiePrompt } from "../../src/harness/regie.ts";
+import { SEAL_INDEX } from "../../src/lib/seal.ts";
+import { isLocalHost, listFile, placeBans, regiePrompt } from "../../src/harness/regie.ts";
 import { tempDir } from "../temp-dir.ts";
 
 const site = (overrides: Partial<Site> = {}): Site => ({
@@ -20,6 +21,8 @@ const site = (overrides: Partial<Site> = {}): Site => ({
   outsideOrigins: [],
   excludePaths: [], urls: null, chosen: null, maxPages: null, previous: null,
   neverOpen: [],
+  forbidden: [],
+  neverPress: [],
   login: null,
   atOnce: 3,
   navigationDelay: null,
@@ -178,4 +181,30 @@ test("een site op deze machine herkent loep", () => {
   assert.equal(isLocalHost("http://192.168.1.5/"), true);
   assert.equal(isLocalHost("https://www.voorbeeld.nl/"), false);
   assert.equal(isLocalHost("https://notlocalhost.example/"), false);
+});
+
+test("wat de gebruiker verbiedt staat in de prompt en in de run, ook als het in de toelichting stond, en een verzegelde run blijft zoals hij is", () => {
+  const run = tempDir("regie-verboden-");
+  const file = join(run, "bans.json");
+  const read = (): unknown => JSON.parse(readFileSync(file, "utf8"));
+  try {
+    placeBans(site(), run);
+    assert.equal(existsSync(file), false, "zonder verbod verandert er niets in de run");
+    const given = { forbidden: ["Vul nergens een BSN in"], neverPress: ["Bel mij terug"], note: "Voor de directie. Open geen livechat." };
+    placeBans(site(given), run);
+    assert.deepEqual(read(), { version: 1, forbidden: ["Vul nergens een BSN in", "Open geen livechat."], neverPress: ["Bel mij terug"] });
+    for (const said of [/Vul nergens een BSN in/, /"Bel mij terug"/, /"Open geen livechat\."/]) assert.match(prompt(given), said);
+    placeBans(site(), run);
+    assert.deepEqual(read(), { version: 1, forbidden: [], neverPress: [] }, "een ingetrokken verbod geldt niet meer");
+    writeFileSync(join(run, SEAL_INDEX), "");
+    placeBans(site(given), run);
+    assert.deepEqual(read(), { version: 1, forbidden: [], neverPress: [] });
+  } finally {
+    rmSync(run, { recursive: true, force: true });
+  }
+});
+
+test("een chat blijft dicht op een site waar niets verstuurd mag worden, en op deze machine zegt de prompt er niets over", () => {
+  assert.match(prompt(), /Open geen chat/);
+  assert.doesNotMatch(prompt({ url: "http://localhost:8080/" }), /niet mag|Open geen chat/);
 });

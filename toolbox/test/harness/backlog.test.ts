@@ -104,6 +104,20 @@ test("inlog, eigen origins, agents tegelijk en de mailbox komen mee de backlog i
   assert.deepEqual(site?.vendorTags, ["vendor-"]);
 });
 
+test("een verbod komt mee de backlog in, ook als losse tekst, en een verbod dat loep niet kan lezen houdt het onderzoek tegen", () => {
+  const home = tempDir("loep-verbod-");
+  const added = spawnSync("node", [cli, "add", "https://www.example.org/", "--organisation", "Example", "--agent", "opencode", "--model", "proef/model", "--forbid", "Open geen chat", "--forbid", "Vul geen BSN in", "--never-press", "Bel mij terug"], { env: { ...process.env, LOEP_HOME: home }, encoding: "utf8" });
+  assert.equal(added.status, 0, added.stderr);
+  const site = readBacklog(join(home, "backlog.yaml")).sites[0];
+  assert.deepEqual([site?.forbidden, site?.neverPress], [["Open geen chat", "Vul geen BSN in"], ["Bel mij terug"]]);
+  const path = backlogFile();
+  const written = (line: string): void => writeFileSync(path, `- url: https://www.example.org/\n  organisation: Example\n  ${line}\n`);
+  written("forbidden: Open geen chat");
+  assert.deepEqual(readBacklog(path).sites[0]?.forbidden, ["Open geen chat"]);
+  written("forbidden: { chat: false }");
+  assert.throws(() => readBacklog(path), /forbidden is geen lijst van teksten/);
+});
+
 test("een inlog zonder rol is een waarschuwing: de rol komt in het rapport, een naam niet", () => {
   const path = backlogFile();
   writeFileSync(path, "- url: https://www.example.org/\n  organisation: Example\n  login:\n    page: https://www.example.org/inloggen\n");

@@ -5,6 +5,7 @@ import type { Crowd } from "../lib/atonce.ts";
 import { applyChange, changeCovers, changeOfRun, recordAttempts, type Change } from "../lib/change.ts";
 import { isPrivateHost } from "../lib/origins.ts";
 import { CHALLENGE_RULE, isChallenge, servedByCloudflare } from "../lib/challenge.ts";
+import { installBans } from "./bans.ts";
 import { LoginExpired, loginForRun, logsOut, registerSessionSecrets, runLoginMark, runLoginState, runOfLogin, sessionWithAliases, throwIfLoginExpired, watchLogin } from "../lib/login.ts";
 import { environmentReadFor, inTestEnvironment, type EnvironmentRead, type TestEnvironment } from "../lib/environment-reads.ts";
 import { recordReceived } from "../lib/received.ts";
@@ -677,6 +678,7 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
   if (boundary.proxy) await markInsideBoundary(context, runDir!, boundary.proxy);
   context.setDefaultNavigationTimeout(RENDERING.navigationTimeoutMs);
   await watchWorkers(context);
+  await installBans(context, trialRun);
   // Settling counts the requests of a page, also those from before it was asked to settle.
   context.on("page", trackRequests);
   context.on("requestfinished", pictureDone);
