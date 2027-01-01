@@ -56,14 +56,21 @@ const PICTURES = {
     alt: "Tekening van een dijk in doorsnede. Links staat het water hoog, rechts ligt het land lager.",
     svg: `<rect width="640" height="220" fill="#eef5f8"/><rect y="80" width="260" height="140" fill="#5f9fb9"/><path d="M180 220 L300 50 H360 L480 220 z" fill="#7d9b57"/><rect x="440" y="185" width="200" height="35" fill="#b9a583"/>${text(110, 150, "water", 20)}${text(560, 176, "land", 20)}`,
   },
+  teken: {
+    width: 64,
+    height: 64,
+    alt: "Niet gelukt",
+    svg: `<circle cx="32" cy="32" r="28" fill="#fff" stroke="#b3261e" stroke-width="5"/><path d="M20 20 L44 44 M44 20 L20 44" stroke="#b3261e" stroke-width="6"/>`,
+  },
 } as const;
 type Picture = keyof typeof PICTURES;
+const widthOf = (key: Picture): number => ("width" in PICTURES[key] ? PICTURES[key].width : 640);
 
 const SPENDING = [["Dijken", 42], ["Zuivering", 35], ["Gemalen", 18], ["Natuur", 9], ["Overig", 6]] as const;
 const SPENDING_ALT = `Staafgrafiek van de uitgaven in 2025 in miljoen euro. ${SPENDING.map(([what, much]) => `${what} ${much}`).join(", ")}.`;
 
 type Block =
-  | { h: 1 | 2; text: string }
+  | { h: 1 | 2 | 3; text: string }
   | { p: string; untagged?: true }
   | { list: string[] }
   | { figure: Picture; wrong?: "none" | "decoration" | "paragraph" | "form" }
@@ -81,24 +88,24 @@ const PAGES = (name: string): Block[][] => [
   [{ h: 2, text: "Voorwoord" }, { p: "Het was een jaar met een droge lente en een nat najaar. Onze medewerkers hebben hard gewerkt om het water op peil te houden. Daar zijn wij trots op." }, { p: "Veel inwoners dachten met ons mee, op de markt, aan de telefoon en langs de beek. Dank daarvoor." }],
   [{ h: 2, text: "Hoe een dijk werkt" }, { p: "Een dijk houdt het water tegen. De tekening laat een dijk van opzij zien." }, { figure: "dijk" }, { p: "Elk jaar lopen we alle dijken na. Dat doen we in het voorjaar en na elke storm." }],
   [{ decoration: "band" }, { h: 2, text: "Regen en droogte" }, { p: "Dit hoofdstuk gaat over het weer en wat dat voor ons werk betekende. Het weer was in elk deel van het jaar anders." }],
-  [{ h: 2, text: "Neerslag per kwartaal" }, { p: "Wij meten elke dag hoeveel regen er valt. De grafiek laat zien hoeveel dat per kwartaal was." }, { figure: "neerslag", wrong: "none" }, { p: "We gebruiken deze cijfers om te bepalen wanneer de gemalen aan moeten." }],
-  [{ h: 2, text: "Wat de droogte deed" }, { p: "Boeren mochten in een deel van de zomer geen water uit de sloten halen. De meeste mensen begrepen dat." }, { quote: "Zonder water geen gras, maar zonder beek ook niet." }, { p: "Dat zei een veehouder die wij in de zomer spraken." }],
-  [{ decoration: "corner" }, { h: 2, text: "Wat we daarvan leerden" }, { p: "We willen het water langer vasthouden. Dat doen we op drie manieren." }, { list: ["Sloten minder vaak leegpompen.", "Stuwen eerder dichtzetten.", "Met boeren afspraken maken over natte stukken land."] }],
+  [{ h: 3, text: "Neerslag per kwartaal" }, { p: "Wij meten elke dag hoeveel regen er valt. De grafiek laat zien hoeveel dat per kwartaal was." }, { figure: "neerslag", wrong: "none" }, { p: "We gebruiken deze cijfers om te bepalen wanneer de gemalen aan moeten." }],
+  [{ h: 3, text: "Wat de droogte deed" }, { p: "Boeren mochten in een deel van de zomer geen water uit de sloten halen. De meeste mensen begrepen dat." }, { quote: "Zonder water geen gras, maar zonder beek ook niet." }, { p: "Dat zei een veehouder die wij in de zomer spraken." }],
+  [{ decoration: "corner" }, { h: 3, text: "Wat we daarvan leerden" }, { p: "We willen het water langer vasthouden. Dat doen we op drie manieren." }, { list: ["Sloten minder vaak leegpompen.", "Stuwen eerder dichtzetten.", "Met boeren afspraken maken over natte stukken land."] }, { p: "Is dat in 2025 gelukt? Dat ziet u aan het teken hieronder." }, { figure: "teken" }],
   [{ h: 2, text: "Onze organisatie" }, { p: "In het schema ziet u wie waarover beslist en welke afdelingen er zijn." }, { figure: "organisatie", wrong: "none" }, { p: "In 2025 zijn er geen afdelingen bij gekomen." }],
   [{ h: 2, text: "De nieuwe stuw" }, { p: "Bij de Molenweg hebben we een nieuwe stuw gebouwd. Die kostte 7,4 miljoen euro. De oude stuw was zestig jaar oud." }, { p: "De bouw duurde van maart tot en met oktober. De weg was in die tijd open voor fietsers." }, { p: NOTE, untagged: true }],
   [{ decoration: "band" }, { h: 2, text: "Geld" }, { p: "Dit hoofdstuk gaat over wat ons werk kostte en wie daaraan meebetaalt." }],
-  [{ h: 2, text: "Uitgaven" }, { p: "De grafiek laat zien waar het geld naartoe ging, in miljoen euro." }, { spending: true }, { p: "De accountant heeft de cijfers gecontroleerd en goedgekeurd." }],
-  [{ h: 2, text: "Leningen" }, { p: "Voor grote werken lenen we geld. Dat betalen we in dertig jaar terug. In 2025 hebben we geen nieuwe lening afgesloten." }, { decoration: "marked" }],
+  [{ h: 3, text: "Uitgaven" }, { p: "De grafiek laat zien waar het geld naartoe ging, in miljoen euro." }, { spending: true }, { p: "De accountant heeft de cijfers gecontroleerd en goedgekeurd." }],
+  [{ h: 3, text: "Leningen" }, { p: "Voor grote werken lenen we geld. Dat betalen we in dertig jaar terug. In 2025 hebben we geen nieuwe lening afgesloten." }, { decoration: "marked" }],
   [{ h: 2, text: "Onze gemalen" }, { p: "Wij hebben drie gemalen. Op de kaart ziet u waar ze staan en of ze werken." }, { figure: "kaart", wrong: "decoration" }, { p: "Een gemaal pompt water van de sloten naar de beek." }],
-  [{ h: 2, text: "Onderhoud" }, { p: "Elk gemaal krijgt twee keer per jaar een beurt. De pompen worden dan schoongemaakt en gesmeerd." }, { p: "Het onderhoud is op tijd gedaan. Er waren geen ongelukken." }],
+  [{ h: 3, text: "Onderhoud" }, { p: "Elk gemaal krijgt twee keer per jaar een beurt. De pompen worden dan schoongemaakt en gesmeerd." }, { p: "Is het onderhoud in 2025 op tijd gedaan? Dat ziet u aan het teken hieronder." }, { figure: "teken", wrong: "none" }, { p: "Er waren geen ongelukken." }],
   [{ decoration: "band" }, { h: 2, text: "Voor inwoners" }, { p: "Dit hoofdstuk gaat over wat u van ons kunt verwachten, en wat u zelf kunt regelen." }],
-  [{ h: 2, text: "Schade door water" }, { p: "Heeft u schade door hoog water? Dan kunt u ons vragen om die te betalen. Het schema laat zien hoe dat gaat." }, { figure: "stappen", wrong: "paragraph" }, { p: "In 2025 kregen we minder meldingen dan het jaar ervoor." }],
-  [{ h: 2, text: "Klachten" }, { p: "Niet alles ging goed. Soms duurde een antwoord te lang. We bellen mensen nu eerst op." }, { quote: "Ik werd dezelfde dag nog gebeld." }, { p: "Dat schreef een inwoner ons in september." }],
-  [{ h: 2, text: "Wat u betaalt" }, { p: "Iedereen betaalt mee aan schoon water. Hoeveel dat is, hangt af van het aantal mensen in uw huis." }, { rates: true }, { p: "Kunt u dit niet betalen? Bel ons dan, dan zoeken we samen een oplossing." }],
-  [{ decoration: "corner" }, { h: 2, text: "Werken bij het waterschap" }, { p: "We zoeken mensen die graag buiten werken. In 2025 begonnen er veertien nieuwe collega's." }],
-  [{ h: 2, text: "Wandelen en zwemmen" }, { p: "Langs de beek kunt u wandelen. De paden zijn het hele jaar open. Honden mogen mee aan de lijn." }, { p: WARNING, untagged: true }, { p: "Er staan banken bij de brug en bij het bos." }],
+  [{ h: 3, text: "Schade door water" }, { p: "Heeft u schade door hoog water? Dan kunt u ons vragen om die te betalen. Het schema laat zien hoe dat gaat." }, { figure: "stappen", wrong: "paragraph" }, { p: "In 2025 kregen we minder meldingen dan het jaar ervoor." }],
+  [{ h: 3, text: "Klachten" }, { p: "Niet alles ging goed. Soms duurde een antwoord te lang. We bellen mensen nu eerst op." }, { quote: "Ik werd dezelfde dag nog gebeld." }, { p: "Dat schreef een inwoner ons in september." }],
+  [{ h: 3, text: "Wat u betaalt" }, { p: "Iedereen betaalt mee aan schoon water. Hoeveel dat is, hangt af van het aantal mensen in uw huis." }, { rates: true }, { p: "Kunt u dit niet betalen? Bel ons dan, dan zoeken we samen een oplossing." }],
+  [{ decoration: "corner" }, { h: 3, text: "Werken bij het waterschap" }, { p: "We zoeken mensen die graag buiten werken. In 2025 begonnen er veertien nieuwe collega's." }],
+  [{ h: 3, text: "Wandelen en zwemmen" }, { p: "Langs de beek kunt u wandelen. De paden zijn het hele jaar open. Honden mogen mee aan de lijn." }, { p: WARNING, untagged: true }, { p: "Er staan banken bij de brug en bij het bos." }],
   [{ decoration: "band" }, { h: 2, text: "Cijfers over het water" }, { p: "Dit hoofdstuk gaat over het peil in de beek." }],
-  [{ h: 2, text: "Het waterpeil" }, { p: "Het peil is niet het hele jaar gelijk. De grafiek laat zien hoe het veranderde." }, { figure: "waterpeil", wrong: "form" }, { p: "We meten het peil op één vaste plek, bij de brug." }],
+  [{ h: 3, text: "Het waterpeil" }, { p: "Het peil is niet het hele jaar gelijk. De grafiek laat zien hoe het veranderde." }, { figure: "waterpeil", wrong: "form" }, { p: "We meten het peil op één vaste plek, bij de brug." }],
   [{ h: 2, text: "Plannen voor 2026" }, { p: "In 2026 verhogen we de dijk aan de zuidkant. Ook planten we bomen langs de beek, zodat het water koel blijft." }],
   [{ h: 2, text: "Vragen" }, { p: "Heeft u een vraag over dit verslag? Bel ons op werkdagen tussen 9 en 17 uur, of kom langs op het kantoor." }],
 ];
@@ -149,9 +156,10 @@ function report(name: string, right: boolean, pictures: ReadonlyMap<string, PNG>
       y -= all.length * size * 1.45 + 12;
       return all.join(" ");
     };
-    const draw = (key: string, height: number, scale = ACROSS / 640): string => {
+    const draw = (key: string, height: number, width = 640): string => {
+      const scale = ACROSS / 640;
       y -= height * scale;
-      const drawn = `q ${(640 * scale).toFixed(1)} 0 0 ${(height * scale).toFixed(1)} ${LEFT} ${y.toFixed(1)} cm /${key} Do Q`;
+      const drawn = `q ${(width * scale).toFixed(1)} 0 0 ${(height * scale).toFixed(1)} ${LEFT} ${y.toFixed(1)} cm /${key} Do Q`;
       y -= 24;
       return drawn;
     };
@@ -164,7 +172,7 @@ function report(name: string, right: boolean, pictures: ReadonlyMap<string, PNG>
       y = 600;
     }
     for (const block of blocks) {
-      if ("h" in block) top.push(tagged(`H${block.h}`, whole, lines(block.text, block.h === 1 ? 24 : 18, "B", block.h === 1 ? 34 : 50)));
+      if ("h" in block) top.push(tagged(`H${block.h}`, whole, lines(block.text, [24, 18, 15][block.h - 1], "B", block.h === 1 ? 34 : 50)));
       else if ("p" in block) {
         if (block.untagged && !right) ops.push(lines(block.p));
         else top.push(tagged("P", whole, lines(block.p)));
@@ -192,7 +200,7 @@ function report(name: string, right: boolean, pictures: ReadonlyMap<string, PNG>
       } else if ("figure" in block) {
         const { alt, height } = PICTURES[block.figure];
         const wrong = right ? undefined : block.wrong;
-        const drawn = draw(wrong === "form" ? "inForm" : block.figure, height);
+        const drawn = draw(wrong === "form" ? "inForm" : block.figure, height, widthOf(block.figure));
         if (wrong === undefined) figure(drawn, alt);
         else if (wrong === "decoration") ops.push(`/Artifact BMC ${drawn} EMC`);
         else if (wrong === "paragraph") top.push(tagged("P", whole, drawn));
@@ -252,7 +260,7 @@ try {
     return PNG.sync.read(await page.screenshot());
   };
   const pictures = new Map<string, PNG>([["band", await shoot(640, 120, WAVES(120))]]);
-  for (const [key, { height, svg }] of Object.entries(PICTURES)) pictures.set(key, await shoot(640, height, svg));
+  for (const key of Object.keys(PICTURES) as Picture[]) pictures.set(key, await shoot(widthOf(key), PICTURES[key].height, PICTURES[key].svg));
   for (const site of Object.keys(PDF_SITES) as PdfSite[]) {
     const { name, right } = PDF_SITES[site];
     const letter = name.split(" ")[1]![0]!;

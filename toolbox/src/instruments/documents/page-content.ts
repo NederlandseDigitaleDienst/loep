@@ -19,6 +19,8 @@ export interface ContentTag {
   type: string;
   /** Whether the tag, or one above it, is a figure or has an alternative: then a picture in it is accounted for there. */
   described: boolean;
+  /** The alternative of the tag, or of the nearest one above it. */
+  alt: string | null;
 }
 /** By `contentKey` for marked content, and by reference for an object a tag holds as a whole. */
 export type ContentTags = Map<string, ContentTag>;
@@ -38,6 +40,8 @@ export interface PaintedPicture {
   /** Its size on the first of them in points, 72 to an inch. */
   width: number;
   height: number;
+  /** For a picture that no figure holds here: where the very same picture does have an alternative. A copy of it under another number in the file is not known to be the same. */
+  alternativeElsewhere?: { page: number; alt: string };
 }
 
 export interface PageContent {
@@ -97,7 +101,11 @@ const onlySpaces = (operands: readonly string[]): boolean => operands.every((ope
 interface Mark {
   marking: Marking | null;
   tag: string | null;
+  alt: string | null;
 }
+
+const NO_MARK: Mark = { marking: null, tag: null, alt: null };
+const markOf = (tag: ContentTag): Mark => ({ marking: tag.described ? "described" : "tagged", tag: tag.type, alt: tag.alt });
 
 /** The shapes one page draws, per marking. */
 interface Drawn {
@@ -149,7 +157,9 @@ export async function measureContent(pdf: string, pages: readonly { object: stri
   }
   if (streams.size === 0) return { pictures: [], untagged: [], drawings: [] };
 
-  const pictures = new Map<string, PaintedPicture>();
+  const pictures = new Map<string, PaintedPicture & { key: string }>();
+  /** Per picture the first place where it has an alternative. */
+  const spoken = new Map<string, { page: number; alt: string }>();
   const untagged = new Map<number, UntaggedPage>();
   const drawnOn: { page: number; marking: "decoration" | "none"; drawn: Drawn }[] = [];
   /** Per stream how often it is used, and by place how often the text there was in a tag or decoration. A form can be used inside a tag and outside: what is outside once, is no text to leave out. */
@@ -173,13 +183,14 @@ export async function measureContent(pdf: string, pages: readonly { object: stri
           const marking = mark.marking ?? "none";
           const known = pictures.get(`${key} ${marking}`);
           if (marking === "none") here.pictures++;
+          if (mark.alt && !spoken.has(key)) spoken.set(key, { page: page.number, alt: mark.alt });
           if (known) {
             if (known.pages.at(-1) !== page.number) known.pages.push(page.number);
             return;
           }
           const box = new Box();
           for (const [x, y] of [[0, 0], [1, 0], [0, 1], [1, 1]] as const) box.add(x, y, by);
-          pictures.set(`${key} ${marking}`, { marking, tag: mark.tag, pages: [page.number], width: Math.round(box.width), height: Math.round(box.height) });
+          pictures.set(`${key} ${marking}`, { key, marking, tag: mark.tag, pages: [page.number], width: Math.round(box.width), height: Math.round(box.height) });
         };
 
         /** A form, or the streams of a page as one: a maker may end a stream between an operator and its operands. Returns why it could not be followed. */
@@ -203,7 +214,7 @@ export async function measureContent(pdf: string, pages: readonly { object: stri
           const xobjects = dict(resources?.["/XObject"]);
           const properties = dict(resources?.["/Properties"]);
           let path = new Box();
-          const now = (): Mark => marks.findLast((mark) => mark.marking !== null) ?? { marking: null, tag: null };
+          const now = (): Mark => marks.findLast((mark) => mark.marking !== null) ?? NO_MARK;
           for (const { word, operands, from: at, to } of operatorsOf(content)) {
             if (word === "q") state.saved.push(state.by);
             else if (word === "Q") state.by = state.saved.pop() ?? state.by;
@@ -211,13 +222,13 @@ export async function measureContent(pdf: string, pages: readonly { object: stri
               const matrix = asMatrix(operands.map(Number));
               if (matrix) state.by = multiply(matrix, state.by);
             } else if (word === "BMC" || word === "BDC") {
-              if (operands[0] === "/Artifact") marks.push({ marking: "decoration", tag: null });
+              if (operands[0] === "/Artifact") marks.push({ marking: "decoration", tag: null, alt: null });
               else {
                 const given = operands[1] ?? "";
                 const named = given.startsWith("/") ? dict(properties?.[given])?.["/MCID"] : mcidOf(given);
                 // Some makers number the content of a form with that of the page.
                 const tag = typeof named === "number" ? ((mcidsOn === null ? undefined : tags?.get(contentKey(mcidsOn, named))) ?? tags?.get(contentKey(page.number, named)) ?? tags?.get(contentKey(null, named))) : undefined;
-                marks.push(tag ? { marking: tag.described ? "described" : "tagged", tag: tag.type } : { marking: null, tag: null });
+                marks.push(tag ? markOf(tag) : NO_MARK);
               }
             } else if (word === "EMC") marks.pop();
             else if (SHOWS_TEXT.has(word)) {
@@ -253,7 +264,7 @@ export async function measureContent(pdf: string, pages: readonly { object: stri
               const used = xobjects?.[operands[0] ?? ""];
               if (!isRef(used)) continue;
               const held = tags?.get(used);
-              const around: Mark = held ? { marking: held.described ? "described" : "tagged", tag: held.type } : now();
+              const around: Mark = held ? markOf(held) : now();
               const subtype = subtypeOf(used);
               if (subtype === "/Image") picture(used, state.by, around);
               else if (subtype === "/Form" && deep < MAX_FORMS_DEEP) {
@@ -304,7 +315,11 @@ export async function measureContent(pdf: string, pages: readonly { object: stri
       return !before.has(same) && before.add(same);
     })
     .map(({ page, marking, drawn }) => ({ page, shapes: drawn.shapes, marking }));
-  return { pictures: [...pictures.values()], untagged: tags === null ? [] : [...untagged.values()], drawings };
+  const painted = [...pictures.values()].map(({ key, ...picture }): PaintedPicture => {
+    const elsewhere = picture.marking === "described" ? undefined : spoken.get(key);
+    return elsewhere ? { ...picture, alternativeElsewhere: elsewhere } : picture;
+  });
+  return { pictures: painted, untagged: tags === null ? [] : [...untagged.values()], drawings };
 }
 
 /** The text per page that no tag holds, read from a copy with all other text taken out; null when that copy could not be made or read. */

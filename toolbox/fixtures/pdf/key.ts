@@ -24,6 +24,7 @@ export const PDF_DEFECTS: PdfDefect[] = [
   { id: "1.3.1-noot", criterion: "1.3.1", page: 9, whatNl: "De noot bij het bedrag, die zegt dat een deel nog niet is betaald, heeft geen tag." },
   { id: "1.1.1-uitgaven", criterion: "1.1.1", page: 11, whatNl: "De grafiek met de uitgaven is met losse vormen en teksten getekend, zonder tag." },
   { id: "1.1.1-kaart", criterion: "1.1.1", page: 13, whatNl: "De kaart met de gemalen is als versiering gemerkt." },
+  { id: "1.1.1-teken", criterion: "1.1.1", page: 14, whatNl: "Het teken dat zegt dat het onderhoud niet op tijd is gedaan, heeft geen tag. Hetzelfde teken heeft op pagina 7 wel een alternatief, maar daar gaat het over iets anders." },
   { id: "1.1.1-stappen", criterion: "1.1.1", page: 16, whatNl: "Het schema met de stappen staat in de tag van een alinea, zonder alternatief." },
   { id: "1.1.1-tarieven", criterion: "1.1.1", page: 18, whatNl: "De tabel met tarieven is een afbeelding zonder tag." },
   { id: "1.4.5-tarieven", criterion: "1.4.5", page: 18, whatNl: "De tabel met tarieven is een afbeelding van tekst." },

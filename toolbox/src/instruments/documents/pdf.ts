@@ -222,7 +222,7 @@ export function buildStructure(objects: PdfObjects, catalog: Dict, pageOf: Map<s
   let count = 0;
   let treeCut = false;
   const content: ContentTags = new Map();
-  const build = (reference: Json | undefined, inheritedPage: number | null, depth: number, describedAbove = false): TagNode | null => {
+  const build = (reference: Json | undefined, inheritedPage: number | null, depth: number, above: ContentTag | null = null): TagNode | null => {
     if (count >= maxTags) {
       treeCut = true;
       return null;
@@ -236,7 +236,8 @@ export function buildStructure(objects: PdfObjects, catalog: Dict, pageOf: Map<s
     count++;
     const page = (isRef(element["/Pg"]) ? pageOf.get(element["/Pg"]) : undefined) ?? inheritedPage;
     const node: TagNode = { type: standard(name(element["/S"])!), page, alt: text(element["/Alt"]), actualText: text(element["/ActualText"]), lang: text(element["/Lang"]), scope: attribute(element, "/Scope"), href: null, children: [] };
-    const tag: ContentTag = { type: node.type, described: describedAbove || PICTURE_TAGS.has(node.type) || Boolean(node.alt?.trim() || node.actualText?.trim()) };
+    const ownAlt = node.alt?.trim() || node.actualText?.trim() || null;
+    const tag: ContentTag = { type: node.type, described: Boolean(above?.described) || PICTURE_TAGS.has(node.type) || ownAlt !== null, alt: ownAlt ?? above?.alt ?? null };
     const kids = get(element["/K"]);
     for (const kid of Array.isArray(kids) ? kids : kids === undefined ? [] : [kids]) {
       if (treeCut) break;
@@ -254,7 +255,7 @@ export function buildStructure(objects: PdfObjects, catalog: Dict, pageOf: Map<s
         if (typeof value["/MCID"] === "number") content.set(contentKey(on, value["/MCID"]), tag);
         continue;
       }
-      const child = build(kid, page, depth + 1, tag.described);
+      const child = build(kid, page, depth + 1, tag);
       if (child) node.children.push(child);
     }
     return node;
@@ -448,7 +449,7 @@ async function measureObjects(pdf: string, bounds: Bounds, info: BoundedResult, 
     .map((picture) => {
       const decorative = tagged && picture.marking === "decoration";
       const what = !tagged ? UNTAGGED_FILE_NL : decorative ? "afbeelding die als versiering is gemerkt" : picture.marking === "tagged" ? `afbeelding in een tag ${picture.tag}, zonder eigen tag en zonder alternatief` : "afbeelding zonder tag: hulpsoftware slaat haar over";
-      return { page: picture.pages[0]!, alt: null, ...(picture.pages.length > 1 ? { alsoOn: picture.pages.slice(1) } : {}), ...(decorative ? { decorative } : {}), context: `${what} (${picture.width} bij ${picture.height} punten)` };
+      return { page: picture.pages[0]!, alt: null, ...(picture.pages.length > 1 ? { alsoOn: picture.pages.slice(1) } : {}), ...(decorative ? { decorative } : {}), ...(picture.alternativeElsewhere ? { alternativeElsewhere: picture.alternativeElsewhere } : {}), context: `${what} (${picture.width} bij ${picture.height} punten)` };
     });
   // What nobody gets to hear of first: the list stops at a limit.
   images.unshift(...outside.filter((image) => !image.decorative));

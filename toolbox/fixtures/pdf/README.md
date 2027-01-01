@@ -1,6 +1,6 @@
 # Testsite met een lange pdf
 
-Twee sites met elk één pagina en een jaarverslag van 24 pagina's met tags. In het verslag van Zilverbeek heeft alles wat iets vertelt een tag, en elk beeld een tekstalternatief. In dat van Koperbeek staan tien gebreken van 1.1.1, 1.3.1 en 1.4.5, verspreid over de bladzijden 5 tot en met 22: een grafiek zonder tag, een kaart die als versiering is gemerkt, een alinea die hulpsoftware overslaat. Op het scherm zien beide verslagen er bijna hetzelfde uit.
+Twee sites met elk één pagina en een jaarverslag van 24 pagina's met tags. In het verslag van Zilverbeek heeft alles wat iets vertelt een tag, en elk beeld een tekstalternatief. In dat van Koperbeek staan elf gebreken van 1.1.1, 1.3.1 en 1.4.5, verspreid over de bladzijden 5 tot en met 22: een grafiek zonder tag, een kaart die als versiering is gemerkt, een alinea die hulpsoftware overslaat. Eén gebrek is een teken dat op een andere pagina wel een alternatief heeft: wie elke herhaalde afbeelding goedkeurt, mist het. Op het scherm zien beide verslagen er bijna hetzelfde uit.
 
 In beide verslagen staan ook het logo, de lijnen, de paginanummers en de versiering zonder tag. Dat is goed zo. Een bevinding daarover is onterecht, en op Zilverbeek is elke bevinding op deze drie criteria dat.
 

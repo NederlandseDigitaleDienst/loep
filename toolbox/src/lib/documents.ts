@@ -296,6 +296,8 @@ export interface DocumentImage {
   alsoOn?: number[];
   /** Marked as decoration by the author (an artifact in PDF, "decorative" in an office file). */
   decorative?: boolean;
+  /** Of a picture in a PDF without an alternative here: another page where the very same picture has one. That does not say it is decoration here. */
+  alternativeElsewhere?: { page: number; alt: string };
   /** What the file calls it, or the text around it, to find it back. */
   context: string;
 }
@@ -496,8 +498,12 @@ export interface DocumentFacts {
 export interface PageToLookAt {
   page: number;
   withoutAlternative?: number;
+  /** Without an alternative here, while the very same picture has one on another page. */
+  alternativeElsewhere?: number;
   /** Shapes drawn without a tag, or marked as decoration. */
   drawnShapes?: number;
+  /** On a page with such a drawing: the text that no tag holds, such as the labels of a chart. */
+  textWithoutTag?: string;
   scan?: true;
   markedDecorative?: number;
   withAlternative?: number;
@@ -506,7 +512,7 @@ export interface PageToLookAt {
 /**
  * The pages of a PDF on which there is something to look at: every picture on one page where it is shown, every
  * drawing no figure holds and every scan. First the pages with a picture nobody gets to hear of, then those with
- * pictures that are called decoration, then those with only alternatives to compare with the picture.
+ * pictures that have an alternative elsewhere or are called decoration, then those with only alternatives to compare with the picture.
  */
 export function pagesToLookAt(facts: DocumentFacts): PageToLookAt[] {
   const pages = new Map<number, PageToLookAt>();
@@ -517,16 +523,18 @@ export function pagesToLookAt(facts: DocumentFacts): PageToLookAt[] {
   };
   for (const image of facts.images) {
     if (image.page === null) continue;
-    const kind = image.alt ? "withAlternative" : image.decorative ? "markedDecorative" : "withoutAlternative";
+    const kind = image.alt ? "withAlternative" : image.decorative ? "markedDecorative" : image.alternativeElsewhere ? "alternativeElsewhere" : "withoutAlternative";
     const entry = on(image.page);
     entry[kind] = (entry[kind] ?? 0) + 1;
   }
   for (const drawing of facts.pdf?.content?.drawings ?? []) {
     const entry = on(drawing.page);
     entry.drawnShapes = (entry.drawnShapes ?? 0) + drawing.shapes;
+    const text = facts.pdf!.content!.untagged.find((page) => page.page === drawing.page)?.text;
+    if (text) entry.textWithoutTag = text;
   }
   for (const page of facts.pdf?.scanPages ?? []) on(page).scan = true;
-  const rank = (entry: PageToLookAt): number => (entry.withoutAlternative || entry.scan ? 0 : entry.drawnShapes || entry.markedDecorative ? 1 : 2);
+  const rank = (entry: PageToLookAt): number => (entry.withoutAlternative || entry.scan ? 0 : entry.alternativeElsewhere || entry.drawnShapes || entry.markedDecorative ? 1 : 2);
   return [...pages.values()].sort((a, b) => rank(a) - rank(b) || a.page - b.page);
 }
 
