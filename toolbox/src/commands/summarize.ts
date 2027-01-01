@@ -5,15 +5,15 @@
  * The pattern is the one of the weighing (`weigh`, `check-weigh`).
  */
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rename } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { readJson, sha256, sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
 import type { Evaluation } from "../lib/evaluation.ts";
-import { clearSummary, readingSentences, SUMMARY_PARAGRAPHS_MAX, SUMMARY_PARAGRAPHS_MIN, SUMMARY_PARTS, SUMMARY_WORDS_MAX, validateReading, validateSummary, type SummaryProposal, type SummaryReading, type SummaryStaleReason } from "../lib/executive-summary.ts";
+import { clearSummary, cutSummary, readingSentences, SUMMARY_PARAGRAPHS_MAX, SUMMARY_PARAGRAPHS_MIN, SUMMARY_PARTS, SUMMARY_WORDS_MAX, summaryStatusOf, validateReading, validateSummary, type SummaryProposal, type SummaryReading, type SummaryStaleReason } from "../lib/executive-summary.ts";
 import { stepStart, writeManifest } from "../lib/manifest.ts";
 import { cleanModel } from "../lib/models.ts";
 import { cliCall } from "../lib/commands.ts";
-import { deriveReport, summarySourceText } from "../lib/report-markdown.ts";
+import { deriveReport, statusSentence, summarySourceText } from "../lib/report-markdown.ts";
 import { readTemplate } from "../lib/templates.ts";
 import { makeWorkDir } from "../lib/workdir.ts";
 import { readEvaluation, signatureIsCurrent, writeEvaluation } from "./sign.ts";
@@ -45,6 +45,10 @@ export interface SummarizeResult {
   readTask?: string;
   /** How many sentences the second reader did not find in the report. */
   refuted?: number;
+  /** With "unread": how many sentences loep took out just now, so that one sentence does not cost the whole summary. */
+  cut?: number;
+  /** With "refuted": this was not the first text with such a sentence, and without it no summary is left. */
+  hopeless?: boolean;
   /** With "unread": what is wrong with the reading that is there; absent when no reader wrote one yet. */
   readingProblems?: number;
 }
@@ -62,13 +66,15 @@ export function summaryLineNl(result: SummarizeResult): string {
   if (result.summary === "applied") return "samenvatting voor de leiding toegepast: het rapport opent ermee";
   if (result.summary === "not-run") return `samenvatting voor de leiding niet geschreven: het rapport opent met de zin van loep; de opdracht staat in ${result.task}`;
   const reason = result.reason ?? "report";
+  const cutNl = result.cut ? `Ook in de herstelde tekst stond iets wat het rapport niet draagt. loep heeft ${result.cut === 1 ? "die zin" : `die ${result.cut} zinnen`} eruit gehaald. ` : "";
   const next =
     reason === "unchecked" ? "Draai check-summary"
     : reason === "unread" && result.readingProblems ? `Het oordeel dat er ligt heeft ${result.readingProblems === 1 ? "1 probleem" : `${result.readingProblems} problemen`}; check-reading noemt ze. Laat de tweede lezer het herstellen met ${result.readTask}, en draai daarna summarize opnieuw`
     : reason === "unread" ? `De opdracht voor die lezer is nu geschreven. Start een nieuwe agent, niet de schrijver, met ${result.readTask}. Die draait zelf check-reading. Draai daarna summarize opnieuw`
+    : reason === "refuted" && result.hopeless ? `Ook in de herstelde tekst stond iets wat het rapport niet draagt, en zonder ${result.refuted === 1 ? "die zin" : `die ${result.refuted} zinnen`} blijft er geen samenvatting over die check-summary doorstaat. Laat haar weg: het rapport opent dan met de zin van loep`
     : reason === "refuted" ? `Het gaat om ${result.refuted === 1 ? "1 zin" : `${result.refuted} zinnen`}; wat de lezer vond staat in ${READING}. Laat de schrijver haar herstellen met ${result.task}, en draai daarna check-summary en summarize voor een nieuwe leesopdracht`
     : `Laat haar opnieuw schrijven; de opdracht staat in ${result.task}`;
-  return `${STALE_NL[reason]} Ze staat niet in het rapport. ${next}`;
+  return `${cutNl}${STALE_NL[reason]} Ze staat niet in het rapport. ${next}`;
 }
 
 /** The CLI as the task names it: `node`, then the path of any installation up to its `src/cli.ts`. */
@@ -227,8 +233,44 @@ export async function summaryInto(runDir: string, evaluation: Evaluation): Promi
     templateSha256: sha256(readTemplate("samenvat")),
     proposalSha256: await sha256File(join(runDir, PROPOSAL)),
     readingSha256: await sha256File(join(runDir, READING)),
+    ...(Array.isArray(proposal.cut) && proposal.cut.length > 0 ? { cut: proposal.cut.length } : {}),
   };
   return { ...none, summary: "applied" };
+}
+
+/** So many texts with a sentence the report does not carry, and loep takes such sentences out instead of asking for another text. */
+const REFUTED_BEFORE_CUT = 2;
+
+/** How many texts of this report a second reader found such a sentence in: the verdict that stands, and the earlier ones that were put aside. */
+async function refutedTexts(runDir: string, sourceSha256: string): Promise<number> {
+  const aside = await makeWorkDir(runDir, WORK);
+  const paths = [join(runDir, READING), ...(await readdir(aside)).filter((name) => /^lezing-.*\.json$/.test(name)).map((name) => join(aside, name))];
+  // empty: a file that cannot be read is no verdict
+  const readings = await Promise.all(paths.map((path) => readJson<SummaryReading | null>(path).catch(() => null)));
+  return new Set(readings.filter((reading) => reading?.reportSha256 === sourceSha256 && Array.isArray(reading.sentences) && reading.sentences.some((entry) => entry?.verdict === "niet-gedragen")).map((reading) => reading!.proposalSha256)).size;
+}
+
+/** What loep itself says about the outcome, for a summary that lost the sentence that said it. */
+function ownOutcome(evaluation: Evaluation): string {
+  const status = summaryStatusOf(evaluation, "2.2");
+  const tally = evaluation.summary["2.2"];
+  const whyNl = status !== "C" ? "" : tally.cantTell + tally.untested === 1 ? ", omdat er nog een criterium open staat" : ", omdat er nog criteria open staan";
+  return [statusSentence(evaluation, false), ...(status === "geen" ? [] : [`Voor WCAG 2.2 is het status ${status}${whyNl}.`])].join(" ");
+}
+
+/** Put the summary without its refuted sentences in place of the one that stands, checked; the earlier text goes to the work folder of the writer. Returns how many sentences went, 0 when nothing is left that passes. */
+async function cutRefuted(runDir: string, evaluation: Evaluation): Promise<number> {
+  const source = summarySourceText(evaluation);
+  const proposal = await readJson<SummaryProposal>(join(runDir, PROPOSAL));
+  const read = await standingReading(runDir, proposal, source);
+  if (!read || read.problems.length > 0 || read.refuted.length === 0) return 0;
+  const cut = cutSummary(proposal, read.refuted, evaluation, source, stoppingDefects(evaluation), { outcome: ownOutcome(evaluation), stopped: deriveReport(evaluation).weighing?.headlineNl ?? "" });
+  if (!cut) return 0;
+  await rename(join(runDir, PROPOSAL), join(await makeWorkDir(runDir, WORK), `samenvatting-${new Date().toISOString().replace(/[:.]/g, "-")}.json`));
+  await writeJson(join(runDir, PROPOSAL), cut);
+  const problems = await checkSummary(runDir);
+  if (problems.length > 0) throw new Error(`de ingekorte samenvatting doorstaat check-summary niet: ${problems.join("; ")}`);
+  return read.refuted.length;
 }
 
 /** Run the step on an evaluation that exists already: write the task, and apply a summary that was checked. */
@@ -238,7 +280,12 @@ export async function summarize(runDir: string): Promise<SummarizeResult> {
   const evaluation = await readEvaluation(path);
   // The summary is part of the report that was signed; writing another would quietly turn it back into a concept.
   if (signatureIsCurrent(evaluation)) throw new Error("het rapport is afgetekend; een andere samenvatting zou veranderen wat is getekend");
-  const result = await summaryInto(runDir, evaluation);
+  let result = await summaryInto(runDir, evaluation);
+  // The writer gets one chance to repair. After that loep takes the sentence out itself, and a new reader reads what is left.
+  if (result.reason === "refuted" && (await refutedTexts(runDir, sha256(summarySourceText(evaluation)))) >= REFUTED_BEFORE_CUT) {
+    const cut = await cutRefuted(runDir, evaluation);
+    result = cut ? { ...(await summaryInto(runDir, evaluation)), cut } : { ...result, hopeless: true };
+  }
   await writeEvaluation(path, evaluation);
   await writeManifest(runDir, { command: "summarize", startedAt, summary: result.summary });
   return result;

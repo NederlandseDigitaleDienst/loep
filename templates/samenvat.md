@@ -30,7 +30,7 @@ Lees het helemaal, in delen als het groot is. Gebruik niets van buiten het rappo
 - Een criterium dat open staat, is niet goedgekeurd. Zeg dat het niet is vastgesteld.
 - Elk getal neem je letterlijk over uit het rapport. Een aantal schrijf je in cijfers, ook als het klein is; een termijn die het rapport in letters schrijft, zoals "zes maanden", neem je zo over. Reken niets uit en rond niets af.
 - Zeg met de woorden "niet gehaald" hoeveel criteria niet zijn gehaald, en noem in een zin met "niet vastgesteld" of "open" hoeveel er open staan. Het aantal open criteria mag in dezelfde zin staan als het aantal dat niet is gehaald, of in een eigen zin.
-- Noem de status met de letter uit het rapport, als "status C", en zeg in dezelfde zin waardoor ze dat is. Status C komt door de criteria die niet zijn vastgesteld, niet door het aantal dat niet is gehaald. Schrijf dus niet "daaruit volgt status C" achter de twee aantallen. Noem geen andere letter. Zeg niet of de status voorlopig is en schrijf niets over tekenen of over een concept: dat staat bij de status zelf, en jouw tekst blijft staan als het rapport is afgetekend.
+- Noem de status met de letter uit het rapport, als "status C", en zeg in dezelfde zin waardoor ze dat is. Status C komt door de criteria die niet zijn vastgesteld, niet door het aantal dat niet is gehaald. Het rapport zegt dat naast de status, na "Open criteria". Geeft het rapport voor WCAG 2.1 een andere status dan voor WCAG 2.2, schrijf dan "voor WCAG 2.2" bij de status. Schrijf niet "daaruit volgt status C" achter de twee aantallen. Noem geen andere letter. Zeg niet of de status voorlopig is en schrijf niets over tekenen of over een concept: dat staat bij de status zelf, en jouw tekst blijft staan als het rapport is afgetekend.
 - Geen woorden van het onderzoek zelf, zoals veegronde, beoordelaar, taalmodel of run.
 - Geen afkortingen met een punt, zoals "bijv." of "o.a."; schrijf ze voluit. Gebruik de woorden "niet gehaald" alleen bij het aantal criteria.
 - Geen gedachtestreepjes. Geen rijtje van drie als stijlmiddel. Geen slotzin die de opening herhaalt.
@@ -83,6 +83,6 @@ Staat er al een oordeel van de tweede lezer over een eerdere tekst, dan staat he
 {{reading}}
 ```
 
-Lees het als het er is. Wat daar niet-gedragen heet, herstel je uit het rapport, niet door de zin anders te verwoorden.
+Lees het als het er is. Wat daar niet-gedragen heet, herstel je uit het rapport, niet door de zin anders te verwoorden. Vind je in het rapport niet wat de zin zegt, laat dat deel dan weg. Keurt de lezer ook in je herstelde tekst een zin af, dan haalt loep die zin eruit.
 
 Je werkmap is `{{workDir}}`. Schrijf daar wat je tussendoor wilt bewaren.

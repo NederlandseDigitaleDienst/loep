@@ -34,7 +34,7 @@ Twee dingen tellen niet tegen een zin:
 - De zin noemt de status zonder "voorlopig" en zonder iets over tekenen. Dat hoort zo: of de status voorlopig is, staat bij de status zelf, naast de samenvatting, en de schrijver mag er niets over zeggen.
 - De zin zegt zelf, in haar eigen woorden, dat ze alleen gaat over wie vastloopt of over wie een omweg nodig heeft, en noemt daarvan elke groep die het rapport noemt. Een groep die volgens het rapport alleen extra moeite heeft, hoeft er dan niet bij. Zegt de zin algemener voor wie een gebrek geldt, wie het treft of wie er last van heeft, dan horen alle groepen erbij die het rapport bij dat gebrek noemt, ook een groep met alleen extra moeite. Ontbreekt er dan één, dan is de zin niet-gedragen. Dat de zin ervoor over omwegen ging, is niet genoeg.
 
-Lees een zin in haar verband: "zij", "daar" en "dezelfde groepen" betekenen wat de zinnen ervoor zeggen.
+Lees een zin in haar verband: "zij", "daar" en "dezelfde groepen" betekenen wat de zinnen ervoor zeggen. Verwijst een zin naar iets wat in de samenvatting niet staat, of krijgt ze door de zin ervoor een andere betekenis dan het rapport geeft, dan is ze niet-gedragen.
 
 Twijfel je of het rapport zegt wat de zin zegt, dan is de zin niet-gedragen. Je zegt in één of twee zinnen wat er niet klopt en wat het rapport wel zegt, zodat de schrijver het kan herstellen.
 

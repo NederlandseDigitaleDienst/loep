@@ -158,7 +158,8 @@ export const REPORT_TEXT = {
   samplePageTypes:
     "Per paginatype uit het sitemodel: hoeveel unieke pagina's het heeft, hoeveel daarvan in de steekproef staan en waarom die. Een groot paginatype krijgt naast de voorbeeldpagina van de verkenner extra pagina's, gekozen op wat hun inhoud toevoegt aan de pagina's van dat type die er al in staan: afbeeldingen, tabellen, formulieren, video, geluid, ingesloten vensters, koppen, lijsten en lengte. Bij elke pagina hierboven staat wat ze toevoegt.",
   defectPageIntro: "Een gebrek staat hier bij elke pagina waar een van zijn bevindingen een plek aanwijst. Het kan op meer pagina's spelen; dat staat bij het gebrek.",
-  unfinished: "Zolang er een criterium open is, is status A of B niet mogelijk. Wat dit onderzoek niet heeft vastgesteld, sluit een nieuwe meting of een persoon die het vaststelt.",
+  noHigherStatus: "Zolang er een criterium open is, is status A of B niet mogelijk.",
+  unfinished: "Wat dit onderzoek niet heeft vastgesteld, sluit een nieuwe meting of een persoon die het vaststelt.",
   ownerOpen: "Daar kan geen instrument verder mee: een persoon legt het antwoord vast, en daarna telt het mee in de uitkomst.",
   ownerOpenNotSent: "Daar is geen persoon voor nodig: een instrument meet het in een nieuw onderzoek dat mag versturen, zie \"Nog uitzoeken\".",
   ownerOpenBudget: "Daar is geen oordeel van een persoon voor nodig: dit onderzoek mocht versturen, maar het budget voor versturen was op. Gaat het budget omhoog, dan meet een nieuwe afmaakronde ze in dit onderzoek, zie \"Nog uitzoeken\".",
@@ -230,6 +231,7 @@ export const REPORT_TEXT = {
     restsNoDefect: "Waar de status op rust",
     chapter: "De besluiten staan in het hoofdstuk",
   },
+  executiveCut: "Zinnen die de tweede lezer niet in het rapport terugvond, heeft loep weggelaten. Waar de uitkomst daardoor ontbrak, heeft loep die zelf in de samenvatting gezet. Daarna is de hele tekst opnieuw gelezen.",
   executiveBeforeDecisions: "Deze samenvatting is geschreven vóór de besluiten van de organisatie. Wat er per gebrek is besloten, staat in het hoofdstuk",
   measures: {
     title: "Maatregelen en beslissingen",
@@ -705,12 +707,13 @@ function sortedFindings(evaluation: Evaluation): ReportFinding[] {
 const criteriaCount = (count: number): string => (count === 1 ? "1 criterium" : `${count} criteria`);
 const isAre = (count: number): string => (count === 1 ? "is" : "zijn");
 
-function statusSentence(evaluation: Evaluation): string {
+/** The outcome in one sentence. With `withPartly` false it leaves out what stands between brackets, for the summary for the leadership. */
+export function statusSentence(evaluation: Evaluation, withPartly = true): string {
   const tally = evaluation.summary["2.2"];
   const open = tally.cantTell + tally.untested;
   const norm = "WCAG 2.2 niveau A en AA";
   const ofAll = `van de ${tally.total} criteria`;
-  const partly = shownTally(evaluation, "2.2").nothingFound;
+  const partly = withPartly ? shownTally(evaluation, "2.2").nothingFound : 0;
   const partlyNl = partly > 0 ? ` (bij ${partly} daarvan is geen afwijking gevonden, maar is niet alles gemeten)` : "";
   // The count comes with the criteria it is taken from: "voldoet niet aan de 55 criteria" reads as if all 55 failed.
   if (tally.failed > 0) {
@@ -800,12 +803,12 @@ function statusLine(evaluation: Evaluation, stale: boolean): StatusLine {
     provisional,
     status: { "2.1": legal, "2.2": latest },
     noteNl: provisional ? `Deze status volgt uit de uitkomsten in dit rapport. Ze telt pas als een persoon met naam het rapport heeft afgetekend.${stale ? ` ${REPORT_TEXT.staleSignature}` : ""}` : null,
-    ...openCount(evaluation),
+    ...openCount(evaluation, [...(legal === "C" ? ["2.1"] : []), ...(latest === "C" ? ["2.2"] : [])]),
   };
 }
 
 /** How many criteria are open and why, for next to the status: the two reasons are counted apart, because only one of them is work for the owner. */
-function openCount(evaluation: Evaluation): { openNl: string; unfinished: boolean } {
+function openCount(evaluation: Evaluation, statusCFor: string[]): { openNl: string; unfinished: boolean } {
   const open = openCriteria(evaluation.criteria);
   const total = open.owner.length + open.evaluation.length;
   if (total === 0) {
@@ -852,10 +855,18 @@ function openCount(evaluation: Evaluation): { openNl: string; unfinished: boolea
   // A part of the site that did not load is counted apart too: the evaluation is not finished, and no fault of the site is established.
   const unreachable = open.evaluation.filter((id) => (evaluation.criteria.find((criterion) => criterion.id === id)?.missingNl ?? []).some((point) => openPoint(point).kind?.prefix === UNREACHABLE));
   const unreachableNl = unreachable.length > 0 ? ` Van de criteria die dit onderzoek niet vaststelde, ${unreachable.length === 1 ? "bleef" : "bleven"} er ${unreachable.length} open doordat een deel van de site tijdens het onderzoek niet bereikbaar was${list(unreachable)}, zie "Nog uitzoeken".` : "";
+  // Why the status is C stands next to the status: the chapter that explains it is an appendix, and whoever writes or checks the summary for the leadership does not get it.
+  const version = statusCFor.length === 1 ? `voor WCAG ${statusCFor[0]} ` : "";
+  const whyNl =
+    statusCFor.length > 0
+      ? ` ${version ? `Zolang ${version}een criterium open is, is status A of B daarvoor niet mogelijk.` : REPORT_TEXT.noHigherStatus} Daarom is het ${version}status C.`
+      : open.evaluation.length > 0
+        ? ` ${REPORT_TEXT.noHigherStatus}`
+        : "";
   return {
     openNl:
       `Open criteria: ${reasonsNl}${notSentNl}${outsideNl}${unreachableNl}` +
-      (open.evaluation.length > 0 ? ` ${REPORT_TEXT.unfinished}` : ` ${ownerNl}`),
+      (open.evaluation.length > 0 ? `${whyNl} ${REPORT_TEXT.unfinished}` : ` ${ownerNl}${whyNl}`),
     unfinished: open.evaluation.length > 0,
   };
 }
@@ -1715,7 +1726,7 @@ export function deriveReport(input: Evaluation, decisions: DecisionLayer = { dec
     signatureStale: stale,
     status: { "2.1": complianceStatus(evaluation, "2.1"), "2.2": complianceStatus(evaluation, "2.2") },
     statusSentenceNl: statusSentence(evaluation),
-    executive: evaluation.executiveSummary?.status === "applied" ? { paragraphs: evaluation.executiveSummary.paragraphs, beforeDecisions: decidedDefects(evaluation, decisions).size > 0, noteNl: REPORT_TEXT.executiveNote.replace("{model}", evaluation.executiveSummary.model ? ` (${evaluation.executiveSummary.model})` : "").replace("{reader}", evaluation.executiveSummary.readerModel ? ` (${evaluation.executiveSummary.readerModel})` : "") } : null,
+    executive: evaluation.executiveSummary?.status === "applied" ? { paragraphs: evaluation.executiveSummary.paragraphs, beforeDecisions: decidedDefects(evaluation, decisions).size > 0, noteNl: REPORT_TEXT.executiveNote.replace("{model}", evaluation.executiveSummary.model ? ` (${evaluation.executiveSummary.model})` : "").replace("{reader}", evaluation.executiveSummary.readerModel ? ` (${evaluation.executiveSummary.readerModel})` : "") + (evaluation.executiveSummary.cut ? ` ${REPORT_TEXT.executiveCut}` : "") } : null,
     forB: forStatusB(evaluation, decisions),
     statusLine: statusLine(evaluation, stale),
     followsUpNl: evaluation.followsUp ? `Dit is een heronderzoek. Het vorige onderzoek is van ${dateNl(evaluation.followsUp.evaluatedAt)}, afgetekend op ${dateNl(evaluation.followsUp.signedAt)}, met kenmerk ${evaluation.followsUp.sha256.slice(0, 12)}.` : null,

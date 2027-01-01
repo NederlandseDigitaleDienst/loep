@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { checkReading, checkSummary, summarize, summaryLineNl } from "../src/commands/summarize.ts";
@@ -9,7 +9,7 @@ import { writeManifest } from "../src/lib/manifest.ts";
 import { canonicalJson, sha256, sha256File } from "../src/lib/canonical.ts";
 import { mergeFindings } from "../src/lib/defects.ts";
 import type { Evaluation } from "../src/lib/evaluation.ts";
-import { readingSentences, SUMMARY_WORDS_MAX, validateReading, validateSummary, type SummaryProposal } from "../src/lib/executive-summary.ts";
+import { cutSummary, readingSentences, SUMMARY_WORDS_MAX, validateReading, validateSummary, type SummaryProposal } from "../src/lib/executive-summary.ts";
 import { renderHtml } from "../src/lib/report-html.ts";
 import { readTemplate } from "../src/lib/templates.ts";
 import { deriveReport, renderMarkdown, summarySourceText } from "../src/lib/report-markdown.ts";
@@ -281,6 +281,123 @@ test("summarize writes the task and the report, and puts in only a summary that 
     writeFileSync(join(dir, "verdicts", "samenvatting.json"), written({ paragraphs: [{ textNl: "Over het algemeen goed.", sources: ["status"] }] }));
     assert.ok((await checkSummary(dir)).length > 0);
     assert.equal((await summarize(dir)).summary, "stale");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+const OWN = { outcome: "Voorbeeldgemeente voldoet niet aan WCAG 2.2 niveau A en AA: van de 55 criteria zijn er 5 niet gehaald en 4 nog open. Voor WCAG 2.2 is het status C, omdat er nog criteria open staan.", stopped: "Bij 1 van de 2 kerntaken loopt een groep bezoekers vast." };
+const refute = (proposal: SummaryProposal, ...numbers: number[]) => numbers.map((n) => ({ n, sentence: readingSentences(proposal)[n - 1]!, noteNl: "Staat er niet." }));
+
+test("the report says next to the status why it is C, in the text the writer and the reader get, also when a person has to close what is open", () => {
+  const evaluation = example();
+  assert.match(summarySourceText(evaluation), /Open criteria: 4, .*Zolang er een criterium open is, is status A of B niet mogelijk\. Daarom is het status C\./);
+  // What is open waits for a person: then too, and not only when the evaluation itself is unfinished.
+  for (const criterion of evaluation.criteria) if (criterion.outcome === "cantTell") criterion.missingNl = ["mens nodig: of de tekst klopt"];
+  const line = deriveReport(evaluation).statusLine;
+  assert.deepEqual([line.unfinished, /Daarom is het status C\.$/.test(line.openNl)], [false, true], line.openNl);
+  // Open in one version of WCAG alone: the reason names that version, because the other has another status.
+  const one = example();
+  one.summary["2.1"].cantTell = 0;
+  assert.match(deriveReport(one).statusLine.openNl, /Zolang voor WCAG 2\.2 een criterium open is, is status A of B daarvoor niet mogelijk\. Daarom is het voor WCAG 2\.2 status C\./);
+  // Nothing open, or criteria nobody judged: no status C, so no reason for one.
+  const untested = example();
+  untested.summary["2.1"].untested = untested.summary["2.2"].untested = 1;
+  assert.doesNotMatch(deriveReport(untested).statusLine.openNl, /status C/);
+});
+
+test("a refuted sentence goes and the rest stays, and what goes is kept with the reason", () => {
+  const evaluation = example();
+  const report = summarySourceText(evaluation);
+  const proposal = good();
+  const sentences = readingSentences(proposal);
+  // Sentence 5 says what to repair first: nothing the summary must have.
+  const cut = cutSummary(proposal, refute(proposal, 5), evaluation, report, STOPPING, OWN)!;
+  assert.deepEqual(readingSentences(cut), sentences.filter((_sentence, index) => index !== 4));
+  assert.deepEqual(cut.cut, [{ sentence: sentences[4], noteNl: "Staat er niet." }]);
+  assert.deepEqual(readingSentences(proposal), sentences, "the text that was read is left as it was");
+  // The sentence with the counts and the status must be there: loep writes the outcome itself, and the refuted words are gone.
+  const outcome = cutSummary(proposal, refute(proposal, 2), evaluation, report, STOPPING, OWN)!;
+  assert.equal(outcome.paragraphs[0]!.textNl, OWN.outcome);
+  assert.ok(!readingSentences(outcome).includes(sentences[1]!));
+  assert.deepEqual(outcome.paragraphs.slice(1), proposal.paragraphs.slice(1));
+  // A paragraph about who is stopped lost a sentence: it still says that a group is stopped.
+  const stopped = cutSummary(proposal, refute(proposal, 3), evaluation, report, STOPPING, OWN)!;
+  assert.equal(stopped.paragraphs[1]!.textNl, `${OWN.stopped} ${sentences[3]}`);
+  // A second cut keeps what the first one took out.
+  assert.equal(cutSummary(cut, refute(cut, 4), evaluation, report, STOPPING, OWN)!.cut!.length, 2);
+});
+
+test("no summary is made of what is left when that does not pass the check, or when nothing changes", () => {
+  const evaluation = example();
+  const report = summarySourceText(evaluation);
+  const proposal = good();
+  const all = readingSentences(proposal).map((_sentence, index) => index + 1);
+  assert.equal(cutSummary({ ...proposal, paragraphs: proposal.paragraphs.slice(0, 2) }, refute(proposal, 3, 4), evaluation, report, [], { ...OWN, stopped: "" }), null);
+  assert.equal(cutSummary(proposal, refute(proposal, ...all), evaluation, report, STOPPING, { outcome: "Alles is goed.", stopped: OWN.stopped }), null);
+  // A reader who refuses what loep wrote itself does not start an endless round.
+  const own = cutSummary(proposal, refute(proposal, 2), evaluation, report, STOPPING, OWN)!;
+  assert.equal(cutSummary(own, refute(own, 2), evaluation, report, STOPPING, OWN), null);
+});
+
+test("the writer repairs once; after a second refusal summarize takes the sentence out, and only a new reader lets the rest in", async () => {
+  const dir = tempDir("loep-summary-cut-");
+  try {
+    const path = join(dir, "evaluation.json");
+    writeFileSync(path, canonicalJson(example()));
+    writeFileSync(join(dir, "manifest.json"), JSON.stringify({ steps: [] }));
+    await summarize(dir);
+    const read = (): Evaluation => ({ ...(JSON.parse(readFileSync(path, "utf8")) as Evaluation), signature: null });
+    const source = summarySourceText(read());
+    const file = join(dir, "verdicts", "samenvatting.json");
+    const standing = (): SummaryProposal => JSON.parse(readFileSync(file, "utf8")) as SummaryProposal;
+    const write = (proposal: SummaryProposal): void => writeFileSync(file, JSON.stringify({ ...proposal, reportSha256: sha256(source), taskSha256: sha256(readTemplate("samenvat")) }));
+    const readBy = async (refused: number[]): Promise<void> => {
+      const sentences = carried(readingSentences(standing()), source).map((entry) => (refused.includes(entry.n) ? { n: entry.n, sentence: entry.sentence, verdict: "niet-gedragen", noteNl: "Het rapport geeft deze oorzaak niet." } : entry));
+      writeFileSync(join(dir, "verdicts", "samenvatting-lezing.json"), JSON.stringify({ reportSha256: sha256(source), proposalSha256: await sha256File(file), taskSha256: sha256(readTemplate("samenvat-lees")), model: "lezer-model-5", sentences }));
+    };
+    const round = async (proposal: SummaryProposal, refused: number[]) => {
+      write(proposal);
+      assert.deepEqual(await checkSummary(dir), []);
+      assert.equal((await summarize(dir)).reason, "unread");
+      await readBy(refused);
+      return summarize(dir);
+    };
+    const first = await round(good(), [2]);
+    assert.deepEqual([first.reason, first.cut], ["refuted", undefined]);
+    assert.equal((await summarize(dir)).reason, "refuted", "asking again is no second text");
+
+    const repaired = good();
+    repaired.paragraphs[0]!.textNl = repaired.paragraphs[0]!.textNl.replace("door die 4 open criteria is het", "omdat er 4 open staan geldt");
+    const refusedSentence = readingSentences(repaired)[1]!;
+    const second = await round(repaired, [2]);
+    assert.deepEqual([second.summary, second.reason, second.cut], ["stale", "unread", 1]);
+    assert.match(summaryLineNl(second), /loep heeft die zin eruit gehaald\. .*Start een nieuwe agent, niet de schrijver/);
+    assert.deepEqual(read().executiveSummary, { status: "stale", reason: "unread" }, "what is left is not in the report before it is read again");
+    assert.ok(!readFileSync(join(dir, "tasks", "samenvatting", "lees.md"), "utf8").includes(refusedSentence));
+    assert.ok(readdirSync(join(dir, "werk", "samenvatting")).some((name) => /^samenvatting-.*\.json$/.test(name)), "the text with the sentence is kept");
+    assert.equal(standing().cut![0]!.noteNl, "Het rapport geeft deze oorzaak niet.");
+
+    // The new reader can refuse another sentence; that goes as well, without a writer.
+    await readBy([readingSentences(standing()).findIndex((sentence) => sentence.startsWith("Herstel eerst")) + 1]);
+    assert.equal((await summarize(dir)).cut, 1);
+    await readBy([]);
+    assert.equal((await summarize(dir)).summary, "applied");
+    const record = read().executiveSummary!;
+    assert.ok(record.status === "applied" && record.cut === 2);
+    const markdown = renderMarkdown(read());
+    assert.ok(!markdown.includes(refusedSentence));
+    assert.match(markdown, /Voor WCAG 2\.2 is het status C, omdat er nog criteria open staan\./);
+    assert.match(markdown, /Zinnen die de tweede lezer niet in het rapport terugvond, heeft loep weggelaten\./);
+
+    // When loep's own words are refused too, no text is left: the summary stays out, and the line says so.
+    const everything = (): number[] => readingSentences(standing()).map((_sentence, index) => index + 1);
+    await readBy(everything());
+    assert.equal((await summarize(dir)).reason, "unread", "only what loep writes itself is left");
+    await readBy(everything());
+    const hopeless = await summarize(dir);
+    assert.deepEqual([hopeless.reason, hopeless.hopeless, read().executiveSummary?.status], ["refuted", true, "stale"]);
+    assert.match(summaryLineNl(hopeless), /blijft er geen samenvatting over .* Laat haar weg/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

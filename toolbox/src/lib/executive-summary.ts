@@ -16,6 +16,8 @@ export interface SummaryProposal {
   taskSha256?: string;
   /** The report the writer read, by the hash the task gave: a summary is held only to the report it was written from. */
   reportSha256?: string;
+  /** What loep took out because a second reader did not find it in the report, with what that reader said. */
+  cut?: { sentence: string; noteNl: string }[];
 }
 
 /** Why a summary that is there is not in the report. */
@@ -34,7 +36,7 @@ export interface SummaryReading {
 
 /** What the evaluation says about the summary: in the report, or there and not used. */
 export type SummaryRecord =
-  | { status: "applied"; paragraphs: string[]; sources: string[][]; model?: string; readerModel?: string; templateSha256: string; proposalSha256: string; readingSha256: string }
+  | { status: "applied"; paragraphs: string[]; sources: string[][]; model?: string; readerModel?: string; templateSha256: string; proposalSha256: string; readingSha256: string; /** How many sentences loep took out. */ cut?: number }
   | { status: "stale"; reason: SummaryStaleReason };
 
 export const SUMMARY_WORDS_MAX = 220;
@@ -98,7 +100,7 @@ export function summaryStatuses(evaluation: Evaluation): string[] {
 }
 
 /** The status letter for one version of WCAG, as it is once the report is signed. */
-function summaryStatusOf(evaluation: Evaluation, version: "2.1" | "2.2"): string {
+export function summaryStatusOf(evaluation: Evaluation, version: "2.1" | "2.2"): string {
   const signed: Evaluation = evaluation.signature === null ? { ...evaluation, signature: { name: "", role: "", organisation: "", signedAt: evaluation.evaluatedAt, statementNl: "", evaluationSha256: "", sealSha256: "" } } : evaluation;
   return complianceStatus(signed, version).status;
 }
@@ -207,6 +209,36 @@ export function validateSummary(proposal: unknown, evaluation: Evaluation, repor
 
 /** The sentences of a summary as the second reader gets them, in order. */
 export const readingSentences = (proposal: SummaryProposal): string[] => proposal.paragraphs.flatMap((paragraph) => sentencesOf(paragraph.textNl.trim()));
+
+/**
+ * The summary without the sentences a second reader did not find in the report; null when what is left is no summary.
+ * A sentence can be one the summary must have, such as the one that says why the status is C. The paragraph it stood in
+ * then makes way for `own.outcome`, which loep writes from the evaluation. A paragraph that told who is stopped at a core
+ * task and lost a sentence opens with `own.stopped`: no script sees whether the lost sentence was the one that said so.
+ * Taking a sentence out can change what the next one says ("daar", "zij"), so the result is a new text: it goes
+ * through the check and to a new reader like any other.
+ */
+export function cutSummary(proposal: SummaryProposal, refuted: readonly { n: number; sentence: string; noteNl: string }[], evaluation: Evaluation, reportText: string, stoppingDefects: readonly string[], own: { outcome: string; stopped: string }): SummaryProposal | null {
+  const out = new Set(refuted.map((entry) => entry.n));
+  const cut = [...(Array.isArray(proposal.cut) ? proposal.cut : []), ...refuted.map(({ sentence, noteNl }) => ({ sentence, noteNl }))];
+  const without = (ownOutcome: boolean): SummaryProposal => {
+    let n = 0;
+    const paragraphs = proposal.paragraphs.flatMap((paragraph) => {
+      const sentences = sentencesOf(paragraph.textNl.trim());
+      const kept = sentences.filter(() => !out.has(++n));
+      if (kept.length === sentences.length) return [paragraph];
+      const replaced = ownOutcome && paragraph.sources.includes("status");
+      const stopped = paragraph.sources.some((source) => stoppingDefects.includes(source)) && !kept.includes(own.stopped) ? [own.stopped] : [];
+      const text = [...(replaced ? [own.outcome] : []), ...stopped, ...(replaced ? [] : kept)].join(" ");
+      if (text === "") return [];
+      return [{ textNl: text, sources: [...new Set([...paragraph.sources, ...(replaced ? ["open"] : []), ...(stopped.length > 0 ? ["vastlopen"] : [])])] }];
+    });
+    return { ...proposal, paragraphs, cut };
+  };
+  // A text that did not change would go round for ever: a reader refused a sentence loep wrote itself.
+  const before = proposal.paragraphs.map((paragraph) => paragraph.textNl.trim()).join("\n");
+  return [without(false), without(true)].find((candidate) => candidate.paragraphs.map((paragraph) => paragraph.textNl).join("\n") !== before && validateSummary(candidate, evaluation, reportText, stoppingDefects).length === 0) ?? null;
+}
 
 const QUOTE_MIN = 12;
 const QUOTE_WORDS_MIN = 3;
