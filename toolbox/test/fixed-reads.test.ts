@@ -3,15 +3,16 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { fixedReadFor, fixedReadProblems, fixedReadRefusalNl, fixedReads, fixedReadsUsed, loadFixedReads, readsAllowedNl } from "../src/lib/reads.ts";
+import { fixedReadFor, fixedReadProblems, extraFixedReadProblems, fixedReadRefusalNl, fixedReads, fixedReadsUsed, loadFixedReads, readsAllowedNl, siteReadFor } from "../src/lib/reads.ts";
 import { tempDir } from "./temp-dir.ts";
 
-type Case = { rule: string; method: string; url: string; headers?: Record<string, string>; body?: string; passes: boolean };
+type Case = { rule: string; method: string; url: string; headers?: Record<string, string>; body?: string; /** The origin of the site of the run, for a rule on the site itself. */ site?: string; passes: boolean };
 const corpus = (JSON.parse(readFileSync(fileURLToPath(new URL("./fixtures/fixed-reads-corpus.json", import.meta.url)), "utf8")) as { cases: Case[] }).cases;
 
 test("every case of the corpus gets the decision it states, from the rules as loep ships them", () => {
   for (const entry of corpus) {
-    const rule = fixedReadFor(entry.method, entry.url, entry.headers ?? {});
+    const rule = fixedReadFor(entry.method, entry.url, entry.headers ?? {})
+      ?? siteReadFor({ method: entry.method, url: entry.url, headers: entry.headers ?? {}, body: entry.body ?? null }, (url) => entry.site !== undefined && new URL(url).origin === entry.site);
     const passes = rule !== null && fixedReadRefusalNl(rule, { method: entry.method, url: entry.url, body: entry.body ?? null }, false) === null;
     assert.equal(passes ? rule.id : null, entry.passes ? entry.rule : null, `${entry.method} ${entry.url} ${entry.body ?? ""}`);
   }
@@ -57,6 +58,17 @@ test("a fixed rule names one https origin, exact or with one free first label, a
   assert.deepEqual(fixedReadProblems({ ...rule, body: { has: ["klant"], without: ["save"] }, publicOnly: true }, "regel"), []);
   for (const body of [{}, { has: ["klant"] }, { has: [], without: ["save"] }, { has: ["klant"], without: ["save"], only: ["x"] }, "save"]) assert.match(fixedReadProblems({ ...rule, body }, "regel").join(" "), /body noemt/, JSON.stringify(body));
   assert.match(fixedReadProblems({ ...rule, publicOnly: false }, "regel").join(" "), /publicOnly/);
+  // A rule on the site itself says what the whole body is: the address alone never lets anything through there.
+  const own = { ...rule, origin: "site", form: { exact: { method: "retrieve" }, free: { ids: "numbers" } } };
+  assert.deepEqual(fixedReadProblems(own, "regel"), []);
+  assert.match(fixedReadProblems({ ...rule, origin: "site" }, "regel").join(" "), /noemt met form de hele body/);
+  assert.match(fixedReadProblems({ ...own, origin: rule.origin }, "regel").join(" "), /noemt met form de hele body/);
+  assert.match(fixedReadProblems({ ...own, query: { cat: "Summary" } }, "regel").join(" "), /zonder query of body/);
+  assert.match(fixedReadProblems({ ...own, path: "/aspx/save" }, "regel").join(" "), /"save"/);
+  for (const form of ["ids", {}, { exact: { method: "retrieve" } }, { exact: {}, free: { ids: "numbers" } }, { exact: { method: "" }, free: { ids: "numbers" } }, { exact: { method: "retrieve" }, free: { ids: "text" } }, { exact: { ids: "1" }, free: { ids: "numbers" } }, { ...own.form, more: {} }]) {
+    assert.match(fixedReadProblems({ ...own, form }, "regel").join(" "), /form noemt/, JSON.stringify(form));
+  }
+  assert.match(extraFixedReadProblems(own, "regel").join(" "), /niet voor de site zelf/);
   // A file with a rule that does not pass its checks stops loep: it never lets a request through.
   const dir = tempDir("loep-fixed-reads-");
   try {
@@ -79,4 +91,6 @@ test("the report names the fixed rules that let a request through, apart from th
   assert.equal(readsAllowedNl([]), null);
   const summary = fixedReads().find((rule) => rule.id === "readspeaker-simple-text")!;
   assert.match(readsAllowedNl([{ ...summary, fixed: true }])!, /POST https:\/\/wrapi-eu\.readspeaker\.com\/v1\/\?cat=Summary \(/, "a rule with a query names it");
+  const own = fixedReads().find((rule) => rule.id === "iprox-mediawidget")!;
+  assert.match(readsAllowedNl([{ ...own, fixed: true }])!, /of van de site zelf die zo'n speler ophaalt: POST \/aspx\/read\.aspx op de site zelf \(/);
 });
