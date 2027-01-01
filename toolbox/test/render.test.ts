@@ -405,7 +405,7 @@ test("what stays open only because the run may not send stands apart, with the d
   assert.match(notSent.originNl, /^In de open punten staat als adres https:\/\/chat\.voorbeeld\.nl\. Dat mag de origin van alleen een ingesloten venster zijn/);
   // The count at the top says which criteria wait for sending alone, and sends nobody to a person for them.
   assert.ok(statusLine.openNl.includes(`Van de criteria voor de eigenaar wacht er 1 alleen op toestemming om te versturen (${only}).`), statusLine.openNl);
-  assert.ok(statusLine.openNl.endsWith("Bij de andere kan geen instrument verder: een persoon legt het antwoord vast, en daarna telt het mee in de uitkomst."), statusLine.openNl);
+  assert.ok(statusLine.openNl.endsWith("Bij de andere kan geen instrument verder: een persoon legt het antwoord vast, en daarna telt het mee in de uitkomst. Zolang er een criterium open is, is status A of B niet mogelijk. Daarom is het status C."), statusLine.openNl);
 
   const worklist = renderMarkdown(evaluation).split("## Nog uitzoeken\n")[1]!.split("\n## ")[0]!;
   assert.ok(worklist.indexOf("### Dit moet een mens nagaan") < worklist.indexOf("### Pas te meten als het onderzoek mag versturen"));
@@ -424,7 +424,7 @@ test("what stays open only because the run may not send stands apart, with the d
   const two = deriveReport(evaluation);
   assert.match(two.todo.investigate.notSent!.originNl, /^In de open punten staan 2 adressen: https:\/\/chat\.voorbeeld\.nl, https:\/\/formulier\.voorbeeld\.nl\. /);
   // When every open criterion of the owner waits for sending alone, no person is named at all.
-  assert.ok(two.statusLine.openNl.endsWith("Daar is geen persoon voor nodig: een instrument meet het in een nieuw onderzoek dat mag versturen, zie \"Nog uitzoeken\"."), two.statusLine.openNl);
+  assert.ok(two.statusLine.openNl.endsWith("Daar is geen persoon voor nodig: een instrument meet het in een nieuw onderzoek dat mag versturen, zie \"Nog uitzoeken\". Zolang er een criterium open is, is status A of B niet mogelijk. Daarom is het status C."), two.statusLine.openNl);
   // An evaluation without such points has no part for them.
   assert.equal(deriveReport(exampleEvaluation()).todo.investigate.notSent, null);
 });
@@ -439,7 +439,7 @@ test("a run that might send and ran out of its budget waits for more sends, not 
   assert.ok(statusLine.openNl.includes("alleen op meer verzendingen: dit onderzoek mocht versturen, maar het budget voor versturen was op"), statusLine.openNl);
   assert.ok(!statusLine.openNl.includes("toestemming om te versturen"), statusLine.openNl);
   // This evaluation could send: a higher budget and a new finishing round measure it, no new evaluation (#899).
-  assert.ok(statusLine.openNl.endsWith("Gaat het budget omhoog, dan meet een nieuwe afmaakronde ze in dit onderzoek, zie \"Nog uitzoeken\"."), statusLine.openNl);
+  assert.ok(statusLine.openNl.endsWith("Gaat het budget omhoog, dan meet een nieuwe afmaakronde ze in dit onderzoek, zie \"Nog uitzoeken\". Zolang er een criterium open is, is status A of B niet mogelijk. Daarom is het status C."), statusLine.openNl);
   assert.ok(!statusLine.openNl.includes("nieuw onderzoek"), statusLine.openNl);
   const notSent = todo.investigate.notSent!;
   assert.equal(notSent.flags, "writes --run <run> --max-writes <aantal>");
@@ -457,7 +457,7 @@ test("a run that might send and ran out of its budget waits for more sends, not 
   // Next to a criterion that needs a person, the sentence does not send the reader to a new evaluation either.
   evaluation.criteria.find((entry) => entry.id === mixed)!.missingNl = [spent, "mens nodig: wat NVDA voorleest bij het menu op P01."];
   const next = deriveReport(evaluation).statusLine.openNl;
-  assert.ok(next.endsWith("Die meet een nieuwe afmaakronde in dit onderzoek zodra het budget voor versturen omhoog gaat, zie \"Nog uitzoeken\". Bij de andere kan geen instrument verder: een persoon legt het antwoord vast, en daarna telt het mee in de uitkomst."), next);
+  assert.ok(next.endsWith("Die meet een nieuwe afmaakronde in dit onderzoek zodra het budget voor versturen omhoog gaat, zie \"Nog uitzoeken\". Bij de andere kan geen instrument verder: een persoon legt het antwoord vast, en daarna telt het mee in de uitkomst. Zolang er een criterium open is, is status A of B niet mogelijk. Daarom is het status C."), next);
 
   // One criterion held back by the budget, one that may not send at all: each is named for what it waits for.
   evaluation.criteria.find((entry) => entry.id === mixed)!.missingNl = ["versturen niet toegestaan: het formulier naar https://formulier.voorbeeld.nl/aanvraag."];
