@@ -14,7 +14,7 @@ import { maskFile, shieldForRun } from "../lib/secrets.ts";
 import { isChallenge } from "../lib/challenge.ts";
 import { excludedBy, notFoundProbes, privateFromPublicSite, scopeHost, scopeHostOf, scopePrefix, siteOrigins, WEB_SCHEMES } from "../lib/origins.ts";
 import { declaredWithLogin, IDLE_SESSION_FILE, LOGIN_SESSION_FILE, loginCookieHeader, logsOut, siteOriginsOfRun } from "../lib/login.ts";
-import { fixedReadFor, onFixedOrigin, onReadOrigin, pathOf, readDecision, readRuleFor, type ReadRequest } from "../lib/reads.ts";
+import { fixedReadFor, fixedReadRefusalNl, onFixedOrigin, onReadOrigin, pathOf, readDecision, readRuleFor, type ReadRequest } from "../lib/reads.ts";
 import { searchServicesOf, type SearchServiceId } from "../lib/searchbody.ts";
 import { SEARCH_FALLBACK, SEARCH_NONE } from "../lib/searchterm.ts";
 import { searchTermForRun, searchTermsForRun } from "../lib/sitemodel.ts";
@@ -159,6 +159,9 @@ export type SentRequest = Pick<Request, "url" | "method" | "headers" | "postData
 
 /** Whether a run has a login: then the page can hold a token the site gave it after the login, which is in no register. */
 const hasLogin = (runDir: string): boolean => existsSync(join(runDir, LOGIN_SESSION_FILE)) || existsSync(join(runDir, IDLE_SESSION_FILE));
+
+/** Whether a run has a login or any other secret: then no fixed read that takes the text of the page along goes out (`FixedRead.publicOnly`). */
+export const runHasSecrets = (runDir: string): boolean => hasLogin(runDir) || shieldForRun(runDir) !== null;
 
 /**
  * Why a request to a host outside the run may not go, or null when it may: it carries an `authorization` header, or
@@ -560,6 +563,11 @@ export async function guardContext(context: BrowserContext, scope: Scope, guard:
       // Only a fixed read to the site itself goes without asking whether it carries a secret of the run: a window of another party is in the scope, but is that other party.
       const fixed = scope.strict || request.isNavigationRequest() ? null : fixedReadFor(method, url, request.headers());
       if (fixed) {
+        const other = fixedReadRefusalNl(fixed, { method, url, body: bodyOf(request) }, runDir !== undefined && runHasSecrets(runDir));
+        if (other) {
+          guard.blocked.push({ at: new Date().toISOString(), kind: "method", method, url: url.slice(0, MAX_URL), resourceType: type, reasonNl: other });
+          return refuse();
+        }
         const leaves = onSite(scope, url) ? null : await secretLeavesRunNl(context, { hosts: scope.hosts, runDir }, request);
         if (leaves) {
           guard.blocked.push({ at: new Date().toISOString(), kind: "scope", method, url: url.slice(0, MAX_URL), resourceType: type, reasonNl: leaves });

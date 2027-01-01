@@ -187,7 +187,8 @@ export function readRuleFor(rules: readonly ReadRequest[], method: string, url: 
 /**
  * A read rule of loep itself, the same in every run: a POST that an embedded player or window of another party makes
  * to fetch what it shows, such as the player of a video asking for that video. Unlike a rule of the site model it
- * does not look at the body: the address alone is the question. So a rule names one exact origin and one exact path,
+ * does not look at the body, unless the rule says which fields tell two orders at one address apart (`body`): the address
+ * is the question. So a rule names one exact origin and one exact path,
  * without a wildcard in the path, and never a path with a word that points at writing (`WRITE_WORDS`). The rules are data, in
  * `toolbox/data/fixed-reads.json`, with a case that passes and one that does not per rule in
  * `test/fixtures/fixed-reads-corpus.json`. A strict scope lets none of them through.
@@ -207,13 +208,24 @@ export interface FixedRead {
    * there (`{ "cat": "Summary" }`). Other parameters may stand next to them. Without it the query is not looked at.
    */
   query?: Record<string, string>;
-  /** What the request asks for and why it changes nothing, for whoever signs the report. */
+  /**
+   * For a service that takes more than one kind of order at the same address: the fields an urlencoded body has to carry,
+   * so that loep knows it read the body, and the fields that make it another order, such as `save`. Those may stand neither
+   * in the body nor in the query. A body loep cannot read is held back. Without it the body is not looked at.
+   */
+  body?: { has: string[]; without: string[] };
+  /**
+   * The request takes the text of the page along. So it is held back in a run with a login or another secret: text from
+   * behind a login is not for another party, and a secret in a text that goes along in base64 would not be recognised.
+   */
+  publicOnly?: true;
+  /** What the request asks for and what is known of what the service does with it, for whoever signs the report. */
   reasonNl: string;
   /** Set by loep, never in a file: the rule came from an extra file for a test server on this machine, not from the rules of loep. */
   extra?: true;
 }
 
-export const FIXED_READ_FIELDS = ["id", "method", "origin", "path", "query", "reasonNl"] as const;
+export const FIXED_READ_FIELDS = ["id", "method", "origin", "path", "query", "body", "publicOnly", "reasonNl"] as const;
 
 /** The origin of a rule with a wildcard: `*` as the whole first label, before a domain of at least two labels, without a port. */
 const WILD_ORIGIN = /^https:\/\/\*((?:\.[a-z0-9-]+)+\.[a-z]{2,})$/;
@@ -257,6 +269,11 @@ export function fixedReadProblems(value: unknown, where: string): string[] {
     const entries = isRecord(value.query) ? Object.entries(value.query) : [];
     if (entries.length === 0 || entries.some(([name, wanted]) => name.trim() === "" || !isText(wanted))) problems.push(`${where}: query noemt een of meer parameters, elk met de tekst die er precies moet staan, zoals { "cat": "Summary" }`);
   }
+  if (value.body !== undefined) {
+    const { has, without, ...rest } = isRecord(value.body) ? value.body : {};
+    if (![has, without].every((names) => Array.isArray(names) && names.length > 0 && names.every(isText)) || Object.keys(rest).length > 0) problems.push(`${where}: body noemt met has en without elk een of meer velden, zoals { "has": ["customerid"], "without": ["save"] }`);
+  }
+  if (value.publicOnly !== undefined && value.publicOnly !== true) problems.push(`${where}: publicOnly is true of staat er niet`);
   if (!isText(value.reasonNl) || value.reasonNl.trim().split(/\s+/).length < 6) problems.push(`${where}: reasonNl ontbreekt of is te kort`);
   return problems;
 }
@@ -340,6 +357,21 @@ export function fixedReadFor(method: string, url: string, headers: Record<string
   } catch {
     return null;
   }
+}
+
+/**
+ * Why a request at the address of a fixed rule is held back all the same, or null when it may go: the run has a login or
+ * another secret (`publicOnly`), or the body is not the order the rule is about (`body`). A preflight has no body yet.
+ */
+export function fixedReadRefusalNl(rule: FixedRead, request: { method: string; url: string; body: string | null }, runHasSecrets: boolean): string | null {
+  if (rule.publicOnly && runHasSecrets) return `past bij vaste leesregel "${rule.id}", maar die geldt niet in een run met een inlog of een ander geheim: het verzoek stuurt de tekst van de pagina naar een andere partij`;
+  if (!rule.body || request.method.toUpperCase() === "OPTIONS") return null;
+  const fields = new URLSearchParams(request.body ?? "");
+  const missing = rule.body.has.find((name) => !fields.has(name));
+  if (missing !== undefined) return `past bij vaste leesregel "${rule.id}", maar loep leest in de body geen veld "${missing}" en weet dus niet wat het verzoek vraagt`;
+  const sent = [...fields.keys(), ...new URL(request.url).searchParams.keys()].map((name) => name.toLowerCase());
+  const other = rule.body.without.find((name) => sent.includes(name));
+  return other === undefined ? null : `past bij vaste leesregel "${rule.id}", maar het veld "${other}" maakt er een andere opdracht van`;
 }
 
 export type ReadDecision = { rule: ReadRequest; pass: true } | { rule: ReadRequest; pass: false; reasonNl: string };

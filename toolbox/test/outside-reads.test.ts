@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Page } from "playwright";
 import { launchBrowser, loadPage, newContext, settlePage } from "../src/browser/session.ts";
-import { fixedReadsLog, fixedReadsOfSweep, fixedReadsUsed, READS_FIXED_LOG, setFixedReads, setRunReads, type FixedRead, type FixedReadPassed } from "../src/lib/reads.ts";
+import { fixedReadsLog, fixedReadsOfSweep, fixedReadsUsed, loadFixedReads, READS_FIXED_LOG, setFixedReads, setRunReads, type FixedRead, type FixedReadPassed } from "../src/lib/reads.ts";
 import { LOGIN_SESSION_FILE } from "../src/lib/login.ts";
 import { Daemon } from "../src/session/daemon.ts";
 import { guardContext, scopeForRun, setRunScope, type Guard } from "../src/session/safety.ts";
@@ -35,6 +35,7 @@ after(async () => {
 const SURVEY = "/survey-elsewhere.html";
 const PLAYER = "/player-elsewhere.html";
 const CHAT = "/chat-elsewhere.html";
+const READER = "/reader-elsewhere.html";
 const PLAYER_FORM = "/player-form-elsewhere.html";
 const outside = (method: string, path: string): number => site.requests.filter((request) => request.host === "localhost" && request.method === method && request.path === path).length;
 // A fixed rule for the player on the other name of the fixture server; the real rules name hosts no test may reach.
@@ -261,5 +262,66 @@ test("a request to a host outside the run with an authorization header is held b
     setRunScope(null);
     setFixedReads(null);
     await browser.close();
+  }
+});
+
+test("the reading player of another party gets its sound in a session and in the sweep; its download, the window that keeps the text and a run with a login stay held back", async () => {
+  // The rule as loep ships it, on the other name of the fixture server: no test asks the real service.
+  const shipped = loadFixedReads().find((rule) => rule.id === "readspeaker-listen")!;
+  setFixedReads([{ ...shipped, origin: site.otherOrigin }]);
+  const asked = (): number => outside("POST", "/cgi-bin/rsent");
+  const kept = (): number => outside("POST", "/enterprise/iframeproxy.php");
+  const daemon = await Daemon.create(run, await scopeForRun(run, {}), { navigationDelayMs: 0, secondBrowsers: false });
+  const loep = (command: string, ...args: string[]) => daemon.handle({ op: "command", session: "main", command, args, options: {} });
+  const press = async (name: string) => {
+    const found = ((await loep("find", name)).print as { found: string[] }).found;
+    return loep("click", found[0]!.split(" ")[0]!);
+  };
+  const says = async (text: string): Promise<number> => ((await loep("find", text)).print as { found?: string[] }).found?.length ?? 0;
+  const browser = await launchBrowser();
+  try {
+    await daemon.handle({ op: "start", session: "main" });
+    await loep("open", READER);
+    const listened = await press("Lees voor");
+    assert.deepEqual(listened.print.read, [`POST ${site.otherOrigin}/cgi-bin/rsent?logid=1 (leesverzoek readspeaker-listen)`], JSON.stringify(listened.print));
+    assert.equal(await says("Voorlezen gestart: 3000 bytes"), 1, "the player read all its sound");
+    assert.deepEqual([asked(), kept()], [1, 0]);
+
+    await loep("open", READER);
+    const saved = await press("Geluid downloaden");
+    assert.match(JSON.stringify(saved.print.blocked), /cgi-bin\/rsent/);
+    assert.equal(await says("Er ging iets mis met voorlezen"), 1);
+    assert.deepEqual([asked(), kept()], [1, 0], "neither the download nor the window that keeps the text was sent anything");
+
+    const sweepOnce = async (button: string): Promise<string> => {
+      const context = await newContext(browser, { writes: null, runDir: run });
+      const page = await context.newPage();
+      await loadPage(page, `${site.origin}${READER}`);
+      await page.click(button);
+      await page.waitForFunction(() => document.getElementById("speler")!.textContent !== "");
+      await settlePage(page);
+      const said = (await page.textContent("#speler"))!;
+      await context.close();
+      return said;
+    };
+    setRunScope(run);
+    assert.equal(await sweepOnce("#lees"), "Voorlezen gestart: 3000 bytes");
+    assert.equal(await sweepOnce("#download"), "Er ging iets mis met voorlezen");
+    assert.deepEqual([asked(), kept()], [2, 0]);
+
+    // With a login the text of the page may be a text only that person may read.
+    writeFileSync(join(run, LOGIN_SESSION_FILE), "{}");
+    assert.equal(await sweepOnce("#lees"), "Er ging iets mis met voorlezen");
+    await loep("open", READER);
+    const behind = await press("Lees voor");
+    assert.equal(behind.print.read, undefined);
+    assert.match(JSON.stringify(behind.print.blocked), /cgi-bin\/rsent/);
+    assert.deepEqual([asked(), kept()], [2, 0], "nothing left in a run with a login");
+  } finally {
+    rmSync(join(run, LOGIN_SESSION_FILE), { force: true });
+    setRunScope(null);
+    setFixedReads(null);
+    await browser.close();
+    await daemon.close();
   }
 });

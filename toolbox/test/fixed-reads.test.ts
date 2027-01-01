@@ -3,17 +3,31 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { fixedReadFor, fixedReadProblems, fixedReads, fixedReadsUsed, loadFixedReads, readsAllowedNl } from "../src/lib/reads.ts";
+import { fixedReadFor, fixedReadProblems, fixedReadRefusalNl, fixedReads, fixedReadsUsed, loadFixedReads, readsAllowedNl } from "../src/lib/reads.ts";
 import { tempDir } from "./temp-dir.ts";
 
-type Case = { rule: string; method: string; url: string; headers?: Record<string, string>; passes: boolean };
+type Case = { rule: string; method: string; url: string; headers?: Record<string, string>; body?: string; passes: boolean };
 const corpus = (JSON.parse(readFileSync(fileURLToPath(new URL("./fixtures/fixed-reads-corpus.json", import.meta.url)), "utf8")) as { cases: Case[] }).cases;
 
 test("every case of the corpus gets the decision it states, from the rules as loep ships them", () => {
   for (const entry of corpus) {
     const rule = fixedReadFor(entry.method, entry.url, entry.headers ?? {});
-    assert.equal(rule?.id ?? null, entry.passes ? entry.rule : null, `${entry.method} ${entry.url}`);
+    const passes = rule !== null && fixedReadRefusalNl(rule, { method: entry.method, url: entry.url, body: entry.body ?? null }, false) === null;
+    assert.equal(passes ? rule.id : null, entry.passes ? entry.rule : null, `${entry.method} ${entry.url} ${entry.body ?? ""}`);
   }
+});
+
+test("a rule whose request takes the text of the page along does not hold in a run with a login or another secret", () => {
+  const body = "customerid=1&html_base64=PHA%2B";
+  for (const id of ["readspeaker-listen", "readspeaker-simple-text"]) {
+    const rule = fixedReads().find((entry) => entry.id === id)!;
+    const request = { method: "POST", url: `${rule.origin}${rule.path}`, body };
+    assert.equal(fixedReadRefusalNl(rule, request, false), null, id);
+    assert.match(fixedReadRefusalNl(rule, request, true)!, /niet in een run met een inlog/, id);
+    assert.match(fixedReadRefusalNl(rule, { ...request, method: "OPTIONS", body: null }, true)!, /niet in een run met een inlog/, id);
+  }
+  const player = fixedReads().find((entry) => entry.id === "youtube-player")!;
+  assert.equal(fixedReadRefusalNl(player, { method: "POST", url: `${player.origin}${player.path}`, body: null }, true), null);
 });
 
 test("every fixed rule has a case that passes and one that does not", () => {
@@ -40,6 +54,9 @@ test("a fixed rule names one https origin, exact or with one free first label, a
   assert.match(fixedReadProblems({ ...rule, reasonNl: "leest" }, "regel").join(" "), /te kort/);
   assert.deepEqual(fixedReadProblems({ ...rule, query: { cat: "Summary" } }, "regel"), []);
   for (const query of [{}, { cat: "" }, { cat: 1 }, "cat=Summary"]) assert.match(fixedReadProblems({ ...rule, query }, "regel").join(" "), /query noemt/, JSON.stringify(query));
+  assert.deepEqual(fixedReadProblems({ ...rule, body: { has: ["klant"], without: ["save"] }, publicOnly: true }, "regel"), []);
+  for (const body of [{}, { has: ["klant"] }, { has: [], without: ["save"] }, { has: ["klant"], without: ["save"], only: ["x"] }, "save"]) assert.match(fixedReadProblems({ ...rule, body }, "regel").join(" "), /body noemt/, JSON.stringify(body));
+  assert.match(fixedReadProblems({ ...rule, publicOnly: false }, "regel").join(" "), /publicOnly/);
   // A file with a rule that does not pass its checks stops loep: it never lets a request through.
   const dir = tempDir("loep-fixed-reads-");
   try {

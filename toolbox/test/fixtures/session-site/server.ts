@@ -100,6 +100,16 @@ export async function startServer(port = 0): Promise<FixtureServer> {
         response.writeHead(200, { "content-type": "application/json", "access-control-allow-origin": "*", "cache-control": "no-store" }).end(JSON.stringify({ title: `Antwoord op ${path}` }));
         return;
       }
+      // A reading service, as the player of ReadSpeaker asks it: the text goes along in the body, sound comes back in pieces.
+      if (path === "/cgi-bin/rsent") {
+        response.writeHead(200, { "content-type": "audio/mpeg", "access-control-allow-origin": "*", "cache-control": "no-store" });
+        for (let piece = 0; piece < 3; piece++) {
+          response.write(Buffer.alloc(1000, piece));
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        response.end();
+        return;
+      }
       if (path.endsWith("/queries")) {
         response.writeHead(200, { "content-type": "application/json", "access-control-allow-origin": "*" }).end(JSON.stringify({ results: [{ hits: [{ title: "Afvalkalender" }, { title: "Afval scheiden" }, { title: "Grofvuil" }] }] }));
         return;
