@@ -24,7 +24,7 @@ import { coversContent, type Overlay } from "../session/recipe.ts";
 import type { CapturedState, StatePicture } from "./modelsweep.ts";
 import { regionPlaceNl } from "../session/effect.ts";
 import { missedNl } from "../lib/sweepstamp.ts";
-import { fixedByReason, REFUSED_FOR_RUN, sweepCoverageGaps, sweepRunGaps } from "../lib/sweep-coverage.ts";
+import { fixedByReason, mostOfSample, PERSON_ONLY_NL, REFUSED_FOR_RUN, sweepCoverageGaps, sweepRunGaps, unmeasuredPagesOf } from "../lib/sweep-coverage.ts";
 
 /**
  * The evidence gate: is what the sweep collected good enough to judge a site on? First
@@ -70,6 +70,8 @@ export interface Gap {
   fixedBy?: "sweep" | "explorer";
   /** For a gap of the sweep that the explorer cannot close either: what it says as a limitation when no new sweep is left, instead of going to the explorer. Absent otherwise. */
   limitationNl?: string;
+  /** Only a person can accept it: more than half of the sample was not measured. */
+  personOnly?: true;
 }
 
 export interface Check {
@@ -257,9 +259,9 @@ export function gateChecks(run: RunData): { checks: Check[]; gaps: Gap[]; warnin
     limitations.push({ check: "page-not-loaded", page: null, url: entry.url, state: "default", missingNl: `Deze pagina laadde niet tijdens de inventaris en is niet onderzocht (${entry.reason}).` });
   }
   // A page that loaded during the inventory and not any more: it can be away for a moment, so a new sweep looks first. After that
-  // it is a limitation, unless most of the sample is gone: then there is nothing to judge.
+  // it is a limitation, unless most of the sample is gone, together with the pages that could not be measured: then there is nothing to judge.
   const wentAway = failed.filter((page) => !isError(page.item.status));
-  const mostGone = wentAway.length * 2 > run.pages.length;
+  const mostGone = mostOfSample(run, failed.length + unmeasuredPagesOf(run).length);
   add(
     "pages-loaded",
     [
@@ -274,7 +276,7 @@ export function gateChecks(run: RunData): { checks: Check[]; gaps: Gap[]; warnin
         ...(mostGone ? {} : { limitationNl: `De pagina laadde tijdens de inventaris nog (status ${page.item.status}), maar gaf bij het meten steeds status ${statusOf(page)}. Wat is vastgelegd, is een foutpagina; de pagina zelf is niet onderzocht. Een oordeel over deze pagina zegt niets over de pagina die er stond.` }),
       })),
       ...sweepRun.pagesLoaded,
-    ],
+    ].map((gap) => (mostGone ? { ...gap, personOnly: true as const } : gap)),
     `${run.pages.length} pagina's geladen`,
   );
   // An origin that refused the evaluation for the rest of the run, or a firewall that still refuses it: what had to be measured after that is missing.
@@ -1282,7 +1284,7 @@ export function route(fixedGaps: Gap[], reviewedGaps: Gap[], answered: boolean, 
       ? { ...gap, fixedBy: "explorer" }
       : resweepsLeft > 0
         ? gap
-        : { ...gap, fixedBy: "explorer", missingNl: `${gap.missingNl} De veegronde is na de laatste verkenning ${resweeps} keer opnieuw gedraaid en mat dit nog steeds niet. Ligt dat aan de pagina, kies dan voor het paginatype een pagina die wel te meten is, of leg in acceptedGaps vast dat het aan de site ligt.` };
+        : { ...gap, fixedBy: "explorer", missingNl: `${gap.missingNl} De veegronde is na de laatste verkenning ${resweeps} keer opnieuw gedraaid en mat dit nog steeds niet. ${gap.personOnly ? `Ligt dat aan de pagina, kies dan voor het paginatype een pagina die wel te meten is. ${PERSON_ONLY_NL}` : "Ligt dat aan de pagina, kies dan voor het paginatype een pagina die wel te meten is, of leg in acceptedGaps vast dat het aan de site ligt."}` };
   const fixed = fixedGaps.filter((gap) => resweepsLeft > 0 || gap.fixedBy !== "sweep" || gap.limitationNl === undefined).map(owner);
   const all = [...fixed, ...reviewedGaps.map(owner)];
   const gaps = all.filter((gap) => !isAccepted(gap));
@@ -1321,6 +1323,14 @@ export function afterEveryReturn(next: NonNullable<Gate["next"]>, stage: Gate["s
   const degradedLimitations = gaps.map((gap) => ({ ...gap, missingNl: `${why}: ${gap.missingNl} Wat hier niet in het bewijs staat, bekijkt de beoordelaar zelf in de sessie.` }));
   return { gaps: [], degradedLimitations, next: "proceed", afterRetries };
 }
+
+/**
+ * A page collect could not measure is not how the site is, whoever let the run go on without it: it stands with the
+ * limitations, which the judges read, and not with what was accepted.
+ */
+const notMeasuredAtAll = (gap: Gap): boolean => gap.check === "pages-loaded" && gap.measured?.collectError !== undefined;
+
+const unmeasuredLimitationNl = (error: string): string => `De veegronde kon deze pagina niet meten (${error.slice(0, 160)}). Er is geen bewijs van deze pagina: wat hier niet in het bewijs staat, bekijkt de beoordelaar zelf in de sessie.`;
 
 /**
  * Run the gate: the fixed checks, the sheets and the task for the agent, and, when the
@@ -1389,13 +1399,15 @@ export async function gate(runDir: string, outDir: string = runDir): Promise<Gat
   const remarks = (answers?.sheets ?? []).flatMap((entry) => (typeof entry.remarkNl === "string" && entry.remarkNl.trim() ? [{ pageType: entry.pageType, remarkNl: entry.remarkNl.trim() }] : []));
 
   // A gap the explorer confirmed as a property of the site does not hold the run back.
-  const acceptedBy = (gap: Gap) => gap.check === SITE_MODEL_CHECKED ? undefined : acceptedGapFor(run.siteModel, { check: gap.check, page: gap.url, component: gap.component, state: gap.state, kind: gap.measured?.kind });
+  const acceptedBy = (gap: Gap) => gap.check === SITE_MODEL_CHECKED ? undefined : acceptedGapFor(run.siteModel, { check: gap.check, page: gap.url, component: gap.component, state: gap.state, kind: gap.measured?.kind, personOnly: gap.personOnly });
   const manifestPath = join(runDir, "manifest.json");
   const routed = route(fixed.gaps, reviewed.gaps, answers !== null, existsSync(manifestPath) ? (await readJson<Manifest>(manifestPath)).steps : [], (gap) => acceptedBy(gap) !== undefined, startedAt, siteOutages(runDir));
-  const accepted = routed.all.filter((gap) => acceptedBy(gap)).map((gap) => ({ ...gap, reasonNl: acceptedBy(gap)!.reasonNl, observation: acceptedBy(gap)!.observation, decidedBy: acceptedBy(gap)!.decidedBy }));
+  const letThrough = routed.all.filter((gap) => acceptedBy(gap)).map((gap) => ({ ...gap, reasonNl: acceptedBy(gap)!.reasonNl, observation: acceptedBy(gap)!.observation, decidedBy: acceptedBy(gap)!.decidedBy }));
+  const accepted = letThrough.filter((gap) => !notMeasuredAtAll(gap));
+  const notMeasured = letThrough.filter(notMeasuredAtAll).map(({ fixedBy: _fixedBy, ...gap }) => ({ ...gap, missingNl: unmeasuredLimitationNl(String(gap.measured!.collectError)) }));
   // After every return to the explorer the run goes on with what there is: each gap left becomes a limitation that the judges look at
   // themselves (#318). It stops only where nothing is left to judge.
-  const { gaps, degradedLimitations, next, afterRetries } = afterEveryReturn(routed.next, routed.stage, routed.gaps, run.pages, routed.exploreTime);
+  const { gaps, degradedLimitations, next, afterRetries } = afterEveryReturn(routed.next, routed.stage, routed.gaps, [...run.pages, ...unmeasuredPagesOf(run)], routed.exploreTime);
   const stage = routed.stage;
   const result: Gate = {
     sufficient: routed.sufficient,
@@ -1413,7 +1425,7 @@ export async function gate(runDir: string, outDir: string = runDir): Promise<Gat
     gaps,
     accepted,
     warnings: [...fixed.warnings, ...reviewed.warnings],
-    limitations: [...fixed.limitations, ...routed.limitations, ...degradedLimitations],
+    limitations: [...fixed.limitations, ...routed.limitations, ...notMeasured, ...degradedLimitations],
     remarks,
     review: {
       task: join(absoluteOut, parts[0]!.task),

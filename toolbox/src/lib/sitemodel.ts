@@ -280,11 +280,11 @@ export const POSTCONDITION_NOT_HELD_NL = "na de stappen geldt de postconditie ni
  * a rejected state picture and its state. For what there is to operate only a carousel: what the
  * code took for one may be a row of pictures that does not change, while a form or a button is
  * there to be captured (`kind` is the kind of the counted group). Nor does an entry that does not
- * say who decided it.
+ * say who decided it. A gap that is `personOnly` the explorer cannot accept: most of the sample was not measured.
  */
-export function acceptedGapFor(model: Pick<SiteModel, "acceptedGaps"> | null | undefined, gap: { check: string; page: string | null; component?: string | undefined; state?: string | undefined; kind?: unknown }): AcceptedGap | undefined {
+export function acceptedGapFor(model: Pick<SiteModel, "acceptedGaps"> | null | undefined, gap: { check: string; page: string | null; component?: string | undefined; state?: string | undefined; kind?: unknown; personOnly?: boolean | undefined }): AcceptedGap | undefined {
   if (gap.check === MODEL_COVERS_CONTROLS && gap.kind !== "carousel") return undefined;
-  return (model?.acceptedGaps ?? []).find((entry) => entry.check === gap.check && entry.page === gap.page && ACCEPTED_GAP_DECIDERS.includes(entry.decidedBy) && (gap.check !== NOT_OPENED_ON_PAGE_TYPE || (entry.component !== undefined && entry.component === gap.component)) && (gap.check !== REVIEW_STATE_CHECK || (entry.state !== undefined && entry.state === gap.state)));
+  return (model?.acceptedGaps ?? []).find((entry) => entry.check === gap.check && entry.page === gap.page && ACCEPTED_GAP_DECIDERS.includes(entry.decidedBy) && (!gap.personOnly || entry.decidedBy === "persoon") && (gap.check !== NOT_OPENED_ON_PAGE_TYPE || (entry.component !== undefined && entry.component === gap.component)) && (gap.check !== REVIEW_STATE_CHECK || (entry.state !== undefined && entry.state === gap.state)));
 }
 
 /**
