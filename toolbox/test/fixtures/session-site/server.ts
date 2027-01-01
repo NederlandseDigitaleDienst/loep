@@ -20,6 +20,8 @@ export interface ReceivedRequest {
   /** When the request arrived, in milliseconds since the epoch. */
   at: number;
   userAgent: string;
+  /** The body, for the one address that takes more than one kind of order (`/aspx/read.aspx`). */
+  body?: string;
   /** The page the browser named as where the request came from; empty when it named none. */
   referer: string;
 }
@@ -87,12 +89,22 @@ export async function startServer(port = 0): Promise<FixtureServer> {
   };
   const server: Server = createServer(async (request, response) => {
     const path = note(request);
+    const received = requests.at(-1)!;
     if (request.method !== "GET" && request.method !== "HEAD") {
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(chunk as Buffer);
       // A search service on another host: a question is a POST, and a browser asks first whether it may send one.
       if (request.method === "OPTIONS") {
         response.writeHead(204, { "access-control-allow-origin": "*", "access-control-allow-methods": "POST", "access-control-allow-headers": "content-type" }).end();
+        return;
+      }
+      // The address of a content management system that hands out the player of a video, and takes other orders as well.
+      if (path === "/aspx/read.aspx") {
+        const body = Buffer.concat(chunks).toString("utf8");
+        received.body = body;
+        const order = new URLSearchParams(body);
+        const answer = order.get("method") === "retrieve" ? { retrieve: [{ Id: order.get("ids"), RewriteCode: `<iframe title="Speler" width="560" height="315" src="${otherOrigin}/player-elsewhere.html"></iframe>` }] } : { elements: [] };
+        response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify(answer));
         return;
       }
       // What an embedded player of another party asks for with a POST before it plays: what it shows, under /player-data/.

@@ -2,13 +2,13 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Browser, BrowserContext, Page, Request, Route } from "playwright";
 import { loginCheckContext, openTab, PAGE_LIMITS_MS, tryPages, withPages } from "../browser/open.ts";
-import { environmentReadOf, launchBrowser, wasRefused, type WriteGuard } from "../browser/session.ts";
+import { environmentReadOf, fixedReadOf, launchBrowser, wasRefused, type WriteGuard } from "../browser/session.ts";
 import { gotoEnd } from "../browser/onward.ts";
 import { environmentReadFor } from "../lib/environment-reads.ts";
 import { addressAfterLateRedirect, announceSiteOrigins, loggedOutReasonNl, loginForRun, loginRefusalNl, logsOut, passwordFieldShows, runLoginMark, setRunLogin, siteOriginsOfRun, type LoginMark } from "../lib/login.ts";
 import { siteUrlOfRun } from "../harness/lookup.ts";
 import { scopeHost } from "../lib/origins.ts";
-import { fixedReadFor, readDecision, runReads, setRunReads } from "../lib/reads.ts";
+import { readDecision, runReads, setRunReads } from "../lib/reads.ts";
 import { shieldForRun, type Shield } from "../lib/secrets.ts";
 import { approvedReads } from "../lib/sitemodel.ts";
 import { grantOriginsOf, grantsOf, isLocalHost, isThisMachine, runWrites, setRunWrites, writeAccess, writesForRun, type WritePermission, testEnvironmentsOf } from "../lib/writes.ts";
@@ -211,7 +211,7 @@ async function watchContext(context: BrowserContext, window: 1 | 2, scope: Pick<
     else {
       if (!SAFE.has(method)) {
         entry.fate = "read-rule";
-        const rule = environmentReadOf(context, request)?.id ?? fixedReadFor(method, url.href, request.headers())?.id ?? readDecision(runReads(), method, url.href, request.headers(), null)?.rule.id;
+        const rule = environmentReadOf(context, request)?.id ?? fixedReadOf(context, request)?.id ?? readDecision(runReads(), method, url.href, request.headers(), null)?.rule.id;
         if (rule) entry.rule = rule;
       }
       if (response) entry.status = response.status();
