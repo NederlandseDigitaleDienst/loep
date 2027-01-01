@@ -75,7 +75,7 @@ test("1.4.11 names what the dossier gives under uiContrast.pointedAt, and a run 
 
 test("every procedure with documents names the limitation document-limit of the gate, and the dossier lists such a document as not read (#636)", () => {
   const withDocuments = loadAllProcedures().procedures.filter((procedure) => procedure.evidence.includes("documents"));
-  assert.equal(withDocuments.length, 11);
+  assert.equal(withDocuments.length, 14);
   for (const procedure of withDocuments) assert.ok(procedure.body.includes("`document-limit`") && procedure.body.includes("`notRead`"), `${procedure.id} does not name document-limit`);
   const tooLarge = { label: "D02", item: { url: "https://voorbeeld.example/groot.pdf", kind: "pdf", linkedFrom: [] }, facts: { status: "failed", kind: "pdf", reasonNl: "het bestand is 300 MB; de grens is 250 MB", limit: "size" } };
   const part = documents({ documents: [tooLarge], sample: {} } as unknown as RunData, "1.1.1") as { notRead: { document: string; reasonNl: string }[] };
