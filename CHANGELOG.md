@@ -4,6 +4,15 @@ Wat er per versie van loep is veranderd. De versie staat op het voorblad en onde
 
 ## Nog niet uitgebracht
 
+Kijk onderzoeken met 0.48.0 tot en met 0.52.0 na. Daarin kunnen pagina's van de steekproef niet gemeten zijn. De veegronde viel dan op zo'n pagina uit, en het onderzoek kon toch doorgaan. Een criterium waarbij niets was gevonden, kreeg dan "voldoet", ook als het bewijs van de meeste pagina's ontbrak. Zo ga je het na:
+
+- Zoek in `report/rapport.html` of `report/rapport.md` naar "ook bij een tweede poging niet meten". Die zin staat bij wat de bewijspoort heeft vastgesteld, met het nummer van de pagina ervoor. In `rapport-kort.pdf` staat hij niet.
+- Of zoek in de map van het onderzoek: `grep -l '"collectError"' pages/*/facts.json`. Elk bestand dat dit noemt, hoort bij een pagina die niet is gemeten.
+
+Vind je niets, dan speelde deze fout in dat onderzoek niet en hoef je niets te doen. Vind je wel pagina's, doe het onderzoek dan opnieuw met deze versie. Wat op de andere pagina's is afgekeurd, blijft gelden; "voldoet" zegt niets over de pagina's die niet zijn gemeten.
+
+Het laatste getal van de versie gaat omhoog omdat dit een herstel is. Een uitkomst kan er wel door veranderen.
+
 <!-- towncrier: een nieuwe versie komt hieronder -->
 
 ## 0.52.0 (2026-12-31)
