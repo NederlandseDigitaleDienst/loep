@@ -104,6 +104,11 @@ function putFamily(dir: string, { pid, name }: Started, family: number[] = famil
   for (const one of family) if (one !== pid) placed.push(put(dir, one, name));
 }
 
+/** Put down processes that did not do so themselves, for whoever looks after this one. */
+export function putStarted(slug: string, started: Started[]): void {
+  for (const dir of foldersOf(slug)) for (const { pid, name } of started) put(dir, pid, name);
+}
+
 /**
  * Let nothing new begin, and ask what runs to stop. Whoever calls this waits for `startedRuns` to become
  * empty. It never throws: on a full disk the folder cannot be closed, and what runs has to stop all the
