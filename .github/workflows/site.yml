@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: python3 .github/scripts/site-toon.py site toon-dist
-      - uses: DigiGilde/toon/actions/publish@59f0d234d3e844b10fd011473c108a6224c86dc6
+      - uses: DigiGilde/toon/actions/publish@561433db111e694080d2ceca6ecb3df1390af0c1
         with:
           site: nldd/loep
           site-id: ee7f5a1c-62d6-4fe5-a3db-58d0aea5c6de
