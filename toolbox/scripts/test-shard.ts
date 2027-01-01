@@ -1,12 +1,14 @@
 /**
  * Which test files belong to part <i> of <n>, shared out on measured duration instead of on name.
- * Prints the files, one per line, for `node --test`. The durations come from test/durations.json
+ * Prints the files, one per line, longest first, for scripts/run-tests.ts. The durations come from test/durations.json
  * (see scripts/test-durations.ts); a file that is not in it counts as the median, so a new test
  * file always runs in exactly one part.
  *
  *   node scripts/test-shard.ts <i> <n>
  *
  * The longest file goes first to the part with the least time so far (longest processing time first).
+ * Within a part the longest file comes first too: a part runs a few files at the same time, and a long
+ * file that starts last runs on alone when the others are done.
  *
  * With --light it prints every test file that is not in test/heavy-tests.txt: the files that need
  * no browser, test site or veraPDF, for `just test-quick`. A new test file is light by default.
@@ -26,7 +28,7 @@ export function shard(files: string[], durations: Record<string, number>, total:
     lightest.files.push(file);
     lightest.seconds += cost(file);
   }
-  return parts.map((part) => part.files.sort());
+  return parts.map((part) => part.files);
 }
 
 /** The files of test/heavy-tests.txt: one path per line, relative to toolbox/; `#` starts a comment. */
