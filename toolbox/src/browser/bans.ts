@@ -50,14 +50,16 @@ function install({ neverPress, chatNl }: PageRules): void {
     for (let at: Element | null = target; at && at !== document.body && at !== document.documentElement; at = above(at)) path.push(at);
     const at = path.findIndex((element) => element.matches(CONTROL));
     // A chat button built of a div has no role to be known by: then what lies just around the press counts.
-    const pressed = at === -1 ? path.slice(0, LEVELS) : path.slice(0, at + 1);
+    // Not further than the block it stands in: the text of the whole page says nothing about the press.
+    const block = path.findIndex((element, index) => index > 0 && element.matches("main,nav,header,footer,section,article,form"));
+    const pressed = at === -1 ? path.slice(0, block === -1 ? LEVELS : Math.min(block, LEVELS)) : path.slice(0, at + 1);
     const names = pressed.map((element) => ({ element, name: nameOf(element) })).filter(({ name }) => name !== "" && (at !== -1 || name.length <= 100));
     for (const word of neverPress) {
       const found = names.find(({ name }) => name.toLowerCase().includes(squash(word).toLowerCase()));
       if (found) return `"${found.name.slice(0, 60)}" staat bij wat de opdrachtgever niet wil laten aanklikken`;
     }
     if (chatNl === null || pressed.length === 0) return null;
-    const control = at === -1 ? pressed.at(-1)! : path[at]!;
+    const control = at === -1 ? (names[0]?.element ?? pressed[0]!) : path[at]!;
     const name = nameOf(control);
     const chatWhy = `"${(name || codeOf(control)).slice(0, 60)}" opent een chat, en ${chatNl}`;
     if (names.some(({ element, name: own }) => saysChat(element, own))) return chatWhy;

@@ -28,6 +28,7 @@ const OPEN = `onclick="openChat(this)"`;
 const BODY = `
 <button id="chat" type="button" aria-expanded="false" ${OPEN}>Stel uw vraag via live chat</button>
 <button id="icoon" type="button" class="chat-widget-button" aria-label="Hulp" ${OPEN}>?</button>
+<div id="kaal" class="chat-widget-button"><span>Hulp nodig?</span></div>
 <div id="los" class="knop"><span>Chat met ons</span></div>
 <chat-schil id="schil"></chat-schil>
 <iframe id="venster" src="/livechat/knop" title="Hulp"></iframe>
@@ -39,6 +40,7 @@ const BODY = `
 <div id="paneel" hidden>Welkom bij de chat</div>`;
 const SCRIPT = `
 const openChat = (element) => { fetch("/chat-open?" + element.id); element.setAttribute("aria-expanded", "true"); document.getElementById("paneel").hidden = false; };
+document.getElementById("kaal").addEventListener("click", (event) => openChat(event.currentTarget));
 document.getElementById("los").addEventListener("mousedown", (event) => openChat(event.currentTarget));
 customElements.define("chat-schil", class extends HTMLElement {
   connectedCallback() { const root = this.attachShadow({ mode: "open" }); root.innerHTML = '<button type="button">Live chat</button>'; root.querySelector("button").addEventListener("click", () => openChat(this)); }
@@ -93,7 +95,7 @@ const press = async (page: Page, selectors: string[]): Promise<void> => {
 
 test("where a chat is forbidden no press of a script opens one, however it is built, and the other buttons work", { timeout: 120_000 }, async () => {
   await onPage(await aRun({ forbidden: ["Open geen chat met een medewerker"] }), async (page) => {
-    await press(page, ["#chat", "#icoon", "#los", "#schil button"]);
+    await press(page, ["#chat", "#icoon", "#kaal", "#los", "#schil button"]);
     for (const key of ["Enter", "Space"]) await page.locator("#chat").press(key);
     await page.waitForTimeout(200);
     assert.deepEqual(opened, []);
@@ -103,8 +105,8 @@ test("where a chat is forbidden no press of a script opens one, however it is bu
 });
 
 test("without a ban every chat on a site on this machine opens as before", { timeout: 120_000 }, async () => {
-  await onPage(await aRun(null), (page) => press(page, ["#chat", "#icoon", "#los", "#schil button"]));
-  assert.deepEqual([...opened].sort(), ["chat", "icoon", "los", "schil", "venster"]);
+  await onPage(await aRun(null), (page) => press(page, ["#chat", "#icoon", "#kaal", "#los", "#schil button"]));
+  assert.deepEqual([...opened].sort(), ["chat", "icoon", "kaal", "los", "schil", "venster"]);
 });
 
 test("a name on the list is not pressed, and the sweep hears which of its buttons those are", { timeout: 120_000 }, async () => {
@@ -183,7 +185,7 @@ test("the sweep tries every button but the chat, and says that it left it alone"
   } finally {
     setRunScope(null);
   }
-  const closed = ["chat", "icoon", "los", "schil", "venster"];
+  const closed = ["chat", "icoon", "kaal", "los", "schil", "venster"];
   assert.deepEqual(opened.filter((id) => closed.includes(id)), []);
   assert.ok(opened.includes("bot"), "the other buttons are tried");
   const { skipped } = await readJson<{ skipped: { step: string }[] }>(join(run, "states.json"));
