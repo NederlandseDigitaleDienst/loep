@@ -4,6 +4,12 @@ Wat er per versie van loep is veranderd. De versie staat op het voorblad en onde
 
 ## Nog niet uitgebracht
 
+<!-- towncrier: een nieuwe versie komt hieronder -->
+
+## 0.52.1 (2027-01-01)
+
+Deze versie is uitgebracht zonder meting: een herstelversie op 0.52.0, waarin geen procedure is gewijzigd. Met agents gemeten is alleen de samenvatting voor de leiding, op twee kopieën van een onderzoek van een eigen testsite. Het stoppen van een onderzoek is op een Mac geprobeerd. Het herstel van de veegronde, de strengere bewijspoort en de rem op foto's zijn alleen door tests gedekt.
+
 Kijk onderzoeken met 0.48.0 tot en met 0.52.0 na. Daarin kunnen pagina's van de steekproef niet gemeten zijn. De veegronde viel dan op zo'n pagina uit, en het onderzoek kon toch doorgaan. Een criterium waarbij niets was gevonden, kreeg dan "voldoet", ook als het bewijs van de meeste pagina's ontbrak. Zo ga je het na:
 
 - Zoek in `report/rapport.html` of `report/rapport.md` naar "ook bij een tweede poging niet meten". Die zin staat bij wat de bewijspoort heeft vastgesteld, met het nummer van de pagina ervoor. In `rapport-kort.pdf` staat hij niet.
@@ -13,7 +19,17 @@ Vind je niets, dan speelde deze fout in dat onderzoek niet en hoef je niets te d
 
 Het laatste getal van de versie gaat omhoog omdat dit een herstel is. Een uitkomst kan er wel door veranderen.
 
-<!-- towncrier: een nieuwe versie komt hieronder -->
+### Wat een uitkomst kan veranderen
+
+- De verkenner kan niet meer aanvaarden dat meer dan de helft van de steekproef niet is gemeten; dan komt er geen beoordeling, tenzij een persoon besluit dat het onderzoek zo doorgaat. Zijn het er minder, dan staan die pagina's bij de beperkingen die de beoordelaars lezen. Het rapport noemt niet gemeten pagina's nu in de eerste alinea, bij de steekproef en bij de beperkingen.
+- Een pagina valt niet meer uit de veegronde als een deel dat de focus laat zien, buiten het vak om het element uitsteekt, zoals een knop die een pixel hoger is dan het zoekveld. De foto voor de focusmeting is nu zo groot dat zo'n deel er helemaal op staat. Eerder stopte de meting met de fout `sourceStart is out of range`, en dan ontbrak al het bewijs van die pagina.
+- loep haalt van een site hooguit zes foto's tegelijk op, en na een 429 hooguit twintig per seconde. Een pagina met veel foto's vroeg ze eerst allemaal in één keer op. loep wacht zo veel langer op de pagina als de foto's op hun beurt wachtten, zodat er geen ontbreken in de meting.
+
+### Verder
+
+- Eén afgekeurde zin kost niet meer de hele samenvatting voor de leiding. Vindt de tweede lezer ook in de herstelde tekst iets wat het rapport niet draagt, dan haalt `audit summarize` die zinnen eruit en leest een nieuwe lezer de hele ingekorte tekst. Het rapport zegt nu naast de status waardoor ze C is. Dat stond alleen in een bijlage die schrijver en lezer niet krijgen, terwijl de samenvatting het moet noemen.
+- Vergeet een agent in zijn oordeel de lijst met bevindingen, dan zegt loep dat nu. Eerder stopte de controle van het oordeel met een technische fout.
+- `loep stop` en Ctrl-C beëindigen ook het sessieproces met de browser en opdrachten die de regie liet wachten, alleen van die ene run. Loopt er daarna nog iets, dan noemt `loep stop` dat, ook bij een tweede aanroep; eerder zei het dan dat er niets liep.
 
 ## 0.52.0 (2026-12-31)
 

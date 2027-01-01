@@ -1,1 +1,0 @@
-Een pagina valt niet meer uit de veegronde als een deel dat de focus laat zien, buiten het vak om het element uitsteekt, zoals een knop die een pixel hoger is dan het zoekveld. De foto voor de focusmeting is nu zo groot dat zo'n deel er helemaal op staat. Eerder stopte de meting met de fout `sourceStart is out of range`, en dan ontbrak al het bewijs van die pagina.

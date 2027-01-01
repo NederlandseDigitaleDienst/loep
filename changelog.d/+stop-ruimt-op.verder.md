@@ -1,1 +1,0 @@
-`loep stop` en Ctrl-C beëindigen ook het sessieproces met de browser en opdrachten die de regie liet wachten, alleen van die ene run. Loopt er daarna nog iets, dan noemt `loep stop` dat, ook bij een tweede aanroep; eerder zei het dan dat er niets liep.
