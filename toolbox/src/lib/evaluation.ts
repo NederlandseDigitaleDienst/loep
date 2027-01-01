@@ -417,6 +417,8 @@ export interface Evaluation {
   executiveSummary?: SummaryRecord;
   /** Per page label, the states in which the page was measured besides the way it loads. */
   measuredStates?: Record<string, string[]>;
+  /** The pages of the sample that the sweep could not measure: there is no evidence of them but what a judge looked at. Absent when every page was measured, and in older evaluations. */
+  unmeasuredPages?: { label: string; url: string; reasonNl: string }[];
   /** The documents of the site: found, examined and not examined. Absent when the site has none, and in older evaluations. */
   documents?: EvaluationDocuments;
   /**

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="nl">
+  <head>
+    <meta charset="utf-8">
+    <title>Focus buiten het vak - Testsite sessie</title>
+    <style>
+      body { margin: 40px; }
+      input, button { box-sizing: border-box; border: 1px solid #555; outline: 0; }
+      .veld { position: relative; width: 240px; height: 42px; margin-bottom: 200px; }
+      .veld input { width: 190px; height: 42px; }
+      .veld button { position: absolute; right: 0; top: -12px; width: 50px; height: 66px; background: #fff; }
+      .veld:focus-within button { background: #154273; }
+      .ver button { top: 60px; }
+      .net button { top: -1px; height: 42px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Focus buiten het vak</h1>
+      <!-- What shows the focus of the field is a button that is higher than the box both stand in. -->
+      <form class="veld"><input id="zoek" aria-label="Zoeken"><button type="button" tabindex="-1" aria-label="Zoek"></button></form>
+      <!-- And one that stands outside that box altogether. -->
+      <form class="veld ver"><input id="ver" aria-label="Zoeken in het archief"><button type="button" tabindex="-1" aria-label="Zoek in het archief"></button></form>
+      <!-- And one that is a pixel higher at the top only. -->
+      <form class="veld net"><input id="net" aria-label="Zoeken in het nieuws"><button type="button" tabindex="-1" aria-label="Zoek in het nieuws"></button></form>
+    </main>
+  </body>
+</html>
