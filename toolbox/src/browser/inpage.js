@@ -2647,6 +2647,81 @@
     return { left: Math.min(...rects.map((rect) => rect.left)), top: Math.min(...rects.map((rect) => rect.top)), right: Math.max(...rects.map((rect) => rect.right)), bottom: Math.max(...rects.map((rect) => rect.bottom)) };
   }
 
+  const GENERATED = ["::before", "::after"];
+  /** As far as a picture of an element reaches past its box (`FOCUS_MARGIN` in focuspicture.ts): what CSS draws within that is in the picture already. */
+  const PICTURE_MARGIN = 8;
+
+  /** The box an absolutely placed part of an element is placed in, in the window: where its `left: 0; top: 0` is. */
+  function placedFrom(element) {
+    for (let current = element; current; current = composedParent(current)) {
+      const style = getComputedStyle(current);
+      if (style.position === "static" && style.transform === "none" && style.translate === "none" && style.filter === "none" && style.contain === "none") continue;
+      const rect = (style.display === "inline" ? current.getClientRects()[0] : null) ?? current.getBoundingClientRect();
+      return { left: rect.left + Number.parseFloat(style.borderLeftWidth) - current.scrollLeft, top: rect.top + Number.parseFloat(style.borderTopWidth) - current.scrollTop };
+    }
+    return { left: -window.scrollX, top: -window.scrollY };
+  }
+
+  /**
+   * The box in the window of what CSS draws before or after an element, when that sticks out of the box of the element:
+   * the square of a checkbox left of its label, the ring of a link that is stretched over a card. A browser gives no box
+   * for a pseudo-element, so it is worked out from its computed style. Null when nothing is drawn, when it lies in the
+   * element, or when its place cannot be worked out: an in-flow part, unless a negative margin pulls it out on the left.
+   */
+  function generatedRect(element, pseudo) {
+    const style = getComputedStyle(element, pseudo);
+    if (["none", "normal", ""].includes(style.content) || ["none", "contents"].includes(style.display) || style.visibility !== "visible" || Number(style.opacity) === 0) return null;
+    const px = (name) => Number.parseFloat(style.getPropertyValue(name)) || 0;
+    const inner = style.boxSizing === "border-box";
+    const size = (side, edges) => px(side) + (inner ? 0 : edges.reduce((sum, edge) => sum + px(`padding-${edge}`) + px(`border-${edge}-width`), 0));
+    const width = size("width", ["left", "right"]);
+    const height = size("height", ["top", "bottom"]);
+    if (width <= 1 || height <= 1) return null;
+    const own = element.getBoundingClientRect();
+    let left;
+    let top;
+    if (style.position === "absolute" || style.position === "fixed") {
+      if (style.left === "auto" || style.top === "auto") return null;
+      const from = style.position === "fixed" ? { left: 0, top: 0 } : placedFrom(element);
+      left = from.left + px("left") + px("margin-left");
+      top = from.top + px("top") + px("margin-top");
+    } else {
+      if (pseudo !== "::before") return null;
+      const host = getComputedStyle(element);
+      const at = (side) => Number.parseFloat(host.getPropertyValue(`border-${side}-width`)) + Number.parseFloat(host.getPropertyValue(`padding-${side}`)) + px(`margin-${side}`) + (style.position === "relative" ? px(side) : 0);
+      left = own.left + at("left");
+      top = own.top + at("top");
+    }
+    if (style.translate && style.translate !== "none") {
+      const [x, y = "0"] = style.translate.split(" ");
+      const moved = (value, whole) => (value.endsWith("%") ? (Number.parseFloat(value) / 100) * whole : Number.parseFloat(value) || 0);
+      left += moved(x, width);
+      top += moved(y, height);
+    }
+    if (style.transform !== "none") {
+      const [originX, originY] = style.transformOrigin.split(" ").map(Number.parseFloat);
+      const matrix = new DOMMatrix(style.transform);
+      const corners = [[0, 0], [width, 0], [0, height], [width, height]].map(([x, y]) => matrix.transformPoint({ x: x - originX, y: y - originY }));
+      const [xs, ys] = [corners.map((corner) => corner.x + originX + left), corners.map((corner) => corner.y + originY + top)];
+      return sticksOut({ left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) });
+    }
+    return sticksOut({ left, top, right: left + width, bottom: top + height });
+
+    function sticksOut(rect) {
+      if (rect.left >= own.left - PICTURE_MARGIN && rect.top >= own.top - PICTURE_MARGIN && rect.right <= own.right + PICTURE_MARGIN && rect.bottom <= own.bottom + PICTURE_MARGIN) return null;
+      const middle = [(rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2];
+      const style = getComputedStyle(element);
+      const cut = (style.overflowX !== "visible" || style.overflowY !== "visible") && !(middle[0] >= own.left && middle[0] < own.right && middle[1] >= own.top && middle[1] < own.bottom);
+      return cut || cutOffAt(element, middle[0], middle[1]) ? null : rect;
+    }
+  }
+
+  /** The label that shows a checkbox, radio button or the like whose input is not to be seen, with what is in it. Empty when the input shows itself. */
+  function labelParts(element) {
+    const shown = drawnBy(element) ?? (isVisible(element) ? null : shownAs(element));
+    return shown?.localName === "label" ? [...deepElements(shown)].filter((part) => part !== element).slice(0, GROUND_PARTS) : [];
+  }
+
   const isTabStop = (element) => element.tabIndex >= 0 && element.matches(INTERACTIVE) && !member(element, "disabled") && element.checkVisibility({ visibilityProperty: true });
 
   /**
@@ -2712,14 +2787,16 @@
     "border-top-style", "border-right-style", "border-bottom-style", "border-left-style", "text-decoration-line", "text-decoration-color", "text-decoration-thickness", "font-weight", "opacity", "visibility", "transform",
   ];
 
-  const look = (part) => {
+  /** How a part looks, with what CSS draws before and after it. With `pseudo`, only that; with `without`, all but those. */
+  const look = (part, { pseudo: only, without = [] } = {}) => {
     const read = (pseudo, names) => {
       const style = getComputedStyle(part, pseudo);
       return pseudo && ["none", "normal"].includes(style.content) ? "" : names.map((name) => style.getPropertyValue(name)).join(";");
     };
     // The line under a link is often a pseudo-element that grows.
     const drawn = [...LOOK, "display", "content", "width", "height"];
-    return [read(null, LOOK), read("::before", drawn), read("::after", drawn)].join("|");
+    if (only) return read(only, drawn);
+    return [read(null, LOOK), ...GENERATED.map((pseudo) => (without.includes(pseudo) ? "" : read(pseudo, drawn)))].join("|");
   };
 
   /** Where an element with a number is painted in the window now: to check that it stood still while a picture was taken. */
@@ -2733,8 +2810,29 @@
 
   const sameBoxes = (first, second) => ["x", "y", "width", "height"].every((side) => Math.abs(first[side] - second[side]) <= 1);
 
-  /** How a part looks and stands now. */
-  const reading = (part) => ({ part, look: look(part), box: windowRect(part.getBoundingClientRect()), visible: isVisible(part) });
+  /**
+   * How a part looks and stands now, and apart from that what CSS draws outside it (`generated`): a change in
+   * the square left of a label is a change there, and not one in the label. `apart` names what was drawn outside it before.
+   */
+  const reading = (part, apart) => {
+    const visible = isVisible(part);
+    const generated = visible ? GENERATED.flatMap((pseudo) => {
+      const rect = generatedRect(part, pseudo);
+      return rect ? [{ pseudo, look: look(part, { pseudo }), box: windowRect(rect) }] : [];
+    }) : [];
+    return { part, look: look(part, { without: apart ?? generated.map(({ pseudo }) => pseudo) }), box: windowRect(part.getBoundingClientRect()), visible, generated };
+  };
+
+  const pathOfGenerated = (part, pseudo) => {
+    const chain = path(part);
+    return [...chain.slice(0, -1), `${chain.at(-1)}${pseudo}`];
+  };
+
+  const aroundBoxes = (boxes) => {
+    const x = Math.min(...boxes.map((box) => box.x));
+    const y = Math.min(...boxes.map((box) => box.y));
+    return { x, y, width: Math.max(...boxes.map((box) => box.x + box.width)) - x, height: Math.max(...boxes.map((box) => box.y + box.height)) - y };
+  };
 
   /**
    * Whether an element that is not to be seen without focus comes into sight alone: with a skip link you see
@@ -2756,7 +2854,8 @@
    * How an element and its surroundings (`focusGround`) stand in the window now. Asked twice: with focus
    * and then without. The first time it says how large a picture has to be to show all of it (`around`)
    * and keeps the look of each part; the second time (`again`) it says which parts outside the element look
-   * different (`changed`) while they stand in the same place and are painted both times. The boxes around
+   * different (`changed`) while they stand in the same place and are painted both times. `shown` is the box with
+   * what CSS draws of the control outside it, such as the square left of the label of a checkbox. The boxes around
    * the element are scrolled back to where they were the first time, so the two are of the same place.
    */
   function focusLook(ref, again = false) {
@@ -2776,7 +2875,8 @@
     };
     if (!again) {
       const ground = focusGround(element);
-      const chosen = new Set([element]);
+      const label = labelParts(element);
+      const chosen = new Set([element, ...label]);
       for (let current = element; current !== ground; ) chosen.add((current = composedParent(current)));
       for (const inside of [element, ground]) {
         for (const part of deepElements(inside)) {
@@ -2788,18 +2888,21 @@
       for (let current = composedParent(element); current && current !== document.documentElement; current = composedParent(current)) {
         if (current.scrollWidth > current.clientWidth || current.scrollHeight > current.clientHeight) scrolled.push({ box: current, left: current.scrollLeft, top: current.scrollTop });
       }
-      const parts = [...chosen].map(reading);
+      const parts = [...chosen].map((part) => reading(part));
       looksKept.set(ref, { parts, scrolled });
       // What is inside can stick out of it, such as a button that is higher than the bar it stands in.
-      const boxes = [now.box, ...parts.filter(({ part, visible }) => visible && isComposedAncestor(ground, part)).map(({ box }) => box)];
-      const x = Math.min(...boxes.map((box) => box.x));
-      const y = Math.min(...boxes.map((box) => box.y));
-      return { ...now, around: { x, y, width: Math.max(...boxes.map((box) => box.x + box.width)) - x, height: Math.max(...boxes.map((box) => box.y + box.height)) - y } };
+      const boxes = [now.box, ...parts.filter(({ part, visible }) => visible && isComposedAncestor(ground, part)).map(({ box }) => box), ...parts.flatMap(({ generated }) => generated.map(({ box }) => box))];
+      const shown = aroundBoxes([now.box, ...parts.filter(({ part }) => label.includes(part)).flatMap(({ generated }) => generated.map(({ box }) => box))]);
+      return { ...now, shown, around: aroundBoxes(boxes) };
     }
     const changed = [];
     for (const before of looksKept.get(ref)?.parts ?? []) {
-      if (!before.part.isConnected || isComposedAncestor(element, before.part)) continue;
-      const after = reading(before.part);
+      if (!before.part.isConnected) continue;
+      const after = reading(before.part, before.generated.map(({ pseudo }) => pseudo));
+      if (sameBoxes(before.box, after.box)) {
+        for (const { pseudo, look: was, box } of before.generated) if (look(before.part, { pseudo }) !== was) changed.push({ path: pathOfGenerated(before.part, pseudo), box });
+      }
+      if (isComposedAncestor(element, before.part)) continue;
       if (after.look !== before.look && sameBoxes(before.box, after.box) && before.visible && after.visible) changed.push({ path: path(before.part), box: before.box });
     }
     return { ...now, alone: appearsAlone(element), changed };
@@ -2813,7 +2916,10 @@
     const element = registered(ref);
     if (!element?.isConnected) return [];
     finishMotion(element);
-    return (looksKept.get(ref)?.parts ?? []).filter((before) => before.part.isConnected && reading(before.part).look === before.look).map((before) => path(before.part).join(" >>> "));
+    return (looksKept.get(ref)?.parts ?? []).filter((before) => before.part.isConnected).flatMap((before) => [
+      ...(look(before.part, { without: before.generated.map(({ pseudo }) => pseudo) }) === before.look ? [path(before.part)] : []),
+      ...before.generated.filter(({ pseudo, look: was }) => look(before.part, { pseudo }) === was).map(({ pseudo }) => pathOfGenerated(before.part, pseudo)),
+    ]).map((chain) => chain.join(" >>> "));
   }
 
   function focusState() {
@@ -5141,6 +5247,7 @@
     fullscreenState,
     clickables,
     focusLook,
+    labelParts,
     windowBox,
     looksOfFocus,
     leaveField,

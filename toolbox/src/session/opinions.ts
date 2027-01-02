@@ -1,5 +1,6 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { PNG } from "pngjs";
+import { axInfo } from "../browser/call.ts";
 import { regionScreenshot } from "../browser/screenshot.ts";
 import { agreementLine, measuredBy, type Measured, type MethodFailure, type MethodResult } from "../instruments/methods.ts";
 import { chromiumBackgrounds, CONTRAST_RULES, computedContrast, contrastSummary, engineOpinions, focusStyles, ownMethod, styleChange, TARGET_RULES, verdictDifferences, withoutOpinion, type EngineOpinion, type Verdict } from "../instruments/methods/element.ts";
@@ -306,9 +307,42 @@ export const name: Handler = holding((context, _args, options) => nameMethods(co
 
 const STATE_PRINT = (answer: NameAnswer): Record<string, unknown> => ({ role: answer.role, name: answer.name, ...(answer.description ? { description: answer.description } : {}), ...(answer.ignored ? { ignored: true } : {}), states: answer.properties ?? {} });
 
-/** `ax`: what Chromium's tree says, as before, with the other name computations next to it. WebKit joins when its page is already there; `name` starts it. */
-export const axWith = (single: Handler): Handler => (context, args, options) => {
+/** What the element, or one around it, names or describes, with the role and the name the browser gives that. */
+interface NamedThing {
+  by: string;
+  path: string[] | null;
+  holds?: string[];
+  role: string | null;
+  name: string | null;
+  description: string | null;
+}
+
+async function thingsNamed(context: Context): Promise<NamedThing[]> {
+  const found = await tgs<{ by: string; target: number | null; path: string[] | null; holds?: string[] }[]>(context.surface, "namesWhat", context.target!.ref);
+  if (found.length === 0) return [];
+  const cdp = await context.surface.page.context().newCDPSession(context.surface.page);
+  try {
+    const named: NamedThing[] = [];
+    for (const { target, ...rest } of found) {
+      const info = target === null ? null : await axInfo(cdp, target);
+      named.push({ ...rest, role: info?.role ?? null, name: info?.name ?? null, description: info?.description ?? null });
+    }
+    return named;
+  } finally {
+    await cdp.detach().catch(() => undefined);
+  }
+}
+
+function namedLine(named: NamedThing): string {
+  if (named.path === null) return `${named.by} die bij niets hoort: geeft geen naam`;
+  const said = named.by === "aria-describedby" ? `met de beschrijving "${short(named.description ?? "", 80)}"` : named.name ? `"${short(named.name, 80)}"` : "zonder naam";
+  return `${named.by} van ${named.role ?? "een element zonder rol"} ${said} (${short(where(named.path), 80)})${named.holds ? `, met daarin: ${named.holds.length > 0 ? named.holds.join(", ") : "geen veld en geen ingesloten venster"}` : ""}`;
+}
+
+/** `ax`: what Chromium's tree says, as before, with the other name computations next to it, and what a text without a role of its own belongs to (`partOf`). WebKit joins when its page is already there; `name` starts it. */
+export const axWith = (single: Handler): Handler => async (context, args, options) => {
   if (!context.services) return single(context, args, options);
+  const partOf = await thingsNamed(context);
   return nameMethods(
     context,
     options,
@@ -319,7 +353,7 @@ export const axWith = (single: Handler): Handler => (context, args, options) => 
       const outcome = nameOutcome(methods, failed, pending);
       const measured = outcome.result as Measured;
       const { answers, methods: line, ...rest } = outcome.print as { answers: string[]; methods: string };
-      return { result: measured, print: { ...STATE_PRINT(chromium.result), names: line, ...(measured.agreement === "disagree" || answers.length > 1 ? { answers } : {}), ...rest } };
+      return { result: { ...measured, ...(partOf.length > 0 ? { partOf } : {}) }, print: { ...STATE_PRINT(chromium.result), ...(partOf.length > 0 ? { partOf: partOf.map(namedLine) } : {}), names: line, ...(measured.agreement === "disagree" || answers.length > 1 ? { answers } : {}), ...rest } };
     },
     false,
   );
@@ -813,7 +847,7 @@ export const focusWith = (raw: Handler, single: Handler): Handler => async (cont
   if (styles.ok && measuredPixels.focusPixelShare !== null) {
     const seen = measuredPixels.focusPixelShare > 0;
     const change = styles.value.result;
-    const changed = [...Object.keys(change.changed), ...change.ancestors.map((ancestor) => `${short(ancestor.where, 40)}: ${ancestor.changed.join(", ")}`), ...change.generated];
+    const changed = [...Object.keys(change.changed), ...change.ancestors.map((ancestor) => `${short(ancestor.where, 40)}: ${ancestor.changed.join(", ")}`), ...change.generated, ...(change.label ?? [])];
     if (seen !== change.visibleChange) differences.push(seen ? `pixel-diff ziet verandering (${Math.round(measuredPixels.focusPixelShare * 10000) / 10000}); style-change vindt geen gewijzigde stijl` : `pixel-diff ziet geen verandering; style-change vindt gewijzigde stijl: ${short(changed.join(", "), 160)}`);
   }
   // An element that only shows when it has focus, such as a skip link: what is compared is what appeared.

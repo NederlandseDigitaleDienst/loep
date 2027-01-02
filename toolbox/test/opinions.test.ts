@@ -140,6 +140,24 @@ test("ax keeps what it printed and adds whether the name computations agree", as
   assert.equal((image.answers as string[]).length, 2);
 });
 
+test("ax on the words in a legend, a label or a caption says what they name, and says so when they name nothing", async () => {
+  await loep("open", ["/named-by-text.html"]);
+  const partOf = async (query: string): Promise<string[] | undefined> => (await loep("ax", [await ref(query)])).partOf as string[] | undefined;
+  // The words stand in a span without a role: on its own that reads as a label that is tied to nothing.
+  const words = await loep("ax", [await ref("css:#in-legend")]);
+  assert.match(words.role as string, /^(none|generic)$/);
+  assert.deepEqual(words.partOf, ['legend van group "Controle (verplicht)" (#goed), met daarin: iframe Controlevraag']);
+  assert.equal((observation(words.id).result as unknown as { partOf: unknown[] }).partOf.length, 1);
+  assert.deepEqual(await partOf("css:#in-label"), ['label van textbox "Postcode" (#postcode)']);
+  assert.deepEqual(await partOf("css:#in-caption"), ['caption van table "Tarieven" (#tarieven)']);
+  assert.deepEqual(await partOf("css:#uitleg"), ['aria-describedby van textbox met de beschrijving "Zonder spaties" (#postcode)']);
+  // What is really loose stays loose.
+  assert.equal(await partOf("css:#los"), undefined);
+  assert.deepEqual(await partOf("css:#in-losse-legend"), ["legend die bij niets hoort: geeft geen naam"]);
+  assert.deepEqual(await partOf("css:#in-los-label"), ["label die bij niets hoort: geeft geen naam"]);
+  assert.deepEqual(await partOf("css:#in-overstemd"), ['legend van group "Iets anders" (#overstemd), met daarin: input text']);
+});
+
 test("rules runs four engines, ties their outcomes to elements and shows where they differ", async () => {
   const opened = await loep("open", ["/opinions.html"]);
   const rules = await loep("rules");

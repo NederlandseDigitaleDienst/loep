@@ -8,7 +8,8 @@ import { cropped, focusIndicator } from "../lib/contrast.ts";
  * One way to measure whether focus shows, for the Tab walk of the sweep and for `loep focus`: a picture
  * with focus next to one of the same place without. The place is the element, and what belongs to that
  * element alone: a pictogram that sticks out of a button of 0 by 0, the control around the invisible field
- * of a list, the card around its only link. What changes there says that this element has focus.
+ * of a list, the card around its only link, the square of a checkbox that CSS draws left of its label. What
+ * changes there says that this element has focus.
  */
 
 export const FOCUS_MARGIN = 8;
@@ -55,6 +56,8 @@ interface Look {
 export interface FocusPicture {
   ref: number;
   look: Look;
+  /** The box of the element with what CSS draws of it outside that box: the square left of the label of a checkbox. */
+  shown: Clip;
   clip: Clip;
   picture: Buffer;
   /** The element stood still while the picture was taken. */
@@ -70,7 +73,7 @@ export interface FocusComparison {
   indicatorColour: string | null;
   indicatorOver: string | null;
   indicatorRatio: number | null;
-  /** The element around or beside the focused one that shows the focus; absent when the element itself does. */
+  /** The element around or beside the focused one that shows the focus, with `::before` or `::after` when CSS draws it there; absent when the element itself does. */
   indicatorOn?: string;
   /** The element is only painted when it has focus, such as a skip link: the share is what appeared. */
   appearsOnFocus?: true;
@@ -84,12 +87,12 @@ const hex = (colour: number[]): string => `#${colour.map((value) => value.toStri
 /** Take the picture of the focused element with this number. Null when it does not stand in the window or is gone. */
 export async function focusPicture(page: Page, ref: number): Promise<FocusPicture | null> {
   const viewport = page.viewportSize() ?? RENDERING.viewport;
-  const look = await call<(Look & { around: Clip }) | null>(page, "focusLook", ref);
+  const look = await call<(Look & { around: Clip; shown: Clip }) | null>(page, "focusLook", ref);
   if (!look || !focusClip(look.box, viewport)) return null;
-  const clip = focusClip(around([look.box, look.around]), viewport)!;
+  const clip = focusClip(around([look.box, look.shown, look.around]), viewport)!;
   const picture = await page.screenshot({ clip, animations: "disabled" });
   const now = await call<Clip | null>(page, "windowBox", ref);
-  return { ref, look, clip, picture, steady: now !== null && sameBox(now, look.box) };
+  return { ref, look, shown: look.shown, clip, picture, steady: now !== null && sameBox(now, look.box) };
 }
 
 /** A page can set the look of its focus in a script that runs just after the focus. */
@@ -116,7 +119,7 @@ export async function compareWithoutFocus(page: Page, first: FocusPicture): Prom
     return { ...place, x: place.x - first.clip.x, y: place.y - first.clip.y };
   };
   const picturesOf = (region: Clip): { one: PNG; two: PNG } => ({ one: cropped(focusedImage, region), two: cropped(restImage, region) });
-  const place = inPicture(first.look.box);
+  const place = inPicture(first.shown);
   const notMeasured = (reason: string): FocusComparison => {
     const { one, two } = picturesOf(place);
     return { clipVerified: false, focusNotMeasured: reason, focusPixelShare: null, indicatorColour: null, indicatorOver: null, indicatorRatio: null, focused: PNG.sync.write(one), unfocused: PNG.sync.write(two) };
