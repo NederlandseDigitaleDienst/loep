@@ -321,6 +321,56 @@ test("a player that goes on with something else gives no whole film", async () =
   }
 });
 
+test("a recorder that stops just before the player says it is at its end breaks nothing off", async () => {
+  const other = `${fixture.origins.thirdParty}/film/raad.webm`;
+  // How long before the end the recorder stops, whether the player then goes on with another film, and what is missed.
+  const ways: [number, boolean, RegExp][] = [
+    [0.6, false, /^$/],
+    [0.6, true, /ging verder met iets anders/],
+    [5, false, /brak de browser het opnemen af/],
+  ];
+  const results = await Promise.all(
+    ways.map(async ([before, goesOn, missed], index) => {
+      const page = await kijkpunt();
+      try {
+        await page.evaluate(
+          ([before, next]) => {
+            const shared = window as unknown as { __loepRecording?: { recorder: MediaRecorder }; stoppedEarly?: boolean };
+            const film = document.querySelector("video")!;
+            const timer = setInterval(() => {
+              const recorder = shared.__loepRecording?.recorder;
+              if (recorder?.state !== "recording" || film.currentTime < film.duration - before) return;
+              clearInterval(timer);
+              shared.stoppedEarly = !film.ended;
+              recorder.stop();
+            }, 10);
+            const goOn = (): void => {
+              // On a busy machine the browser names the new source only some time after it dropped the old one.
+              const old = film.currentSrc;
+              Object.defineProperty(film, "currentSrc", { configurable: true, get: () => old });
+              setTimeout(() => delete (film as { currentSrc?: string }).currentSrc, 300);
+              film.src = next;
+              void film.play();
+            };
+            if (next) film.addEventListener("ended", () => setTimeout(goOn, 200), { once: true });
+          },
+          [before, goesOn ? other : ""] as const,
+        );
+        const recorded = await recordMedia(page, ["#film"], join(root, `eerder-${index}.webm`), (n) => join(root, `eerder-${index}-${n}.png`));
+        return { missed, recorded, early: await page.evaluate(() => (window as unknown as { stoppedEarly?: boolean }).stoppedEarly) };
+      } finally {
+        await page.context().close();
+      }
+    }),
+  );
+  for (const { missed, recorded, early } of results) {
+    assert.ok(recorded.ok, JSON.stringify(recorded));
+    assert.equal(early, true, "the recorder stopped while the player still played");
+    assert.match(recorded.recording.missedNl.join(), missed);
+    assert.equal(recorded.recording.whole, recorded.recording.missedNl.length === 0, JSON.stringify(recorded.recording));
+  }
+});
+
 test("a film that skips, speeds up or starts further on is not called whole", async () => {
   // Each does by itself what a player does that skips an intro, or a gap in what it loaded.
   const ways: [string, RegExp, number][] = [

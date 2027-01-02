@@ -233,7 +233,8 @@ function record(page: Page, moment: { from: number; seconds: number }): Promise<
         if (player.paused && !player.ended) await Promise.race([player.play().catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 1000))]);
       };
       // The length of a stream shifts a little while it loads; another film differs more.
-      const same = (): boolean => player.isConnected && player.currentSrc === source.address && player.srcObject === source.object && !(Math.abs(player.duration - source.duration) > Math.max(1, source.duration * 0.05));
+      // Just after it got another source it has no length, while `currentSrc` may still name the one before.
+      const same = (): boolean => player.isConnected && player.currentSrc === source.address && player.srcObject === source.object && Math.abs(player.duration - source.duration) <= Math.max(1, source.duration * 0.05);
       const elseNl = "de speler ging verder met iets anders, bijvoorbeeld van reclame naar de video of andersom: wat daarna kwam is niet gemeten";
       if (!same()) return { parts: [], reason: elseNl, ended: true };
       player.currentTime = from;
@@ -308,6 +309,12 @@ function record(page: Page, moment: { from: number; seconds: number }): Promise<
       while (!state.over && !player.ended && player.currentTime < start + seconds && performance.now() < latest) {
         if (!same() || (opened && recorder.state !== "recording")) {
           ended = true;
+          // At the end of a film the recorder may stop a moment before the player says that it is at its end.
+          if (same() && source.duration - player.currentTime <= 1) {
+            advance();
+            close();
+            for (const until = performance.now() + 3000; same() && !player.ended && performance.now() < until; ) await tick();
+          }
           break;
         }
         if (player.playbackRate !== 1) player.playbackRate = 1;
@@ -332,14 +339,14 @@ function record(page: Page, moment: { from: number; seconds: number }): Promise<
       const atEnd = player.ended && same();
       close();
       // It stood still, or was on its way, when it was last seen, and is at its end now: it jumped there.
-      if (atEnd && player.currentTime - last.time > 0.5) {
+      if (atEnd && !ended && player.currentTime - last.time > 0.5) {
         skipped += player.currentTime - last.time;
         last = { at: performance.now(), time: player.currentTime };
       }
       // What ended may have been an advertisement: then the player goes on by itself.
       if (atEnd) for (const until = performance.now() + 3000; same() && player.ended && performance.now() < until; ) await tick();
       if (!same()) return { parts, reason: elseNl, ended: true };
-      if (ended) return { parts, reason: `op ${clock(last.time)} brak de browser het opnemen af`, ended };
+      if (ended && !(atEnd && source.duration - last.time <= 1)) return { parts, reason: `op ${clock(last.time)} brak de browser het opnemen af`, ended };
       if (parts.length === 0) return { parts, reason: `op ${clock(start)} stond de speler stil`, ended };
       const missing = Math.min(start + seconds, source.duration) - last.time;
       const reasons = [
