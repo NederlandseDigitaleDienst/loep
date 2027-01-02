@@ -335,7 +335,8 @@ test("the reading player of another party gets its sound in a session and in the
 test("a site on IPROX gets the player of its video from itself in a session and in the sweep; every other order at that address stays held back", async () => {
   // The rules as loep ships them: this one holds on the site of the run, so the fixture server needs no rule of its own.
   setFixedReads(null);
-  const order = "ids=4711&dynamic=true&cookieSafe=&width=560&height=&method=retrieve&AppIdt=00004600&xdl=MediaWidgetManager&xsl=MediaWidgetManager";
+  const order = "ids=4711&dynamic=true&cookieSafe=&height=&method=retrieve&AppIdt=00004600&xdl=MediaWidgetManager&xsl=MediaWidgetManager";
+  const narrow = order.replace("&height=", "&width=560&height=");
   const from = site.requests.length;
   const orders = (): (string | undefined)[] => site.requests.slice(from).filter((request) => request.method === "POST" && request.path.startsWith("/aspx/")).map((request) => request.body);
   const other = ["soorten", "dubbel", "query", "opslaan"];
@@ -349,6 +350,8 @@ test("a site on IPROX gets the player of its video from itself in a session and 
       await page.click(`#${id}`);
       await page.waitForFunction((name) => document.getElementById("antwoord")!.textContent === `${name}: tegengehouden`, id);
     }
+    await page.click("#smal");
+    await page.waitForFunction(() => /^smal: /.test(document.getElementById("antwoord")!.textContent!));
     const players = await page.locator("#Mwt_4711 iframe").count();
     await context.close();
     return players;
@@ -359,10 +362,10 @@ test("a site on IPROX gets the player of its video from itself in a session and 
     setRunScope(run);
     setRunReads([], undefined, fixedReadsLog(run, "collect"));
     assert.equal(await sweepOnce(site.origin), 1, "the player is on the page in the sweep");
-    assert.deepEqual(orders(), [order], "only the question for the player reached the site");
+    assert.deepEqual(orders(), [order, narrow], "only the questions for the player reached the site, with and without a width");
     assert.deepEqual(fixedReadsUsed([fixedReadsOfSweep(run)]).map((rule) => rule.id), ["iprox-mediawidget"]);
     assert.equal(await sweepOnce(site.otherOrigin), 0, "the same request to a host that is not the site of the run is not covered");
-    assert.deepEqual(orders(), [order]);
+    assert.deepEqual(orders(), [order, narrow]);
 
     const loep = (on: Daemon, command: string, ...args: string[]) => on.handle({ op: "command", session: "main", command, args, options: {} });
     await daemon.handle({ op: "start", session: "main" });
@@ -376,11 +379,11 @@ test("a site on IPROX gets the player of its video from itself in a session and 
       assert.equal(pressed.print.read, undefined, name);
       assert.match(JSON.stringify(pressed.print.blocked), /\/aspx\/(read|post)\.aspx/, name);
     }
-    assert.deepEqual(orders(), [order, order]);
+    assert.deepEqual(orders(), [order, narrow, order]);
 
     await strict.handle({ op: "start", session: "main" });
     assert.equal((await loep(strict, "open", "/iprox-video.html")).print.read, undefined, "a strict session asks nothing with a POST");
-    assert.deepEqual(orders(), [order, order]);
+    assert.deepEqual(orders(), [order, narrow, order]);
   } finally {
     setRunScope(null);
     setRunReads([], undefined, null);

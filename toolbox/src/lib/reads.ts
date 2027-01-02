@@ -218,10 +218,11 @@ export interface FixedRead {
   body?: { has: string[]; without: string[] };
   /**
    * Only for a rule on the site itself: every field of the urlencoded body, each there exactly once, and no other. A field
-   * of `exact` has that text; one of `free` has the shape it names (`FREE_VALUES`). The request has no query. Anything
+   * of `exact` has that text; one of `free` has the shape it names (`FREE_VALUES`). Only a field of `free` that `optional`
+   * names too may be left out. The request has no query. Anything
    * else at that address is not covered by the rule, and goes the way of every request that can change something.
    */
-  form?: { exact: Record<string, string>; free: Record<string, FreeValue> };
+  form?: { exact: Record<string, string>; free: Record<string, FreeValue>; optional?: string[] };
   /**
    * The request takes the text of the page along. So it is held back in a run with a login or another secret: text from
    * behind a login is not for another party, and a secret in a text that goes along in base64 would not be recognised.
@@ -300,11 +301,15 @@ export function fixedReadProblems(value: unknown, where: string): string[] {
     if (![has, without].every((names) => Array.isArray(names) && names.length > 0 && names.every(isText)) || Object.keys(rest).length > 0) problems.push(`${where}: body noemt met has en without elk een of meer velden, zoals { "has": ["customerid"], "without": ["save"] }`);
   }
   if (value.form !== undefined) {
-    const { exact, free, ...rest } = isRecord(value.form) ? value.form : {};
+    const { exact, free, optional: _optional, ...rest } = isRecord(value.form) ? value.form : {};
     const filled = [exact, free].every((fields) => isRecord(fields) && Object.keys(fields).length > 0 && Object.keys(fields).every(isText));
     if (!filled || Object.keys(rest).length > 0 || !Object.values(exact as object).every(isText) || !Object.values(free as object).every((kind) => typeof kind === "string" && Object.hasOwn(FREE_VALUES, kind)) || Object.keys(exact as object).some((name) => Object.hasOwn(free as object, name))) {
       problems.push(`${where}: form noemt met exact en free elk een of meer velden, geen veld in allebei: exact met de tekst die er precies moet staan, free met ${Object.keys(FREE_VALUES).join(", ")}`);
     }
+  }
+  if (isRecord(value.form) && value.form.optional !== undefined) {
+    const { free, optional } = value.form;
+    if (!Array.isArray(optional) || optional.length === 0 || !optional.every((name) => isText(name) && isRecord(free) && Object.hasOwn(free, name))) problems.push(`${where}: optional noemt een of meer velden van free die mogen ontbreken`);
   }
   if (value.publicOnly !== undefined && value.publicOnly !== true) problems.push(`${where}: publicOnly is true of staat er niet`);
   if (!isText(value.reasonNl) || value.reasonNl.trim().split(/\s+/).length < 6) problems.push(`${where}: reasonNl ontbreekt of is te kort`);
@@ -399,7 +404,7 @@ const OTHER_METHOD_HEADERS = ["x-http-method-override", "x-http-method", "x-meth
 /**
  * The fixed rule for the site itself (`SITE_ORIGIN`) that covers this request, or null. Unlike `fixedReadFor` the body
  * decides too, because the same address takes other orders: an urlencoded body loep can read, with exactly the fields of
- * the rule, each once and with a value the rule allows, and no query, for a server may read an order there as well.
+ * the rule, each once (or not at all, where the rule says so) and with a value the rule allows, and no query, for a server may read an order there as well.
  */
 export function siteReadFor(request: { method: string; url: string; headers: Record<string, string>; body: string | null }, ofSite: (url: string) => boolean, rules: readonly FixedRead[] = fixedReads()): FixedRead | null {
   if (request.method.toUpperCase() !== "POST" || request.body === null || !ofSite(request.url)) return null;
@@ -411,9 +416,11 @@ export function siteReadFor(request: { method: string; url: string; headers: Rec
   return rules.find(({ origin, path, form }) => {
     if (origin !== SITE_ORIGIN || !form || path !== address.pathname) return false;
     const names = [...Object.keys(form.exact), ...Object.keys(form.free)];
-    return sent.length === names.length && names.every((name) => {
+    if (new Set(sent.map(([field]) => field)).size !== sent.length || sent.some(([field]) => !names.includes(field))) return false;
+    return names.every((name) => {
       const value = sent.find(([field]) => field === name)?.[1];
-      return value !== undefined && (Object.hasOwn(form.exact, name) ? value === form.exact[name] : FREE_VALUES[form.free[name]!].test(value));
+      if (value === undefined) return form.optional?.includes(name) === true;
+      return Object.hasOwn(form.exact, name) ? value === form.exact[name] : FREE_VALUES[form.free[name]!].test(value);
     });
   }) ?? null;
 }

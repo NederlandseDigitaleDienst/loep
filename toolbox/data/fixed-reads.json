@@ -53,7 +53,8 @@
       "path": "/aspx/read.aspx",
       "form": {
         "exact": { "method": "retrieve", "AppIdt": "00004600", "xdl": "MediaWidgetManager", "xsl": "MediaWidgetManager" },
-        "free": { "ids": "numbers", "dynamic": "flag", "cookieSafe": "flag", "width": "size", "height": "size" }
+        "free": { "ids": "numbers", "dynamic": "flag", "cookieSafe": "flag", "width": "size", "height": "size" },
+        "optional": ["width"]
       },
       "reasonNl": "Een site die op IPROX draait, vraagt hiermee aan zichzelf de speler op van een video of een ander ingesloten onderdeel op de pagina. Het verzoek stuurt alleen de nummers van die onderdelen, hun breedte en hoogte en of cookies zijn toegestaan. De naam, de code van de site en het antwoord wijzen op alleen opvragen; of de server iets vastlegt, is van buiten niet te zien."
     },
