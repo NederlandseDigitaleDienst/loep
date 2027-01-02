@@ -3,7 +3,7 @@ import { PNG } from "pngjs";
 import { axInfo, INVALID_BY_BROWSER_NL } from "../browser/call.ts";
 import { regionScreenshot } from "../browser/screenshot.ts";
 import { agreementLine, measuredBy, type Measured, type MethodFailure, type MethodResult } from "../instruments/methods.ts";
-import { chromiumBackgrounds, CONTRAST_RULES, computedContrast, contrastSummary, engineOpinions, focusStyles, ownMethod, styleChange, TARGET_RULES, verdictDifferences, withoutOpinion, type EngineOpinion, type Verdict } from "../instruments/methods/element.ts";
+import { chromiumBackgrounds, CONTRAST_RULES, computedContrast, contrastSummary, engineOpinions, focusStyles, leadOnly, ownMethod, styleChange, TARGET_RULES, verdictDifferences, withoutOpinion, type EngineOpinion, type Verdict } from "../instruments/methods/element.ts";
 import { detectLanguages, languageDifferences, languagePieces, languageVerdicts, markKnownLanguages, type LanguagePiece } from "../instruments/methods/lang.ts";
 import { apiMotion, pixelMotion } from "../instruments/methods/motion.ts";
 import { overflowGeometryAtSize, textSpacing } from "../instruments/overflow.ts";
@@ -12,7 +12,7 @@ import { fileAsShown, imageTextContrast, pointedContrast, type ImageTextAnswer, 
 import { ocr, overlap, type OcrAnswer } from "../instruments/methods/ocr.ts";
 import { CROP_MARGIN, pointsContrast, pointsOf, type PointsAnswer } from "../instruments/points.ts";
 import { idOf, knownError, methodById, runMethod, sortRan, toolStatus, versionOf, type BrowserVersions, type Ran } from "../instruments/methods/registry.ts";
-import { engineOf, flagOf, groupFindings, matchShare, runRuleEngines, type AlfaPage, type ElementGroup, type EngineId, type RulesRun } from "../instruments/methods/rules.ts";
+import { engineOf, flagOf, groupFindings, LEAD_ENGINE, matchShare, runRuleEngines, type AlfaPage, type ElementGroup, type EngineId, type RulesRun } from "../instruments/methods/rules.ts";
 import { compareSource, htmlValidate, locateSourceFindings, sourcePlaces, vnu, type SourceAnswer } from "../instruments/methods/source.ts";
 import { compareOrders, lightWalk, orderFromWalk, predictedOrder, type TabOrder, type TabStop } from "../instruments/methods/taborder.ts";
 import { readChangeState, scrollChange, stateChanges, styleChanges } from "../instruments/change.ts";
@@ -365,7 +365,11 @@ const FLAG_NL: Record<string, string> = { agree: "eens", alone: "alleen", contra
 const MAX_ELEMENT_LINES = 20;
 /** Criteria about a name, where a name glued together from two parts gives another outcome. */
 const NAME_CRITERIA = new Set(["2.5.3", "4.1.2", "2.4.4", "1.1.1"]);
-const FLAG_ORDER = ["contradiction", "alone", "agree", "cantTell", "passed"];
+const FLAG_ORDER = ["contradiction", "alone", "agree", "lead", "cantTell", "passed"];
+/** Where the line of an element goes in the summary: a lead comes after everything an engine fails that is evidence. */
+const orderOf = (group: ElementGroup): number => FLAG_ORDER.indexOf(group.lead ? "lead" : group.flag);
+const LEAD_NL = `alleen ${LEAD_ENGINE}`;
+const LEAD_NOTE = `een afkeuring die alleen van ${LEAD_ENGINE} komt is een aanwijzing en geen bewijs: kijk of meet zelf op de plek; zonder eigen blik draagt zij geen bevinding`;
 
 /** More elements than this with the very same outcome from the very same rules are one line: a rule that fires on every link must not push the rest out of the summary. */
 const SAME_OUTCOME_LISTED = 3;
@@ -378,9 +382,9 @@ function elementLine(group: ElementGroup & { criteria: string[]; others?: string
   // An engine whose answer here is of a kind it is known to get wrong is named when the contradiction rests on it.
   const known = (group.knownUnreliable ?? []).map((entry) => entry.engine);
   const without = Object.fromEntries(Object.entries(group.verdicts).filter(([engine]) => !known.includes(engine as EngineId)));
-  const rests = group.flag === "contradiction" && known.length > 0 && flagOf(without) !== "contradiction";
+  const rests = !group.lead && group.flag === "contradiction" && known.length > 0 && flagOf(without) !== "contradiction";
   const places = group.others ? `${[group.where, ...group.others.slice(0, SAME_OUTCOME_LISTED - 1)].map((place) => short(place, 50)).join(", ")}${group.others.length >= SAME_OUTCOME_LISTED ? ` en ${group.others.length - SAME_OUTCOME_LISTED + 1} andere` : ""}` : short(group.where, 70);
-  return `${group.criteria.join(",")} ${places} [${FLAG_NL[group.flag]}${rests ? `; ${known.join(", ")} bekend onbetrouwbaar hier` : ""}] ${parts.join("; ")}`;
+  return `${group.criteria.join(",")} ${places} [${group.lead ? `aanwijzing, ${LEAD_NL}` : FLAG_NL[group.flag]}${rests ? `; ${known.join(", ")} bekend onbetrouwbaar hier` : ""}] ${parts.join("; ")}`;
 }
 
 /** Elements that the same engines judge the same way under several criteria become one line, and so do many elements with the same outcome. */
@@ -450,7 +454,9 @@ export const rules: Handler = holding(async (context, _args, options) => {
     const by = (verdict: string): string[] => engines.filter((engine) => entry.verdicts[engine] === verdict).map((engine) => (verdict === "failed" ? `${engine} (${entry.failedElements[engine]})` : engine));
     return `${entry.criterion}: ${[by("failed").length > 0 ? `failed ${by("failed").join(", ")}` : null, by("cantTell").length > 0 ? `cantTell ${by("cantTell").join(", ")}` : null, by("passed").length > 0 ? `passed ${by("passed").join(", ")}` : null].filter(Boolean).join("; ")}`;
   };
-  const differences = said.filter((entry) => entry.flag === "contradiction" || entry.flag === "alone").map(sayCriterion);
+  // What only the lead engine fails is a place to look at: it is no disagreement that a pass has to settle.
+  const differences = said.filter((entry) => !entry.lead && (entry.flag === "contradiction" || entry.flag === "alone")).map(sayCriterion);
+  const leads = said.filter((entry) => entry.lead);
   const narrowed = criterion !== undefined || places !== undefined;
   // An engine without a rule for what was asked did not agree with anybody.
   const quiet = narrowed ? run.methods.map(engineOf).filter((engine) => said.every((entry) => (entry.verdicts[engine] ?? "silent") === "silent")) : [];
@@ -458,9 +464,9 @@ export const rules: Handler = holding(async (context, _args, options) => {
   // The engines pass any value of autocomplete that exists: what the label asks for is laid next to it.
   const fields = criterion === "1.3.5" ? await autocompleteFields(surface, context.target ? where(context.target.path) : null) : null;
   fields?.sort((a, b) => Number(autocompleteDoubt(b)) - Number(autocompleteDoubt(a)));
-  const lines = mergeCriteria(grouped.elements.filter((element) => narrowed || element.flag !== "cantTell")).sort((a, b) => FLAG_ORDER.indexOf(a.flag) - FLAG_ORDER.indexOf(b.flag));
+  const lines = mergeCriteria(grouped.elements.filter((element) => narrowed || element.flag !== "cantTell")).sort((a, b) => orderOf(a) - orderOf(b));
   const share = matchShare(run);
-  const of = (flag: string): typeof said => said.filter((entry) => entry.flag === flag);
+  const of = (flag: string): typeof said => said.filter((entry) => !entry.lead && entry.flag === flag);
   // IBM glues the parts of aria-labelledby together without a space: its answer about such a name is marked.
   const named = grouped.elements.filter((element) => NAME_CRITERIA.has(element.criterion) && element.verdicts.ibm !== undefined && element.verdicts.ibm !== "silent");
   if (named.length > 0) {
@@ -470,7 +476,7 @@ export const rules: Handler = holding(async (context, _args, options) => {
   const resting = (element: ElementGroup): string[] => {
     const engines = (element.knownUnreliable ?? []).map((entry) => entry.engine);
     const without = Object.fromEntries(Object.entries(element.verdicts).filter(([engine]) => !engines.includes(engine as EngineId)));
-    return element.flag === "contradiction" && flagOf(without) !== "contradiction" ? (element.knownUnreliable ?? []).map((entry) => entry.reason) : [];
+    return !element.lead && element.flag === "contradiction" && flagOf(without) !== "contradiction" ? (element.knownUnreliable ?? []).map((entry) => entry.reason) : [];
   };
   const known = [...new Set(grouped.elements.flatMap(resting))];
   // The record holds what every engine said. A pass is one rule and one place; those are kept as lists of places per rule, which is a tenth of the size.
@@ -483,7 +489,7 @@ export const rules: Handler = holding(async (context, _args, options) => {
     for (const finding of findings) if (finding.outcome === "passed") (passed[finding.rule] ??= []).push(finding.where);
     return { ...method, result: { counts: method.result.counts, matching: method.result.matching, ...(method.result.notes ? { notes: method.result.notes } : {}), rules: narrowed ? {} : Object.fromEntries(Object.entries(method.result.rules).map(([rule, info]) => [rule, { criteria: info.criteria, act: info.act }])), findings: findings.filter((finding) => finding.outcome !== "passed"), passed } };
   });
-  const result = { ...measured, methods: forRecord, grouped, matching: share, domUnchanged: run.domUnchanged, ...(criterion ? { criterion } : {}), ...(fields ? { autocomplete: fields } : {}), cached };
+  const result = { ...measured, methods: forRecord, grouped, matching: share, ...(leads.length > 0 ? { leadFor: leads.map((entry) => entry.criterion) } : {}), domUnchanged: run.domUnchanged, ...(criterion ? { criterion } : {}), ...(fields ? { autocomplete: fields } : {}), cached };
   return {
     result,
     print: {
@@ -495,6 +501,8 @@ export const rules: Handler = holding(async (context, _args, options) => {
       ...(of("contradiction").length > 0 ? { disagree: of("contradiction").map(sayCriterion) } : {}),
       ...(of("alone").length > 0 ? { alone: of("alone").map(sayCriterion) } : {}),
       ...(of("agree").length > 0 ? { agree: of("agree").map(sayCriterion) } : {}),
+      ...(leads.length > 0 ? { lead: leads.map(sayCriterion) } : {}),
+      ...(leads.length > 0 || lines.some((line) => line.lead) ? { leadNote: LEAD_NOTE } : {}),
       ...(of("cantTell").length > 0 ? { cantTell: of("cantTell").map((entry) => entry.criterion).join(" ") } : {}),
       ...(narrowed ? {} : { passed: of("passed").length }),
       ...(narrowed && said.length === 0 && run.methods.length > 0 ? { note: SILENT_NOTE } : narrowed && said.some((entry) => Object.values(entry.verdicts).includes("passed")) ? { note: PASSED_NOTE } : {}),
@@ -778,8 +786,9 @@ export const contrastWith = (raw: Handler, single: Handler): Handler =>
       for (const summary of summaries) if (summary.known && (summary.noOpinion || sameAsOthers(summary))) delete summary.known;
       for (const method of methods) if (!summaries.find((summary) => summary.id === idOf(method))?.known) delete method.knownUnreliable;
       const differences = verdictDifferences(summaries);
+      const lead = leadOnly(summaries);
       const silent = noOpinionLines(summaries);
-      const measured = measuredBy(methods, differences, { failed, noOpinion: silent.list, pending });
+      const measured = measuredBy(methods, differences, { failed, noOpinion: [...silent.list, ...(lead ? [`${lead}: keurt als enige af, en dat is een aanwijzing`] : [])], pending });
       const opinions = summaries.filter((summary) => !hasNoOpinion(summary));
       const note =
         lines.length > 0
@@ -796,15 +805,16 @@ export const contrastWith = (raw: Handler, single: Handler): Handler =>
                 ? "tekst op een afbeelding: alleen de pixelmeting geldt, met het ongunstigste en het gunstigste geval"
                 : null;
       return {
-        result: { ...measured, ...(live ? { liveState: live } : {}), ...(imageFile ? { imageFile } : {}) },
+        result: { ...measured, ...(lead ? { leadFor: ["1.4.3"] } : {}), ...(live ? { liveState: live } : {}), ...(imageFile ? { imageFile } : {}) },
         print: {
           ...pixels.print,
           ...(imageFile ? { picture: pictureLine(imageFile), ...(measuredPath !== imagePath ? { file: context.images.relative(measuredPath!) } : {}) } : {}),
           ...(lines.length > 0 ? { image: context.images.relative(imagePath!), imageText: lines.slice(0, MAX_IMAGE_LINES).map(imageLine), ...(lines.length > MAX_IMAGE_LINES ? { moreImageText: lines.length - MAX_IMAGE_LINES } : {}) } : {}),
           ...(live ? { state: live } : {}),
           ...methodLines(measured, knownLines(methods)),
-          ...(differences.length > 0 || opinions.some((summary) => summary.known) ? { byMethod: opinions.map(sayVerdict).join(" | ") } : {}),
+          ...(differences.length > 0 || lead || opinions.some((summary) => summary.known) ? { byMethod: opinions.map(sayVerdict).join(" | ") } : {}),
           ...(differences.length > 0 ? { disagree: differences } : {}),
+          ...(lead ? { leadNote: LEAD_NOTE } : {}),
           ...(silent.print.length > 0 ? { noOpinion: silent.print } : {}),
           ...(note ? { note } : {}),
         },

@@ -2,7 +2,7 @@ import type { Page } from "playwright";
 import type { MethodFailure, MethodResult } from "../methods.ts";
 import { ensureHelpers } from "./capsule.ts";
 import { idOf, methodById, versionOf, type BrowserVersions } from "./registry.ts";
-import { engineOf, knownFor, type EngineId, type Finding, type RulesRun } from "./rules.ts";
+import { engineOf, isLead, knownFor, LEAD_ENGINE, type EngineId, type Finding, type RulesRun } from "./rules.ts";
 
 /** The rules with which each engine answers a question about one element. */
 export const CONTRAST_RULES: Record<EngineId, string[]> = { "axe-core": ["color-contrast"], alfa: ["sia-r69"], ibm: ["text_contrast_sufficient"], qualweb: ["QW-ACT-R37"] };
@@ -108,13 +108,18 @@ const WELL_ABOVE = 7.5;
 /** Two ratios are the same measurement when they differ less than this; anti-aliasing and rounding stay within it. */
 const sameRatio = (first: number, second: number): boolean => Math.min(first, second) >= WELL_ABOVE || Math.abs(first - second) <= Math.max(0.3, 0.1 * Math.min(first, second));
 
+/** The rule engine whose failure no other method shares and that is a lead by itself (`LEAD_ENGINE`); null when there is none. */
+export const leadOnly = (summaries: { id: string; verdict: Verdict; noOpinion?: string }[]): EngineId | null =>
+  isLead(Object.fromEntries(summaries.filter((summary) => !summary.noOpinion).map((summary) => [summary.id, summary.verdict]))) ? LEAD_ENGINE : null;
+
 /**
  * Where the methods contradict each other: one fails what another passes, or two give a
  * ratio that is not the same measurement. "Cannot tell" and "says nothing" contradict
- * nobody, and neither does an answer marked as known unreliable.
+ * nobody, and neither does an answer marked as known unreliable or a failure that is only a lead.
  */
 export function verdictDifferences(summaries: { id: string; verdict: Verdict; ratio?: number | null; known?: string; noOpinion?: string }[]): string[] {
-  const trusted = summaries.filter((summary) => !summary.known && !summary.noOpinion && (summary.verdict === "failed" || summary.verdict === "passed"));
+  const lead = leadOnly(summaries);
+  const trusted = summaries.filter((summary) => !summary.known && !summary.noOpinion && summary.id !== lead && (summary.verdict === "failed" || summary.verdict === "passed"));
   const differences: string[] = [];
   const failed = trusted.filter((summary) => summary.verdict === "failed").map((summary) => summary.id);
   const passed = trusted.filter((summary) => summary.verdict === "passed").map((summary) => summary.id);

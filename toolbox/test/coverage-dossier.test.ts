@@ -424,6 +424,8 @@ test("a page that cuts off what stands past the edge is no page that scrolls, an
   const [candidate] = dossierCandidates(run, "1.4.10", { reflow: found });
   assert.deepEqual([candidate!.page, candidate!.support], ["P01", "gemeten"]);
   assert.match(JSON.stringify(candidate), /schuift niet opzij/);
+  const ofState = dossierCandidates(run, "1.4.10", { reflow: found }).at(-1)!;
+  assert.deepEqual([ofState.page, ofState.where], ["P02", "component-menu: de pagina"]);
 });
 
 test("the gate: a measurement of a state that fails on full screen is a limitation at once, another failure goes back to the sweep once", () => {

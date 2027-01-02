@@ -72,9 +72,9 @@ function makeRun(only: string[]) {
   const leaveOpen = async (id: string, points: string[]): Promise<void> => {
     const open = (session: string): Verdict => ({ criterion: id, outcome: "cantTell", rule: ruleFor(id, "cantTell"), summaryNl: "Er is geen afwijking gezien, maar niet alles is vastgesteld.", observations: [seen([observe(session, "look")], "open")], findings: [], missingNl: points, ...attemptsFor(session, points) });
     write(join("verdicts", id, "oordeel.json"), open(`b-${digits(id)}`));
-    if (points.some((point) => point.startsWith("budget op:"))) {
-      // A point about the budget is only accepted from a session that extended twice.
-      assert.match((await checkInstrumentVerdict(dir, id, "judge")).join("\n"), /"budget op:" may only stand in the verdict of a session that extended its budget 2 times, and session "b-\d+" did so 0 times/);
+    if (points.some((point) => /^(budget op|veegronde mist):/.test(point))) {
+      // A point about the budget, or about what the sweep left out, is only accepted from a session that extended twice.
+      assert.match((await checkInstrumentVerdict(dir, id, "judge")).join("\n"), /"(budget op|veegronde mist):" may only stand in the verdict of a session that extended its budget 2 times, and session "b-\d+" did so 0 times/);
       extendedTwice(`b-${digits(id)}`);
     }
     assert.deepEqual(await checkInstrumentVerdict(dir, id, "judge"), [], `judge ${id}`);

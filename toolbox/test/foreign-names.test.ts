@@ -39,7 +39,7 @@ test("3.1.2: a short link in another language without the right lang is one cand
   assert.deepEqual(found.rows.map((row) => [row.text, row.language, row.declaredLang, row.pages ?? row.page, row.states]), [["English", "en", "nl", "P01,P02", undefined], ["Français", "fr", "nl", "P01", ["menu"]]]);
   const [candidate, ...rest] = dossierCandidates(run, "3.1.2", { language: { shortNames: found } });
   assert.deepEqual(rest, []);
-  assert.deepEqual(candidate!.places, ["P01: English", "P01: Français"]);
+  assert.deepEqual(candidate!.rows!.map((row) => row.where), ["P01: English (ook op andere pagina's)", "menu: Français"]);
   assert.equal((language(run, "3.1.1") as Record<string, unknown>).shortNames, undefined);
 });
 
@@ -82,7 +82,7 @@ test("1.3.2: a page that is read before the menu that covers it has to be answer
   assert.deepEqual(found.rows.map((row) => [row.state, row.breaksSequence]), [["los", true], ["aansluitend", false], ["focus", false], ["modaal", false], ["doorschijnend", false], ["middenin", true], ["paneel", true]]);
   assert.deepEqual([found.pageClosedOffIn, found.notMeasured.map((row) => row.state)], [["dicht (360x740)"], ["weg", "mislukt"]]);
   const [candidate, ...rest] = dossierCandidates(run, "1.3.2", { readingOrder: { behindLayers: found } });
-  assert.deepEqual([rest, candidate!.page, candidate!.places!.length], [[], "P01", 3]);
+  assert.deepEqual([rest, candidate!.page, candidate!.where], [[], "P01", 'los: nav "Hoofdmenu" (ook in andere toestanden)']);
   const older = readingOrder(runOf([page("P01")], { los: { order: { sequence: [], jumps: [], cssOrder: [], reversed: [], positioned: [], positiveTabindex: [] } } }), "1.3.2") as { behindLayers: { examined: boolean } };
   assert.equal(older.behindLayers.examined, false);
 });

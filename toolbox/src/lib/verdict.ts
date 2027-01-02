@@ -99,6 +99,8 @@ export interface CandidateRuling {
   criterion?: string;
   /** Observations the ruling rests on. The verifier must give its own for every candidate it dismisses. */
   evidence?: string[];
+  /** Of a candidate with `rows`: the numbers of the rows this ruling is about. Without it, all of them. */
+  rows?: number[];
 }
 
 /** Something seen while judging one criterion that belongs to another: handed to that criterion's judge as a candidate. */
@@ -587,6 +589,8 @@ export interface ObservationRef {
   unanswered?: true;
   /** The instrument found nothing here (#967): what it did see. Such an outcome says nothing about what the site has. Absent when it found something. */
   empty?: EmptyOutcome;
+  /** Criteria under which only QualWeb failed something here (`leadFor`): a lead, so it does not carry a finding by itself. */
+  leadFor?: string[];
   /** For `taborder`: the walk ended before the page did, after this many stops. */
   cutShort?: { stops: number };
 }
@@ -633,7 +637,7 @@ function siteDidNotAnswer(record: ObservationRecordLike): boolean {
 export function indexObservations(records: Iterable<ObservationRecordLike>): Map<string, ObservationRef> {
   const index = new Map<string, ObservationRef>();
   for (const record of records) {
-    const result = (record.result ?? {}) as { agreement?: unknown; differences?: unknown; methods?: unknown; entered?: unknown };
+    const result = (record.result ?? {}) as { agreement?: unknown; differences?: unknown; methods?: unknown; entered?: unknown; leadFor?: unknown };
     const methods = Array.isArray(result.methods) ? (result.methods as { knownUnreliable?: unknown }[]) : [];
     const agreement = result.agreement === "single" || result.agreement === "agree" || result.agreement === "disagree" ? result.agreement : null;
     // What the guard refused while the command ran (see `Blocked`); a record from a test may leave it out.
@@ -657,6 +661,7 @@ export function indexObservations(records: Iterable<ObservationRecordLike>): Map
       ...(siteDidNotAnswer(record) ? { unanswered: true as const } : {}),
       ...(empty ? { empty } : {}),
       ...(cutShort ? { cutShort } : {}),
+      ...(Array.isArray(result.leadFor) && result.leadFor.length > 0 ? { leadFor: result.leadFor.filter((entry): entry is string => typeof entry === "string") } : {}),
     });
   }
   return index;
@@ -673,7 +678,7 @@ interface InstrumentContext {
   /** Ids of the candidates of the walk-through that name this criterion. Each needs a ruling. */
   candidateIds: string[];
   /** What the check asks more of for some of those candidates (`candidateProblems`). Without it, each only needs a ruling. */
-  candidates?: Pick<Candidate, "id" | "support" | "sides" | "aspect" | "foundUnder">[];
+  candidates?: Pick<Candidate, "id" | "support" | "sides" | "aspect" | "foundUnder" | "rows">[];
   /** Commands the procedure wants to see cited in a pass (`pass_observations` in its front matter). */
   passCommands: string[];
   /** Commands the procedure wants to see cited in a failure (`fail_observations`), such as the one instrument that measures every way the norm accepts (#318). Absent: none. */
@@ -1298,6 +1303,7 @@ function instrumentRules(verdict: Partial<Verdict>, context: InstrumentContext, 
     } else {
       problems.push(...placeProblems(finding, at, refs, context, showsHere, whose, onMeasurement));
       problems.push(...absenceProblems(at, refs.filter(showsHere), context, whose));
+      if (refs.filter(showsHere).every((ref) => index.get(ref)!.leadFor?.includes(context.criterion))) problems.push(`${at}: under ${context.criterion} only QualWeb fails something in ${refs.filter(showsHere).join(", ")}, and that is a lead and no evidence. Cite a look or another measurement${whose} on the place that shows the defect; when that shows nothing wrong, it is no finding`);
     }
     problems.push(...contradictionProblems(verdict, finding, at, refs, context, ownSession, whose));
     (Array.isArray(finding.locations) ? finding.locations : []).forEach((location, place) => {
@@ -1396,7 +1402,8 @@ function instrumentRules(verdict: Partial<Verdict>, context: InstrumentContext, 
   rulings.forEach((ruling, position) => {
     const at = `candidates[${position}]`;
     if (!context.candidateIds.includes(ruling.id)) problems.push(`${at}: "${ruling.id}" is not a candidate for this criterion`);
-    else if (ruled.has(ruling.id)) problems.push(`${at}: candidate "${ruling.id}" has two rulings`);
+    // A candidate with rows may have a ruling per part of them; `rowProblems` holds those to each row once.
+    else if (ruled.has(ruling.id) && !rowsOf(context, ruling.id)) problems.push(`${at}: candidate "${ruling.id}" has two rulings`);
     ruled.add(ruling.id);
     if (!CANDIDATE_RULINGS.includes(ruling.ruling)) problems.push(`${at}: ruling must be one of ${CANDIDATE_RULINGS.join(", ")}`);
     if (!isText(ruling.reasonNl, 10)) problems.push(`${at}: reasonNl is missing`);
@@ -1406,7 +1413,7 @@ function instrumentRules(verdict: Partial<Verdict>, context: InstrumentContext, 
     if (ruling.ruling === "open" && (verdict.outcome === "passed" || verdict.outcome === "inapplicable")) problems.push(`${at}: a "${verdict.outcome}" outcome cannot leave a candidate open`);
   });
   for (const id of context.candidateIds) if (!ruled.has(id)) problems.push(`candidates: candidate "${id}" has no ruling`);
-  problems.push(...candidateProblems(verdict, context, (ref) => shows(ref) && own(ref), !second));
+  problems.push(...rowProblems(rulings, context), ...candidateProblems(verdict, context, (ref) => shows(ref) && own(ref), !second));
   if (second) {
     rulings.forEach((ruling, position) => {
       if (ruling.ruling === "noIssue" && !(Array.isArray(ruling.evidence) && ruling.evidence.some((ref) => shows(ref) && own(ref)))) {
@@ -1857,6 +1864,40 @@ const RECEIVED = /^X[VA]?\d+-\d+$/;
 /** A reason that places something at another criterion: "hoort bij criterium 2.4.3", "valt onder 2.4.3". */
 const BELONGS_TO = /\b(?:hoort|horen|valt|vallen)\s+(?:\w+\s+){0,2}(?:bij|onder)\s+(?:criterium\s+)?(\d\.\d\.\d{1,2})(?!\d)/gi;
 
+/** The rows of a candidate that has more than one, or null: only those can have a ruling each. */
+const rowsOf = (context: InstrumentContext, id: string): CandidateRow[] | null => {
+  const rows = context.candidates?.find((candidate) => candidate.id === id)?.rows;
+  return rows && rows.length > 1 ? rows : null;
+};
+
+/**
+ * Every row of a candidate has one ruling. One ruling without `rows` is about all of them, which a defect never is by
+ * itself: a list in which one row was a defect was called a finding, and nobody said anything about the others.
+ */
+function rowProblems(rulings: CandidateRuling[], context: InstrumentContext): string[] {
+  const problems: string[] = [];
+  for (const id of new Set(rulings.map((ruling) => ruling?.id))) {
+    const rows = rowsOf(context, id);
+    const own = rulings.filter((ruling) => ruling?.id === id);
+    if (!rows) {
+      if (context.candidateIds.includes(id) && own.some((ruling) => ruling.rows !== undefined && String(ruling.rows) !== "1")) problems.push(`candidates: "${id}" has no rows to choose from; leave "rows" out`);
+      continue;
+    }
+    const numbers = rows.map((row) => row.nr);
+    const count = new Map<number, number>();
+    for (const ruling of own) {
+      if (ruling.rows !== undefined && !(Array.isArray(ruling.rows) && ruling.rows.length > 0 && ruling.rows.every((nr) => numbers.includes(nr)))) problems.push(`candidates: "rows" of "${id}" is a list of its row numbers (1 to ${numbers.length}), such as [1, 3]`);
+      if (ruling.rows === undefined && (ruling.ruling === "finding" || own.length > 1)) problems.push(`candidates: "${id}" has ${numbers.length} rows; ${own.length > 1 ? "with more than one ruling each says in \"rows\" which it is about" : 'a ruling "finding" says in "rows" which of them are the defect, and the others get a ruling of their own with the same id'}`);
+      for (const nr of new Set(Array.isArray(ruling.rows) ? ruling.rows : numbers)) count.set(nr, (count.get(nr) ?? 0) + 1);
+    }
+    const unruled = numbers.filter((nr) => !count.has(nr));
+    const twice = numbers.filter((nr) => count.get(nr)! > 1);
+    if (unruled.length > 0) problems.push(`candidates: no ruling on row${unruled.length > 1 ? "s" : ""} ${unruled.join(", ")} of "${id}"; every row gets one`);
+    if (twice.length > 0 && own.every((ruling) => ruling.rows !== undefined)) problems.push(`candidates: row${twice.length > 1 ? "s" : ""} ${twice.join(", ")} of "${id}" ${twice.length > 1 ? "have" : "has"} two rulings`);
+  }
+  return problems;
+}
+
 /**
  * What a ruling on a candidate of the sweep has to answer. The code measured the difference, so it is not reasoned
  * away: setting it aside takes an observation of one's own, and when pages differ from each other, one on each side.
@@ -1872,8 +1913,13 @@ function candidateProblems(verdict: Partial<Verdict>, context: InstrumentContext
     const refs = (Array.isArray(ruling.evidence) ? ruling.evidence : []).filter((ref) => typeof ref === "string" && showsOwn(ref));
     if (ruling.ruling === "noIssue") {
       // Who comes after the judge is asked for an observation on every candidate already.
-      if (refs.length === 0 && judge && candidate.id.startsWith("S-") && candidate.support === "gemeten") problems.push(`${at}: the sweep measured "${candidate.id}", so it is not set aside on reasoning alone; "noIssue" needs a look or measure observation of your session in evidence that shows why it is no defect`);
+      if (refs.length === 0 && judge && candidate.id.startsWith("S-") && (candidate.support === "gemeten" || candidate.rows !== undefined)) problems.push(`${at}: the sweep ${candidate.support === "gemeten" ? "measured" : "pointed at"} "${candidate.id}", so it is not set aside on reasoning alone; "noIssue" needs a look or measure observation of your session in evidence that shows why it is no defect`);
       else if (refs.length > 0 && context.pagesOf) {
+        const about = (candidate.rows ?? []).filter((row) => !Array.isArray(ruling.rows) || ruling.rows.includes(row.nr));
+        const pages = about.some((row) => row.pages.length === 0) ? [] : [...new Set(about.flatMap((row) => row.pages))];
+        // An observation whose page is unknown, such as one in an embedded window, says nothing against the ruling.
+        const looked = refs.flatMap((ref) => context.pagesOf!(ref));
+        if (pages.length > 0 && looked.length > 0 && !looked.some((page) => pages.includes(page))) problems.push(`${at}: "noIssue" on ${ruling.rows ? `rows ${ruling.rows.join(", ")} of ` : ""}"${candidate.id}" needs an observation of your own where one of these rows is: ${pages.slice(0, 8).join(", ")}. The evidence is at ${[...new Set(looked)].join(", ")}`);
         const missing = (candidate.sides ?? []).filter((side) => !refs.some((ref) => context.pagesOf!(ref).some((page) => side.includes(page))));
         if (missing.length > 0) problems.push(`${at}: "${candidate.id}" is a difference between pages; "noIssue" needs an observation of your own on each side. Not looked at: ${missing.map((side) => `one of ${side.slice(0, 6).join(", ")}`).join("; and ")}`);
       }
@@ -1897,6 +1943,13 @@ function candidateProblems(verdict: Partial<Verdict>, context: InstrumentContext
   return problems;
 }
 
+/** One row of a list in the dossier, in a candidate: where it is, in the words of the row, and the pages it is on; none when it is on more than the dossier names. */
+export interface CandidateRow {
+  nr: number;
+  where: string;
+  pages: string[];
+}
+
 /** One lead of the walk-through: something an auditor would notice. Not a finding. */
 export interface Candidate {
   id: string;
@@ -1905,6 +1958,8 @@ export interface Candidate {
   where: string;
   /** Every place, when code found the same on more than one; `where` names the first. */
   places?: string[];
+  /** Only for rows of a list in the dossier: each, with its number. Every row gets a ruling (`CandidateRuling.rows`). */
+  rows?: CandidateRow[];
   evidence: string[];
   noteNl: string;
   /** How strong the support is, so the judge knows what to measure again. */
@@ -2029,7 +2084,7 @@ export function validateCandidates(input: unknown, context: CandidateContext): s
  * a rule changes, so a refusal can say that the verdict was accepted under an earlier one. `evaluate` applies
  * the rules again whatever the stamp says, so a version that was not raised lets nothing through.
  */
-export const VERDICT_RULES_VERSION = 10;
+export const VERDICT_RULES_VERSION = 11;
 
 /** Every observation id a verdict leans on, sorted: what a stamp binds the verdict to. */
 export function citedObservations(verdict: Verdict, observations: { has(ref: string): boolean }): string[] {

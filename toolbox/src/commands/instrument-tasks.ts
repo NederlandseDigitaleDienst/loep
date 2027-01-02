@@ -6,7 +6,7 @@ import { isFreeCommand } from "../session/free.ts";
 import { inScope, scopeForRun } from "../session/safety.ts";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { EXTENSION, extensionsOf, finishBudget, judgeBudget, verifyBudget, walkBudget, type Coverage } from "../lib/budget.ts";
+import { EXTENSION, extensionsOf, finishBudget, judgeBudget, candidateLooks, verifyBudget, walkBudget, type Coverage } from "../lib/budget.ts";
 import { canonicalJson, pageLabels, readJson, sha256, sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
 import { asksForTheRest, exemptDocumentsOf, failsOnlyOnExempt, pointsWithoutExempt, type ExemptDocuments } from "../lib/exemption.ts";
 import { buildDossier, statesWith } from "../lib/dossier.ts";
@@ -1534,7 +1534,7 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
     // What a part of the dossier holds too much of to show in it, such as every row of the language of the blocks.
     for (const file of sideFilesOf(dossier)) await writeJson(join(runDir, file.path), file.content);
     const judgeSession = earlier?.judge.session ?? SESSION_BASE.judges(procedure.id);
-    const judgeLimits = judgeBudget(BUDGETS.judge, procedure.id, coverage.get(procedure.id)!, judgeCandidates.length, documentLooks(dossier.evidence as Record<string, unknown>) + Math.ceil([...documentPagesToSee(dossier.evidence as Record<string, unknown>).values()].reduce((sum, pages) => sum + pages.length, 0) / PAGES_AT_ONCE));
+    const judgeLimits = judgeBudget(BUDGETS.judge, procedure.id, coverage.get(procedure.id)!, candidateLooks(judgeCandidates), documentLooks(dossier.evidence as Record<string, unknown>) + Math.ceil([...documentPagesToSee(dossier.evidence as Record<string, unknown>).values()].reduce((sum, pages) => sum + pages.length, 0) / PAGES_AT_ONCE));
     const judge: InstrumentTask["judge"] = { prompt: TASK_FILES.judges(procedure.id), output: join("verdicts", procedure.id, "oordeel.json"), candidates: join(dir, "kandidaten.json"), session: judgeSession, maxCommands: judgeLimits.commands, maxMinutes: judgeLimits.minutes, basisSha256, ...raisesOf(earlier?.judge) };
     await writeJson(join(runDir, judge.candidates), judgeCandidates);
     const shared = { ...base, id: criterion.id, title: criterion.titleNl, level: criterion.level, dossier: join(absoluteRun, dossierPath), dossierParts: dossierPartsNl(dossier), engineRules: engineRulesNl(dossier), gate: join(absoluteRun, "gate.json"), procedure: procedure.body };
@@ -1565,7 +1565,11 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
       const criterion = criterionById(task.criterion)!;
       const dir = join("tasks", task.criterion);
       const candidates = [...(await readJson<Candidate[]>(join(runDir, task.judge.candidates))), ...crossCandidates(judged, task.criterion, ["a"], observations.records)];
-      const dismissed = (verdict.candidates ?? []).filter((ruling) => ruling.ruling === "noIssue").length + candidates.length - (verdict.candidates ?? []).length;
+      // Per candidate, not per ruling: one with rows may have several. Set aside, or not given to the judge.
+      const dismissed = candidates.filter((candidate) => {
+        const rulings = (verdict.candidates ?? []).filter((ruling) => ruling.id === candidate.id);
+        return rulings.length === 0 || rulings.some((ruling) => ruling.ruling === "noIssue");
+      }).length;
       const budget = BUDGETS.verify;
       const was = earlierVerify.get(task.criterion) ?? null;
       const basisSha256 = sha256(canonicalJson({ base, template: templates.verifieer, procedure: procedure.sha256, judge: task.judge.basisSha256 ?? null, verdict: await sha256File(join(runDir, task.judge.output)), candidates }));
@@ -1664,7 +1668,7 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
       const handed = !ranAgain ? [] : again.has(task.criterion) ? handedTo(task.criterion) : (was?.finish?.handed ?? handedTo(task.criterion));
       const given = [...crossCandidates(passing, task.criterion, from, observations.records).filter((candidate) => !closed.has(candidate.id)), ...handed];
       const all = [...listed, ...given.filter((candidate) => !listed.some((entry) => entry.id === candidate.id))];
-      const ruled = new Set(standing.round === "final" ? (standing.verdict!.candidates ?? []).filter((ruling) => ruling.ruling !== "open").map((ruling) => ruling.id) : []);
+      const ruled = new Set(standing.round === "final" ? (standing.verdict!.candidates ?? []).filter((ruling, _, rulings) => !rulings.some((other) => other.id === ruling.id && other.ruling === "open")).map((ruling) => ruling.id) : []);
       const finishCandidates = all.filter((candidate) => !ruled.has(candidate.id));
       const basisSha256 = sha256(canonicalJson({ base, template: templates.afmaak, procedure: procedure.sha256, judge: task.judge.basisSha256 ?? null, points, earlierRounds, candidates: finishCandidates }));
       if (was?.finish && !again.has(task.criterion) && was.finish.basisSha256 === basisSha256 && (await instrumentVerdictIsCurrent(runDir, { ...task, finish: was.finish }, "finish", observations).catch(() => false))) { // empty: a verdict that cannot be read is not current, so it is given again
@@ -2121,6 +2125,9 @@ export async function checkInstrumentVerdict(runDir: string, criterionId: string
     return budgets.reduce((least, budget) => (budget.left < least.left ? budget : least));
   };
   problems.push(...notSentPointProblems(verdict.missingNl, permission, budgetOf));
+  // What the sweep left out the judge measures, so the point is for what it did not get to. Asked here only, so verdicts of
+  // an older run stay; under a failure it is a limitation, and the verifier takes the points of the judge over.
+  if (round === "judge" && verdict.outcome !== "failed") problems.push(...budgetPointProblems(runDir, verdict, part.session, "veegronde mist"));
   // A run without an inventory has no scope to hold a point against.
   const scope = await scopeForRun(runDir, {}).catch(() => null);
   if (scope) problems.push(...outsideScopePointProblems(verdict.missingNl, (url) => inScope(scope, url), originsHeldBack(observations.records.values(), part.session), hostsLoaded(runDir), originsRefused(observations.records.values())));
@@ -2253,13 +2260,13 @@ export function procedureOfTask(runDir: string, prompt: string): { procedureText
  * A point "budget op:" is only for a session that really ran out: one that extended its budget
  * as often as it may. Before that the agent extends and measures what it would have left open.
  */
-export function budgetPointProblems(runDir: string, verdict: Partial<Verdict> | null, session: string): string[] {
+export function budgetPointProblems(runDir: string, verdict: Partial<Verdict> | null, session: string, prefix: "budget op" | "veegronde mist" = "budget op"): string[] {
   const points = Array.isArray(verdict?.missingNl) ? verdict.missingNl : [];
   const extended = extensionsOf(runDir, session).length;
   if (extended >= EXTENSION.max) return [];
   return points.flatMap((point, position) =>
-    typeof point === "string" && openPoint(point).kind?.prefix === "budget op"
-      ? [`missingNl[${position}]: "budget op:" may only stand in the verdict of a session that extended its budget ${EXTENSION.max} times, and session "${session}" did so ${extended} ${extended === 1 ? "time" : "times"}. Extend it (session extend --session ${session} --reason "<wat er nog gemeten moet worden>") and measure what is missing`]
+    typeof point === "string" && openPoint(point).kind?.prefix === prefix
+      ? [`missingNl[${position}]: "${prefix}:" may only stand in the verdict of a session that extended its budget ${EXTENSION.max} times, and session "${session}" did so ${extended} ${extended === 1 ? "time" : "times"}. Extend it (session extend --session ${session} --reason "<wat er nog gemeten moet worden>") and measure what is missing`]
       : [],
   );
 }

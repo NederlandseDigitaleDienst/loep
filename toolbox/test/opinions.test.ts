@@ -233,11 +233,13 @@ test("contrast compares pixels, computed style and the engines, and marks a know
   assert.equal(record.methods.length, 7, "Alfa's answer is kept");
   assert.equal(record.methods[0]!.method, "pixel-screenshot");
   assert.deepEqual(record.methods.map((method) => method.method), ["pixel-screenshot", "computed-style", "background-sampling", "rule-engine", "rule-engine", "rule-engine", "rule-engine"]);
-  // A heading in a shadow root that QualWeb fails and five others pass: a contradiction nobody explained yet.
+  // A heading in a shadow root that QualWeb fails and five others pass: a lead to look at, and no contradiction that a pass has to settle.
   const heading = await loep("contrast", [await ref("Kaart met gebreken")]);
-  assert.equal(heading.methods, "7 disagree");
-  assert.match((heading.disagree as string[])[0]!, /^failed: qualweb; passed: pixels, computed-style, chromium-backgrounds, axe-core, ibm$/);
-  assert.equal(observation(heading.id).result.agreement, "disagree");
+  assert.equal(heading.methods, "6 agree, 1 geen uitspraak");
+  assert.equal(heading.disagree, undefined);
+  assert.match(heading.byMethod as string, /\| qualweb failed$/);
+  assert.match(heading.leadNote as string, /aanwijzing en geen bewijs/);
+  assert.deepEqual((observation(heading.id).result as unknown as { leadFor: string[] }).leadFor, ["1.4.3"]);
   assert.ok(size(heading) < 900, `contrast printed ${size(heading)} characters`);
   // Where everybody agrees the print is what it was, plus one line. Alfa agrees here, so it carries no flag.
   await loep("open", ["/opinions.html"]);

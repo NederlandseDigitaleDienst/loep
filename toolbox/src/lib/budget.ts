@@ -130,8 +130,16 @@ export const MEASURED_USE: Record<string, { judge: [number, number, number]; ver
  */
 export const WALK_STATES = { included: 4, perState: 10 } as const;
 
-/** One command for each candidate of the walk-through: the judge rules on every one of them. */
+/** One command for each candidate: the judge rules on every one of them. */
 export const COMMANDS_PER_CANDIDATE = 1;
+
+/** A candidate with rows is on as many pages as its rows; from this many on, a part of the template shows the same on the rest. */
+const PAGES_PER_CANDIDATE = 3;
+
+/** How many looks the candidates of a criterion ask: one each, and for one with rows one per page its rows start on. */
+export function candidateLooks(candidates: { rows?: { pages: string[] }[] }[]): number {
+  return candidates.reduce((sum, { rows }) => sum + Math.min(PAGES_PER_CANDIDATE, Math.max(1, new Set((rows ?? []).map((row) => row.pages[0])).size)), 0);
+}
 
 /**
  * Page types plus states of the largest site in the measured runs (15 page types and 19 states).
@@ -177,7 +185,7 @@ export function walkBudget(floor: Budget, states: number): Budget {
   return within(floor.commands + WALK_STATES.perState * Math.max(0, states - WALK_STATES.included), floor, CEILINGS.walk);
 }
 
-/** A judge: the floor times what the criterion used before and the size of the site, plus one command per candidate and one per look at a document or at pages of it. */
+/** A judge: the floor times what the criterion used before and the size of the site, plus one command per look at a candidate and one per look at a document or at pages of it. */
 export function judgeBudget(floor: Budget, criterion: string, coverage: Coverage, candidates: number, documentLooks = 0): Budget {
   return within(floor.commands * useFactor("judge", criterion) * sizeFactor(coverage) + COMMANDS_PER_CANDIDATE * candidates + documentLooks, floor, CEILINGS.judge);
 }
