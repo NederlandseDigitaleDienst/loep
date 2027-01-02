@@ -1,6 +1,9 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { writeAtomic } from "./atomic.ts";
 import { NO_LOGIN, type Site } from "./backlog.ts";
+import { BANS_FILE, banRules, bansInNote, bansNl, type Bans } from "../lib/bans.ts";
+import { SEAL_INDEX } from "../lib/seal.ts";
 import { cliCall, procedureFile, stateDir, toolboxCli, workflowFile } from "./paths.ts";
 
 /*
@@ -28,6 +31,18 @@ export function writeBrief(slug: string, prompt: string): string {
 
 /** Where the regie finds a list with addresses of the person: a copy in her work folder. */
 export const listFile = (slug: string, which: "urls" | "chosen"): string => join(stateDir(), slug, which === "urls" ? "adressen.txt" : "gekozen.txt");
+
+/** What the person forbade on this site: the list, and every sentence of the note that forbids something. */
+export const bansOf = (site: Site): Bans => ({ version: 1, forbidden: [...new Set([...site.forbidden, ...bansInNote(site.note)])], neverPress: site.neverPress });
+
+/** Put the bans in the run, where every agent and every page loep opens gets them from. A sealed run stays as it is. */
+export function placeBans(site: Site, run: string): void {
+  const path = join(run, BANS_FILE);
+  const bans = bansOf(site);
+  if (existsSync(join(run, SEAL_INDEX)) || (!existsSync(path) && bans.forbidden.length + bans.neverPress.length === 0)) return;
+  const text = `${JSON.stringify(bans, null, 2)}\n`;
+  if (!existsSync(path) || readFileSync(path, "utf8") !== text) writeAtomic(path, text);
+}
 
 export interface RegieOptions {
   site: Site;
@@ -132,6 +147,8 @@ export function regiePrompt(options: RegieOptions): string {
   const previous = site.previous ?? previousEvaluation(run);
   if (previous !== null) lines.push(`- Eerder onderzoek van deze site: geef bij evaluate en bij merge --previous ${previous} mee, zodat een bevinding op dezelfde plek haar nummer houdt. Lezen kun je dat niet, en dat hoeft ook niet: loep leest het.`);
   if (site.note !== "") lines.push(`- Wat de gebruiker verder meegaf: ${site.note}`);
+  const bans = bansNl(banRules(bansOf(site), { url: site.url, maySend: site.sending.allow }));
+  if (bans !== "") lines.push("", bans, "", "loep geeft dit zelf door aan elke agent die je start.");
   if (options.resumeNl) {
     lines.push("");
     lines.push(`Deze run loopt al. ${options.resumeNl}`);

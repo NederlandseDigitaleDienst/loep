@@ -1,4 +1,5 @@
 import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { notAllowed } from "../lib/bans.ts";
 import { NOT_WALKED_NAME, SKIPPED_END } from "../lib/judged-on.ts";
 import { REPLAY_TASK_NL } from "../lib/recordings.ts";
 import { isFreeCommand } from "../session/free.ts";
@@ -545,7 +546,7 @@ function stateLinesFor(run: RunData, typeId: string, recipes: Record<string, Wal
     // A recipe is recorded on one page; on a page of another type its steps may not find their controls.
     const elsewhere = typeof start?.url === "string" && !type.pages.includes(start.url) ? ` Het recept is opgenomen op een pagina van een ander paginatype. Gaat de toestand hier niet open, open het onderdeel dan zelf${width === null ? "" : ` op ${width} pixels breed`} en bewaar de toestand (\`state save rondgang-<naam>\`).` : "";
     if (component.recipe) lines.push(`- \`${component.recipe}\`: ${component.descriptionNl.replace(/\.$/, "")}.${narrow}${elsewhere}`);
-    else lines.push(`- geen recept: ${component.descriptionNl.replace(/\.$/, "")}. ${component.notOpenedNl ?? ""} Probeer het zelf te openen.`);
+    else lines.push(`- geen recept: ${component.descriptionNl.replace(/\.$/, "")}. ${component.notOpenedNl ?? ""} ${notAllowed(component.notOpenedNl) ? "Open het ook zelf niet." : "Probeer het zelf te openen."}`);
   }
   for (const process of model.processes) {
     // A process belongs to the page type it ends on: the last page it goes to, or the page it starts on.

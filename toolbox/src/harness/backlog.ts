@@ -68,6 +68,10 @@ export interface Site {
   previous: string | null;
   /** Hosts no agent may open, for example a set that is held back for a final test. */
   neverOpen: string[];
+  /** What may not happen on the site, in the words of the person. Every agent hears it. */
+  forbidden: string[];
+  /** Words in the name of a link or button that nobody presses, neither an agent nor a script of loep. */
+  neverPress: string[];
   /** Where the test account logs in and in which role; the password never comes near this file. */
   login: LoginChoice;
   /** Agents at the same time in the phases with agents; the session process of a run allows one more. */
@@ -89,6 +93,14 @@ export interface Problem {
 const text = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
 const words = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string").map((entry) => entry.trim()).filter((entry) => entry !== "") : [];
+
+/** A list of bans, or one ban as a text. Anything else stops the reading: a ban loep skips with a warning is one nobody hears. */
+function bansIn(entry: Record<string, unknown>, key: "forbidden" | "never-press", slug: string): string[] {
+  const given = entry[key] ?? [];
+  const list: unknown[] = Array.isArray(given) ? given : [given];
+  if (!list.every((text) => typeof text === "string" && text.trim() !== "")) throw new Error(`site ${slug}: ${key} is geen lijst van teksten; zet elk verbod op een eigen regel, met een streepje ervoor en zo nodig tussen aanhalingstekens`);
+  return words(list);
+}
 
 /** The folder name of a site: its host without www, so the runs of a site sit together. */
 export function slugFor(url: string): string {
@@ -215,6 +227,8 @@ function toSite(raw: unknown, index: number, problems: Problem[]): Site {
     maxPages: maxPages !== null && Number.isInteger(maxPages) && maxPages >= 1 ? maxPages : null,
     previous: text(entry["previous"]) || null,
     neverOpen: words(entry["never-open"]),
+    forbidden: bansIn(entry, "forbidden", slug),
+    neverPress: bansIn(entry, "never-press", slug),
     login,
     atOnce: Number.isInteger(atOnce) && atOnce >= 1 ? atOnce : 2,
     navigationDelay: navigationDelay !== null && Number.isInteger(navigationDelay) && navigationDelay >= 0 ? navigationDelay : null,
@@ -277,6 +291,8 @@ export interface AddInput {
   /** The `evaluation.json` of an earlier audit, or the folder of that run. */
   previous?: string | undefined;
   neverOpen?: string[] | undefined;
+  forbidden?: string[] | undefined;
+  neverPress?: string[] | undefined;
   login?: LoginChoice | undefined;
   atOnce?: number | undefined;
   navigationDelay?: number | null | undefined;
@@ -337,6 +353,8 @@ export function addSite(path: string, input: AddInput): Site {
     ...files,
     maxPages,
     neverOpen: input.neverOpen ?? [],
+    forbidden: input.forbidden ?? [],
+    neverPress: input.neverPress ?? [],
     login: input.login ?? null,
     atOnce,
     navigationDelay: input.navigationDelay ?? null,
@@ -379,6 +397,8 @@ function toFileShape(site: Site): Record<string, unknown> {
     "max-pages": site.maxPages,
     previous: site.previous,
     "never-open": site.neverOpen,
+    forbidden: site.forbidden,
+    "never-press": site.neverPress,
     login: site.login,
     "at-once": site.atOnce,
     "navigation-delay": site.navigationDelay,

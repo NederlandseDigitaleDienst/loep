@@ -336,6 +336,8 @@ Wat je weglaat vraagt loep als je aan een terminal zit, ook of de site achter ee
   max-pages: null                # hoeveel pagina's loep hooguit zoekt; null is 200
   previous: null                 # evaluation.json van een eerder onderzoek van deze site
   never-open: []                 # hosts die geen agent mag openen
+  forbidden: []                  # wat op deze site niet mag, in je eigen woorden; elke agent krijgt het
+  never-press: []                # woorden in de naam van een link of knop waar niemand op drukt, ook loep zelf niet
   login:                         # waar en in welke rol een testaccount inlogt, geen, of null
     page: https://www.voorbeeld.nl/inloggen
     role: testgebruiker
@@ -345,6 +347,10 @@ Wat je weglaat vraagt loep als je aan een terminal zit, ook of de site achter ee
   vendor-tags: []
   note: ""
 ```
+
+**Wat niet mag** zet je onder `forbidden` (`--forbid`), één verbod per regel. loep legt het bij elke start vast in de run (`bans.json`) en zet het boven de opdracht van elke agent, van de verkenner tot de laatste verifieerder. De regie hoeft het niet door te geven. Een zin in `note` die iets verbiedt, gaat op dezelfde manier mee; de rest van `note` leest alleen de regie. Code kan zo'n zin niet lezen. Moet loep zelf ook van een knop afblijven, in de veegronde en bij het afspelen van recepten, zet dan een deel van de naam van die knop onder `never-press`.
+
+**Een chat** opent loep niet op een site waar niets verstuurd mag worden, want daarachter kan een medewerker zitten. Dat geldt ook zonder verbod. Het rapport noemt de chat dan als niet onderzocht. Op deze machine (localhost) en op een testomgeving waar versturen mag, opent loep een chat wel, tenzij `forbidden` het verbiedt.
 
 `loep add` heeft voor elk veld een optie, en maakt van een pad het volledige pad. Verander je de afbakening tijdens een run, bijvoorbeeld omdat de regie daarnaar vroeg, dan zoekt ze na `loep resume` de pagina's opnieuw. Na de verkenning is dat duur, want dan moet alles opnieuw.
 

@@ -25,6 +25,8 @@ import { RAISED_FONT_PX, textScaling, textSizes, zoomOnly, type TextGrowth } fro
 import { clearsWhenScrolledNl, targetSize } from "../instruments/target.ts";
 import { timeLimits } from "../instruments/timelimits.ts";
 import { timerNl } from "../lib/timelimits.ts";
+import { whyNotKey, whyNotPress } from "../browser/bans.ts";
+import { NOT_ALLOWED } from "../lib/bans.ts";
 import { isLogout, LOGOUT_REFUSED_NL, runLoginMark } from "../lib/login.ts";
 import { drawMarks, MARK_COLOURS, type Mark } from "./marks.ts";
 import { OriginBlocked } from "./blockade.ts";
@@ -205,10 +207,16 @@ function actionError(verb: string, error: Error): Error {
   return new Error(`${verb} lukt niet: ${message.split("\n")[0]}`, cause);
 }
 
+/** Say in words that a press is not allowed, before it is made. The page holds it back as well (`installBans`), and would then only seem to do nothing. */
+export function refuseBanned(whyNl: string | null): void {
+  if (whyNl !== null) throw new UsageError(`${NOT_ALLOWED}: ${whyNl}. loep drukt hier niet op. In een sitemodel leg je dit vast als onderdeel met "recipe": null, met deze reden in notOpenedNl`);
+}
+
 const click: Handler = async (context) => {
   // In a run with a login a control that logs out is never clicked: it would end the session for everybody after this.
   if (runLoginMark() && context.target && isLogout({ text: context.target.text })) throw new UsageError(LOGOUT_REFUSED_NL);
   const handle = await handleOrThrow(context);
+  refuseBanned(await whyNotPress(handle));
   return act(context, SETTLE_MS, () => handle.click({ timeout: ACTION_TIMEOUT_MS }).catch((error: Error) => Promise.reject(actionError("klikken", error))));
 };
 
@@ -230,6 +238,8 @@ async function pressTab(surface: Surface, name: string): Promise<void> {
 const key: Handler = async (context, args) => {
   const name = args[0] ?? "";
   if (!KEY_PATTERN.test(name)) throw new UsageError(`toets "${name}" is niet toegestaan; wel: Enter, Space, Escape, Tab, pijltoetsen (ArrowDown), Home, End, PageUp, PageDown, Backspace, Delete, F1-F12, een letter, cijfer of leesteken, met Shift+ Control+ Alt+ Meta+ ervoor`);
+  const presses = /^(?:\w+\+)*(Enter|Space)$/.exec(name)?.[1];
+  if (presses) refuseBanned(await whyNotKey(context.surface.page, presses === "Space" ? " " : "Enter"));
   return act(context, SETTLE_MS, () => scrollingAtOnce(context.surface, () => (/^(?:Shift\+)?Tab$/.test(name) ? pressTab(context.surface, name) : context.surface.page.keyboard.press(name))));
 };
 

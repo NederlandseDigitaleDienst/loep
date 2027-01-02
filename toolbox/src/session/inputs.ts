@@ -3,7 +3,8 @@ import { stateChanges as statesDiff } from "../instruments/change.ts";
 import { ensureHelpers } from "../instruments/methods/capsule.ts";
 import { undoneOnRelease } from "../lib/contradictions.ts";
 import { fillClipboard, pasteOutcome, pressPaste, readPasteField, watchPasteOn, type PasteWatched } from "../instruments/paste.ts";
-import { act, UsageError, type Context, type Handler } from "./commands.ts";
+import { whyNotPress } from "../browser/bans.ts";
+import { act, refuseBanned, UsageError, type Context, type Handler } from "./commands.ts";
 import { TEST_VALUES, testValuesForRun } from "./safety.ts";
 import { handleForRef } from "./surface.ts";
 import { isNotMeasured, measuredOr, orNotMeasured, type NotMeasured } from "../lib/not-measured.ts";
@@ -86,6 +87,7 @@ async function phase(context: Context, pauseMs: number, action: () => Promise<vo
 export const press: Handler = async (context, _args, options) => {
   const { page } = context.surface;
   const handle = await handleOf(context);
+  refuseBanned(await whyNotPress(handle));
   await leaveFieldFirst(page, handle);
   await handle.scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => undefined);
   // In the window of the document the element is in: that is where the pointer of that document is moved.

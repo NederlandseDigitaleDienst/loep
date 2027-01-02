@@ -6,6 +6,8 @@ import type { Browser, BrowserContext, Page } from "playwright";
 import { call } from "../browser/call.ts";
 import { confirmLogin, openContext, openTab, PAGE_LIMITS_MS, timeIsUp, tryPages, withPages } from "../browser/open.ts";
 import { firstLineOf, launchBrowser, loadPage, loadSampled, markRefused, PageBusy, refusedSoFar, retryOnce, settlePage, type WriteGuard } from "../browser/session.ts";
+import { whyNotAt } from "../browser/bans.ts";
+import { bansOfRun } from "../lib/bans.ts";
 import { isLogout, LoginExpired, runLoginMark, throwIfLoginExpired } from "../lib/login.ts";
 import { canonicalJson, sha256, sha256File, slugForUrl, writeJson } from "../lib/canonical.ts";
 import { RUN_FILES, writeEvidence } from "../lib/evidence-files.ts";
@@ -116,8 +118,8 @@ const laneNotes = {
   },
 };
 
-/** A control a run in which someone is logged in leaves alone on purpose: no gap, the same in every run. */
-const LEFT_ALONE = /: logt uit, niet bediend$/;
+/** A control a run in which someone is logged in, or one with bans, leaves alone on purpose: no gap, the same in every run. */
+const LEFT_ALONE = /: (?:logt uit|niet toegestaan), niet bediend$/;
 
 /** Whether what a unit noted lets a later sweep keep it: nothing skipped or failed, and every blocker closed. A unit with a gap is measured again, which may close it. */
 const notesClean = (notes: LaneNotes): boolean =>
@@ -1679,7 +1681,20 @@ async function statesRecorded(runDir: string, options: { fresh?: Fresh; atOnce?:
     });
   // In a run with a login a control that logs out is never activated: one click ends the session for every probe after it.
   const loggedIn = runLoginMark() !== null;
-  const logsOut = (page: string, trigger: Described): boolean => {
+  const bans = bansOfRun(runDir);
+  const pressBans = bans.chatNl === null && bans.neverPress.length === 0 ? null : [bans.chatNl, bans.neverPress];
+  /** The buttons of a page, each with why it may not be pressed (bans.ts). */
+  const triggersOn = async (page: Page): Promise<Described[]> => {
+    const triggers = await call<Described[]>(page, "triggers");
+    if (pressBans === null) return triggers;
+    const whys = await whyNotAt(page, triggers.map((trigger) => trigger.path));
+    return triggers.map((trigger, index) => ({ ...trigger, bannedNl: whys[index] ?? null }));
+  };
+  const leftAlone = (page: string, trigger: Described): boolean => {
+    if (trigger.bannedNl) {
+      lane().skipped.push({ page, step: `knop "${trigger.text.slice(0, 30)}": niet toegestaan, niet bediend` });
+      return true;
+    }
     if (!loggedIn || !isLogout({ text: trigger.text || String(trigger.ariaLabel ?? "") })) return false;
     lane().skipped.push({ page, step: `knop "${trigger.text.slice(0, 30)}": logt uit, niet bediend` });
     return true;
@@ -1697,7 +1712,7 @@ async function statesRecorded(runDir: string, options: { fresh?: Fresh; atOnce?:
     stateUnit.set(opener.base.id, opener.key && existsSync(stamp) ? unitKey(opener.key, await sha256File(stamp)) : null);
   }
   // What every unit depends on: the version of the sweep, where the run may send, the limits, whether someone is logged in, and the states a button can open.
-  const base = sha256(canonicalJson([UNITS_VERSION, SWEEP_STAMP_VERSION, stampWrites(writesForRun(runDir)), options.limits ?? {}, loggedIn, modelPartsOf(sweep)]));
+  const base = sha256(canonicalJson([UNITS_VERSION, SWEEP_STAMP_VERSION, stampWrites(writesForRun(runDir)), options.limits ?? {}, loggedIn, modelPartsOf(sweep), ...(pressBans === null ? [] : [pressBans])]));
   const earlier = !standsUnder(join(runDir, STATES_UNITS), options.fresh) ? null : await readStamp<UnitsFile>(join(runDir, STATES_UNITS));
   const earlierUnits = earlier !== null && earlier.version === UNITS_VERSION && earlier.base === base ? earlier.units : null;
   // What a sweep that stopped halfway sent, and what this one sends.
@@ -1758,7 +1773,7 @@ async function statesRecorded(runDir: string, options: { fresh?: Fresh; atOnce?:
               const formsDuringPage = formStep();
               const { triggers } = await withinTime(data.label, "formulieren", { triggers: [] as Described[], inPageForms: [] as FormErrorState[] }, async () => {
                 const page = await freshPage(context, data);
-                const triggersFound = await call<Described[]>(page, "triggers");
+                const triggersFound = await triggersOn(page);
                 const forms = await probeForms(page, { label: data.label, url: data.item.url, outDir: runDir, openedVia: null, socketMessagesBlocked: refusedInLane, restore: restore(context, data), claim: inPage.claim, onDone: (form) => formsDuringPage.done.push(form), onSend: (form) => formsDuringPage.sent.push(form) });
                 return { triggers: triggersFound, inPageForms: forms };
               });
@@ -1775,7 +1790,7 @@ async function statesRecorded(runDir: string, options: { fresh?: Fresh; atOnce?:
                 const key = `${trigger.tag}|${trigger.text.slice(0, 40)}|${trigger.ariaLabel}|${trigger.region}`;
                 if (seenTriggers.has(key)) continue;
                 seenTriggers.add(key);
-                if (logsOut(data.label, trigger)) continue;
+                if (leftAlone(data.label, trigger)) continue;
                 const inDialog = formClaims.probe();
                 // What the probe finished before the step ran out stays taken, and so does what it really sent; only the rest goes back (#723).
                 const formsDuring = formStep();
@@ -1799,13 +1814,13 @@ async function statesRecorded(runDir: string, options: { fresh?: Fresh; atOnce?:
             await onPage(`forms-smal:${data.item.slug}`, data, async (found) => {
               say("knoppen smal", index, run.pages.length, data.label);
               const triggers = await inWindow(data, "knoppen op een smal scherm", [] as Described[], async () => {
-                return call<Described[]>(await freshPage(mobile, data), "triggers");
+                return triggersOn(await freshPage(mobile, data));
               });
               for (const trigger of triggers) {
                 const key = `${trigger.tag}|${trigger.text.slice(0, 40)}|${trigger.ariaLabel}|${trigger.region}`;
                 if (seenTriggers.has(key)) continue;
                 seenTriggers.add(key);
-                if (logsOut(data.label, trigger)) continue;
+                if (leftAlone(data.label, trigger)) continue;
                 // A form in a dialog that only opens here is kept as the wide screen keeps it; one the wide screen already tried is claimed and not sent again.
                 const inDialog = formClaims.probe();
                 const formsDuring = formStep();
