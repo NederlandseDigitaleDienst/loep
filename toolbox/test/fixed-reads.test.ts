@@ -68,6 +68,8 @@ test("a fixed rule names one https origin, exact or with one free first label, a
   for (const form of ["ids", {}, { exact: { method: "retrieve" } }, { exact: {}, free: { ids: "numbers" } }, { exact: { method: "" }, free: { ids: "numbers" } }, { exact: { method: "retrieve" }, free: { ids: "text" } }, { exact: { ids: "1" }, free: { ids: "numbers" } }, { ...own.form, more: {} }]) {
     assert.match(fixedReadProblems({ ...own, form }, "regel").join(" "), /form noemt/, JSON.stringify(form));
   }
+  assert.deepEqual(fixedReadProblems({ ...own, form: { ...own.form, optional: ["ids"] } }, "regel"), []);
+  for (const optional of [[], ["method"], ["other"], "ids", [1]]) assert.match(fixedReadProblems({ ...own, form: { ...own.form, optional } }, "regel").join(" "), /optional noemt/, JSON.stringify(optional));
   assert.match(extraFixedReadProblems(own, "regel").join(" "), /niet voor de site zelf/);
   // A file with a rule that does not pass its checks stops loep: it never lets a request through.
   const dir = tempDir("loep-fixed-reads-");
