@@ -6,6 +6,7 @@ import type { Browser, Page } from "playwright";
 import { call } from "../src/browser/call.ts";
 import { INPAGE_PATH, launchBrowser, loadPage, newContext } from "../src/browser/session.ts";
 import { pageContrast, elementContrast } from "../src/instruments/contrast.ts";
+import { focusIndicatorOf } from "../src/instruments/focus.ts";
 import { tabWalk } from "../src/instruments/keyboard.ts";
 import { probeDownEvent } from "../src/instruments/pointer.ts";
 import { spacing, targetSize, type Target } from "../src/instruments/target.ts";
@@ -145,6 +146,72 @@ test("1.4.10: a page scrolls sideways only when something to read, see or operat
     const found = await report(kind);
     assert.deepEqual([found.horizontalScroll, found.scrollsToNothing, found.pastEdge?.map((element) => element.path.at(-1))], [true, undefined, ["#extra"]], kind);
   }
+});
+
+test("1.4.10: a page that holds its content still does not scroll sideways, and what it cuts off stays in the report", async () => {
+  type Part = { path: string[] }[];
+  const report = async (css: string, body = `<div style="width: 900px; text-align: right"><a href="#x" id="far">Ver weg</a></div>`) => {
+    const page = await show(`<style>${css}</style>${body}`, { width: 320, height: 600 });
+    const found = await call<{ horizontalScroll: boolean; scrollsToNothing?: true; pastEdge?: Part; cutOffPastEdge?: Part }>(page, "overflowReport");
+    // What a visitor can do: wheel sideways over the page.
+    await page.mouse.move(20, 16);
+    await page.mouse.wheel(300, 0);
+    await page.waitForTimeout(150);
+    const moved = await page.evaluate(() => window.scrollX + document.documentElement.scrollLeft + document.body.scrollLeft > 0);
+    await page.context().close();
+    const last = (parts?: Part): string | undefined => parts?.[0]?.path.at(-1);
+    assert.equal(found.horizontalScroll, moved, `the report agrees with the wheel: ${css}`);
+    return [found.horizontalScroll, last(found.pastEdge), last(found.cutOffPastEdge), found.scrollsToNothing];
+  };
+  const cut = [false, undefined, "#far", undefined];
+  const scrolls = [true, "#far", undefined, undefined];
+  for (const css of ["body { overflow-x: hidden; }", "html { overflow-x: hidden; }", "html { overflow-x: clip; }", "html, body { overflow-x: hidden; }", "html { overflow-y: scroll; } body { overflow-x: hidden; }"]) assert.deepEqual(await report(css), cut, css);
+  for (const css of ["", "html { overflow-y: scroll; }", "body { overflow-y: scroll; }", "html { overflow-x: auto; }", "html { overflow: hidden; } body { overflow-x: auto; }"]) assert.deepEqual(await report(css), scrolls, css || "nothing set");
+  assert.deepEqual(await report("body { overflow-x: hidden; }", `<div style="width: 900px; height: 20px; background: #eee"></div>`), [false, undefined, undefined, undefined], "nothing is lost");
+});
+
+test("1.4.10: a session says that a page cuts off instead of scrolling, and that only a script moves it", async () => {
+  await loep("open", ["/held-still.html?buttons"], { width: "320" });
+  const reflow = await loep("reflow");
+  assert.equal(reflow.horizontalScroll, false);
+  assert.match(JSON.stringify(reflow.cutOffPastEdge), /Stap 2/);
+  assert.match(String(reflow.cutOffNote), /schuift niet opzij.*knoppen/);
+  assert.match(String((await loep("scroll", ["css:#three"])).movedHeldStill), /^body \(opzij\).*alleen voor een script/);
+  // A box that a visitor can scroll is nothing to warn about.
+  await loep("open", ["/covered-targets.html"]);
+  assert.equal((await loep("scroll", ["bottom"])).movedHeldStill, undefined);
+});
+
+test("3.3.1: an empty required field is called invalid by the browser, and the site is not the one that says so", async () => {
+  await loep("open", ["/held-still.html"]);
+  const states = async (id: string) => {
+    const answer = await loep("ax", [`css:#${id}`]);
+    return [(answer.states as Record<string, unknown>).invalid, (answer.states as Record<string, unknown>).invalidBy, typeof answer.invalidNote];
+  };
+  assert.deepEqual(await states("star1"), ["true", "browser", "string"]);
+  // The site marks this one itself, before anybody typed: that stays a finding.
+  assert.deepEqual(await states("marked"), ["true", undefined, "undefined"]);
+  assert.deepEqual(await states("own"), ["true", undefined, "undefined"], "a message the site set itself");
+  assert.match(JSON.stringify(await loep("look")), /1 ster \[[^\]]*invalid=true, invalidBy=browser/);
+});
+
+test("1.4.11: a ring or a line that focus draws is the indicator, also when the surface changes with it", async () => {
+  const base = `button { margin: 20px; width: 86px; height: 48px; border: 2px solid #003282; border-radius: 24px; background: #fff; color: #003282; } button:focus { background: #fff0cc; outline: none; }`;
+  const ratio = async (css: string, text = "Ja"): Promise<number | null> => {
+    const page = await show(`<style>${base} ${css}</style><button id="b">${text}</button>`);
+    const dir = tempDir("loep-focus-ring-");
+    const found = await focusIndicatorOf(page, ["#b"], { focused: join(dir, "focused.png"), unfocused: join(dir, "unfocused.png") });
+    await page.context().close();
+    return found!.indicatorRatio;
+  };
+  const ring = (style: string): string => `button:focus { outline: ${style}; outline-offset: 1px; }`;
+  for (const css of [ring("2px solid #001f7a"), ring("2px dashed #001f7a"), ring("2px dotted #001f7a"), `button { width: 600px; height: 200px; } ${ring("2px solid #001f7a")}`, "button { border-radius: 0; } button:focus { box-shadow: inset 0 -3px #001f7a; }"]) assert.ok((await ratio(css))! > 10, css);
+  // What really falls short: no ring, a ring that is hard to see, and letters that change or move.
+  assert.equal(await ratio(""), 1.1);
+  assert.equal(await ratio(ring("2px solid #ffe08a")), 1.2);
+  assert.equal(await ratio(ring("2px solid #e0a000")), 2.2);
+  assert.equal(await ratio("button { width: auto; } button:focus { color: #700; }", "Alles weigeren"), 1.1);
+  assert.equal(await ratio("button { width: 130px; } button:focus { text-indent: 6px; }", "Alles weigeren"), 1.1);
 });
 
 test("2.5.2: what a field shows when it is left is not what the press on the next control does (#973)", async () => {

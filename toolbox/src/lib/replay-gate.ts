@@ -109,6 +109,7 @@ function overflowFacts(measured: Json): Fact[] {
   const lost = list(object(measured.underFixedLayers).lines).filter((line) => line.outcome === "lost");
   return [
     fact("pagina schuift opzij", measured.horizontalScroll === true, measured.horizontalScroll === true ? "ja" : "nee"),
+    fact("pagina kapt af wat voorbij de rand staat", "cutOffPastEdge" in measured, "cutOffPastEdge" in measured ? "ja" : "nee"),
     fact("onderdelen buiten beeld", offenders.length, names(offenders)),
     fact("tekst die onder een vaste laag blijft", lost.length, names(lost)),
     ...("textScaling" in measured ? [fact("tekst die niet tot 200 procent groeit", list(scaling.byNeither).length, names(list(scaling.byNeither)))] : []),

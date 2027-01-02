@@ -68,8 +68,12 @@ import type { Blocker, Postcondition } from "./sitemodel.ts";
  * the skip links it starts with point, a state which text came up outside a live region, and a player is no longer stopped before its button is tried.
  * 28: text, a control or a drawing that something fixed or sticky lies over is measured for contrast without that layer (1.4.3, 1.4.11),
  * and what is said by itself also names a live region that comes into the page with its text (`spokenByItself.revealed`, 4.1.3).
+ * 30: a page that holds its content still (`overflow-x` hidden or clip) no longer counts as one that scrolls sideways; what stands
+ * past its edge is in `cutOffPastEdge` (1.4.10, 1.4.4, 1.4.12). A ring or a line that focus draws counts as the indicator, also when
+ * the surface of the element changes with it (1.4.11), and a control that only the browser calls invalid says so (`invalidBy`, 3.3.1).
+ * 29 is left out: another proposal that was open at the same time has it.
  */
-export const SWEEP_STAMP_VERSION = 28;
+export const SWEEP_STAMP_VERSION = 30;
 
 /**
  * How the content of a page is read for its stamp. Raise when that changes: an older hash can then never match,
