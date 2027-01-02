@@ -36,7 +36,7 @@ import { METHODS } from "../instruments/methods/registry.ts";
 import type { Gate } from "./gate.ts";
 import { refuseWhileSealed } from "./verify.ts";
 import { readEvaluation, writeEvaluation } from "./sign.ts";
-import { mergeInto } from "./merge.ts";
+import { mergeInto, mergeLineNl } from "./merge.ts";
 import { summaryInto, summaryLineNl } from "./summarize.ts";
 import { weighInto, weighingLineNl } from "./weigh.ts";
 import { neededDocuments } from "../lib/exemption.ts";
@@ -483,7 +483,7 @@ export async function evaluate(options: EvaluateOptions): Promise<Evaluation> {
   await refuseWhileSealed(options.run, "evaluation.json");
   // Findings about the same place become one defect; the findings themselves stay as they are.
   const merged = await mergeInto(options.run, evaluation, earlier);
-  process.stderr.write(`${merged.defects} gebreken uit ${merged.findings} bevindingen\n`);
+  process.stderr.write(`${merged.defects} gebreken uit ${merged.findings} bevindingen\n${merged.findings > 0 ? `${mergeLineNl(merged)}\n` : ""}`);
   // A weighing that was validated against exactly these defects sets their severity; without one the judges' stands.
   const weighed = await weighInto(options.run, evaluation);
   if (weighed.findings > 0) process.stderr.write(`${weighingLineNl(weighed)}\n`);

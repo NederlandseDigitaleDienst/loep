@@ -346,7 +346,7 @@ test("the finishing round: a band while nobody knows, a number once the tasks sa
   assert.match(estimateTextNl(finished, finished.run), /^afmaakronde +0 s +klaar, niet nodig: geen criterium bleef open door het onderzoek zelf$/m);
 });
 
-test("the weighing: a band before the evaluation, the findings once it is there, measured once its agent answered; the merge proposal only when it was done", () => {
+test("the weighing: a band before the evaluation, the findings once it is there, measured once its agent answered; the second step of the grouping once there are pairs for it", () => {
   const steps: ManifestStep[] = [
     { command: "inventory", startedAt: at(0), at: at(1), seconds: 60 },
     { command: "gate", startedAt: at(30), at: at(31), seconds: 60, sufficient: true },
@@ -354,8 +354,8 @@ test("the weighing: a band before the evaluation, the findings once it is there,
   const run = makeRun({ baseUrl: "https://voorbeeld.example/", templates: ["a"], sample: 1, pageTypes: 1, tasks: { walks: 1, criteria: 2 }, steps });
   const before = estimateRun(run);
   assert.deepEqual([row(before, "weighing").status, row(before, "weighing").bandSeconds], ["todo", [0, 360]]);
-  assert.ok(!before.rows.some((entry) => entry.id === "merge"), "nobody proposed to merge: no row");
-  assert.ok(before.notCoveredNl.some((line) => line.startsWith("het voorstel tot samenvoegen")), "and the explanation says it is not counted");
+  assert.ok(!before.rows.some((entry) => entry.id === "merge"), "nobody knows yet whether there is anything to merge: no row");
+  assert.ok(before.notCoveredNl.some((line) => line.startsWith("het samenvoegen, de agent")), "and the explanation says it is not counted");
 
   // The evaluation is there with 15 findings and set out the task of the weighing; its agent has not answered yet.
   const evaluated = [...steps, { command: "evaluate", startedAt: at(80), at: at(81), seconds: 60 }];
@@ -373,6 +373,11 @@ test("the weighing: a band before the evaluation, the findings once it is there,
   assert.match(estimateTextNl(before, before.run), /^afmaakronde .*\nweging \(één agent\) .*\nrapport /m, "between the finishing round and the report");
   assert.match(text, /^De weging is gerekend als een aanloop van 60 seconden .* Dat rust op één meting: 15 bevindingen in 97 seconden/m);
 
+  // `evaluate` found pairs for the second step of the grouping: it is still to come, until the weighing was done without it.
+  const before15 = JSON.parse(readFileSync(join(run, "evaluation.json"), "utf8")) as object;
+  writeFileSync(join(run, "evaluation.json"), JSON.stringify({ ...before15, merge: { proposal: { status: "not-run", pairs: 5 } } }));
+  assert.equal(row(estimateRun(run), "merge").status, "todo");
+
   // The agent answered: check-weigh stamped its answer 97 seconds after the evaluation, and weigh took it in.
   mkdirSync(join(run, "verdicts"), { recursive: true });
   writeFileSync(join(run, "verdicts", "weging.json"), "{}");
@@ -381,6 +386,7 @@ test("the weighing: a band before the evaluation, the findings once it is there,
   const weighed = estimateRun(run);
   assert.deepEqual([row(weighed, "weighing").status, row(weighed, "weighing").measuredSeconds, row(weighed, "weighing").remainingSeconds], ["done", 97, 0]);
   assert.equal(weighed.totals.finished, true);
+  assert.ok(!weighed.rows.some((entry) => entry.id === "merge"), "the weighing went on without it");
   assert.match(estimateTextNl(weighed, weighed.run), /^weging \(één agent\) +2 min +2 min +klaar$/m);
 
   // Someone had the findings merged first: that agent answered 2 minutes after the evaluation, and merge set out the weighing again.
@@ -391,7 +397,7 @@ test("the weighing: a band before the evaluation, the findings once it is there,
   const merged = estimateRun(run);
   assert.deepEqual(merged.rows.map((entry) => entry.id).slice(-4), ["merge", "weighing", "report", "between"]);
   assert.deepEqual([row(merged, "merge").status, row(merged, "merge").measuredSeconds, row(merged, "weighing").measuredSeconds], ["done", 120, 90]);
-  assert.ok(!merged.notCoveredNl.some((line) => line.startsWith("het voorstel tot samenvoegen")));
+  assert.ok(!merged.notCoveredNl.some((line) => line.startsWith("het samenvoegen, de agent")));
   assert.equal(merged.tokens.byRole.merge.agents, 1);
   assert.match(estimateTextNl(merged, merged.run), /Per rol, in miljoenen: .*weging 0,1, samenvoegen 0,1, stand/);
 

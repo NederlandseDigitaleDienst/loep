@@ -1192,7 +1192,7 @@ test("with defects the report has a card per defect, with the other findings of 
   // A criterion names the defect behind each of its findings once.
   for (const id of ["3.3.2", "4.1.2"]) assert.ok(chapterOf(markdown, "Uitkomst per criterium").split("\n").find((line) => line.includes(`"sc-${id}"`))!.includes(`(#${joined.id})`));
   assert.ok(markdown.includes("### Gebreken per pagina"));
-  assert.ok(markdown.includes("De tweede stap, waarin een taalmodel voorstelt wat verder bij elkaar hoort, is niet uitgevoerd."));
+  assert.ok(markdown.includes("de tweede stap, waarin een taalmodel nakijkt wat verder bij elkaar hoort, is niet uitgevoerd."));
   const anchors = [...markdown.matchAll(/<a id="([^"]+)"><\/a>/g)].map((match) => match[1]!);
   assert.equal(new Set(anchors).size, anchors.length);
 });
