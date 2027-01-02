@@ -19,6 +19,8 @@ const TOGETHER_DPI = 72;
 const TOGETHER_TAG_LINES = 60;
 const TOGETHER_TEXT = 1500;
 const BETWEEN = 12;
+/** How many documents `document <label> <label>` reads at once. */
+const DOCUMENTS_AT_ONCE = 4;
 const NO_OFFICE_PICTURE = "geen beeld: van een kantoorbestand wordt geen pagina getekend";
 
 /** The parts of text.txt that belong to one page, slide or sheet. Only a heading loep wrote starts a part, not a line of the document that begins with "=== "; the alternatives of the whole document are a part of their own and belong to no page. */
@@ -104,6 +106,14 @@ async function onOneSheet(pictures: string[], to: string): Promise<void> {
  * stored in the run; nothing is fetched and no page of the session is touched.
  */
 export async function documentOutcome(runDir: string, args: string[], options: Options, images: Images): Promise<Outcome> {
+  // A site with twenty documents asks twenty looks of every agent: the facts of a few fit in one answer.
+  if (args.length > 1) {
+    if (options.page !== undefined || options.tags === true) throw new UsageError("--page en --tags gaan over één document: geef dan één label");
+    if (args.length > DOCUMENTS_AT_ONCE) throw new UsageError(`document leest hooguit ${DOCUMENTS_AT_ONCE} documenten tegelijk`);
+    const each: Outcome[] = [];
+    for (const label of args) each.push(await documentOutcome(runDir, [label], options, images));
+    return { result: { documents: each.map((outcome) => outcome.result) }, print: { documents: each.map((outcome) => outcome.print) } };
+  }
   const samplePath = join(runDir, "sample.json");
   const chosen = existsSync(samplePath) ? ((await readJson<{ documents?: SampleDocument[] }>(samplePath)).documents ?? []) : [];
   const all = loadDocuments(runDir, chosen);

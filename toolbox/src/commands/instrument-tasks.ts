@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { EXTENSION, extensionsOf, finishBudget, judgeBudget, verifyBudget, walkBudget, type Coverage } from "../lib/budget.ts";
 import { canonicalJson, pageLabels, readJson, sha256, sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
-import { exemptDocumentsOf, failsOnlyOnExempt, pointsWithoutExempt, type ExemptDocuments } from "../lib/exemption.ts";
+import { asksForTheRest, exemptDocumentsOf, failsOnlyOnExempt, pointsWithoutExempt, type ExemptDocuments } from "../lib/exemption.ts";
 import { buildDossier, statesWith } from "../lib/dossier.ts";
 import { sideFilesOf } from "../lib/extractors.ts";
 import { dossierReads, nameOf, readsOfSession, requiredParts, unreadPartsProblems } from "../lib/dossier-view.ts";
@@ -34,6 +34,12 @@ export function engineRulesNl(dossier: { evidence?: unknown }): string {
     ? `In dit dossier heeft geen regel \`failed\`: laat \`engineRules\` in elke waarneming weg. ${others}`
     : `In dit dossier ${failed.length === 1 ? "is dat" : "zijn dat"} alleen ${failed.map((rule) => `\`${rule}\``).join(", ")}. ${others}`;
 }
+/** The line of the task about the rulings on the documents, which ends the line before it in the template: a run without documents has nothing of it. */
+const documentRulingsLine = (evidence: unknown, session: string, round: Round): string => {
+  const text = documentRulingsNl((evidence ?? {}) as Record<string, unknown>, session, round);
+  return text === "" ? "" : `\n${text}`;
+};
+const evidenceOfFile = (runDir: string, path: string): Record<string, unknown> => (JSON.parse(readFileSync(join(runDir, path), "utf8")) as { evidence?: Record<string, unknown> }).evidence ?? {};
 const engineRulesOfFile = (runDir: string, path: string): string => engineRulesNl(JSON.parse(readFileSync(join(runDir, path), "utf8")) as Record<string, unknown>);
 import { type Manifest, stepStart, writeManifest } from "../lib/manifest.ts";
 import { loadAllProcedures, type Procedure } from "../lib/procedures.ts";
@@ -41,6 +47,7 @@ import { fill, readTemplate } from "../lib/templates.ts";
 import { imagesNotSeen, imagesNotSeenIn, imagesNotSeenNl, IMAGES_NOT_SEEN_PROBLEM_NL } from "../lib/images-not-seen.ts";
 import { endOf, loginExpiredNl, readBlockades, siteGivenUpNl, siteOutageNl, sitePauseNl, siteRefusalNl } from "../session/blockade.ts";
 import { loadRun, type RunData } from "../lib/rundata.ts";
+import { documentRulingProblems, documentRulingsNl, documentsToRuleOn } from "../lib/document-rulings.ts";
 import { dossierContradictions } from "../lib/contradictions.ts";
 import { pagesWithMeasurements } from "../lib/row-nature.ts";
 import {
@@ -126,6 +133,9 @@ export const BUDGETS = {
     return { commands: Math.round(this.judge.commands * FINISH_FACTOR), minutes: Math.round(this.judge.minutes * FINISH_FACTOR) };
   },
 };
+
+/** How many documents an agent has to look at for this criterion. */
+const documentLooks = (evidence: Record<string, unknown>): number => documentsToRuleOn(evidence).filter(({ nothingNl }) => nothingNl === undefined).length;
 
 /** The rounds that write a verdict: the judge, the verifier (the final verdict) and the finishing round. */
 export const ROUNDS = ["judge", "final", "finish"] as const;
@@ -1524,13 +1534,13 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
     // What a part of the dossier holds too much of to show in it, such as every row of the language of the blocks.
     for (const file of sideFilesOf(dossier)) await writeJson(join(runDir, file.path), file.content);
     const judgeSession = earlier?.judge.session ?? SESSION_BASE.judges(procedure.id);
-    const judgeLimits = judgeBudget(BUDGETS.judge, procedure.id, coverage.get(procedure.id)!, judgeCandidates.length, Math.ceil([...documentPagesToSee(dossier.evidence as Record<string, unknown>).values()].reduce((sum, pages) => sum + pages.length, 0) / PAGES_AT_ONCE));
+    const judgeLimits = judgeBudget(BUDGETS.judge, procedure.id, coverage.get(procedure.id)!, judgeCandidates.length, documentLooks(dossier.evidence as Record<string, unknown>) + Math.ceil([...documentPagesToSee(dossier.evidence as Record<string, unknown>).values()].reduce((sum, pages) => sum + pages.length, 0) / PAGES_AT_ONCE));
     const judge: InstrumentTask["judge"] = { prompt: TASK_FILES.judges(procedure.id), output: join("verdicts", procedure.id, "oordeel.json"), candidates: join(dir, "kandidaten.json"), session: judgeSession, maxCommands: judgeLimits.commands, maxMinutes: judgeLimits.minutes, basisSha256, ...raisesOf(earlier?.judge) };
     await writeJson(join(runDir, judge.candidates), judgeCandidates);
     const shared = { ...base, id: criterion.id, title: criterion.titleNl, level: criterion.level, dossier: join(absoluteRun, dossierPath), dossierParts: dossierPartsNl(dossier), engineRules: engineRulesNl(dossier), gate: join(absoluteRun, "gate.json"), procedure: procedure.body };
     const writeJudge = async (): Promise<void> => writeFileAtomic(
       join(runDir, judge.prompt),
-      fill(templates.beoordeel, { ...shared, writes: writesNlFor(judge), session: judge.session, workDir: await makeWorkDir(runDir, judge.session), workName: judge.session, maxCommands: String(judge.maxCommands), maxMinutes: String(judge.maxMinutes), candidates: join(absoluteRun, judge.candidates), notWalked: join(absoluteRun, NOT_WALKED), output: join(absoluteRun, judge.output), check: cliCall(cli, "check-verdict", "--run", absoluteRun, "--criterion", criterion.id, "--round", "judge") }),
+      fill(templates.beoordeel, { ...shared, writes: writesNlFor(judge), documentRulings: documentRulingsLine(dossier.evidence, judge.session, "judge"), session: judge.session, workDir: await makeWorkDir(runDir, judge.session), workName: judge.session, maxCommands: String(judge.maxCommands), maxMinutes: String(judge.maxMinutes), candidates: join(absoluteRun, judge.candidates), notWalked: join(absoluteRun, NOT_WALKED), output: join(absoluteRun, judge.output), check: cliCall(cli, "check-verdict", "--run", absoluteRun, "--criterion", criterion.id, "--round", "judge") }),
     );
     const task: InstrumentTask = { criterion: criterion.id, titleNl: criterion.titleNl, procedureVersion: procedure.version, procedureSha256: procedure.sha256, dossier: dossierPath, dossierSha256, passCommands: procedure.passCommands, ...(Object.keys(procedure.failCommands).length > 0 ? { failCommands: procedure.failCommands } : {}), decisiveCommands: procedure.decisiveCommands, recommendationRules: procedure.recommendationRules, ...(procedure.passExplains.length > 0 ? { passExplains: procedure.passExplains } : {}), judge, verify: null };
     await writeJudge();
@@ -1566,7 +1576,7 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
       }
       const maxCommands = budget.base + budget.perFinding * verdict.findings.length + budget.perDismissedCandidate * Math.max(0, dismissed) + (verdict.outcome === "failed" ? 0 : budget.afterPass);
       // What there is to reproduce is the floor; what the criterion used before and the size of the site come on top.
-      const verifyLimits = verifyBudget({ commands: maxCommands, minutes: budget.minutes }, task.criterion, coverage.get(task.criterion)!);
+      const verifyLimits = verifyBudget({ commands: maxCommands, minutes: budget.minutes }, task.criterion, coverage.get(task.criterion)!, documentLooks(evidenceOfFile(runDir, task.dossier)));
       const verify: NonNullable<InstrumentTask["verify"]> = { prompt: TASK_FILES.verifiers(task.criterion), output: join("verdicts", task.criterion, "final.json"), candidates: join(dir, "kandidaten-verificatie.json"), session: was?.verify?.session ?? SESSION_BASE.verifiers(task.criterion), maxCommands: verifyLimits.commands, maxMinutes: verifyLimits.minutes, basisSha256, ...raisesOf(was?.verify) };
       await writeJson(join(runDir, verify.candidates), candidates);
       const writeVerify = async (): Promise<void> => writeFileAtomic(
@@ -1581,6 +1591,7 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
           dossier: join(absoluteRun, task.dossier),
           dossierParts: dossierPartsOfFile(runDir, task.dossier),
           engineRules: engineRulesOfFile(runDir, task.dossier),
+          documentRulings: documentRulingsLine(evidenceOfFile(runDir, task.dossier), verify.session, "final"),
           writes: writesNlFor(verify),
           procedure: procedure.body,
           session: verify.session,
@@ -1691,6 +1702,7 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
           dossier: join(absoluteRun, task.dossier),
           dossierParts: dossierPartsOfFile(runDir, task.dossier),
           engineRules: engineRulesOfFile(runDir, task.dossier),
+          documentRulings: documentRulingsLine(evidenceOfFile(runDir, task.dossier), finish.session, "finish"),
           writes: writesNlFor(finish),
           procedure: procedure.body,
           session: finish.session,
@@ -2175,9 +2187,12 @@ async function ruleProblems(runDir: string, task: InstrumentTask, round: Round, 
       ...(cannotReceive ? { cannotReceive } : {}),
     });
   }
+  // Said together with the rest, so a judge that left documents out hears it in the first refusal.
+  const finishing = round === "finish" ? { openPoints: task.finish!.points, exempt: exemptDocumentsOf(runDir), before: (await standingVerdict(runDir, task, observations)).verdict } : {};
+  problems.push(...documentRulingProblems(verdict, dossier.evidence, observations.records, { session: part.session, ...finishing }));
   problems.push(...decisionRuleProblems(verdict, procedureOfTask(runDir, part.prompt).procedureText), ...budgetPointProblems(runDir, verdict, part.session));
   // Read only once the verdict has its form: it walks the findings and what they cite.
-  if (problems.length === 0) problems.push(...frameFocusProblems(verdict, dossier.legend, observations.records), ...notLoadedProblems(verdict, dossier.legend, observations.records), ...documentPageProblems(verdict, dossier.evidence, observations.records, part.session));
+  if (problems.length === 0) problems.push(...frameFocusProblems(verdict, dossier.legend, observations.records), ...notLoadedProblems(verdict, dossier.legend, observations.records), ...documentPageProblems(verdict, dossier.evidence, observations.records, part.session, finishing.openPoints && asksForTheRest(finishing.openPoints) ? finishing.exempt : undefined));
   return problems;
 }
 
