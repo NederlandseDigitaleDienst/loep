@@ -2,6 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { REGIE_USAGE_FILE } from "../lib/agent-usage.ts";
 import { AGENT_LOGS_DIR } from "./agent-log.ts";
 import { isFenceNote } from "./fence/relay.ts";
 import { signalGroup } from "./process.ts";
@@ -159,7 +160,7 @@ export function runSnapshot(run: string): string {
  * What the run wrote: a new answer, observation or screenshot counts, a file that is written again
  * with the same length does not. The manifest counts without its step log: a step that came by is no
  * growth, a purpose that changed is (#741). The logs of the agents do not count either: every agent
- * writes one, also an agent that came back with nothing.
+ * writes one, also an agent that came back with nothing, and so does every turn of the regie.
  */
 function written(run: string): string {
   const entries: string[] = [];
@@ -169,7 +170,8 @@ function written(run: string): string {
       const name = `${prefix}${entry.name}`;
       if (entry.isDirectory()) {
         if (name !== AGENT_LOGS_DIR) walk(path, `${name}/`);
-      } else if (name === "manifest.json") entries.push(`${name}\u0000${manifestWithoutSteps(path)}`);
+      } else if (name === REGIE_USAGE_FILE) continue;
+      else if (name === "manifest.json") entries.push(`${name}\u0000${manifestWithoutSteps(path)}`);
       else entries.push(`${name}\u0000${String(statSync(path).size)}`);
     }
   };

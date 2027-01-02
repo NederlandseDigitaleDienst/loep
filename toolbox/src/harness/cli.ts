@@ -13,7 +13,8 @@ import { bytesUnder, runDataDir } from "./opencode-data.ts";
 import { BACKENDS, choiceNl, choiceProblemNl, DEFAULT_AGENT, notReadyNl, sameChoice, toChoice, unusableNl, type Backend, type Choice, type RawChoice } from "./backend.ts";
 import { addSite, NO_LOGIN, readBacklog, siteChoice, type LoginChoice, type Site } from "./backlog.ts";
 import { choiceCheck, doctor, doctorTextNl, freeFloorGb, freeGb, runChecks } from "./doctor.ts";
-import { keyVerdictNl, metingHome, metingSet, prepareBacklog, silent } from "./meting.ts";
+import { submitSheets, submittedNl } from "./submit-sheets.ts";
+import { keyVerdictNl, metingCollection, metingHome, metingSet, prepareBacklog, silent } from "./meting.ts";
 import { backlogPath, cliArgs, homeDir, reportsDir, siteDir, stateDir, statePath, toolboxCli } from "./paths.ts";
 import { commandNl, commandStatusNl, quotedNl, vetCommand } from "./question.ts";
 import { lastWords, readTranscript } from "./run.ts";
@@ -105,6 +106,9 @@ eigenaren. Vereist een draaiende testsite: just testsite, of voor --set lastig: 
   --agent, --model, --command, --pass-env, --images
                 Waarop testwebsites draaien die nog niet in de backlog van de meting staan. Zonder deze
                 opties is dat wat loep setup bewaarde. Wat al in die backlog staat, verandert niet
+
+Staat in de map van de meting een kloon van de verzameling van meetbladen (meting/meetbladen), dan
+stuurt loep het meetblad van elke afgeronde meting daar vanzelf in. Zonder die kloon gaat er niets weg.
 `;
 
 const OPTIONS = {
@@ -1169,6 +1173,8 @@ async function main(argv: string[]): Promise<void> {
         return choice;
       };
       const { fixtures, recipe } = metingSet(values.set, values.only);
+      // Before the home changes: it is the folder of the meting as a person sees it.
+      const collection = metingCollection();
       process.env["LOEP_HOME"] = metingHome();
       const silence = await silent(fixtures);
       if (silence.length > 0) {
@@ -1205,6 +1211,15 @@ async function main(argv: string[]): Promise<void> {
         if (verdict !== null) {
           process.stdout.write(`${slug}: ${verdict.linesNl.join(" ")}\n`);
           if (verdict.deviates) process.exitCode = 1;
+        }
+        // Only a run that is done: another verdict would make another sheet of it. A sheet that cannot be sent is
+        // said and does not fail the measurement, and the next one sends it along.
+        if (collection !== null && run !== null && state !== null && siteState(state, slug).phase === "klaar") {
+          try {
+            process.stdout.write(`${slug}: ${submittedNl(submitSheets({ collection, run }))}\n`);
+          } catch (error) {
+            process.stdout.write(`${slug}: het meetblad is niet ingestuurd: ${error instanceof Error ? error.message : String(error)}\n`);
+          }
         }
       }
       return;

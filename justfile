@@ -224,6 +224,11 @@ diff vorige nieuwe uit:
 calibrate *flags:
     {{cli}} dev calibrate {{flags}}
 
+# Stuur de meetbladen van onze eigen metingen in: trekt de kloon van de verzameling bij, schrijft de meetbladen erin, draait haar controle en pusht. Met --run <map van een onderzoek> of --under <map met onderzoeken>, en --collection <kloon> als die niet in de map van de meting staat. Alleen voor wie loep zelf meet; zie docs/harnas.md
+[no-cd]
+submit-sheets *flags:
+    node {{toolbox}}/scripts/submit-sheets.ts {{flags}}
+
 # Maak het regelregister: per regel van elke regelset wat de ijkmeting en afgeronde onderzoeken erover zeggen. Met --runs <bestand> een lijst mappen van afgeronde onderzoeken, één per regel; zonder alleen de ijkmeting. Geen stap van een onderzoek en niets leest het; de uitkomst komt in validatie/regelregister/<datum>
 rule-register *flags:
     node {{toolbox}}/scripts/rule-register.ts {{flags}}
