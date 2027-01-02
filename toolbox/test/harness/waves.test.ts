@@ -112,7 +112,7 @@ test("een agent die een antwoord geeft levert het antwoord", async () => {
 test("na het einde van een agent stopt loep de sessies die hij open liet, ook als hij geen antwoord gaf (#972)", async () => {
   const run = tempDir("waves-release-");
   const socket = join(run, "sessie.sock");
-  const asked: { op: string; owner?: string }[] = [];
+  const asked: { op: string; owner?: string; modelOutage?: boolean }[] = [];
   const server = createServer((connection) => {
     connection.on("data", (chunk) => {
       asked.push(JSON.parse(String(chunk)) as { op: string });
@@ -125,13 +125,17 @@ test("na het einde van een agent stopt loep de sessies die hij open liet, ook al
   try {
     const good = fakeClaude(`echo "$LOEP_AGENT" > '${run}/owner'\nprintf '%s\\n' '{"type":"result","result":"klaar"}'`);
     await withPath(good, async () => runAgent(CLAUDE, "vraag", { label: "judges 3.2.4" }, good, run, (line) => lines.push(line)));
-    assert.deepEqual(asked, [{ op: "release", owner: readFileSync(join(run, "owner"), "utf8").trim() }]);
+    assert.deepEqual(asked, [{ op: "release", owner: readFileSync(join(run, "owner"), "utf8").trim(), modelOutage: false }]);
     assert.match(asked[0]!.owner!, new RegExp(`^${process.pid}:`));
     assert.deepEqual(lines, ["judges 3.2.4: sessie b-324 stond nog open en is gestopt"]);
     const bad = fakeClaude("exit 1");
     await assert.rejects(withPath(bad, async () => runAgent(CLAUDE, "vraag", {}, bad, run)));
     assert.equal(asked.length, 2);
     assert.notEqual(asked[1]!.owner, asked[0]!.owner, "every start is an agent of its own");
+    assert.equal(asked[1]!.modelOutage, false, "an agent that just ends says nothing about the model");
+    const down = fakeClaude(`printf '%s\\n' '{"type":"result","is_error":true,"api_error_status":502,"result":"weg"}'\nexit 1`);
+    await assert.rejects(withPath(down, async () => runAgent(CLAUDE, "vraag", {}, down, run)));
+    assert.equal(asked[2]!.modelOutage, true, "the session hears that its agent lost the model");
   } finally {
     server.close();
   }

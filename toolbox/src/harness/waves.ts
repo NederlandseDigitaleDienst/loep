@@ -5,7 +5,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from "node:pat
 import { AGENTS_LOG, recordJudgedOn } from "../lib/judged-on.ts";
 import { OWNER_ENV, ownerOfAgent, releaseSessionsOf } from "../session/client.ts";
 import { agentArgs, choiceNl, dataHomeFor, finalTextOf, gateFor, isClaude, notReadyNl, programOf, regieEnvOf, sameChoice, secretValues, streamErrorsOf, toChoice, toolsUsed, type Choice, type RawChoice } from "./backend.ts";
-import { ownFailureAnswerNl, ownFailureOf } from "./agent-errors.ts";
+import { outageOf, ownFailureAnswerNl, ownFailureOf } from "./agent-errors.ts";
 import { AGENT_LOGS_DIR, agentLogIn, openAgentLog, type AgentLog } from "./agent-log.ts";
 import { fence, fenceNl, type Fence } from "./fence/fence.ts";
 import { isFenceNote } from "./fence/relay.ts";
@@ -207,6 +207,8 @@ interface Ended {
   code: number | null;
   last: string;
   busy: boolean;
+  /** Whether its model stopped answering halfway: then its session says nothing about the task. */
+  outage: boolean;
   /** Why the agent stopped through a fault of its own, such as a context that ran full, or null (#915). */
   own: string | null;
 }
@@ -228,12 +230,12 @@ export async function runAgent(choice: Choice, prompt: string, options: AgentOpt
     await gateFor(choice);
     // startAgent puts the process in `live` before it returns.
     const owner = ownerOfAgent(randomUUID());
-    let ended: Ended;
+    let ended: Ended | null = null;
     try {
       ended = await startAgent(choice, prompt, options, cwd, run, owner);
     } finally {
       // An agent that is gone cannot stop its session, and the next agent needs the place (#972).
-      const left = await releaseSessionsOf(options.sessionsIn ?? run, owner);
+      const left = await releaseSessionsOf(options.sessionsIn ?? run, owner, ended?.outage === true);
       if (left.length > 0) log(`${options.label ?? "agent"}: sessie ${left.join(", ")} stond nog open en is gestopt`);
     }
     // A context that ran full or a limit of turns is the agent, not the model: an attempt without a result (#915).
@@ -339,7 +341,7 @@ function startAgent(choice: Choice, prompt: string, options: AgentOptions, cwd: 
       if (unplaced !== null) return reject(unplaced);
       const answer = finalTextOf(choice.agent, out);
       const last = redact(err.trim().split("\n").findLast((line) => !isFenceNote(line)) ?? "", secretValues(choice));
-      resolve({ answer, code, last, busy: (answer === null || code !== 0) && stoppedOnBusyDatabase(choice, out, err), own: ownFailureOf(choice.agent, out, code) });
+      resolve({ answer, code, last, busy: (answer === null || code !== 0) && stoppedOnBusyDatabase(choice, out, err), own: ownFailureOf(choice.agent, out, code), outage: outageOf(choice.agent, out) !== null });
     });
   });
 }

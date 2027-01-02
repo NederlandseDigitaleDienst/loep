@@ -8,7 +8,7 @@ import { join } from "node:path";
 import tls from "node:tls";
 import { test } from "node:test";
 import { behindGate, choiceProblemNl, regieEnvOf, toChoice, type Choice } from "../../src/harness/backend.ts";
-import { createGate, ensureGate, gateBaseUrl, gateHealth, GATE_PROTOCOL, gateToken, heldLimit, LIMIT_HELD_MS, machineProxy, parseGatePath, stopGate, tokenPrint, type GateLogLine } from "../../src/harness/model-gate.ts";
+import { bare400, createGate, ensureGate, gateBaseUrl, gateHealth, GATE_PROTOCOL, gateToken, heldLimit, LIMIT_HELD_MS, machineProxy, OUTAGE_HOLD_MS, parseGatePath, stopGate, tokenPrint, type GateLogLine } from "../../src/harness/model-gate.ts";
 import { choiceKeys, readRawChoice } from "../../src/harness/settings.ts";
 import { tempDir } from "../temp-dir.ts";
 
@@ -59,7 +59,7 @@ async function setUp(upstream: (req: IncomingMessage, res: ServerResponse, body:
   // No proxy of the machine running the tests: these gates talk to providers on 127.0.0.1.
   const gate = createGate({ token: TOKEN, log: (line) => lines.push(line), backoffMs: () => 5, env: {}, ...extra });
   const gatePort = await listen(gate);
-  const pathFor = (asked: number, token = TOKEN): string => `${new URL(gateBaseUrl({ upstream: `http://127.0.0.1:${String(upPort)}/v1`, limit: asked, proxy: null }, gatePort, token)).pathname}/chat/completions`;
+  const pathFor = (asked: number, token = TOKEN, holdMs = 0): string => `${new URL(gateBaseUrl({ upstream: `http://127.0.0.1:${String(upPort)}/v1`, limit: asked, proxy: null, holdMs }, gatePort, token)).pathname}/chat/completions`;
   return { lines, gate, gatePort, path: pathFor(limit), pathFor, done: async () => Promise.all([close(gate), close(up)]) };
 }
 
@@ -172,6 +172,85 @@ test("een 429 probeert de poort zelf opnieuw, en de agent ziet hem niet", { time
     assert.equal(calls, 3);
     assert.equal(at.lines[0]?.attempts, 3);
     assert.equal(at.lines[0]?.status, 200);
+  } finally {
+    await at.done();
+  }
+});
+
+test("een provider die even weg is wacht de poort af, en de agent ziet de storing niet", { timeout: 30_000 }, async () => {
+  const bare = JSON.stringify({ error: { message: "litellm.BadRequestError: Hosted_vllmException - 400 Bad Request\n\nLiteLLM: model group 'x' failed with the error above." } });
+  const outage: Array<(req: IncomingMessage, res: ServerResponse) => void> = [
+    (_req, res) => res.writeHead(502).end("weg"),
+    (_req, res) => res.writeHead(503).end(),
+    // The connection closes before an answer, as when a tunnel is gone.
+    (req) => req.socket.destroy(),
+    (_req, res) => res.writeHead(400, { "content-type": "application/json" }).end(bare),
+    (_req, res) => res.writeHead(504).end(),
+  ];
+  const bodies: string[] = [];
+  const at = await setUp((req, res, body) => {
+    bodies.push(body);
+    const fails = outage.shift();
+    if (fails !== undefined) return fails(req, res);
+    res.writeHead(200);
+    res.end("gelukt");
+  }, 2);
+  try {
+    assert.deepEqual(await post(at.gatePort, at.pathFor(2, TOKEN, 20_000), "vraag"), { status: 200, body: "gelukt" });
+    assert.deepEqual(bodies, Array(6).fill("vraag"), "elke poging stuurt dezelfde vraag");
+    assert.deepEqual([at.lines[0]!.status, at.lines[0]!.attempts], [200, 6]);
+  } finally {
+    await at.done();
+  }
+});
+
+test("duurt de storing langer dan de poort wacht, dan krijgt de agent het antwoord van de provider", { timeout: 30_000 }, async () => {
+  let asked = 0;
+  const at = await setUp((_req, res) => {
+    asked += 1;
+    res.writeHead(502, { "content-type": "text/plain" });
+    res.end("nog steeds weg");
+  }, 2, { backoffMs: () => 50 });
+  try {
+    assert.deepEqual(await post(at.gatePort, at.pathFor(2, TOKEN, 300), ""), { status: 502, body: "nog steeds weg" });
+    assert.ok(asked > 1, "de poort probeerde het opnieuw");
+    asked = 0;
+    assert.equal((await post(at.gatePort, at.path, "")).status, 502);
+    assert.equal(asked, 1, "de vraag vooraf wacht niet: die wil weten of het model nu antwoordt");
+  } finally {
+    await at.done();
+  }
+});
+
+test("een verzoek dat echt fout is gaat meteen terug naar de agent, met de reden", { timeout: 30_000 }, async () => {
+  let asked = 0;
+  const reason = JSON.stringify({ error: { message: "This model's maximum context length is 200000 tokens" } });
+  const at = await setUp((_req, res) => {
+    asked += 1;
+    res.writeHead(400, { "content-type": "application/json" });
+    res.end(reason);
+  }, 2);
+  try {
+    assert.deepEqual(await post(at.gatePort, at.pathFor(2, TOKEN, 20_000), ""), { status: 400, body: reason });
+    assert.equal(asked, 1);
+  } finally {
+    await at.done();
+  }
+  assert.equal(bare400("Bad Request: 400 Bad Request"), true);
+  assert.equal(bare400("400 Bad Request: max_tokens is too large"), false);
+  assert.equal(bare400(""), false);
+});
+
+test("een agent die stopt terwijl de poort wacht, houdt geen plaats bezet", { timeout: 30_000 }, async () => {
+  const at = await setUp((_req, res) => res.writeHead(502).end(), 1, { backoffMs: () => 30 });
+  try {
+    const req = request({ hostname: "127.0.0.1", port: at.gatePort, path: at.pathFor(1, TOKEN, 20_000), method: "POST", agent: false });
+    req.on("error", () => undefined);
+    req.end("x");
+    await new Promise((done) => setTimeout(done, 150));
+    req.destroy();
+    await new Promise((done) => setTimeout(done, 150));
+    assert.deepEqual([...at.gate.pools.values()].map(({ running, queue }) => [running, queue.length]), [[0, 0]]);
   } finally {
     await at.done();
   }
@@ -355,7 +434,7 @@ test("via een proxy loopt het verzoek door een CONNECT-tunnel", { timeout: 30_00
   const gate = createGate({ token: TOKEN, env: {} });
   const gatePort = await listen(gate);
   try {
-    const base = new URL(gateBaseUrl({ upstream: `http://provider.invalid:${String(upPort)}/v1`, limit: 2, proxy: `http://127.0.0.1:${String(proxyPort)}` }, gatePort, TOKEN));
+    const base = new URL(gateBaseUrl({ upstream: `http://provider.invalid:${String(upPort)}/v1`, limit: 2, proxy: `http://127.0.0.1:${String(proxyPort)}`, holdMs: 0 }, gatePort, TOKEN));
     const answer = await post(gatePort, `${base.pathname}/models`, "");
     assert.equal(answer.body, "via de tunnel");
     assert.deepEqual(tunnels, [`provider.invalid:${String(upPort)}`]);
@@ -399,7 +478,7 @@ test("https naar een IP-adres door een tunnel werkt, en een certificaat van een 
     const [ownPort, otherPort] = [await listen(servers[0]!), await listen(servers[1]!)];
     const [proxyPort, gatePort] = [await listen(proxy), await listen(gate)];
     const status = async (host: string, port: number): Promise<number> => {
-      const base = new URL(gateBaseUrl({ upstream: `https://${host}:${String(port)}/v1`, limit: 1, proxy: `http://127.0.0.1:${String(proxyPort)}` }, gatePort, TOKEN));
+      const base = new URL(gateBaseUrl({ upstream: `https://${host}:${String(port)}/v1`, limit: 1, proxy: `http://127.0.0.1:${String(proxyPort)}`, holdMs: 0 }, gatePort, TOKEN));
       return (await post(gatePort, `${base.pathname}/models`, "")).status;
     };
     for (const host of ["127.0.0.1", "[::1]"]) {
@@ -413,7 +492,7 @@ test("https naar een IP-adres door een tunnel werkt, en een certificaat van een 
 });
 
 test("het pad van de poort draagt adres, grens en proxy, met een handtekening die bij geen ander adres past", () => {
-  const route = { upstream: "https://vlam.example/v1/", limit: 9, proxy: "http://localhost:1056" };
+  const route = { upstream: "https://vlam.example/v1/", limit: 9, proxy: "http://localhost:1056", holdMs: 0 };
   const url = new URL(`${gateBaseUrl(route, 47821, TOKEN)}/chat/completions?x=1`);
   assert.equal(url.host, "127.0.0.1:47821");
   assert.deepEqual(parseGatePath(`${url.pathname}${url.search}`, TOKEN), { signed: true, route: { ...route, upstream: "https://vlam.example/v1" }, rest: "/chat/completions?x=1" });
@@ -447,10 +526,11 @@ test("met requests-at-once praat OpenCode met de poort, zonder alles zoals het w
   const root = realpathSync(tempDir("model-gate-"));
   const machine = { LOEP_GATE_DIR: join(root, "poort"), LOEP_GATE_PORT: "47821" };
   assert.equal(behindGate(VLAM, provider, machine), provider);
-  const gated = behindGate({ ...VLAM, requestsAtOnce: 9, requestsProxy: "http://localhost:1056" }, provider, machine) as { options: { baseURL: string; apiKey: string } };
+  const gated = behindGate({ ...VLAM, requestsAtOnce: 9, requestsProxy: "http://localhost:1056" }, provider, machine) as { options: { baseURL: string; apiKey: string; headerTimeout?: number } };
   assert.equal(gated.options.apiKey, "{env:VLAM_KEY}");
   const parsed = parseGatePath(new URL(gated.options.baseURL).pathname, gateToken(machine));
-  assert.deepEqual(parsed?.route, { upstream: "https://vlam.example/v1", limit: 9, proxy: "http://localhost:1056" });
+  assert.deepEqual(parsed?.route, { upstream: "https://vlam.example/v1", limit: 9, proxy: "http://localhost:1056", holdMs: OUTAGE_HOLD_MS });
+  assert.ok((gated.options.headerTimeout ?? 0) > OUTAGE_HOLD_MS, "OpenCode wacht langer dan de poort een verzoek vasthoudt");
   // The token of the machine, made once, readable for the person alone.
   assert.equal(parsed?.signed, true);
   assert.ok(!gated.options.baseURL.includes(gateToken(machine)), "het token zelf komt niet bij een agent");
@@ -566,7 +646,7 @@ test("een poort van een oudere loep of met een oud token wordt gestopt en opnieu
     const again = await gateHealth(port);
     assert.ok(again.kind === "gate" && again.token === tokenPrint(gateToken(env)) && again.pid !== now.pid);
     // A request with the token of now goes through to the provider: here none, so a bad gateway, not a refusal of the gate.
-    const answer = await post(port, `${new URL(gateBaseUrl({ upstream: "http://127.0.0.1:9/v1", limit: 1, proxy: null }, port, gateToken(env))).pathname}/models`, "");
+    const answer = await post(port, `${new URL(gateBaseUrl({ upstream: "http://127.0.0.1:9/v1", limit: 1, proxy: null, holdMs: 0 }, port, gateToken(env))).pathname}/models`, "");
     assert.equal(answer.status, 502);
   } finally {
     old.kill();
@@ -663,7 +743,7 @@ test("een poort die SIGTERM krijgt, beantwoordt eerst wat onderweg is en stopt d
   const gate = spawn(process.execPath, [new URL("../../src/harness/model-gate.ts", import.meta.url).pathname, "serve"], { stdio: "ignore", env });
   try {
     for (let tries = 0; (await gateHealth(port)).kind !== "gate" && tries < 200; tries++) await new Promise((resolve) => setTimeout(resolve, 50));
-    const asked = post(port, `${new URL(gateBaseUrl({ upstream: `http://127.0.0.1:${String(upstream)}/v1`, limit: 1, proxy: null }, port, gateToken(env))).pathname}/chat`, "{}");
+    const asked = post(port, `${new URL(gateBaseUrl({ upstream: `http://127.0.0.1:${String(upstream)}/v1`, limit: 1, proxy: null, holdMs: 0 }, port, gateToken(env))).pathname}/chat`, "{}");
     for (let tries = 0; tries < 100 && !((await gateHealth(port)) as { busy?: number }).busy; tries++) await new Promise((resolve) => setTimeout(resolve, 20));
     const seen = await gateHealth(port);
     assert.ok(seen.kind === "gate" && seen.lastRequestAt !== null && Date.now() - seen.lastRequestAt < 60_000, "the gate says when it got its last question");
@@ -738,7 +818,7 @@ test("een provider op een IPv6-adres krijgt het verzoek, met haken in Host", { t
   const gate = createGate({ token: TOKEN });
   try {
     const gatePort = await listen(gate);
-    const base = gateBaseUrl({ upstream: `http://[::1]:${String(port)}/v1`, limit: 1, proxy: null }, gatePort, TOKEN);
+    const base = gateBaseUrl({ upstream: `http://[::1]:${String(port)}/v1`, limit: 1, proxy: null, holdMs: 0 }, gatePort, TOKEN);
     const answer = await fetch(`${base}/chat/completions`, { method: "POST", body: "{}" });
     assert.equal(answer.status, 200);
     assert.equal(await answer.text(), "ok");
@@ -770,7 +850,7 @@ test("een poort die loep start, gaat via de proxy van de machine, met de naam en
   try {
     await ensureGate(env);
     // The name of the provider only exists for the proxy: the gate must have taken HTTP_PROXY along when it started.
-    const base = new URL(gateBaseUrl({ upstream: `http://provider.invalid:${String(upPort)}/v1`, limit: 1, proxy: null }, port, gateToken(env)));
+    const base = new URL(gateBaseUrl({ upstream: `http://provider.invalid:${String(upPort)}/v1`, limit: 1, proxy: null, holdMs: 0 }, port, gateToken(env)));
     const answer = await post(port, `${base.pathname}/models`, "");
     assert.equal(answer.body, "via de proxy van de machine");
     assert.deepEqual(tunnels, [`provider.invalid:${String(upPort)} Basic ${Buffer.from("wie:geheim").toString("base64")}`]);

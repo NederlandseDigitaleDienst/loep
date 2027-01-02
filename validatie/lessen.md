@@ -158,3 +158,12 @@ Negen ronden op bestaande evaluaties: één onderzoek van een echte site drie ke
 | "Een rij links hoort een lijst te zijn" zonder grens keurde losse links in alinea's af (1.3.1). | De procedure zegt wanneer de opmaak links als reeks toont. | gemeten |
 | Een doel dat half onder een zelf geopend menu ligt, werd als te klein gemeld (2.5.8). | Nog niets: het criterium was apart gehouden om niet op bij te stellen. | open |
 | Een beeld van een ingesloten venster laat zien wat het venster toont, niet wat erin staat. Een knop die lager stond, heette weg (1.4.10). | `loep look` zegt hoeveel er buiten beeld staat en of een bezoeker erheen kan scrollen; de procedure vraagt eerst te scrollen. | hersteld |
+
+## Uit het verbruik van de vijfde meting op Lindewaard (januari 2027)
+
+| Les | Wat er nu is | Status |
+|---|---|---|
+| Een storing van enkele minuten kost elke agent die dan iets vraagt zijn hele gesprek. In één onderzoek ging 11% van de tokens daaraan op. | De verzoekpoort houdt de vraag tot een kwartier vast. | gebouwd, nog niet gemeten met agents |
+| Een grens tegen eindeloos herhalen telde storingen mee. Zeven rondgangen werden overgeslagen terwijl er met die pagina's niets mis was. | Een sessie die haar model verloor, telt niet als poging, tot zes keer per opdracht. | gebouwd, nog niet gemeten met agents |
+| Het sessieproces leefde nog, maar zijn browser niet. Elke `open` mislukte, en niets startte hem opnieuw. | Een weggevallen browser start opnieuw bij het volgende commando. | gebouwd, getest met een gesloten browser |
+| Het verschil van 462 miljoen tokens leek een gevolg van de nieuwe versie. Pas de telling per einde van een agent liet zien dat het storingen waren. | Vergelijk het verbruik van twee metingen alleen over agents die hun werk in één keer afmaakten, en noem de rest apart. | afspraak |

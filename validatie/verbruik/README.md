@@ -39,6 +39,38 @@ De uitvoer in deze tabellen is te laag geteld: de meeste berichten in de transcr
 5. **Beelden tellen weinig.** Een schermafbeelding kost ongeveer 1.500 tokens; een beoordelaar bekeek er gemiddeld tien.
 6. **Een paar procent van de aanroepen mislukt** (2,5 tot 3%), bijvoorbeeld een Python-script dat een beeld wil bijsnijden zonder de bibliotheek daarvoor, of een rondgang die `check-walk` afkeurt. Bijna alle worden in de volgende beurt opnieuw geprobeerd.
 
+## Wat storingen kosten (januari 2027)
+
+Lindewaard kostte in de vijfde meting (150ecba3, vlak voor 0.51.0) 1.214 miljoen tokens, tegen 752 miljoen een meting eerder. Uit de logboeken van beide runs, per agent en beurt geteld, blijkt dat het oordelen zelf niet duurder werd. VLAM meldt geen cache, dus alles telt hier als invoer.
+
+| Hoe de agent eindigde | Agents | Tokens | Aandeel |
+|---|---|---|---|
+| Klaar, eerste keer | 184 | 730,9 M | 60% |
+| Klaar, oordeel opnieuw gedaan | 22 | 200,8 M | 17% |
+| Het model was weg (502 of 400) | 65 | 138,6 M | 11% |
+| De inlogsessie was verlopen | 26 | 73,1 M | 6% |
+| De browser van het sessieproces was weg | 11 | 60,5 M | 5% |
+| Gestopt met een signaal | 7 | 9,7 M | 1% |
+
+In de meting daarvoor was 674,5 miljoen voor agents die hun werk afmaakten.
+
+De tweede regel komt uit de andere. De browser van het sessieproces viel weg en kwam niet terug, waardoor verkenners zonder rondgang eindigden. Daarna telden storingen van het model mee als sessies die zonder resultaat stopten. Zeven rondgangen werden zo overgeslagen en later alsnog gedaan, en daarmee vervielen de oordelen die al zonder die rondgangen waren geschreven. Een storing kostte dus tokens en had zonder die tweede ronde ook bewijs gekost.
+
+Gewijzigd, zonder aan de opdracht van een beoordelaar te komen: de verzoekpoort houdt een vraag vast zolang het model weg is, het sessieproces start een weggevallen browser opnieuw, en een sessie die haar model verloor telt niet als poging. In deze run ging 199 miljoen tokens naar agents die hun model of browser verloren en 201 miljoen naar overgedane oordelen. Hoeveel daarvan wegblijft, is nog niet gemeten.
+
+Nog open: agents die bezig zijn als de inlogsessie verloopt, verliezen hun werk. Op Lindewaard is dat elk half uur, want die testsite houdt een sessie 30 minuten geldig.
+
+### Waar een gewone agent zijn tokens aan besteedt
+
+Uit drie andere metingen met VLAM. Een beoordelaar doet in de mediaan 43 beurten; zijn context groeit van 7.000 tokens in de eerste beurt naar 37.000 in de derde en 122.000 aan het eind. Een verifieerder doet er 38 à 39, een verkenner 103. Het opdrachtbestand dat elke beurt meegaat is 30% van de tokens van de beoordelaars en 38% bij de verifieerders. Het dossier is ongeveer een kwart. In hooguit 14% van de beurten doet een agent meer dan één aanroep.
+
+Twee voorstellen, niet gebouwd, want ze veranderen hoe een agent werkt:
+
+- `open` geeft meteen terug wat `look` zou geven. Beurten met `open` gevolgd door `look` of `find` kosten samen ongeveer 12% van de tokens.
+- De opdracht vraagt om losse metingen op dezelfde pagina in één beurt te doen.
+
+Meten zoals onder "Hoe we meten", op Lindewaard en Berkenveen, elk twee keer met en twee keer zonder de wijziging. De gevonden gebreken mogen niet onder de marge komen, er mag geen onterechte afkeuring bij komen, en een voorstel gaat alleen door als de beoordelaars en verifieerders samen minstens 5% minder tokens kosten. Variant K hieronder liet zien dat een besparing op papier in beurten kan weglekken.
+
 ## Voorstel
 
 Uitgangspunt: de agent krijgt dezelfde informatie, maar in minder ruimte of pas op het moment dat hij haar nodig heeft. Het oordeel, de procedures en de controles blijven gelijk. De schattingen hieronder komen uit de transcripts van de nulmeting en zijn nog niet gemeten.

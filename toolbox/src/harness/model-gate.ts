@@ -26,6 +26,11 @@ import { fileURLToPath } from "node:url";
  * `LIMIT_HELD_MS`. A 429 it tries again itself, with a growing pause, before the agent sees anything. The
  * answer goes back as it comes in, so a stream of OpenCode streams.
  *
+ * A provider that is gone for some minutes it waits out as well, for a route that asks for that (`holdMs`). An
+ * agent that gets an error stops, and everything it measured and read is then done again by another: in one audit
+ * that cost a tenth of all tokens. Held, the agent goes on where it was. Only an answer that never started is
+ * tried again, so no agent gets half an answer twice.
+ *
  * What it never does: write down a header, a body or a key. Authorization goes through as it came. Its log
  * holds per request the time, the wait, the duration, the status and the host of the provider.
  */
@@ -38,6 +43,8 @@ export interface Route {
   limit: number;
   /** An HTTP proxy that leads to the provider, such as the tunnel of vlam-code, or null for none. */
   proxy: string | null;
+  /** How long the gate keeps trying while the provider is gone, in ms from the moment the request came in; 0 to say so at once. */
+  holdMs: number;
 }
 
 export const DEFAULT_GATE_PORT = 47821;
@@ -49,11 +56,21 @@ export const DEFAULT_REQUESTS_AT_ONCE = 9;
  * answer starts within seconds; after the start a long stream is not cut.
  */
 export const UPSTREAM_RESPONSE_MS = 5 * 60_000;
+/**
+ * How long a request of an agent waits for a provider that is gone. The outages of VLAM that were measured took one
+ * to ten minutes. What takes longer needs a pause of the waves or a person, and for that the agent has to hear it.
+ */
+export const OUTAGE_HOLD_MS = 15 * 60_000;
+/**
+ * The same for a 400 without a reason, which a balancer in front of the model gives when the model behind it is gone. It is
+ * shorter: a request that really is wrong gets the same answer every time.
+ */
+export const BARE_400_HOLD_MS = 5 * 60_000;
 /** What the gate answers on, so `ensureGate` knows it is this gate and not something else on the port. */
 const HEALTH_PATH = "/loep-gate";
 const GATE_NAME = "loep-model-gate";
-/** Raise when what the gate takes in its path changes: a gate of another protocol is stopped and started anew. 2: the token in the path. 3: the proxy and certificates of the machine. 4: a signature of the route instead of the token. */
-export const GATE_PROTOCOL = 4;
+/** Raise when what the gate takes in its path changes: a gate of another protocol is stopped and started anew. 2: the token in the path. 3: the proxy and certificates of the machine. 4: a signature of the route instead of the token. 5: how long it holds a request. */
+export const GATE_PROTOCOL = 5;
 /** How long after its last question a gate still counts as in use: an agent thinks or runs a tool between two questions. */
 export const GATE_QUIET_MS = 15 * 60_000;
 
@@ -108,7 +125,7 @@ const signatureOf = (route: string, token: string): string => createHmac("sha256
 
 /** The base address OpenCode gets instead of that of the provider. */
 export function gateBaseUrl(route: Route, port: number, token: string): string {
-  const encoded = toBase64Url(JSON.stringify({ u: route.upstream.replace(/\/+$/, ""), n: route.limit, p: route.proxy }));
+  const encoded = toBase64Url(JSON.stringify({ u: route.upstream.replace(/\/+$/, ""), n: route.limit, p: route.proxy, h: route.holdMs }));
   return `http://127.0.0.1:${String(port)}/${signatureOf(encoded, token)}/r/${encoded}`;
 }
 
@@ -123,11 +140,12 @@ export function parseGatePath(url: string, token: string): { signed: boolean; ro
     return null;
   }
   if (parsed === null || typeof parsed !== "object") return null;
-  const { u, n, p } = parsed as Record<string, unknown>;
+  const { u, n, p, h } = parsed as Record<string, unknown>;
   if (typeof u !== "string" || !/^https?:\/\/[^/\s]+/.test(u)) return null;
   if (typeof n !== "number" || !Number.isInteger(n) || n < 1) return null;
   if (p !== null && (typeof p !== "string" || !/^http:\/\/[^/\s]+/.test(p))) return null;
-  return { signed: sameText(match[1]!, signatureOf(match[2]!, token)), route: { upstream: u, limit: n, proxy: p }, rest: `${match[3] ?? ""}${match[4] ?? ""}` };
+  if (typeof h !== "number" || !Number.isFinite(h) || h < 0) return null;
+  return { signed: sameText(match[1]!, signatureOf(match[2]!, token)), route: { upstream: u, limit: n, proxy: p, holdMs: h }, rest: `${match[3] ?? ""}${match[4] ?? ""}` };
 }
 
 /** One line of the log of the gate. Nothing in it comes from a header or a body. */
@@ -149,7 +167,7 @@ export interface GateOptions {
   token: string;
   /** Where a line goes per request. */
   log?: (line: GateLogLine) => void;
-  /** The pause before a 429 is tried again, by attempt (1 is the first retry). */
+  /** The pause before a request is tried again, by attempt (1 is the first retry). */
   backoffMs?: (attempt: number, retryAfter: string | undefined) => number;
   /** How many times one request is sent at most when the provider keeps answering 429. */
   maxAttempts?: number;
@@ -201,6 +219,37 @@ export function defaultBackoffMs(attempt: number, retryAfter: string | undefined
   const asked = retryAfter !== undefined && /^\d+(\.\d+)?$/.test(retryAfter.trim()) ? Number(retryAfter) * 1000 : null;
   const base = asked !== null && asked <= 60_000 ? asked : Math.min(1000 * 2 ** (attempt - 1), 20_000);
   return base + Math.floor(Math.random() * 250);
+}
+
+/** What a gateway in front of the model says when the model itself is gone. */
+const GONE = new Set([502, 503, 504]);
+
+/**
+ * Whether the body of a 400 gives no reason: `400 Bad Request` and nothing of what was wrong. A 400 about the request
+ * itself, such as a context that is too long, says so, and trying that again would change nothing.
+ */
+export function bare400(body: string): boolean {
+  let message = body;
+  try {
+    const parsed = JSON.parse(body) as { error?: { message?: unknown } | null; message?: unknown } | null;
+    const said = parsed?.error?.message ?? parsed?.message;
+    if (typeof said === "string") message = said;
+  } catch {
+    // Not JSON: the text itself is what it says.
+  }
+  const first = message.trim().split("\n")[0]!.trim();
+  return /^(?:litellm\.BadRequestError: )?(?:[A-Za-z_]+Exception - )?(?:Bad Request: )?(?:400 )?Bad Request$/i.test(first);
+}
+
+/** The whole body of an answer, for the few that are read before they go on. */
+async function bodyOf(response: IncomingMessage): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  try {
+    for await (const chunk of response) chunks.push(chunk as Buffer);
+  } catch {
+    // It broke off: the status is what counts, and what came in goes along.
+  }
+  return Buffer.concat(chunks);
 }
 
 interface Pool {
@@ -404,14 +453,28 @@ export function createGate(options: GateOptions): Server & { pools: Map<string, 
       const running = pool.running;
       const queued = pool.queue.length;
       let attempts = 0;
+      let limited = 0;
       let status: number | null = null;
       let timedOut = false;
+      /** An answer that was read already, as the provider gave it. */
+      const pass = (response: IncomingMessage, said: Buffer): void => {
+        res.writeHead(response.statusCode ?? 502, forwardHeaders(response.headers));
+        res.end(said);
+        finished = true;
+      };
       try {
         for (;;) {
           attempts += 1;
           const headers = forwardHeaders(req.headers);
           if (body.length > 0 || !["GET", "HEAD"].includes(req.method ?? "GET")) headers["content-length"] = String(body.length);
-          const response = await new Promise<IncomingMessage>((resolve, reject) => {
+          /** Pause before the next attempt when the provider is gone and the request may wait `holdMs`; false when the agent has to hear it. */
+          const waits = async (holdMs: number, retryAfter?: string): Promise<boolean> => {
+            const pause = backoff(attempts, retryAfter);
+            if (gone || Date.now() - arrived + pause > holdMs) return false;
+            await new Promise((resolve) => setTimeout(resolve, pause));
+            return !gone;
+          };
+          const asked = new Promise<IncomingMessage>((resolve, reject) => {
             const timer = setTimeout(() => {
               timedOut = true;
               upstream?.abort();
@@ -426,13 +489,36 @@ export function createGate(options: GateOptions): Server & { pools: Map<string, 
             upstream = openUpstream(target, req.method ?? "GET", headers, route.proxy ?? machineProxy(target, options.env ?? process.env), settle(resolve), settle(reject));
             upstream.send(body);
           });
+          let response: IncomingMessage;
+          try {
+            response = await asked;
+          } catch (error) {
+            // A provider that took the request and said nothing already had its time.
+            if (!timedOut && (await waits(route.holdMs))) continue;
+            throw error;
+          }
           status = response.statusCode ?? 502;
-          if (status === 429 && attempts < maxAttempts && !gone) {
-            const retryAfter = response.headers["retry-after"];
+          const retryAfter = response.headers["retry-after"];
+          if (status === 429 && limited + 1 < maxAttempts && !gone) {
+            limited += 1;
             response.resume();
-            await new Promise((resolve) => setTimeout(resolve, backoff(attempts, Array.isArray(retryAfter) ? retryAfter[0] : retryAfter)));
+            await new Promise((resolve) => setTimeout(resolve, backoff(limited, retryAfter)));
             if (gone) return;
             continue;
+          }
+          if (GONE.has(status) && route.holdMs > 0) {
+            const said = await bodyOf(response);
+            if (await waits(route.holdMs, retryAfter)) continue;
+            if (gone) return;
+            pass(response, said);
+            return;
+          }
+          if (status === 400 && route.holdMs > 0) {
+            const said = await bodyOf(response);
+            if (bare400(said.toString("utf8")) && (await waits(Math.min(route.holdMs, BARE_400_HOLD_MS), retryAfter))) continue;
+            if (gone) return;
+            pass(response, said);
+            return;
           }
           res.writeHead(status, forwardHeaders(response.headers));
           // A stream goes on as it comes: every piece is written when it arrives.

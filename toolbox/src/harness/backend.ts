@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { writeAtomic } from "./atomic.ts";
 import { stateDir } from "./paths.ts";
-import { ensureGate, gateBaseUrl, gatePort, gateToken } from "./model-gate.ts";
+import { ensureGate, gateBaseUrl, gatePort, gateToken, OUTAGE_HOLD_MS, UPSTREAM_RESPONSE_MS } from "./model-gate.ts";
 import { FENCE_ENV, fenceIsOff, fenceProblemNl } from "./fence/fence.ts";
 import { homeFiles, isolationEnv, readUserProvider } from "./opencode-config.ts";
 import { openDataHome } from "./opencode-data.ts";
@@ -208,19 +208,23 @@ export function upstreamOf(model: string, provider: Record<string, unknown> | nu
   return base;
 }
 
-/** The provider with the gate of loep in front of it, when the choice sets a limit on requests. */
-export function behindGate(choice: Pick<Choice, "model" | "requestsAtOnce" | "requestsProxy">, provider: Record<string, unknown> | null, source: NodeJS.ProcessEnv = process.env): Record<string, unknown> | null {
+/** The provider with the gate of loep in front of it, when the choice sets a limit on requests. `holdMs`: how long a request waits for a provider that is gone. */
+export function behindGate(choice: Pick<Choice, "model" | "requestsAtOnce" | "requestsProxy">, provider: Record<string, unknown> | null, source: NodeJS.ProcessEnv = process.env, holdMs = OUTAGE_HOLD_MS): Record<string, unknown> | null {
   if (choice.requestsAtOnce === undefined) return provider;
   const upstream = upstreamOf(choice.model, provider);
   const options = (provider?.["options"] ?? {}) as Record<string, unknown>;
-  return { ...provider, options: { ...options, baseURL: gateBaseUrl({ upstream, limit: choice.requestsAtOnce, proxy: choice.requestsProxy ?? null }, gatePort(source), gateToken(source)) } };
+  // OpenCode gives up on an answer that did not start within five minutes, and the gate can hold a request longer. Its
+  // limit on a stream that stops halfway stays what it is.
+  const headerTimeout = holdMs + 2 * UPSTREAM_RESPONSE_MS;
+  return { ...provider, options: { ...(holdMs > 0 ? { headerTimeout } : {}), ...options, baseURL: gateBaseUrl({ upstream, limit: choice.requestsAtOnce, proxy: choice.requestsProxy ?? null, holdMs }, gatePort(source), gateToken(source)) } };
 }
 
 export function opencodeConfig(choice: Pick<Choice, "model" | "images" | "opencodeProvider" | "requestsAtOnce" | "requestsProxy">, onlyRead = false, source: NodeJS.ProcessEnv = process.env, brief: string | null = null): string {
   const { model, images } = choice;
   const slash = model.indexOf("/");
   const takesImages = { attachment: true, modalities: { input: ["text", "image"], output: ["text"] } };
-  const own = homeFiles(behindGate(choice, providerOf(choice, source), source), source);
+  // The question before a run asks whether the model answers now: that one hears an outage at once.
+  const own = homeFiles(behindGate(choice, providerOf(choice, source), source, onlyRead ? 0 : OUTAGE_HOLD_MS), source);
   const name = model.slice(slash + 1);
   const models = (own?.["models"] ?? {}) as Record<string, Record<string, unknown>>;
   // With images: true the model takes text and images, on top of what the person set for it, such as its limit.

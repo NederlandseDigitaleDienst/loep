@@ -16,7 +16,7 @@ import type { TextScaling } from "../src/instruments/textsize.ts";
 import { canonicalJson, sha256 } from "../src/lib/canonical.ts";
 import { indexObservations } from "../src/lib/verdict.ts";
 import { ownerOfAgent } from "../src/session/client.ts";
-import { ABANDONED_AFTER_MINUTES, abandonedNl, Daemon, ownedSessionNl, tooManySessionsNl, type Response } from "../src/session/daemon.ts";
+import { ABANDONED_AFTER_MINUTES, abandonedNl, BROWSER_RESTARTED_NL, Daemon, ownedSessionNl, tooManySessionsNl, type Response } from "../src/session/daemon.ts";
 import type { Observation } from "../src/session/observations.ts";
 import { scopeForRun } from "../src/session/safety.ts";
 import { printedScope } from "../src/session/safety.ts";
@@ -898,6 +898,52 @@ test("a session of an agent that is gone gives its place back: when the waves sa
     assert.equal((await small.handle({ op: "start", session: "b-332", owner: ownerOfAgent("vijf") })).ok, true);
     assert.equal((await small.handle({ op: "start", session: "b-332", owner: ownerOfAgent("zes") })).ok, false, "an agent that still runs keeps its session");
   } finally {
+    await small.close();
+  }
+});
+
+test("a browser that stopped is started again, and every session hears that its page is gone", async () => {
+  const small = await Daemon.create(run, { hosts: [new URL(site.origin).host], baseUrl: `${site.origin}/`, strict: false }, { maxSessions: 2, navigationDelayMs: 0, secondBrowsers: false });
+  const ask = (session: string, command: string, args: string[] = []): Promise<Response> => small.handle({ op: "command", session, command, args, options: {} });
+  try {
+    for (const session of ["valt-een", "valt-twee"]) {
+      assert.equal((await small.handle({ op: "start", session })).ok, true);
+      assert.equal((await ask(session, "open", ["/"])).ok, true);
+    }
+    const { browser } = (small as unknown as { env: { browser: { close(): Promise<void> } } }).env;
+    await browser.close();
+    // Both find it gone at the same moment: one new browser, and no session measures on a page that is not there.
+    const [one, two] = await Promise.all([ask("valt-een", "look"), ask("valt-twee", "open", ["/"])]);
+    assert.deepEqual([one.ok, one.print.error], [false, BROWSER_RESTARTED_NL]);
+    assert.equal(two.ok, true, "a page that is opened loads in the new browser");
+    assert.equal((await ask("valt-twee", "look")).ok, true);
+    assert.equal((await ask("valt-een", "open", ["/"])).ok, true);
+    assert.equal((await ask("valt-een", "look")).ok, true);
+  } finally {
+    await small.close();
+  }
+});
+
+test("a long silence of the agent counts for five minutes of its session, and a model that was gone is kept with it", async () => {
+  const small = await Daemon.create(run, { hosts: [new URL(site.origin).host], baseUrl: `${site.origin}/`, strict: false }, { maxSessions: 2, navigationDelayMs: 0, secondBrowsers: false });
+  const minutes = async (): Promise<string> => (await small.handle({ op: "command", session: "stil", command: "status", args: [], options: {} })).print.minutes as string;
+  const file = (): { silentMs?: number; modelOutage?: boolean } => JSON.parse(readFileSync(join(run, "observations", "stil", "session.json"), "utf8")) as { silentMs?: number; modelOutage?: boolean };
+  const begin = Date.now();
+  try {
+    mock.timers.enable({ apis: ["Date"], now: begin });
+    assert.equal((await small.handle({ op: "start", session: "stil", owner: ownerOfAgent("stil"), limits: { maxMinutes: 20 } })).ok, true);
+    mock.timers.setTime(begin + 4 * 60_000);
+    assert.equal(await minutes(), "4 van 20", "a pause to think counts whole");
+    mock.timers.setTime(begin + 18 * 60_000);
+    assert.equal(await minutes(), "9 van 20", "of fourteen minutes of silence five count");
+    await small.handle({ op: "release", owner: ownerOfAgent("stil"), modelOutage: true });
+    assert.deepEqual([file().silentMs, file().modelOutage], [9 * 60_000, true]);
+    // The next start of the same session goes on with what was used, and is no outage any more.
+    assert.equal((await small.handle({ op: "start", session: "stil", owner: ownerOfAgent("stil") })).ok, true);
+    assert.equal(await minutes(), "9 van 20");
+    assert.equal(file().modelOutage, undefined);
+  } finally {
+    mock.timers.reset();
     await small.close();
   }
 });
