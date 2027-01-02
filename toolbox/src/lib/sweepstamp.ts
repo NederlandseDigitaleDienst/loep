@@ -68,8 +68,11 @@ import type { Blocker, Postcondition } from "./sitemodel.ts";
  * the skip links it starts with point, a state which text came up outside a live region, and a player is no longer stopped before its button is tried.
  * 28: text, a control or a drawing that something fixed or sticky lies over is measured for contrast without that layer (1.4.3, 1.4.11),
  * and what is said by itself also names a live region that comes into the page with its text (`spokenByItself.revealed`, 4.1.3).
+ * 29 and 30: kept free for two changes that were open at the same time.
+ * 31: a state with a list of choices open has the contrast of the choice the arrow keys go to (`chosenOption`, 1.4.3), every answer to a
+ * question is pressed (`dialogs[].question`, `shown`), and a status region that reads much at once says how much (`muchRead`, 4.1.3).
  */
-export const SWEEP_STAMP_VERSION = 28;
+export const SWEEP_STAMP_VERSION = 31;
 
 /**
  * How the content of a page is read for its stamp. Raise when that changes: an older hash can then never match,

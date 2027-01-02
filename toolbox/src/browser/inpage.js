@@ -3452,9 +3452,33 @@
     return texts.map((chunk) => ({ text: chunk, ...(places.get(chunk) ?? { where: null, region: null, near: false, revealed: false, added: false, statusRegion: null }) }));
   }
 
+  /** The pieces of text a status region holds now, without white space around them. */
+  const regionPieces = (element) => flatText(element).map((piece) => piece.replace(/\s+/g, " ").trim()).filter(Boolean);
+
+  /** What in a status region is more than text: fields, controls, headings and options of a list, as far as assistive technology meets them. */
+  const REGION_PARTS = { fields: FIELD, options: "[role=option]", buttons: "button,[role=button],summary,input[type=submit],input[type=button]", links: "a[href],[role=link]", headings: HEADING };
+  function regionParts(element) {
+    const any = Object.values(REGION_PARTS).join(",");
+    return [...deepElements(element)].filter((inner) => inner !== element && inner.matches(any) && hiddenHow(inner) === null);
+  }
+
+  /**
+   * How much a status region hands to a screen reader at once after a change. The whole region when it is read as one
+   * (`aria-atomic`, or role status or alert or an output element, which have that by themselves); otherwise only what is new in it.
+   */
+  function readAtOnce(element, was) {
+    const own = element.getAttribute("aria-atomic");
+    const whole = own === "true" || (own !== "false" && (element.localName === "output" ? !element.hasAttribute("role") || element.getAttribute("role") === "status" : ["status", "alert"].includes(element.getAttribute("role") ?? "")));
+    const known = !whole && was && was.hidden === null ? was : null;
+    const pieces = regionPieces(element).filter((piece) => !known?.pieces.has(piece));
+    const parts = regionParts(element).filter((part) => !known?.parts.has(part));
+    const count = (selector) => parts.filter((part) => part.matches(selector)).length;
+    return { whole, characters: pieces.join(" ").length, ...Object.fromEntries(Object.entries(REGION_PARTS).map(([name, selector]) => [name, count(selector)])) };
+  }
+
   /** Remember every status region, hidden ones included, and the visible text, before a form is sent. */
   function markStatusRegions() {
-    regionsBefore = new Map(deepQueryAll(STATUS_REGION).map((element) => [element, { text: regionText(element), hidden: hiddenHow(element), source: (element.textContent ?? "").replace(/\s+/g, " ").trim() }]));
+    regionsBefore = new Map(deepQueryAll(STATUS_REGION).map((element) => [element, { text: regionText(element), hidden: hiddenHow(element), source: (element.textContent ?? "").replace(/\s+/g, " ").trim(), pieces: new Set(regionPieces(element)), parts: new Set(regionParts(element)) }]));
     chunksBefore = new Set(textChunks());
     return regionsBefore.size;
   }
@@ -3483,6 +3507,7 @@
         ariaLive: element.getAttribute("aria-live"),
         where: path(element).join(" >>> "),
         before,
+        read: readAtOnce(element, was),
         hiddenBefore: was?.hidden ?? null,
         // What a hidden region already held in its code: a message that was there all along and only shown.
         textBefore: was && was.hidden !== null ? was.source.slice(0, 300) || null : null,
@@ -4004,12 +4029,198 @@
     return Boolean(outer && inner && isComposedAncestor(outer, inner));
   }
 
+  const ANSWER_BUTTON = "button,[role=button],input[type=button],input[type=submit]";
+  /** More buttons than this together are a toolbar or a list, not the answers to one question. */
+  const MAX_ANSWERS = 6;
+  /** A button that says it opens a part, such as "Chat met ons" below "Hulp nodig?", is no answer, unless its words are one. */
+  const opensPart = (button) => (button.hasAttribute("aria-haspopup") || button.hasAttribute("aria-expanded")) && !/^(ja|nee|yes|no)\b/i.test(ownName(button));
+  const oneLine = (value) => (value ?? "").replace(/\s+/g, " ").trim();
+  /** The last sentence of a piece of text when it is a question, or null. */
+  const questionIn = (value) => (/\?["'\u201d\u2019)]*$/.test(oneLine(value)) ? oneLine(value).split(/(?<=[.!])\s+/).at(-1).slice(0, 160) : null);
+  const answerButtons = () => deepQueryAll(ANSWER_BUTTON).filter((button) => isVisible(button) && member(button, "disabled") !== true);
+  /** The name a group of controls has in its markup: a legend, a label, or the element it points to. */
+  function groupName(element) {
+    const root = element.getRootNode();
+    const byId = (element.getAttribute("aria-labelledby") ?? "").split(/\s+/).filter(Boolean).map((id) => root.getElementById?.(id)?.textContent ?? "").join(" ");
+    return oneLine(byId || element.getAttribute("aria-label") || (element.localName === "fieldset" ? element.querySelector("legend")?.textContent : ""));
+  }
+
+  /**
+   * The question a button is one of the answers to, such as "Was deze pagina nuttig?" with "Ja" and "Nee": the
+   * smallest part of the page, up to four levels up, that holds two to six buttons, and one question in its name, beside the
+   * buttons or right before it. Null when there is no question. `question` is empty for the buttons of a form
+   * without a field, which are a choice also without the words of a question.
+   */
+  function answerOf(element, form, all) {
+    const buttonsIn = (container) => all.filter((button) => button !== container && isComposedAncestor(container, button));
+    for (let node = composedParent(element), depth = 0; node && depth < 4 && !node.matches(PAGE_LEVEL); node = composedParent(node), depth++) {
+      const buttons = buttonsIn(node);
+      if (buttons.length > MAX_ANSWERS) break;
+      if (buttons.length < 2) continue;
+      const beside = [];
+      eachVisibleTextNode(node, (piece) => {
+        if (!closestComposed(piece.parentElement, ANSWER_BUTTON)) beside.push(piece.textContent);
+      });
+      // Words of one sentence can stand in more than one element: the piece that ends the question is what counts.
+      const asked = beside.map(questionIn).filter(Boolean);
+      if (asked.length > 1) break;
+      const before = node.previousElementSibling;
+      const question = questionIn(groupName(node)) ?? asked[0] ?? (beside.every((piece) => oneLine(piece) === "") && before && oneLine(before.textContent).length <= 300 && isVisible(before) ? questionIn(before.textContent) : null);
+      if (question) return { question, answers: buttons.length };
+      if (node === form) break;
+    }
+    if (!form || fieldsWithin(form).length > 0) return null;
+    const own = buttonsIn(form);
+    return own.length >= 2 && own.length <= MAX_ANSWERS ? { question: groupName(form), answers: own.length } : null;
+  }
+
+  /**
+   * Every control on the page that can show something when it is pressed. A button in a form, or one that submits, is left
+   * to the probe of the forms, but for the answers to a question: nobody presses those otherwise. An answer that could
+   * send its form has `inForm`; the probe holds back everything that would leave the page.
+   */
   function triggers() {
+    const all = answerButtons();
     // A tab that is not selected reveals its panel when activated; the selected one has nothing to show.
-    return deepQueryAll("button,[role=button],summary,[aria-haspopup],[aria-expanded],[role=tab]")
+    return deepQueryAll("button,[role=button],summary,[aria-haspopup],[aria-expanded],[role=tab],input[type=button],input[type=submit]")
       .filter((element) => !(element.getAttribute("role") === "tab" && element.getAttribute("aria-selected") === "true"))
-      .filter((element) => isVisible(element) && !member(element, "disabled") && element.getAttribute("type") !== "submit" && !closestComposed(element, "form,[role=form]"))
-      .map((element) => ({ ...describe(element), title: element.getAttribute("title"), expanded: element.getAttribute("aria-expanded"), hasPopup: element.getAttribute("aria-haspopup") }));
+      .filter((element) => isVisible(element) && !member(element, "disabled"))
+      .flatMap((element) => {
+        const form = closestComposed(element, "form,[role=form]");
+        const sends = element.getAttribute("type") === "submit" || form !== null;
+        const answer = element.matches(ANSWER_BUTTON) && !opensPart(element) ? answerOf(element, form, all) : null;
+        // In a form with fields a button that submits goes with what is filled in: that is the probe of the forms.
+        if (sends && (!answer || (form && isSubmitControl(element) && fieldsWithin(form).length > 0))) return [];
+        if (element.localName === "input" && !answer) return [];
+        return [{ ...describe(element), ...(element.localName === "input" ? { text: ownName(element) } : {}), title: element.getAttribute("title"), expanded: element.getAttribute("aria-expanded"), hasPopup: element.getAttribute("aria-haspopup"), ...(answer ? { question: answer.question, answers: answer.answers } : {}), ...(sends ? { inForm: true } : {}) }];
+      });
+  }
+
+  /**
+   * What an answer brought on screen: the chains of the parts that became visible since `markShown`, with the fields
+   * and buttons in them by name. A part that shows other text in the same place is not among them.
+   */
+  function shownParts(triggerChain) {
+    const trigger = resolve(triggerChain);
+    const fresh = newlyShown().filter((element) => !(trigger && isComposedAncestor(element, trigger)));
+    const known = new Set(fresh);
+    const roots = fresh.filter((element) => !known.has(composedParent(element)));
+    const nameOfField = (field) => oneLine(field.labels?.[0]?.textContent || groupName(field) || field.getAttribute("placeholder") || field.getAttribute("name")).slice(0, 80);
+    return {
+      roots: roots.slice(0, 40).map((element) => path(element)),
+      fields: fresh.filter((element) => element.matches(FIELD)).map(nameOfField).slice(0, 12),
+      buttons: fresh.filter((element) => element.matches(ANSWER_BUTTON)).map(ownName).slice(0, 12),
+    };
+  }
+
+  const TEXT_FIELD = "input:not([type]),input[type=text],input[type=search],input[type=email],input[type=tel],input[type=url],input[type=number],[role=combobox],[role=searchbox],[role=textbox],textarea";
+  const CHOICE = "[role=option],[role=menuitem],[role=treeitem],[role=row]";
+  const MAX_CHOICES = 60;
+  /** How far below its field a list of suggestions can hang. */
+  const MAX_LIST_GAP = 24;
+  let choiceList = null;
+
+  /** The choices in a list: what has a role for it, else its list items, else the first level on which it has more than one child with text. */
+  function choicesIn(list) {
+    const own = composedWithin(list, CHOICE);
+    const items = own.length > 0 ? own : composedWithin(list, "li");
+    if (items.length > 0) return items.filter((item) => oneLine(item.textContent) !== "").slice(0, MAX_CHOICES);
+    for (let level = list, depth = 0; level && depth < 4; depth++) {
+      const children = [...(level.shadowRoot ?? level).children].filter((child) => isVisible(child) && oneLine(child.textContent) !== "");
+      if (children.length !== 1) return children.slice(0, MAX_CHOICES);
+      level = children[0];
+    }
+    return [];
+  }
+
+  /** What `aria-controls` or `aria-owns` of an element names, as far as it is on screen. */
+  function namedBy(element) {
+    const root = element.getRootNode();
+    return ["aria-controls", "aria-owns"]
+      .flatMap((name) => (element.getAttribute(name) ?? "").split(/\s+/).filter(Boolean))
+      .map((id) => root.getElementById?.(id) ?? document.getElementById(id))
+      .filter((named) => named && named !== element && isVisible(named));
+  }
+
+  /** A part without a role that floats right under a field: a list of suggestions as many scripts draw it. */
+  function hangingUnder(field) {
+    const at = field.getBoundingClientRect();
+    const floats = (element) => ["absolute", "fixed"].includes(getComputedStyle(element).position);
+    return [...deepElements(document.body)].find((element) => {
+      if (isComposedAncestor(element, field) || !isVisible(element) || !floats(element)) return false;
+      const rect = element.getBoundingClientRect();
+      if (rect.top < at.bottom - 4 || rect.top > at.bottom + MAX_LIST_GAP || rect.left >= at.right || rect.right <= at.left) return false;
+      return choicesIn(element).length > 0;
+    }) ?? null;
+  }
+
+  /**
+   * The list of choices that is open on the page now, or null: a listbox on screen, what the field with focus names
+   * as its list, or what hangs right under that field. `field` takes the arrow keys: the element with focus when it is the
+   * field or stands in the list, else the field that names the list, else the list itself.
+   */
+  function openChoiceList() {
+    const active = deepActiveElement();
+    const inField = active && active !== document.body && active.matches(TEXT_FIELD);
+    const boxes = deepQueryAll("[role=listbox]").filter((list) => list.localName !== "select" && isVisible(list) && choicesIn(list).length > 0);
+    const named = active && active !== document.body ? namedBy(active).filter((list) => !list.matches("dialog,[role=dialog]")) : [];
+    // A list that holds focus, or that the element with focus names, goes before any other on the page.
+    const list = boxes.find((entry) => active && isComposedAncestor(entry, active)) ?? (inField || active?.getAttribute("aria-haspopup") === "listbox" ? named.find((entry) => choicesIn(entry).length > 0) : null) ?? boxes[0] ?? (inField ? hangingUnder(active) : null);
+    if (!list) return null;
+    const owner = deepQueryAll("[aria-controls],[aria-owns]").find((element) => isVisible(element) && namedBy(element).includes(list)) ?? null;
+    const field = active && active !== document.body && (isComposedAncestor(list, active) || active === owner || (inField && !owner)) ? active : (owner ?? list);
+    choiceList = { list, field, before: null };
+    return { list: path(list), role: list.getAttribute("role"), name: groupName(list).slice(0, 80) || null, field: field === list ? null : { ...describe(field), name: (groupName(field) || oneLine(field.labels?.[0]?.textContent) || ownName(field)).slice(0, 80) }, choices: choicesIn(list).length, focused: active === field, fieldRef: register(field) };
+  }
+
+  /** How a choice looks and what it says about itself, as text to compare. */
+  function choiceLook(element) {
+    const own = (part) => {
+      const style = getComputedStyle(part);
+      return [style.backgroundColor, style.color, style.outlineStyle === "none" ? "" : `${style.outlineStyle} ${style.outlineColor} ${style.outlineWidth}`, style.boxShadow, style.borderColor, style.fontWeight, style.textDecorationLine].join("|");
+    };
+    return [element.className?.baseVal ?? element.className ?? "", own(element), ...[...element.children].slice(0, 3).map(own)].join(" / ");
+  }
+
+  /** Remember how the choices of the open list look, before an arrow key. Returns how many there are; 0 when the list is gone. */
+  function markChoices() {
+    if (!choiceList?.list.isConnected || !isVisible(choiceList.list)) return 0;
+    const choices = choicesIn(choiceList.list);
+    choiceList.before = choices.map((element) => ({ element, look: choiceLook(element), selected: element.getAttribute("aria-selected") }));
+    return choices.length;
+  }
+
+  /**
+   * The choice the arrow key went to since `markChoices`, and how that shows: focus stands in it, the field points to it
+   * (`aria-activedescendant`), its `aria-selected` became true, or it alone came to look different from the other choices.
+   * `open` is false when the list went away; `choice` is null when no choice can be told apart.
+   */
+  function chosenChoice() {
+    if (!choiceList) return { open: false, choice: null, how: null };
+    const { field, before } = choiceList;
+    // A script that draws the list anew puts another element in the same place.
+    const list = choiceList.list.isConnected ? choiceList.list : (openChoiceList(), choiceList?.list);
+    if (!list?.isConnected || !isVisible(list)) return { open: false, choice: null, how: null };
+    const choices = choicesIn(list);
+    const said = (element, how) => ({ open: true, choice: { ...describe(element), position: choices.indexOf(element) + 1 }, how });
+    const active = deepActiveElement();
+    const focused = active ? choices.find((element) => isComposedAncestor(element, active)) : undefined;
+    if (focused) return said(focused, "focus");
+    for (const holder of [active, field, list]) {
+      const id = holder?.getAttribute?.("aria-activedescendant");
+      const pointed = id ? (holder.getRootNode().getElementById?.(id) ?? document.getElementById(id)) : null;
+      const choice = pointed ? choices.find((element) => isComposedAncestor(element, pointed) || isComposedAncestor(pointed, element)) : undefined;
+      if (choice) return said(choice, "aria-activedescendant");
+    }
+    const was = (element, index) => before?.find((entry) => entry.element === element) ?? (before?.length === choices.length ? before[index] : undefined);
+    const selected = choices.filter((element, index) => element.getAttribute("aria-selected") === "true" && was(element, index)?.selected !== "true");
+    if (selected.length === 1) return said(selected[0], "aria-selected");
+    const looks = choices.map(choiceLook);
+    const changed = choices.filter((element, index) => {
+      const known = was(element, index);
+      return known !== undefined && known.look !== looks[index] && (choices.length === 1 || looks.filter((look) => look === looks[index]).length === 1);
+    });
+    return changed.length === 1 ? said(changed[0], "uiterlijk") : { open: true, choice: null, how: null };
   }
 
   const OPERABLE =
@@ -5187,6 +5398,10 @@
     focusIs,
     holdsRef,
     triggers,
+    shownParts,
+    openChoiceList,
+    markChoices,
+    chosenChoice,
     hoverTargets,
     boundaryTargets,
     sliderParts,

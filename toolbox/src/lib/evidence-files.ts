@@ -103,6 +103,9 @@ export const STATE_FILES = {
   colourOnly: { file: "colouronly.json", use: { loadedAs: "colourOnly" } },
   paste: { file: "paste.json", use: { loadedAs: "paste" } },
   focusCovered: { file: "focus-covered.json", use: { loadedAs: "focusCovered" } },
+  chosenOption: { file: "chosen-option.json", use: { loadedAs: "chosenOption" } },
+  chosenOptionPicture: { file: "chosen-option.png", use: { pathOnly: "goes with chosen-option.json" } },
+  chosenOptionPictureDark: { file: "chosen-option-dark.png", use: { pathOnly: "goes with chosen-option.json" } },
   timeLimitsAfterSubmit: { file: "timelimits-after-submit.json", use: { loadedAs: "timeLimitsAfterSubmit" } },
   contrastDark: { file: "contrast-dark.json", use: { loadedAs: "contrastDark" } },
 } as const satisfies Record<string, EvidenceEntry<keyof StateEvidence>>;
