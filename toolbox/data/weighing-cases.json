@@ -61,6 +61,7 @@
     ]},
     {"id": "beeld-informatie", "askNl": "Waar is de informatie uit het beeld nog meer te krijgen?", "answers": [
       {"id": "geen-eigen", "whenNl": "Het beeld is versiering, dezelfde informatie staat in de tekst ernaast, of het beeld zegt alleen wat een link of knop gaat doen, zoals een pictogram voor een nieuw venster.", "case": "beeld-zonder-eigen-informatie"},
+      {"id": "eigen-logo", "whenNl": "Het beeld is het logo van de organisatie van wie deze site of dit document is, en er staat geen andere informatie in. Het logo van een ander, zoals een partner, hoort hier niet. Gaat de bevinding ook over een ander beeld, dan is dit het antwoord ook niet.", "case": "logo-van-de-organisatie-zelf", "quote": true},
       {"id": "elders", "whenNl": "De bevinding noemt een andere weg op de site zelf naar deze informatie, zoals een link of een geluidsspeler ernaast of een document bij hetzelfde onderwerp.", "case": "beeld-met-andere-weg", "quote": true},
       {"id": "nergens", "whenNl": "De bevinding noemt geen andere weg. Vermoed je er een, kies dan toch dit antwoord en noem het ontbrekende feit in `unsureNl`.", "case": "beeld-zonder-tekst"}
     ]},
@@ -93,6 +94,7 @@
       {"id": "anders", "whenNl": "Geen van deze antwoorden klopt.", "case": null}
     ]},
     {"id": "veld-voorgelezen", "askNl": "Leest de schermlezer bij het veld iets anders voor dat zegt wat het vraagt?", "answers": [
+      {"id": "ingesloten", "whenNl": "Het gaat alleen om het label naast een ingesloten onderdeel van een leverancier, zoals een controle tegen robots, en de bevinding zegt niet dat het vak in dat onderdeel zelf geen naam heeft. Zegt ze dat wel, of gaat het om een gewoon veld van de pagina, dan is dit het antwoord niet.", "case": "toestand-niet-gemeld", "quote": true},
       {"id": "wel", "whenNl": "De bevinding noemt een voorbeeldtekst in het veld, of bij een zoekveld de rol zoeken of een knop Zoeken ernaast.", "case": "veld-dat-zich-toch-verklaart"},
       {"id": "niet", "whenNl": "De bevinding noemt zoiets niet. Dit geldt ook als de vraag zichtbaar naast het veld staat.", "case": "veld-zonder-naam"}
     ]},
@@ -102,7 +104,7 @@
       {"id": "naam-anders", "whenNl": "De naam of instructie van een veld zegt iets anders dan de vraag, zoals een ander jaar of een andere eenheid. Een naam of instructie die ontbreekt, onduidelijk is of na het typen verdwijnt, hoort hier niet.", "case": "naam-vraagt-iets-anders"},
       {"id": "veld", "whenNl": "Een invulveld, keuzerondje, vinkje of keuzelijst zonder naam, of een groep keuzes die de vraag niet als naam heeft.", "next": "veld-voorgelezen"},
       {"id": "toestand", "whenNl": "Een toestand die geen fout is, zoals open of dicht, verplicht of gekozen.", "case": "toestand-niet-gemeld"},
-      {"id": "rol", "whenNl": "Iets om te bedienen heeft geen rol, of een rol die niet klopt of niet bij elke hulpsoftware doorkomt. Een verkeerde rol bij iets wat niet te bedienen is, zoals een logo of een alinea, hoort hier niet.", "case": "rol-ontbreekt-of-klopt-niet"},
+      {"id": "rol", "whenNl": "Iets om te bedienen heeft geen rol, of een rol die niet klopt of niet bij elke hulpsoftware doorkomt. Een verkeerde rol bij iets wat niet te bedienen is, zoals een logo of een alinea, hoort hier niet.", "next": "rol-ernaast"},
       {"id": "opbouw", "whenNl": "Een kop, lijst of tabelkop ontbreekt, klopt niet of zegt niet wat eronder staat. Dit geldt ook voor een document waarin alleen de kopstijlen ontbreken.", "next": "hele-pagina-doorlezen"},
       {"id": "anders", "whenNl": "Geen van deze antwoorden klopt.", "case": null}
     ]},
@@ -135,6 +137,7 @@
       {"id": "fout", "whenNl": "Dat een veld fout is. Er is geen tekst die het zegt.", "case": "fout-alleen-te-zien"},
       {"id": "verplicht", "whenNl": "Welke velden verplicht zijn.", "case": "verplicht-alleen-in-kleur"},
       {"id": "onderdeel", "whenNl": "Dat iets een link of knop is.", "next": "onderdeel-zichtbaar"},
+      {"id": "plek", "whenNl": "Alleen waar de bezoeker nu is: de huidige pagina in een menu of kruimelpad, of het huidige beeld of de huidige stap in een reeks. Wat de bezoeker zelf heeft gekozen, zoals een dag of een filter, hoort hier niet.", "case": "huidige-plek-alleen-in-kleur", "quote": true},
       {"id": "informatie", "whenNl": "Andere informatie, zoals wat bij elkaar hoort of hoe iets ervoor staat.", "next": "kleur-andere-weg"},
       {"id": "anders", "whenNl": "Geen van deze antwoorden klopt.", "case": null}
     ]},
@@ -155,6 +158,7 @@
     {"id": "contrast-van-tekst", "askNl": "Wat is het laagste gemeten contrast van tekst in de bevinding, ook als dat alleen bij aanwijzen of bij focus zo is?", "answers": [
       {"id": "vanaf-3", "whenNl": "3 op 1 of hoger.", "case": "contrast-tot-de-grens"},
       {"id": "onder-3", "whenNl": "Lager dan 3 op 1, maar niet lager dan 1,5 op 1.", "case": "contrast-onder-3"},
+      {"id": "weg-bij-focus", "whenNl": "Lager dan 1,5 op 1, maar alleen bij aanwijzen of bij focus. Zonder dat is dezelfde tekst wel te lezen.", "case": "tekst-weg-bij-focus", "quote": true},
       {"id": "onder-1-5", "whenNl": "Lager dan 1,5 op 1.", "case": "contrast-onder-1-5"},
       {"id": "anders", "whenNl": "De bevinding noemt geen gemeten contrast.", "case": null}
     ]},
@@ -284,6 +288,7 @@
       {"id": "anders", "whenNl": "Er is iets anders mis.", "case": null}
     ]},
     {"id": "foutmelding", "askNl": "Hoe komt de bezoeker erachter dat er iets fout is?", "answers": [
+      {"id": "te-vroeg", "whenNl": "Een leeg veld heet al fout voordat de bezoeker iets invulde, koos of verstuurde. Er is dan nog niets fout.", "case": "melding-klopt-niet-bediening-wel", "quote": true},
       {"id": "alleen-te-zien", "whenNl": "Alleen door een kleur of een rand. Er is geen tekst die het zegt.", "case": "fout-alleen-te-zien"},
       {"id": "tekst-zonder-melding", "whenNl": "Er staat tekst op de pagina die zegt wat er fout is, maar hulpsoftware meldt die niet.", "case": "fout-niet-gemeld"},
       {"id": "zonder-uitleg", "whenNl": "Er is iets fout en geen bezoeker krijgt daar een melding van, of de melding zegt niet wat er fout is of hoe het goed moet.", "case": "fout-zonder-uitleg"},
@@ -313,16 +318,23 @@
       {"id": "veld", "whenNl": "Een invulveld, keuzerondje, vinkje of keuzelijst zonder naam, of een groep keuzes die de vraag niet als naam heeft.", "next": "veld-voorgelezen"},
       {"id": "knop", "whenNl": "Een knop of link die geen enkele naam heeft.", "case": "knop-zonder-naam"},
       {"id": "venster", "whenNl": "Een venster, een ingesloten frame of een speler zonder naam.", "case": "venster-of-frame-zonder-naam"},
-      {"id": "toestand", "whenNl": "Een toestand die geen fout is, zoals open of dicht, verplicht of gekozen.", "next": "toestand"},
-      {"id": "rol", "whenNl": "Iets om te bedienen heeft geen rol, of een rol die niet klopt of niet bij elke hulpsoftware doorkomt. Een verkeerde rol bij iets wat niet te bedienen is, zoals een logo of een alinea, hoort hier niet.", "case": "rol-ontbreekt-of-klopt-niet"},
+      {"id": "toestand", "whenNl": "Een toestand die geen fout is, zoals open of dicht, verplicht of gekozen, of het volgnummer in een lijst.", "next": "toestand"},
+      {"id": "rol", "whenNl": "Iets om te bedienen heeft geen rol, of een rol die niet klopt of niet bij elke hulpsoftware doorkomt. Een verkeerde rol bij iets wat niet te bedienen is, zoals een logo of een alinea, hoort hier niet.", "next": "rol-ernaast"},
       {"id": "anders", "whenNl": "Geen van deze antwoorden klopt.", "case": null}
     ]},
     {"id": "fout-op-pagina", "askNl": "Staat er tekst op de pagina die zegt dat het veld fout is?", "answers": [
+      {"id": "te-vroeg", "whenNl": "Een leeg veld heet al fout voordat de bezoeker iets invulde, koos of verstuurde. Er is dan nog niets fout.", "case": "melding-klopt-niet-bediening-wel", "quote": true},
       {"id": "nee", "whenNl": "Het blijkt alleen uit een kleur of een rand.", "case": "fout-alleen-te-zien"},
       {"id": "ja", "whenNl": "Die tekst staat er, maar wordt niet gemeld.", "case": "fout-niet-gemeld"},
       {"id": "anders", "whenNl": "Geen van deze antwoorden klopt.", "case": null}
     ]},
+    {"id": "rol-ernaast", "askNl": "Staat vlak naast dit onderdeel een link of knop die hetzelfde doet en wel een naam en een rol heeft?", "answers": [
+      {"id": "ja", "whenNl": "De bevinding zegt dat zelf.", "case": "zelfde-functie-ernaast", "quote": true},
+      {"id": "nee", "whenNl": "De bevinding noemt er geen, of een die ergens anders op de site staat.", "case": "rol-ontbreekt-of-klopt-niet"}
+    ]},
     {"id": "toestand", "askNl": "Wat meldt hulpsoftware over de toestand?", "answers": [
+      {"id": "te-vroeg", "whenNl": "Een leeg veld heet al fout voordat de bezoeker iets invulde, koos of verstuurde. Er is dan nog niets fout.", "case": "melding-klopt-niet-bediening-wel", "quote": true},
+      {"id": "volgnummer", "whenNl": "Alleen het volgnummer van een onderdeel in een lijst klopt niet, zoals 0 van 4.", "case": "melding-klopt-niet-bediening-wel", "quote": true},
       {"id": "verkeerd", "whenNl": "Iets wat niet klopt, zoals dicht terwijl het onderdeel open is.", "case": "toestand-verkeerd-gemeld"},
       {"id": "niets", "whenNl": "Niets.", "case": "toestand-niet-gemeld"}
     ]},
@@ -336,6 +348,7 @@
     {"id": "beeld-zonder-tekst", "groups": {"no-vision": "cannot"}},
     {"id": "beeld-met-andere-weg", "groups": {"no-vision": "detour"}},
     {"id": "beeld-zonder-eigen-informatie", "groups": {"no-vision": "effort"}, "whyNl": "Bij een link of knop merkt de bezoeker het bij de volgende stap."},
+    {"id": "logo-van-de-organisatie-zelf", "groups": {"no-vision": "effort"}, "whyNl": "Van wie de site of het document is, blijkt ook uit de titel en de tekst."},
     {"id": "geluid-zonder-naam", "groups": {"no-vision": "effort"}, "whyNl": "Dat het geluid vanzelf start of niet te stoppen is, hoort bij de bevinding daarover."},
     {"id": "robotcontrole-in-beeld", "groups": {"no-vision": "cannot", "low-vision": "detour", "cognitive": "cannot"}, "whyNl": "Vergroten maakt vervormde tekens niet scherper: wie slecht ziet, moet een nieuw plaatje vragen. Overtypen kan niet iedereen."},
     {"id": "robotcontrole-met-geluid", "groups": {"no-vision": "detour", "low-vision": "detour", "cognitive": "cannot"}, "whyNl": "Ook de geluidsversie vraagt om onthouden en overtypen."},
@@ -346,12 +359,14 @@
     {"id": "knop-zonder-naam", "groups": {"no-vision": "detour", "limited-manipulation": "detour"}, "whyNl": "Deze bezoekers moeten de knop of link proberen om te weten wat die doet."},
     {"id": "venster-of-frame-zonder-naam", "groups": {"no-vision": "detour"}, "whyNl": "De inhoud is er wel, maar deze bezoekers moeten naar binnen om te weten wat het is."},
     {"id": "rol-ontbreekt-of-klopt-niet", "groups": {"no-vision": "detour", "limited-manipulation": "detour"}},
+    {"id": "zelfde-functie-ernaast", "groups": {"no-vision": "effort", "limited-manipulation": "effort"}, "whyNl": "De link of knop ernaast is het volgende wat deze bezoekers tegenkomen, en die doet hetzelfde."},
     {"id": "naam-bijna-gelijk", "groups": {}, "whyNl": "Wie met spraak bedient, zegt wat er staat en bereikt het onderdeel zoals altijd."},
     {"id": "naam-in-andere-volgorde", "groups": {"limited-manipulation": "effort"}, "whyNl": "Wat de bezoeker eerst zegt, kan mislukken. Daarna lukt het met een deel van de tekst."},
     {"id": "naam-anders-dan-tekst", "groups": {"limited-manipulation": "detour"}, "whyNl": "Wat de bezoeker uitspreekt, vindt niets. Er moeten nummers of een raster over de pagina komen."},
     {"id": "naam-vraagt-iets-anders", "groups": {"no-vision": "detour", "limited-manipulation": "detour"}, "whyNl": "Een verkeerd antwoord blijkt pas bij de organisatie."},
     {"id": "toestand-niet-gemeld", "groups": {"no-vision": "effort"}, "whyNl": "De tekst staat op de pagina of het blijkt bij de volgende stap."},
     {"id": "toestand-verkeerd-gemeld", "groups": {"no-vision": "detour"}, "whyNl": "Deze bezoekers handelen op wat ze horen en moeten daarna uitzoeken wat er werkelijk is gebeurd."},
+    {"id": "melding-klopt-niet-bediening-wel", "groups": {"no-vision": "effort"}, "whyNl": "Het onderdeel heeft een naam en werkt. De verwarring is voorbij zodra de bezoeker kiest of verdergaat."},
     {"id": "fout-niet-gemeld", "groups": {"no-vision": "detour"}, "whyNl": "De bezoeker weet niet dat er iets mis is en moet ervoor terugzoeken."},
     {"id": "fout-alleen-te-zien", "groups": {"no-vision": "cannot", "no-color": "cannot"}},
     {"id": "fout-zonder-uitleg", "groups": {"no-vision": "detour", "cognitive": "detour"}},
@@ -361,6 +376,7 @@
     {"id": "formulier-of-tabel-zonder-tags", "groups": {"no-vision": "cannot"}},
     {"id": "kleur-of-vorm-draagt-informatie", "groups": {"no-vision": "cannot", "no-color": "cannot"}},
     {"id": "kleur-met-andere-weg", "groups": {"no-color": "detour"}},
+    {"id": "huidige-plek-alleen-in-kleur", "groups": {"no-vision": "effort", "no-color": "effort"}, "whyNl": "Waar de bezoeker is, blijkt ook uit de titel of de inhoud die openstaat. Zonder kleur kost het een moment meer, zoals bij een toestand die niet wordt gemeld."},
     {"id": "verplicht-alleen-in-kleur", "groups": {"no-vision": "effort", "no-color": "effort"}, "whyNl": "De bezoeker kan alle velden invullen."},
     {"id": "onderdeel-lijkt-gewone-tekst", "groups": {"low-vision": "detour", "no-color": "detour"}, "whyNl": "Deze bezoekers moeten met de muis of met Tab langs de tekst om het onderdeel te vinden. Het onderdeel staat in beeld en werkt."},
     {"id": "onderdeel-voor-iedereen-onherkenbaar", "groups": {"everyone": "detour"}},
@@ -369,6 +385,7 @@
     {"id": "contrast-tot-de-grens", "groups": {"low-vision": "effort"}},
     {"id": "contrast-onder-3", "groups": {"low-vision": "detour"}, "whyNl": "Onder die grens moet de bezoeker eigen kleuren instellen, de tekst selecteren of sterk vergroten."},
     {"id": "contrast-onder-1-5", "groups": {"low-vision": "cannot"}, "whyNl": "De tekst valt weg tegen de achtergrond."},
+    {"id": "tekst-weg-bij-focus", "groups": {"low-vision": "detour"}, "whyNl": "Deze bezoekers moeten de focus of de muis eerst weer weghalen om de tekst te lezen."},
     {"id": "rand-naast-andere-aanwijzing", "groups": {"low-vision": "effort"}},
     {"id": "rand-is-enige-aanwijzing", "groups": {"low-vision": "detour"}, "whyNl": "Het label zegt niet waar het veld begint."},
     {"id": "focusring-te-licht", "groups": {"low-vision": "effort"}},
