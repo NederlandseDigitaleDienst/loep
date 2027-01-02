@@ -1,5 +1,6 @@
 import { engineRulesNl } from "../src/commands/instrument-tasks.ts";
 import { readTemplate } from "../src/lib/templates.ts";
+import { loadProcedure } from "../src/lib/procedures.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -77,6 +78,15 @@ test("an observation of source counts as one of parse, its new name (#327)", () 
   const seenParse = { ...seen, evidence: ["j411-0002"] };
   const parseContext: JudgeContext = { ...context, criterion: "4.1.1", evidenceNames: [], observations: parsed, passCommands: ["parse"], decisiveCommands: [] };
   assert.deepEqual(validateJudgeVerdict({ ...passed, criterion: "4.1.1", observations: [seenParse] }, parseContext).filter((problem) => problem.includes("parse")), []);
+});
+
+test("2.5.7 is failed only with a carry on the record, and then it is", () => {
+  const procedure = loadProcedure("2.5.7");
+  const log = indexObservations([record("j257-0001", "open"), record("j257-0002", "drag"), record("j257-0003", "click"), record("j257-0004", "carry")]);
+  const dragging: JudgeContext = { ...context, criterion: "2.5.7", session: "j257", evidenceNames: [], observations: log, passCommands: procedure.passCommands, decisiveCommands: [], failCommands: procedure.failCommands };
+  const needs = (evidence: string[]): string[] => validateJudgeVerdict({ ...failed, criterion: "2.5.7", findings: [{ ...finding, evidence }] }, dragging).filter((problem) => problem.includes("fail_observations"));
+  assert.match(needs(["j257-0002", "j257-0003"]).join(), /observation of your own session of "carry"/, "a drag that works and a click that shows nothing do not settle it");
+  assert.deepEqual(needs(["j257-0002", "j257-0004"]), [], "a window that two clicks do not move either stays a failure");
 });
 
 test("a failure on a rule with fail_observations cites that instrument (#318)", () => {

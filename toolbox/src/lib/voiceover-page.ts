@@ -113,8 +113,9 @@ export function planSteps(steps: Step[], values: Record<string, string> = TEST_V
         refuse("indrukken zonder loslaten is in de proefpagina niet na te doen");
         break;
       case "drag":
+      case "carry":
       case "swipe":
-        refuse("slepen en vegen zijn in de proefpagina niet na te doen");
+        refuse("slepen, verplaatsen met twee klikken en vegen zijn in de proefpagina niet na te doen");
         break;
       case "back":
       case "goto":
