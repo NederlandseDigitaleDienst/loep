@@ -539,7 +539,7 @@ test("two defects in one component get identifiers that do not read as one defec
 });
 
 test("a recommendation comes only from a rule of the procedure, and never decides an outcome", () => {
-  assert.deepEqual(loadProcedure("1.3.2").recommendationRules, ["A1"], "the cards rule of 1.3.2 is a recommendation, not a decision rule");
+  assert.deepEqual(loadProcedure("1.3.2").recommendationRules, ["A1", "A2"], "the cards rule and the page behind a layer are recommendations, not decision rules");
   assert.deepEqual(loadProcedure("1.1.1").recommendationRules, []);
   const base = loadProcedure("1.1.1");
   const text = (section: string): string => `---\nid: "1.1.1"\nversion: 1\nclass: oordeel\nevidence: [images]\n---\n${base.body}\n\n${section}\n`;

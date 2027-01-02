@@ -68,8 +68,12 @@ import type { Blocker, Postcondition } from "./sitemodel.ts";
  * the skip links it starts with point, a state which text came up outside a live region, and a player is no longer stopped before its button is tried.
  * 28: text, a control or a drawing that something fixed or sticky lies over is measured for contrast without that layer (1.4.3, 1.4.11),
  * and what is said by itself also names a live region that comes into the page with its text (`spokenByItself.revealed`, 4.1.3).
+ * 31: links and buttons of a few words that are a language name or an instruction in another language (`languages.shortNames`, 3.1.2), and per
+ * state what assistive technology still reads behind a layer over the whole window, there and at 360 pixels wide (`order.behind`, `order.behindNarrow`, 1.3.2),
+ * and a term in a list item that is bold by its style or stands on its own line without a break (`structure.boldLeads`, 1.3.1).
+ * 29 and 30 are left out: two other proposals that were open at the same time have them.
  */
-export const SWEEP_STAMP_VERSION = 28;
+export const SWEEP_STAMP_VERSION = 31;
 
 /**
  * How the content of a page is read for its stamp. Raise when that changes: an older hash can then never match,

@@ -1945,6 +1945,122 @@
     });
   }
 
+  /** The grid of points the cover of the window is read at. */
+  const COVER_COLUMNS = 10;
+  const COVER_ROWS = 16;
+  /** From this share of the window on, what lies over the page covers (nearly) all of it: a menu under a header of 100 pixels does. */
+  const COVERS_WINDOW = 0.8;
+  const BEHIND_EXAMPLES = 6;
+
+  /** Whether an element is taken out of the flow or is a dialog or popover that is shown: what can lie over the page. */
+  function canLieOver(element) {
+    return ["fixed", "absolute", "sticky"].includes(getComputedStyle(element).position) || element.matches(SHOWN_DIALOG) || element.matches(":popover-open");
+  }
+
+  /** Whether an element lets what is under it shine through: no background of its own up to and with `layer`, or one that is not solid. */
+  function seeThrough(element, layer) {
+    for (let current = element; current; current = composedParent(current)) {
+      const style = getComputedStyle(current);
+      if (Number(style.opacity) < 0.95) return true;
+      if (current.matches("img,video,canvas") || style.backgroundImage.includes("url(") || toRgba(style.backgroundColor)[3] >= 0.95) {
+        for (let up = current; up && up !== layer; up = composedParent(up)) if (Number(getComputedStyle(up).opacity) < 0.95) return true;
+        return Number(getComputedStyle(layer).opacity) < 0.95;
+      }
+      if (current === layer) return true;
+    }
+    return true;
+  }
+
+  /**
+   * When something covers (nearly) the whole window, as a menu on a phone does: what of the page lies behind it, and whether
+   * assistive technology still gets it (WCAG 1.3.2). Null when nothing does, or nothing lies behind. `behind` counts text and controls
+   * that a visitor can not see while the layer is open: `exposed` is still read out, `closedOff` is inert or aria-hidden or outside
+   * a modal dialog of the browser. `betweenButtonAndLayer` counts the exposed ones that are read after the button that opened the layer and
+   * before the layer (null when it is not known which button that is, or it lies in the layer), `amongLayer` those read in the middle of it.
+   * `focusPath` is where opening left the focus; without it, where the focus is now.
+   */
+  function behindLayer(focusPath = null) {
+    const places = new Map();
+    const order = [...deepElements(document.body)];
+    order.forEach((element, index) => places.set(element, index));
+    const items = pageTextNodes(MAX_TEXT_NODES).nodes.map(({ owner, node }) => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return { owner, kind: "text", rect: range.getBoundingClientRect(), label: node.nodeValue.replace(/\s+/g, " ").trim() };
+    });
+    for (const element of order) if (element.matches(OVERLAY_CONTROLS)) items.push({ owner: element, kind: "controls", rect: element.getBoundingClientRect(), label: text(element, 60) || element.localName });
+    const shown = items.filter(({ owner, rect }) => rect.width > 0 && rect.height > 0 && isVisible(owner) && !visuallyHidden(owner) && rect.right > 0 && rect.left < innerWidth && rect.bottom + window.scrollY > 0);
+    // What is painted in the middle of each item, and with that the layers that hide something: the outermost that does not hold the item itself.
+    const layers = new Set();
+    for (const item of shown) {
+      const x = (Math.max(0, item.rect.left) + Math.min(innerWidth, item.rect.right)) / 2;
+      const y = (item.rect.top + item.rect.bottom) / 2;
+      if (y < 0 || y >= innerHeight) continue;
+      const top = paintedAt(x, y);
+      if (!top || isComposedAncestor(item.owner, top) || isComposedAncestor(top, item.owner)) {
+        item.seen = true;
+        continue;
+      }
+      let layer = null;
+      for (let current = top; current && current !== document.body && !isComposedAncestor(current, item.owner); current = composedParent(current)) if (canLieOver(current)) layer = current;
+      if (layer) layers.add(layer);
+      else item.seen = true;
+    }
+    if (layers.size === 0) return null;
+    const layerOf = (element) => [...layers].find((layer) => isComposedAncestor(layer, element)) ?? null;
+    let covered = 0;
+    let solid = 0;
+    for (let row = 0; row < COVER_ROWS; row++) {
+      for (let column = 0; column < COVER_COLUMNS; column++) {
+        const top = paintedAt(((column + 0.5) * innerWidth) / COVER_COLUMNS, ((row + 0.5) * innerHeight) / COVER_ROWS);
+        const layer = top && layerOf(top);
+        if (!layer) continue;
+        covered++;
+        if (!seeThrough(top, layer)) solid++;
+      }
+    }
+    const share = (count) => Math.round((count / (COVER_ROWS * COVER_COLUMNS)) * 100) / 100;
+    if (share(covered) < COVERS_WINDOW) return null;
+    const inside = new Map([...layers].map((layer) => [layer, []]));
+    const behind = [];
+    for (const item of shown) {
+      const layer = layerOf(item.owner);
+      if (layer) inside.get(layer).push(item);
+      else if (!item.seen) behind.push(item);
+    }
+    if (behind.length === 0) return null;
+    // A dark sheet and the panel on it are two layers: the one with the content is the one a visitor reads.
+    const [main, content] = [...inside.entries()].sort((a, b) => b[1].length - a[1].length)[0];
+    const modals = order.filter((element) => element.matches(":modal"));
+    const closedOff = (element) => closestComposed(element, '[inert],[aria-hidden="true"]') !== null || (modals.length > 0 && !modals.some((modal) => isComposedAncestor(modal, element)));
+    const exposed = behind.filter((item) => !closedOff(item.owner));
+    const count = (list) => ({ text: list.filter((item) => item.kind === "text").length, controls: list.filter((item) => item.kind === "controls").length });
+    const at = (item) => places.get(item.owner);
+    const positions = content.map(at);
+    const first = positions.length > 0 ? positions.reduce((a, b) => Math.min(a, b)) : places.get(main);
+    const last = positions.length > 0 ? positions.reduce((a, b) => Math.max(a, b)) : places.get(main);
+    const between = (from, to) => exposed.filter((item) => item.kind === "text" && at(item) > from && at(item) < to).length;
+    const focused = focusPath ? resolve(focusPath) : deepActiveElement();
+    const focus = focused && focused !== document.body && focused !== document.documentElement ? focused : null;
+    const focusInLayer = focus !== null && layerOf(focus) !== null;
+    const button = focus && !focusInLayer ? focus : (order.find((element) => element.getAttribute("aria-expanded") === "true" && isVisible(element) && !layerOf(element)) ?? null);
+    const buttonAt = button ? places.get(button) : undefined;
+    const described = describe(main);
+    return {
+      viewport: { width: innerWidth, height: innerHeight },
+      share: share(covered),
+      solidShare: share(solid),
+      layer: { tag: described.tag, path: described.path, role: main.getAttribute("role"), ariaLabel: described.ariaLabel, text: described.text.slice(0, 80) },
+      ariaModal: [...layers].some((layer) => closestComposed(layer, "[aria-modal=true]") !== null || composedWithin(layer, "[aria-modal=true]").some(isVisible)),
+      focusInLayer,
+      button: button ? { tag: button.localName, text: text(button, 60) || button.getAttribute("aria-label") || "", path: path(button) } : null,
+      behind: { exposed: count(exposed), closedOff: count(behind.filter((item) => closedOff(item.owner))) },
+      betweenButtonAndLayer: buttonAt === undefined ? null : buttonAt < first ? between(buttonAt, first) : between(last, buttonAt),
+      amongLayer: between(first, last),
+      examples: exposed.filter((item) => item.kind === "text").slice(0, BEHIND_EXAMPLES).map((item) => ({ text: item.label.slice(0, 80), region: region(item.owner), path: path(item.owner) })),
+    };
+  }
+
   /** What lay over the page before loep did something; null in a document where that was never asked. */
   let layersBefore = null;
 
@@ -5056,6 +5172,54 @@
     return pieces;
   }
 
+  const NAMED_CONTROL = "a[href],button,summary,input[type=submit],input[type=button],[role=button],[role=link],[role=menuitem],[role=menuitemradio],[role=tab]";
+
+  /**
+   * The words of every link and button that is shown, each part with the language that holds for it: the aria-label when
+   * there is one, otherwise its text and the alt of an image in it. A part has one language, so a link with its text in a
+   * `<span lang="en">` has that one. `hreflang` is the language of the destination; it says nothing about the text.
+   */
+  function controlNames(maxWords) {
+    const parts = [];
+    const seen = new Set();
+    let examined = 0;
+    const add = (control, element, kind, value) => {
+      const squashed = (value ?? "").replace(/\s+/g, " ").trim();
+      if (!squashed || squashed.split(" ").length > maxWords) return;
+      const declared = declaredLang(element);
+      const place = region(control);
+      const key = [squashed, declared, place].join("|");
+      if (seen.has(key)) return;
+      seen.add(key);
+      parts.push({ kind, text: squashed, declared, tag: control.localName, region: place, path: path(control), ...(control.getAttribute("hreflang") ? { hreflang: control.getAttribute("hreflang") } : {}) });
+    };
+    for (const control of deepQueryAll(NAMED_CONTROL)) {
+      if (!isVisible(control) || closestComposed(control, '[aria-hidden="true"]')) continue;
+      examined++;
+      if ((control.getAttribute("aria-label") ?? "").trim()) {
+        add(control, control, "aria-label", control.getAttribute("aria-label"));
+        continue;
+      }
+      if (control.localName === "input") {
+        add(control, control, "value", control.value);
+        continue;
+      }
+      let run = null;
+      eachVisibleTextNode(control, (node) => {
+        const element = node.parentElement ?? control;
+        const declared = declaredLang(element);
+        if (run && run.declared === declared) run.text += ` ${node.textContent}`;
+        else {
+          if (run) add(control, run.element, "tekst", run.text);
+          run = { element, declared, text: node.textContent };
+        }
+      });
+      if (run) add(control, run.element, "tekst", run.text);
+      for (const image of control.querySelectorAll("img[alt]")) if (isVisible(image)) add(control, image, "alt", image.getAttribute("alt"));
+    }
+    return { examined, parts };
+  }
+
   /**
    * Blocks of visible text with the language that holds for each: what a component shows when it
    * is open. With `minWords` only blocks of at least that many words count towards `max`, so a long
@@ -5136,6 +5300,7 @@
     spacedText,
     textAlternatives,
     textBlocksWithLang,
+    controlNames,
     pictures,
     clipboardWrites,
     fullscreenState,
@@ -5256,6 +5421,7 @@
     dropFocus,
     newLayers,
     emptySpot,
+    behindLayer,
     textUnderFixedLayers,
     overlappingText,
     isVisible,

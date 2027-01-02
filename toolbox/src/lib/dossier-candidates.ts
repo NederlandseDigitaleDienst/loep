@@ -73,6 +73,8 @@ const MEASURED_LISTS: MeasuredList[] = [
   // In an embedded window the key was pressed with the focus inside it, which the norm allows.
   { criterion: "2.1.4", path: "singleKeys.reactions", noteNl: KEY_NL, notEmbedded: true },
   { criterion: "2.1.4", path: "singleKeys.states.reactions", noteNl: KEY_NL },
+  { criterion: "3.1.2", path: "language.shortNames.rows", noteNl: "Deze link of knop is in een andere taal dan de taal die er in de code voor geldt. Meet haar met `loep lang` en ga per rij na of een uitzondering geldt, zoals een eigennaam." },
+  { criterion: "1.3.2", path: "readingOrder.behindLayers.rows", noteNl: "Een laag bedekt hier het hele venster, en hulpsoftware leest de onzichtbare pagina voor vóór of midden in die laag. Open de toestand, doe `loep order` en lees `behindLayer`.", only: (row) => row.breaksSequence === true },
 ];
 
 /** At most this many places are written out; the dossier lists them all. */

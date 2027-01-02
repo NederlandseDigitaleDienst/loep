@@ -20,6 +20,8 @@ import { judgeTimer, TIMER_RULE_NL, timerNl, watchNl, type TimeLimitProbe } from
 import { canonicalJson } from "./canonical.ts";
 import { whyCandidateNl } from "./statusmessages.ts";
 import { atNewPlace, contentKey, contentKeyAt, domName, elementPath, indexOnLoad, mergeOnLoad, newInState, stateWalkValidity, withoutPageStops, type IdentifiableElement, type OnLoadIndex } from "./element-identity.ts";
+import type { LanguagesFound } from "../instruments/languages.ts";
+import { breaksSequence, type BehindLayer } from "../instruments/order.ts";
 import { underFixedLineNl, ZOOM200_MIN_WIDTH, type UnderFixedLine } from "../instruments/overflow.ts";
 import { clearsWhenScrolledNl, MINIMUM_TARGET, spacing } from "../instruments/target.ts";
 import { coversContent, type Overlay } from "../session/recipe.ts";
@@ -786,7 +788,7 @@ export const language: Extractor = (run, criterion) => ({
   pagesExamined: run.pages.length,
   pageLanguages: group(run, (page) => [page.facts.lang ?? "(geen lang-attribuut)"], (lang) => lang).map((entry) => ({ lang: entry.example, pages: pagesText(entry.pages, run.pages.length) })),
   elementsWithOwnLanguage: group(run, (page) => page.facts.langParts, (part) => `${part.langValue}|${part.text.slice(0, 60)}`).map((entry) => ({ lang: entry.example.langValue, text: entry.example.text.slice(0, 120), pages: pagesText(entry.pages, run.pages.length) })),
-  ...(criterion === "3.1.2" ? { textBlocks: pageBlocksLanguage(run) } : {}),
+  ...(criterion === "3.1.2" ? { shortNames: shortNamesLanguage(run), textBlocks: pageBlocksLanguage(run) } : {}),
   ...(criterion === "3.1.1" || criterion === "3.1.2" ? { pagesInAnotherLanguage: pagesInAnotherLanguage(run) } : {}),
   textExcerpts: run.pages.map((page) => ({ page: page.label, text: page.facts.mainText.slice(0, 1200), fullTextFile: `${page.dir}/text.txt` })),
   note: "De uittreksels zijn de eerste 1200 tekens van de hoofdinhoud. De volledige zichtbare tekst van elke pagina staat in het genoemde bestand; lees die als het criterium over alle tekst gaat.",
@@ -799,6 +801,63 @@ type LanguagePiece = NonNullable<PageData["languages"]>["textAlternatives"][numb
 const pieceRow = (piece: LanguagePiece) => ({ kind: piece.kind, text: piece.text, words: piece.words, declaredLang: piece.declared, detected: piece.detected, verdict: piece.verdict, ...(piece.reason ? { reason: piece.reason } : {}) });
 /** Pieces where the language may be wrong come first: a mismatch, then what has no lang at all. */
 const VERDICT_ORDER = ["mismatch", "undeclared", "cantTell", "match"];
+
+/**
+ * Links and buttons of a few words that are the name of a language or start an instruction in another language than the
+ * lang that holds for them, or than the main language of a page without lang (WCAG 3.1.2). One row per text, over the pages and the states.
+ */
+function shortNamesLanguage(run: RunData): Record<string, unknown> {
+  const pages = run.pages.filter((page) => page.languages?.shortNames);
+  const states = reachedStates(run).filter((state) => run.stateEvidence?.[state.id]?.languages?.shortNames);
+  if (pages.length + states.length === 0) return { examined: false, note: "Korte namen van links en knoppen zijn in deze run niet op hun taal nagegaan (de run is ouder dan de meting)." };
+  type Found = NonNullable<LanguagesFound["shortNames"]>["found"][number];
+  const rows = new Map<string, { item: Found; expected: string; pages: string[]; states: string[] }>();
+  let marked = 0;
+  const take = (found: Found[], main: string | null, add: (row: { pages: string[]; states: string[] }) => void): void => {
+    for (const item of found) {
+      const expected = primaryLang(item.declared) ?? main;
+      // Without a lang and without a main language nothing says what the text would be read as: that is 3.1.1.
+      if (expected === null) continue;
+      if (item.languages.every((language) => language === expected)) {
+        marked++;
+        continue;
+      }
+      const key = [norm(item.text), expected, item.region].join("|");
+      const row = rows.get(key) ?? { item, expected, pages: [], states: [] };
+      rows.set(key, row);
+      add(row);
+    }
+  };
+  const addTo = (list: string[], label: string): void => void (list.includes(label) || list.push(label));
+  for (const page of pages) take(page.languages!.shortNames!.found, mainLanguageOf(page.languages!.textBlocks ?? [])?.language ?? null, (row) => addTo(row.pages, page.label));
+  for (const state of states) {
+    const main = mainLanguageOf(run.pages.find((page) => page.item.url === state.url)?.languages?.textBlocks ?? [])?.language ?? null;
+    take(run.stateEvidence![state.id]!.languages!.shortNames!.found, main, (row) => addTo(row.states, state.id));
+  }
+  return {
+    examined: true,
+    method:
+      "Van elke zichtbare link en knop op de pagina's en in de toestanden is de korte tekst (tot zes woorden) gelegd naast een vaste lijst: hoe een taal zichzelf noemt (English, Deutsch, Türkçe) en het begin van een aansporing in het Engels, Duits of Frans (Read more, Skip to). Een rij staat hier als voor die woorden in de code een andere taal geldt (`declaredLang`, van het element met de tekst zelf). `hreflang` is de taal van de bestemming en zegt niets over de linktekst. Een rij is een kandidaat. Niet herkend betekent niet dat een naam in de taal van de pagina is: andere talen, andere woorden en afkortingen als EN staan er niet in.",
+    pagesExamined: pages.length,
+    statesExamined: states.length,
+    alreadyMarked: marked,
+    rows: [...rows.values()].map(({ item, expected, pages: on, states: seenIn }) => ({
+      text: item.text,
+      language: item.languages.filter((language) => language !== expected).join(", "),
+      because: item.because,
+      kind: item.kind,
+      declaredLang: item.declared,
+      ...(item.hreflang ? { hreflang: item.hreflang } : {}),
+      tag: item.tag,
+      region: item.region,
+      ...(on.length > 0 ? { pages: pagesText(on, pages.length) } : {}),
+      ...(seenIn.length > 0 ? { states: seenIn.slice(0, 5), ...(seenIn.length > 5 ? { statesMore: seenIn.length - 5 } : {}) } : {}),
+      // For a name that only a state shows: the page to open it on.
+      ...(on.length === 0 ? { page: run.pages.find((page) => page.item.url === run.siteStates?.states.find((state) => state.id === seenIn[0])?.url)?.label ?? null } : {}),
+      where: where(item),
+    })),
+  };
+}
 
 /** The language of text alternatives and names on the pages (WCAG 3.1.2), one row per text. */
 function alternativesLanguage(run: RunData): Record<string, unknown> {
@@ -1215,6 +1274,32 @@ export const images: Extractor = (run) => {
   };
 };
 
+/** Names of picture formats; "svg" and the like say how a picture was saved, never where a link goes. */
+const PICTURE_FORMAT = /(^|[^\p{L}\p{N}])(png|jpe?g|gif|svg|webp|avif|bmp|tiff?|ico)(?=$|[^\p{L}\p{N}])/iu;
+/** Document formats, in groups that are the same to a reader. */
+const DOCUMENT_FORMATS: [RegExp, RegExp][] = [
+  [/(^|[^\p{L}\p{N}])pdf(?=$|[^\p{L}\p{N}])/iu, /\.pdf$/i],
+  [/(^|[^\p{L}\p{N}])(docx?|odt|rtf)(?=$|[^\p{L}\p{N}])/iu, /\.(docx?|odt|rtf)$/i],
+  [/(^|[^\p{L}\p{N}])(xlsx?|ods|csv)(?=$|[^\p{L}\p{N}])/iu, /\.(xlsx?|ods|csv)$/i],
+  [/(^|[^\p{L}\p{N}])(pptx?|odp)(?=$|[^\p{L}\p{N}])/iu, /\.(pptx?|odp)$/i],
+];
+const PICTURE_ADDRESS = /\.(png|jpe?g|gif|svg|webp|avif|bmp|tiff?|ico)$/i;
+/** An address that names any kind of file, a web page included: only then does it say that the format in the name is wrong. */
+const FILE_ADDRESS = /\.(pdf|docx?|odt|rtf|xlsx?|ods|csv|pptx?|odp|zip|html?|aspx?|php|png|jpe?g|gif|svg|webp)$/i;
+/** What is left of a file or of the code: a camera or export number, a size in pixels, a class name, a value that was never filled in. */
+const LEFTOVER = /\b(img|dsc|dscn|image|icon|thumb|screenshot)[-_ ]?\d{2,}\b|\b\d{3,4}x\d{3,4}(px)?\b|(^|\s)[a-z0-9]+_[a-z0-9_]+(?=$|\s)|\b(thumbnail|undefined|placeholder|btn|cta)\b|\[object \w+\]|\{\{/i;
+
+export const TECHNICAL_NAME = "technische rest in de naam";
+
+/** Whether the name of a link holds a format that its destination does not have, or a leftover of a file name or of the code (WCAG 2.4.4). An address as link text is not meant. */
+export function technicalName(name: string, href: string | null): boolean {
+  if (/:\/\/|www\.|@/i.test(name)) return false;
+  const address = (href ?? "").replace(/[?#].*$/, "");
+  if (PICTURE_FORMAT.test(name) && !PICTURE_ADDRESS.test(address)) return true;
+  if (FILE_ADDRESS.test(address) && DOCUMENT_FORMATS.some(([inName]) => inName.test(name)) && !DOCUMENT_FORMATS.some(([inName, inAddress]) => inName.test(name) && inAddress.test(address))) return true;
+  return LEFTOVER.test(name);
+}
+
 const GENERIC_LINK = /^(lees meer|meer|klik hier|hier|verder|meer informatie|link|bekijk|download|details|more|read more|click here)$/i;
 
 export const ARIA_LABEL_REPLACES = "aria-label vervangt de zichtbare tekst door iets anders";
@@ -1258,10 +1343,10 @@ export const links: Extractor = (run, criterion) => {
   const inStates = newInStates(run, { pick: (facts) => facts.links.filter((link) => link.visible && !link.ax?.ignored), all: (facts) => facts.links });
   for (const row of inStates) byName.set(norm(axName(row.item)), new Set([...(byName.get(norm(axName(row.item))) ?? []), row.item.href ?? ""]));
   const rows = grouped.map((entry) => {
-    const { flags, detail } = linkFlags(entry.example, byName, scoped);
+    const { flags, detail } = linkFlags(entry.example, byName, scoped, criterion);
     return { ...detail, flags, ...(entry.example.seenAt ? { seenAt: entry.example.seenAt } : {}), occurrences: entry.count, pages: pagesText(entry.pages, run.pages.length), where: flags.length ? where(entry.example) : undefined };
   });
-  const stateRows = inStates.map((row) => ({ row, ...linkFlags(row.item, byName, scoped) }));
+  const stateRows = inStates.map((row) => ({ row, ...linkFlags(row.item, byName, scoped, criterion) }));
   const notExamined = statesNotExaminedNl(run);
   return {
     sentenceScope: scoped
@@ -1292,7 +1377,7 @@ type LinkFact = Facts["links"][number];
 const linkKey = (link: LinkFact): string => `${norm(axName(link))}|${link.href}`;
 
 /** What a reviewer of a link needs, and the flags of 2.4.4 and 4.1.2 on it. `byName` holds the destinations of each name. */
-function linkFlags(link: LinkFact, byName: Map<string, Set<string>>, scoped: boolean): { flags: string[]; detail: { name: string; href: string | null; region: string | null; context: string } & Record<string, unknown> } {
+function linkFlags(link: LinkFact, byName: Map<string, Set<string>>, scoped: boolean, criterion: string | undefined): { flags: string[]; detail: { name: string; href: string | null; region: string | null; context: string } & Record<string, unknown> } {
   const name = axName(link);
   // What a sighted user reads in the clickable area: the link's own text, or the card it is stretched over.
   const visibleText = link.text || link.coveredText || "";
@@ -1301,6 +1386,8 @@ function linkFlags(link: LinkFact, byName: Map<string, Set<string>>, scoped: boo
     GENERIC_LINK.test(name.trim()) ? "algemene linktekst" : null,
     (byName.get(norm(name))?.size ?? 0) > 1 ? "zelfde naam, verschillende bestemming" : null,
     ariaLabelReplacesText(name, link.ariaLabel, visibleText) ? ARIA_LABEL_REPLACES : null,
+    // Only whoever judges the purpose of a link has a step for it.
+    criterion === "2.4.4" && technicalName(name, link.href) ? TECHNICAL_NAME : null,
     link.target === "_blank" ? "opent nieuw venster" : null,
   ].filter((flag): flag is string => flag !== null);
   // A sentence that only repeats the link says nothing more than the link does.
@@ -4112,6 +4199,62 @@ function orderTable(sources: { label: string; order: Order }[], total: number): 
   };
 }
 
+/** What of the page is still read behind a layer over (nearly) the whole window, in every state of the site model (WCAG 1.3.2). */
+function behindLayers(run: RunData): Record<string, unknown> {
+  const states = reachedStates(run).flatMap((state) => {
+    const order = run.stateEvidence?.[state.id]?.order;
+    return order?.behind === undefined ? [] : [{ state, order }];
+  });
+  if (states.length === 0) return { examined: false, note: "In deze run is niet gemeten wat er achter een laag over het hele venster ligt (de run is ouder dan de meting, of er is geen sitemodel)." };
+  const rows: Record<string, unknown>[] = [];
+  const closedOff: string[] = [];
+  const notMeasured: Record<string, unknown>[] = [];
+  let layers = 0;
+  for (const { state, order } of states) {
+    const take = (found: BehindLayer | null | NotMeasured): void => {
+      if (found === null) return;
+      if (isNotMeasured(found)) return void notMeasured.push({ state: state.id, reasonNl: found.reasonNl });
+      layers++;
+      const viewport = `${found.viewport.width}x${found.viewport.height}`;
+      if (found.behind.exposed.text + found.behind.exposed.controls === 0) return void closedOff.push(`${state.id} (${viewport})`);
+      rows.push({
+        state: state.id,
+        page: run.pages.find((page) => page.item.url === state.url)?.label ?? null,
+        viewport,
+        layer: `${found.layer.tag} "${found.layer.ariaLabel ?? found.layer.text.slice(0, 60)}"`,
+        coversShareOfWindow: found.share,
+        solidShareOfWindow: found.solidShare,
+        ariaModal: found.ariaModal,
+        focusInLayer: found.focusInLayer,
+        button: found.button ? `${found.button.tag} "${found.button.text}"` : null,
+        stillReadBehind: found.behind.exposed,
+        closedOffBehind: found.behind.closedOff,
+        readBetweenButtonAndLayer: found.betweenButtonAndLayer,
+        readInTheMiddleOfLayer: found.amongLayer,
+        breaksSequence: breaksSequence(found),
+        examples: found.examples.map((item) => `${item.text}${item.region ? ` [${item.region}]` : ""}`),
+        where: where(found.layer),
+      });
+    };
+    take(order.behind!);
+    const narrow = order.behindNarrow;
+    if (narrow === undefined) continue;
+    if (isNotMeasured(narrow)) take(narrow);
+    else if (narrow.stateStillReached === false) notMeasured.push({ state: state.id, reasonNl: "de toestand sloot toen het venster 360 pixels breed werd; op die breedte is dit niet gemeten" });
+    else take(narrow.behind);
+  }
+  return {
+    examined: true,
+    method:
+      "In elke toestand uit het sitemodel, in het venster van de toestand en op 360 pixels breed, is gekeken of iets minstens 80% van het venster bedekt, zoals een menu op een telefoon. Zo ja, dan is geteld wat van de pagina daarachter ligt en niet te zien is: `stillReadBehind` leest hulpsoftware nog voor (stukken tekst en bedieningselementen), `closedOffBehind` is afgesloten met `inert`, `aria-hidden` of een modale dialoog van de browser. `solidShareOfWindow` is het deel waar de pagina niet doorheen schijnt. `readBetweenButtonAndLayer` telt de tekst die hulpsoftware leest tussen de knop die de laag opende en de laag; `null` als die knop niet vaststaat. `readInTheMiddleOfLayer` telt wat midden in de laag wordt gelezen. `breaksSequence` is waar als een van die twee boven nul is, de laag niets laat doorschijnen, geen `aria-modal` heeft en de focus bij het openen niet de laag in ging (dat laatste telt niet voor tekst midden in de laag).",
+    statesExamined: states.length,
+    layersOverTheWindow: layers,
+    rows,
+    ...(closedOff.length > 0 ? { pageClosedOffIn: closedOff } : {}),
+    ...(notMeasured.length > 0 ? { notMeasured } : {}),
+  };
+}
+
 /**
  * The order of the code against the order on screen (WCAG 1.3.2), on every page in the default
  * window and at 320 pixels wide and in every state of the site model, and text laid out with
@@ -4127,6 +4270,7 @@ export const readingOrder: Extractor = (run) => {
     wide: wide.length > 0 ? { examined: true, ...orderTable(wide, run.pages.length) } : { examined: false, note: "De volgorde is in deze run niet per pagina gemeten." },
     at320: narrow.length > 0 ? { examined: true, ...orderTable(narrow, run.pages.length) } : { examined: false, note: "De volgorde is in deze run niet op 320 pixels breed gemeten." },
     states: states.length > 0 ? { examined: true, ...orderTable(states, states.length) } : { examined: false, note: run.siteModel ? "De volgorde is in deze run niet in de toestanden van het sitemodel gemeten." : "Deze run heeft geen sitemodel." },
+    behindLayers: behindLayers(run),
     spacedText:
       spaced.length > 0
         ? {
