@@ -449,7 +449,7 @@ test("a sheet says what kind of run it is: an audit, a run on a test site of loe
   assert.equal(buildSheet({ ...SOURCE, evaluation: { ...EVALUATION, keyCheck: { missed: [] } } }, "een-sleutel").runKind, "testsite");
   // Another port of this machine is no test site: a site of an owner can be served locally too.
   // Under any name of this machine, and also a test site that no measurement uses.
-  for (const baseUrl of ["http://localhost:4710/", "http://0.0.0.0:4711/", "http://[::1]:4721/", "http://127.0.0.1:4730/", "http://localhost:4739/"]) assert.equal(buildSheet({ ...SOURCE, baseUrl }, "een-sleutel").runKind, "testsite", baseUrl);
+  for (const baseUrl of ["http://localhost:4710/", "http://0.0.0.0:4711/", "http://[::1]:4721/", "http://127.0.0.1:4730/", "http://localhost:4739/", "http://127.0.0.1:4760/", "http://127.0.0.1:4764/"]) assert.equal(buildSheet({ ...SOURCE, baseUrl }, "een-sleutel").runKind, "testsite", baseUrl);
   assert.equal(buildSheet({ ...SOURCE, baseUrl: "https://www.voorbeeldstad.nl:4710/" }, "een-sleutel").runKind, "audit");
   assert.equal(buildSheet({ ...SOURCE, baseUrl: "http://127.0.0.1:8080/" }, "een-sleutel").runKind, "audit");
   // A trial is a trial, also on a test site; the name given to contribute wins over the one on the evaluation.

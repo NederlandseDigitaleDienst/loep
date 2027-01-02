@@ -38,7 +38,7 @@ export function fixtureAt(baseUrl: string | undefined): Fixture | null {
 }
 
 /** The ports of every test site of loep in `toolbox/fixtures/`, as its recipes serve them: also the ones that are not in FIXTURES. */
-const TEST_SITE_PORTS = [4710, 4711, 4712, 4720, 4721, 4722, ...Array.from({ length: 10 }, (_, nr) => 4730 + nr)];
+const TEST_SITE_PORTS = [4710, 4711, 4712, 4720, 4721, 4722, ...Array.from({ length: 10 }, (_, nr) => 4730 + nr), ...Array.from({ length: 5 }, (_, nr) => 4760 + nr)];
 const THIS_MACHINE = ["127.0.0.1", "localhost", "[::1]", "0.0.0.0"];
 
 /**
