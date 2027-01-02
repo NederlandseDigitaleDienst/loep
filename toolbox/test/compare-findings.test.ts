@@ -85,7 +85,7 @@ test("compare tasks: input, candidates, fixed document findings and two prompts"
   assert.equal(run.input.ours.length, 6);
   assert.deepEqual(run.input.reference.find((finding) => finding.id === "R6")!.fixed?.class, "buiten-bereik");
   assert.match(run.input.reference.find((finding) => finding.id === "R6")!.fixed!.reasonNl, /Word \(doc\).*leest haar niet in/);
-  assert.ok(run.input.documents.criteria.includes("1.1.1") && !run.input.documents.criteria.includes("1.4.3"));
+  assert.ok(run.input.documents.criteria.includes("1.1.1") && !run.input.documents.criteria.includes("2.4.7"));
   // Candidates come from the criterion and from alsoCriteria, and decide nothing.
   assert.deepEqual(run.input.reference.find((finding) => finding.id === "R5")!.candidates, [run.ids["2.4.4:Vier"]]);
   assert.equal(run.input.reference.find((finding) => finding.id === "R4")!.ourOutcome, "passed");

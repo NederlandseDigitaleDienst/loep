@@ -8,6 +8,8 @@ import { ocr } from "../methods/ocr.ts";
 import { type BoundedResult, type Bounds, stoppedNl } from "./bounds.ts";
 import { readableTagCopy } from "./marked-content.ts";
 import { compareHeadings, drawnLines } from "./visual-headings.ts";
+import { measureColours } from "./colours.ts";
+import { measureUnreadable } from "./unreadable-text.ts";
 import { contentKey, type ContentTag, type ContentTags, measureContent } from "./page-content.ts";
 import { type Dict, isDict, type Json, type PdfObjects, QpdfJson } from "./qpdf-json.ts";
 import { isNotMeasured, measuredOr } from "../../lib/not-measured.ts";
@@ -569,6 +571,15 @@ async function measureObjects(pdf: string, bounds: Bounds, info: BoundedResult, 
     } else notMeasured.push(`Of er tekst is die eruitziet als kop en geen koptag heeft, is niet gemeten: ${!drawn.found ? "pdftohtml (poppler) is niet geïnstalleerd" : drawn.stopped ? `pdftohtml is gestopt, omdat ${stoppedNl(drawn.stopped)}` : drawn.cut ? "er is meer tekst dan loep inleest" : "pdftohtml gaf een fout"}.`);
   }
 
+  const scans = pageText.filter((page) => page.scanOnly === true).map((page) => page.page);
+  const painting = await measureColours(pdf, pageCount ?? 0, bounds, TOOL_MS);
+  if (isNotMeasured(painting)) notMeasured.push(sentence(painting.reasonNl));
+  const colours = measuredOr(painting, null);
+  if (colours?.pagesNotMeasured) notMeasured.push(`Het contrast en het gebruik van kleur zijn op ${colours.pagesNotMeasured.length} van de ${pageCount} pagina's niet gemeten (${colours.pagesNotMeasured.slice(0, 20).join(", ")}${colours.pagesNotMeasured.length > 20 ? ", ..." : ""}): de pagina is te groot om te tekenen, of de tijd was op.`);
+  const letters = contentPages.length > 0 ? await measureUnreadable(pdf, contentPages, scans, (page, to) => renderPage(pdf, page, to, bounds, 150), bounds, TOOL_MS) : null;
+  if (isNotMeasured(letters)) notMeasured.push(sentence(letters.reasonNl));
+  else if (letters && letters.notChecked > 0) notMeasured.push(`Op ${letters.notChecked} ${letters.notChecked === 1 ? "pagina staan" : "pagina's staan"} in de tekstlaag vreemde woorden, in een lettertype dat niet zegt welke letters het zijn. Of daar iets anders staat dan op de pagina te lezen is, is niet met tekstherkenning nagegaan.`);
+
   const textParts = contentPages.map((content, index) => `=== pagina ${index + 1}, volgorde van de inhoud ===\n${content.trim()}\n`);
   if (structure.textRead) for (const page of [...tagPages.keys()].sort((a, b) => a - b)) textParts.push(`=== pagina ${page}, volgorde van de tags ===\n${tagPages.get(page)!.map(clean).filter(Boolean).join("\n")}\n`);
   const alternatives = images.filter((image) => image.alt).map((image) => image.alt!);
@@ -599,7 +610,7 @@ async function measureObjects(pdf: string, bounds: Bounds, info: BoundedResult, 
         tagTextRead: structure.textRead,
         encryption: { encrypted: encrypt ? encrypt.encrypted === true : /^yes/.test(field(info.output, "Encrypted")), accessibilityAllowed: capabilities ? capabilities.accessibility !== false : true },
         pageText,
-        scanPages: pageText.filter((page) => page.scanOnly === true).map((page) => page.page),
+        scanPages: scans,
         scanNotCheckedNl: scanNotChecked,
         languageParts: cap(read.filter((node) => node.lang && node.lang !== language).map((node) => ({ lang: node.lang!, text: clean(tagText(node)).slice(0, 160), page: node.page }))),
         lists: tags.L ?? 0,
@@ -611,6 +622,8 @@ async function measureObjects(pdf: string, bounds: Bounds, info: BoundedResult, 
           untagged: cap([...content.untagged].sort((a, b) => (b.text?.length ?? b.textPieces) - (a.text?.length ?? a.textPieces) || a.page - b.page)).map((page) => ({ ...page, text: page.text && page.text.length > MAX_UNTAGGED_TEXT ? `${page.text.slice(0, MAX_UNTAGGED_TEXT)}…` : page.text })),
           drawings: cap(content.drawings),
         },
+        colours,
+        unreadableText: measuredOr(letters, null),
         linkAnnotations,
         nestedLinks,
         counts: {
