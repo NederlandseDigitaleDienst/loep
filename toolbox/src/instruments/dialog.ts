@@ -384,6 +384,25 @@ async function measureUnknownDialog(page: Page, ref: number, startAt: string[] |
   return { contrast, targets, focus };
 }
 
+async function nameOfRef(page: Page, ref: number): Promise<string | null> {
+  if (ref < 0) return null;
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    return (await axInfo(cdp, ref))?.name?.replace(/\s+/g, " ").trim() ?? null;
+  } finally {
+    await cdp.detach();
+  }
+}
+
+/** Whether the trigger is still the same control with the same name after it was pressed; null when it is. */
+async function changeOfTrigger(page: Page, path: string[], nameBefore: string | null): Promise<Exclude<DialogState["triggerChange"], NotMeasured | undefined> | null> {
+  const now = await call<{ same: boolean; ref: number } | null>(page, "triggerNow", path);
+  if (!now) return { nameBefore, nameAfter: null, element: "weg" };
+  const nameAfter = await nameOfRef(page, now.ref);
+  if (now.same) return nameAfter === nameBefore ? null : { nameBefore, nameAfter, element: "zelfde" };
+  return { nameBefore, nameAfter, element: "ander op dezelfde plek" };
+}
+
 /**
  * Activate a trigger on a freshly loaded page and record what it opens: a dialog with its name, focus handling,
  * closing and engine results, or an expander, tab or other content with the state of the trigger before and after,
@@ -419,6 +438,7 @@ export async function probeTrigger(browserPage: Page, trigger: Described, option
   const heldBefore = options.modelParts ? await partsHeld(options.modelParts) : null;
   const triggerAttributes = (): Promise<TriggerAttributes | null | NotMeasured> => orNotMeasured("welke toestand de knop aan hulpsoftware geeft", call<TriggerAttributes | null>(browserPage, "triggerState", trigger.path));
   const stateBefore = await triggerAttributes();
+  const nameBefore = await nameOfRef(browserPage, await call<number>(browserPage, "rememberTrigger", trigger.path));
   // A button that says it copies is the one cheap place to see whether it does: what it writes is recorded in the page.
   const copies = COPIES_BY_NAME.test(`${trigger.text} ${String(trigger.ariaLabel ?? "")} ${String(trigger.title ?? "")}`);
   const clipboardBefore = copies ? await clipboardMark(browserPage) : null;
@@ -460,6 +480,8 @@ export async function probeTrigger(browserPage: Page, trigger: Described, option
     dialog.triggerRole = null;
     dialog.triggerName = null;
   }
+  const triggerChange = await orNotMeasured("of de knop na het bedienen dezelfde knop is, met dezelfde naam", changeOfTrigger(browserPage, trigger.path, nameBefore));
+  if (triggerChange) dialog.triggerChange = triggerChange;
   if (heldBefore && options.modelParts) {
     const heldAfter = await partsHeld(options.modelParts);
     dialog.modelState = isNotMeasured(heldBefore) ? heldBefore : isNotMeasured(heldAfter) ? heldAfter : (options.modelParts.find((part) => heldAfter.has(part.id) && !heldBefore.has(part.id))?.id ?? null);

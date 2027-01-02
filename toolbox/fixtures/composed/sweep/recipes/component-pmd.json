@@ -1,0 +1,1 @@
+{"name":"component-pmd","savedBy":"fixture","savedAt":"2027-01-01T00:00:00.000Z","url":"{origin}/afval","domSha256":null,"start":{"url":"{origin}/afval","width":1280,"height":800,"scheme":"light"},"steps":[{"command":"click","args":[],"options":{},"target":["html > body > main > section:nth-of-type(2) > uitleg-blok","button"]}]}
