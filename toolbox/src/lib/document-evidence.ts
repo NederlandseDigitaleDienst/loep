@@ -1,4 +1,5 @@
 import { charsetNoteNl, headersUnclear, PAGES_PER_DOCUMENT, PAGES_PER_RUN, pagesToCompare, shareOut, IMAGE_LANGUAGE_NOT_APPLICABLE_NL, IMAGE_TITLE_NOT_APPLICABLE_NL, KIND_NAME_NL, PLAIN_LANGUAGE_NOT_APPLICABLE_NL, pagesToLookAt, PLAIN_TITLE_NOT_APPLICABLE_NL, type DocumentFacts } from "./documents.ts";
+import { nothingToRuleOnNl, type DocumentToRuleOn } from "./document-rulings.ts";
 import type { RunData } from "./rundata.ts";
 
 /**
@@ -182,6 +183,10 @@ export function documents(run: RunData, criterion: string): unknown {
     notRead: all.filter((document) => document.facts?.status !== "read").map((document) => ({ document: document.label, kind: document.item.kind, reasonNl: document.facts?.reasonNl ?? "het document is nog niet gemeten; draai documents" })),
     note:
       "Feiten uit de bestanden zelf, gelezen zonder kantoorpakket en zonder schermlezer. Een document dat niet is ingelezen is een open punt, geen goedkeuring. Een bevinding in een document wijst het document aan met zijn label (page), zegt in where de pagina, de dia of het blad, en neemt in text tekst uit het document over. Bekijk een document zelf met het commando document <label> [--page n] [--tags].",
+    ruleOnEach: read.map(({ label, facts }): DocumentToRuleOn => {
+      const nothingNl = nothingToRuleOnNl(facts!, criterion);
+      return { document: label, ...(nothingNl ? { nothingNl } : {}) };
+    }),
     documents: read
       .map((document, index) => {
         const facts = document.facts!;
