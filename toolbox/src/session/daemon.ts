@@ -4,6 +4,7 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Browser, BrowserContext } from "playwright";
+import { call } from "../browser/call.ts";
 import { launchBrowser } from "../browser/session.ts";
 import { withinTime } from "../instruments/limit.ts";
 import { RECORDING_LIMIT_MS } from "../instruments/record-media.ts";
@@ -36,6 +37,7 @@ import { runPace } from "../lib/pace.ts";
 import { openTimelineFrame } from "../lib/timeline.ts";
 import { compareChange, readChangeState, type ChangeState } from "../instruments/change.ts";
 import { isNotMeasured, orNotMeasured, type NotMeasured } from "../lib/not-measured.ts";
+import { muchRead, type MessagesAfterSubmit, type MuchRead } from "../lib/statusmessages.ts";
 
 /** The code a session measured with: evaluate names a session that ran on other code than the rest of the run. */
 const SESSION_TOOLBOX = (({ commit, dirty }) => ({ commit, dirty }))(toolchain(null).toolbox);
@@ -965,6 +967,8 @@ export interface LastStepSpeech {
   notHeard?: NotMeasured;
   /** Text that became visible outside every live region in that step, and where focus went. Absent when the step replaced the page. */
   text?: { appeared: string[]; more: number; focus: string | null } | NotMeasured;
+  /** The status regions that read much at once in that step. Absent when none did, or when the step replaced the page. */
+  muchRead?: MuchRead[];
 }
 
 const MAX_TEXTS = 8;
@@ -1036,6 +1040,7 @@ export async function runSteps(env: Env, surface: Surface, steps: Step[], images
       const inner = info?.frame ? ((await homeOf(surface, info).catch(() => null))?.surface.page ?? null) : null;
       for (const page of [surface.top.page, ...(inner ? [inner] : [])]) if (await startListening(page).then(() => true, () => false)) listening.push(page);
       before = await orNotMeasured(CHANGE_NOT_READ, readChangeState(surface.top.page));
+      for (const page of listening) await call<number>(page, "markStatusRegions").catch(() => undefined); // empty: read as no region that reads much, which is no fault either way
     }
     // Worth saying only when the selector chain did not lead to the element by itself.
     if (info && info.matchedBy !== "selector") matches?.push(`stap ${index + 1} (${step.command}): gevonden via ${info.matchedBy === "role-and-name" ? "rol en naam" : info.matchedBy === "structure" ? "de plek in de code, zonder id" : "de selector, al is het element anders dan bij het opnemen"}`);
@@ -1060,6 +1065,10 @@ export async function runSteps(env: Env, surface: Surface, steps: Step[], images
         const heard = await stopListening(page);
         if (isNotMeasured(heard)) speech!.notHeard = heard;
         else if (heard) speech!.heard.push(heard);
+        // Null when the step replaced the page: its regions did not change, they came with it.
+        if (heard === null) continue;
+        const much = muchRead((await call<MessagesAfterSubmit>(page, "statusMessages").catch(() => ({ messages: [] }))).messages); // empty: as above
+        if (much.length > 0) speech!.muchRead = [...(speech!.muchRead ?? []), ...much];
       }
       if (before) {
         const text = isNotMeasured(before) ? before : await orNotMeasured(CHANGE_NOT_READ, textOutsideRegions(surface.top.page, before));

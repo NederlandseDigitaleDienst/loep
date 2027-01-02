@@ -460,7 +460,50 @@ function modelPartsOf(sweep: ModelSweep | null): ModelPart[] {
   return model.components.flatMap((component) => (component.recipe && component.postcondition && !component.frame && !component.postcondition.frame ? [{ id: component.id, postcondition: component.postcondition }] : []));
 }
 
-async function triggerOnFreshPage(context: BrowserContext, data: PageData, trigger: Described, runDir: string, viewport: string, claimForm: (form: FormErrorState) => boolean, forms?: FormsDuringStep): ReturnType<typeof probeTrigger> {
+/** How often an answer with the same words in the same part of the page is pressed again for another question: a question that names its page would be a new one everywhere. */
+export const MAX_SAME_ANSWER = 4;
+/** How many answers are pressed in one state of the model: each on an opening of its own, and a state opens at most `MAX_REOPENINGS` times. */
+const MAX_ANSWERS_IN_STATE = 8;
+
+/** A button of the page as `triggers` finds it; `question` when it is one of the answers to a question, `inForm` when it can send a form. */
+type Trigger = Described & { question?: string; inForm?: true };
+
+/**
+ * Which buttons were pressed in this run. A button is pressed once, on the first page that has it: the same words in the same
+ * part of the page. The answers to a question are told apart by their question as well, so "Nee" below one question does
+ * not stand for "Nee" below another.
+ */
+export class ButtonsPressed {
+  readonly seen = new TracedSet("triggers");
+  readonly answers = new TracedSet("answers");
+
+  /**
+   * Take a button on: null when it was pressed before. `extra` says that nothing may leave the page meanwhile: an answer
+   * that can send its form, or one that is pressed only because its question is another.
+   */
+  take(trigger: Trigger): { extra: boolean } | null {
+    const key = `${trigger.tag}|${trigger.text.slice(0, 40)}|${trigger.ariaLabel}|${trigger.region}`;
+    const first = !this.seen.has(key);
+    if (first) this.seen.add(key);
+    if (trigger.question === undefined) return first ? { extra: false } : null;
+    const asked = `${key}|${trigger.question}`;
+    if (this.answers.has(asked)) return null;
+    if (!first) {
+      const turn = Array.from({ length: MAX_SAME_ANSWER - 1 }, (_, index) => `#${index + 2}|${key}`).find((mark) => !this.answers.has(mark));
+      if (turn === undefined) return null;
+      this.answers.add(turn);
+    }
+    this.answers.add(asked);
+    return { extra: !first || trigger.inForm === true };
+  }
+
+  /** How many buttons were pressed. */
+  get count(): number {
+    return this.seen.size + [...this.answers].filter((entry) => entry.startsWith("#")).length;
+  }
+}
+
+async function triggerOnFreshPage(context: BrowserContext, data: PageData, trigger: Described, runDir: string, viewport: string, claimForm: (form: FormErrorState) => boolean, forms?: FormsDuringStep, holdAll = false): ReturnType<typeof probeTrigger> {
   const textWatch = textWatches.of(data.label);
   const page = await freshPage(context, data);
   return await probeTrigger(page, trigger, {
@@ -472,7 +515,9 @@ async function triggerOnFreshPage(context: BrowserContext, data: PageData, trigg
     socketMessagesSent,
     seenSettings,
     settingsFull: settingsFull(seenSettings),
-    claimForm,
+    // Where nothing may leave, a form that opens is not tried either: claiming it here would keep the probe of the forms from it.
+    claimForm: holdAll ? () => false : claimForm,
+    ...(holdAll ? { holdAll } : {}),
     textWatch,
     modelParts: modelParts(),
     revealedEngines,
@@ -1339,6 +1384,8 @@ export interface FormsInStatesRun {
   cap?: number;
   /** Settings an earlier sweep already changed, by their description: left alone, and not counted against the limit. */
   known?: Set<string>;
+  /** The buttons pressed so far, how the buttons of a page are found, and which of them are left alone: one that logs out, or one that is banned. Without it the answers in the states are not pressed. */
+  buttons?: { pressed: ButtonsPressed; triggersOn: (page: Page) => Promise<Trigger[]>; leftAlone: (place: string, trigger: Trigger) => boolean };
   /** The label of the page of the sample a state starts from, for the rows of what was found in it. */
   labelOf: (opener: StateOpener) => string;
 }
@@ -1352,10 +1399,11 @@ export interface FormsInStatesRun {
  * same kind, and while that happens nothing that can change something leaves the window: only the
  * form probe sends. The forms the probe finished or sent are in `during`, also when the step runs out.
  */
-export async function formsInState(opener: OpenableState, shared: FormsInStatesRun, claim: (form: FormErrorState) => boolean, during: FormsDuringStep): Promise<{ row: FormsInStateRow; settings: SettingRow[] }> {
+export async function formsInState(opener: OpenableState, shared: FormsInStatesRun, claim: (form: FormErrorState) => boolean, during: FormsDuringStep): Promise<{ row: FormsInStateRow; settings: SettingRow[]; answers: Trigger[] }> {
   const id = opener.base.id;
   const label = shared.labelOf(opener);
   const openedVia = `toestand ${id}`;
+  let answers: Trigger[] = [];
   const formed = await inState(
     opener,
     async (source, _narrow, writesHeldBack) => {
@@ -1363,6 +1411,8 @@ export async function formsInState(opener: OpenableState, shared: FormsInStatesR
         if (timeIsUp()) return { complete: false };
         const page = await source(round > 0);
         if (!page) return { complete: false };
+        // A notice is closed by its recipe, and its buttons decide about cookies: those are left to that.
+        if (round === 0 && shared.buttons && opener.base.kind !== "blocker") answers = (await shared.buttons.triggersOn(page)).filter((trigger) => trigger.question !== undefined);
         // A form that a submission took away is not back after a reload of the address: openedVia makes the probe stop there. Only then is the state opened again, for the forms that are left.
         const tried = await probeForms(page, { label, url: page.url(), outDir: shared.outDir, openedVia, socketMessagesBlocked: writesHeldBack, claim, onDone: (form) => during.done.push(form), onSend: (form) => during.sent.push(form) });
         if (!tried.some((form) => form.attempts.some((attempt) => attempt.navigated))) return { complete: true };
@@ -1370,7 +1420,7 @@ export async function formsInState(opener: OpenableState, shared: FormsInStatesR
     },
   );
   // A step that ran out changes nothing more.
-  if (timeIsUp()) return { row: { state: id, viewport: formed.viewport, examined: false, reasonNl: "de stap liep af op zijn tijdslimiet", forms: new Set([...during.done, ...during.sent]).size, settings: 0 }, settings: [] };
+  if (timeIsUp()) return { row: { state: id, viewport: formed.viewport, examined: false, reasonNl: "de stap liep af op zijn tijdslimiet", forms: new Set([...during.done, ...during.sent]).size, settings: 0 }, settings: [], answers };
   const capped = { hit: false };
   const changed = await inState(
     opener,
@@ -1390,7 +1440,40 @@ export async function formsInState(opener: OpenableState, shared: FormsInStatesR
   return {
     row: { state: id, viewport: formed.viewport ?? changed.viewport, examined, reasonNl: examined ? null : reasonNl, forms: forms.size, settings: changed.found?.rows.length ?? 0, ...(changed.heldBack > 0 ? { writesHeldBack: changed.heldBack } : {}) },
     settings: changed.found?.rows ?? [],
+    answers,
   };
+}
+
+/**
+ * Every answer to a question in one state of the model that was not pressed before, each on a state opened anew: the recipe
+ * took one way through, and what the other answer opens, no probe saw. Nothing leaves the page meanwhile, and a form
+ * that an answer opens is named and not tried: that takes a state of its own, which the explorer records.
+ */
+export async function answersInState(opener: OpenableState, answers: Trigger[], shared: FormsInStatesRun): Promise<{ examined: boolean; reasonNl: string | null; dialogs: States["dialogs"] }> {
+  const id = opener.base.id;
+  const { pressed, leftAlone } = shared.buttons!;
+  const dialogs: States["dialogs"] = [];
+  const label = shared.labelOf(opener);
+  const open = answers.filter((answer) => !leftAlone(id, answer) && pressed.take(answer) !== null);
+  const textWatch = newTextWatch();
+  if (open.length === 0) return { examined: true, reasonNl: null, dialogs };
+  const done = await inState(
+    opener,
+    async (source, _narrow, writesHeldBack) => {
+      for (const [index, answer] of open.slice(0, MAX_ANSWERS_IN_STATE).entries()) {
+        if (timeIsUp()) return { complete: false };
+        const page = await source(index > 0);
+        if (!page) return { complete: false };
+        const size = page.viewportSize();
+        const probed = await probeTrigger(page, answer, { label, url: page.url(), outDir: shared.outDir, viewport: size ? `${size.width}x${size.height}` : DESKTOP, state: id, holdAll: true, socketMessagesBlocked: writesHeldBack, seenSettings: shared.seen, settingsFull: () => true, claimForm: () => false, textWatch, modelParts: modelParts(), revealedEngines });
+        dialogs.push(probed.dialog);
+        process.stderr.write(`states ${id} "${probed.dialog.trigger}" -> ${probed.dialog.kind ?? "geen reactie"}\n`);
+      }
+      return { complete: open.length <= MAX_ANSWERS_IN_STATE };
+    },
+    { holdWrites: true },
+  );
+  return { examined: done.examined, reasonNl: done.examined ? null : (done.reasonNl ?? `limiet van ${MAX_ANSWERS_IN_STATE} antwoorden in een toestand bereikt`), dialogs };
 }
 
 /**
@@ -1399,8 +1482,8 @@ export async function formsInState(opener: OpenableState, shared: FormsInStatesR
  * out of time is kept, and what it claimed but did not finish is given back (#723). A state for
  * which `kept` says yes is left alone: an earlier sweep probed it with the same recipe.
  */
-export async function probeFormsInStates(model: ModelSweep, shared: FormsInStatesRun): Promise<{ rows: FormsInStateRow[]; forms: FormErrorState[]; settings: SettingRow[] }> {
-  const found = { rows: [] as FormsInStateRow[], forms: [] as FormErrorState[], settings: [] as SettingRow[] };
+export async function probeFormsInStates(model: ModelSweep, shared: FormsInStatesRun): Promise<{ rows: FormsInStateRow[]; forms: FormErrorState[]; settings: SettingRow[]; dialogs: States["dialogs"] }> {
+  const found = { dialogs: [] as States["dialogs"], rows: [] as FormsInStateRow[], forms: [] as FormErrorState[], settings: [] as SettingRow[] };
   // The states have a limit of their own, on top of what the pages changed: the limit of the pages does not leave them without.
   const run = { ...shared, cap: shared.cap ?? shared.seen.size + MAX_SETTINGS_IN_STATES };
   const openers = model.openers().filter((entry) => entry.primary);
@@ -1424,12 +1507,15 @@ export async function probeFormsInStates(model: ModelSweep, shared: FormsInState
         const tried = [...new Set([...during.done, ...during.sent])];
         const forms = [...tried, ...inStep.settle(tried)];
         for (const form of forms) form.state = id;
-        return { forms, row: probed?.row ?? { ...notExamined(`geen antwoord binnen ${PAGE_LIMITS_MS.stateProbe / 1000} seconden`), forms: forms.length }, settings: probed?.settings ?? [] };
+        const pressed = (probed?.answers.length ?? 0) > 0 ? await withinTime(id, "antwoorden op een vraag in toestand", null, () => answersInState({ ...opener, open }, probed!.answers, run), PAGE_LIMITS_MS.stateProbe) : null;
+        if (pressed && !pressed.examined) lane().skipped.push({ page: id, step: `antwoorden op een vraag: ${pressed.reasonNl}` });
+        return { dialogs: pressed?.dialogs ?? [], forms, row: probed?.row ?? { ...notExamined(`geen antwoord binnen ${PAGE_LIMITS_MS.stateProbe / 1000} seconden`), forms: forms.length }, settings: probed?.settings ?? [] };
       },
       laneNotes,
       // The limit of the settings in the states follows from what the pages changed: a kept state is held to the limit of now.
       { context: { cap: { settings: run.cap } }, stands: (out, noted) => out.row.examined && notesClean(noted) },
     );
+    found.dialogs.push(...done.dialogs);
     found.forms.push(...done.forms);
     found.rows.push(done.row);
     found.settings.push(...done.settings);
@@ -1684,13 +1770,13 @@ async function statesRecorded(runDir: string, options: { fresh?: Fresh; atOnce?:
   const bans = bansOfRun(runDir);
   const pressBans = bans.chatNl === null && bans.neverPress.length === 0 ? null : [bans.chatNl, bans.neverPress];
   /** The buttons of a page, each with why it may not be pressed (bans.ts). */
-  const triggersOn = async (page: Page): Promise<Described[]> => {
-    const triggers = await call<Described[]>(page, "triggers");
+  const triggersOn = async (page: Page): Promise<Trigger[]> => {
+    const triggers = await call<Trigger[]>(page, "triggers");
     if (pressBans === null) return triggers;
     const whys = await whyNotAt(page, triggers.map((trigger) => trigger.path));
     return triggers.map((trigger, index) => ({ ...trigger, bannedNl: whys[index] ?? null }));
   };
-  const leftAlone = (page: string, trigger: Described): boolean => {
+  const leftAlone = (page: string, trigger: Trigger): boolean => {
     if (trigger.bannedNl) {
       lane().skipped.push({ page, step: `knop "${trigger.text.slice(0, 30)}": niet toegestaan, niet bediend` });
       return true;
@@ -1737,10 +1823,11 @@ async function statesRecorded(runDir: string, options: { fresh?: Fresh; atOnce?:
       const allSettings: NonNullable<States["settings"]> = [];
       const dialogs: States["dialogs"] = [];
       const formErrors: States["formErrors"] = [];
-      const seenTriggers = new TracedSet("triggers");
+      const pressed = new ButtonsPressed();
       // A form the sweep before really sent is not sent again, also when its page is measured again; with --fresh everything is.
       const formClaims = new FormClaims(options.fresh ? [] : (run.states?.formErrors ?? []), sentBefore);
-      memo.units.register("triggers", seenTriggers);
+      memo.units.register("triggers", pressed.seen);
+      memo.units.register("answers", pressed.answers);
       memo.units.register("claims", formClaims.claimed);
       /** What one page added, in the order the probe found it. */
       const take = (found: { dialogs: States["dialogs"]; formErrors: States["formErrors"]; settings: NonNullable<States["settings"]> }): void => {
@@ -1771,7 +1858,7 @@ async function statesRecorded(runDir: string, options: { fresh?: Fresh; atOnce?:
               const inPage = formClaims.probe();
               // A form the probe finished before the step ran out stays taken, and so does a form it really sent: only the rest goes back (#723).
               const formsDuringPage = formStep();
-              const { triggers } = await withinTime(data.label, "formulieren", { triggers: [] as Described[], inPageForms: [] as FormErrorState[] }, async () => {
+              const { triggers } = await withinTime(data.label, "formulieren", { triggers: [] as Trigger[], inPageForms: [] as FormErrorState[] }, async () => {
                 const page = await freshPage(context, data);
                 const triggersFound = await triggersOn(page);
                 const forms = await probeForms(page, { label: data.label, url: data.item.url, outDir: runDir, openedVia: null, socketMessagesBlocked: refusedInLane, restore: restore(context, data), claim: inPage.claim, onDone: (form) => formsDuringPage.done.push(form), onSend: (form) => formsDuringPage.sent.push(form) });
@@ -1787,14 +1874,12 @@ async function statesRecorded(runDir: string, options: { fresh?: Fresh; atOnce?:
               // What the step measured before it ran out is evidence all the same, also a form it did not finish after the send.
               found.formErrors.push(...new Set([...formsDuringPage.done, ...formsDuringPage.sent]), ...sentBefore);
               for (const trigger of triggers) {
-                const key = `${trigger.tag}|${trigger.text.slice(0, 40)}|${trigger.ariaLabel}|${trigger.region}`;
-                if (seenTriggers.has(key)) continue;
-                seenTriggers.add(key);
-                if (leftAlone(data.label, trigger)) continue;
+                const taken = pressed.take(trigger);
+                if (!taken || leftAlone(data.label, trigger)) continue;
                 const inDialog = formClaims.probe();
                 // What the probe finished before the step ran out stays taken, and so does what it really sent; only the rest goes back (#723).
                 const formsDuring = formStep();
-                const probed = await withinTime(data.label, `knop "${trigger.text.slice(0, 30)}"`, null, () => triggerOnFreshPage(context, data, trigger, runDir, DESKTOP, inDialog.claim, formsDuring));
+                const probed = await withinTime(data.label, `knop "${trigger.text.slice(0, 30)}"`, null, () => triggerOnFreshPage(context, data, trigger, runDir, DESKTOP, inDialog.claim, formsDuring, taken.extra));
                 const sentBefore = inDialog.settle([...formsDuring.done, ...formsDuring.sent]);
                 // A form in a dialog of a step that ran out is kept: it was measured, and its window is closed. A send counts all the same.
                 found.formErrors.push(...new Set([...formsDuring.done, ...formsDuring.sent]), ...sentBefore);
@@ -1813,18 +1898,16 @@ async function statesRecorded(runDir: string, options: { fresh?: Fresh; atOnce?:
           take(
             await onPage(`forms-smal:${data.item.slug}`, data, async (found) => {
               say("knoppen smal", index, run.pages.length, data.label);
-              const triggers = await inWindow(data, "knoppen op een smal scherm", [] as Described[], async () => {
+              const triggers = await inWindow(data, "knoppen op een smal scherm", [] as Trigger[], async () => {
                 return triggersOn(await freshPage(mobile, data));
               });
               for (const trigger of triggers) {
-                const key = `${trigger.tag}|${trigger.text.slice(0, 40)}|${trigger.ariaLabel}|${trigger.region}`;
-                if (seenTriggers.has(key)) continue;
-                seenTriggers.add(key);
-                if (leftAlone(data.label, trigger)) continue;
+                const taken = pressed.take(trigger);
+                if (!taken || leftAlone(data.label, trigger)) continue;
                 // A form in a dialog that only opens here is kept as the wide screen keeps it; one the wide screen already tried is claimed and not sent again.
                 const inDialog = formClaims.probe();
                 const formsDuring = formStep();
-                const probed = await withinTime(data.label, `knop "${trigger.text.slice(0, 30)}" (smal)`, null, () => triggerOnFreshPage(mobile, data, trigger, runDir, `${MOBILE.width}x${MOBILE.height}`, inDialog.claim, formsDuring));
+                const probed = await withinTime(data.label, `knop "${trigger.text.slice(0, 30)}" (smal)`, null, () => triggerOnFreshPage(mobile, data, trigger, runDir, `${MOBILE.width}x${MOBILE.height}`, inDialog.claim, formsDuring, taken.extra));
                 const sentBefore = inDialog.settle([...formsDuring.done, ...formsDuring.sent]);
                 found.formErrors.push(...[...new Set([...formsDuring.done, ...formsDuring.sent]), ...sentBefore].map((form) => ({ ...form, viewport: "smal" as const })));
                 if (!probed) continue;
@@ -1837,10 +1920,11 @@ async function statesRecorded(runDir: string, options: { fresh?: Fresh; atOnce?:
         }
       });
       // The forms and settings in the states of the model, after the pages: a form the pages tried is claimed and left alone (#832).
-      const inStates = await probeFormsInStates(lane().sweep!, { outDir: runDir, claims: formClaims, seen: seenSettings, labelOf: startLabel(run.pages) });
+      const inStates = await probeFormsInStates(lane().sweep!, { outDir: runDir, claims: formClaims, seen: seenSettings, labelOf: startLabel(run.pages), buttons: { pressed, triggersOn, leftAlone } });
+      dialogs.push(...inStates.dialogs);
       formErrors.push(...inStates.forms);
       allSettings.push(...inStates.settings);
-      return { dialogs, formErrors, settings: allSettings, triggers: seenTriggers.size, inStates: inStates.rows };
+      return { dialogs, formErrors, settings: allSettings, triggers: pressed.count, inStates: inStates.rows };
     };
     const keysOnPages = (): Promise<States["singleKeys"]> => probeSingleKeys(contextOfLane, run.pages);
     const keysInStates = (): Promise<StateKeys[]> => budget.slots.run(() => probeSingleKeysInStates(lane().sweep!));

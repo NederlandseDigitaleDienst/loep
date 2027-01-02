@@ -86,6 +86,8 @@ export interface StateEvidence {
   /** Whether the state still held after the measurement at half the window size, which ran just before the Tab walk. For older runs, whose walk does not say so itself. */
   heldAfterZoom200?: boolean | null;
   /** Walks back with Shift+Tab and along with the arrow keys, with what lay over each stop. Absent in older runs. */
+  /** The choice the arrow keys go to in a list that is open in this state, and the contrast of its text, per colour scheme (1.4.3). Absent without an open list and in older runs. */
+  chosenOption?: { measured: ChosenOption[] };
   focusCovered?: { walks: CoverWalk[]; stateStillReachedAfterwards?: boolean | null };
   /** What the facts counted in this state (forms, video, password fields...), for applicability. Absent in older runs. */
   counts?: Facts["counts"];
@@ -98,6 +100,8 @@ export interface StateEvidence {
   /** Fixed and sticky elements in this state, with what of the page lies under them. */
   overlays?: Overlay[];
 }
+import type { ChosenOption } from "../instruments/chosen-option.ts";
+import type { MuchRead } from "./statusmessages.ts";
 import type { SiteStates } from "../commands/modelsweep.ts";
 import type { Listened } from "../commands/listen-media.ts";
 import type { Overlay } from "../session/recipe.ts";
@@ -391,6 +395,8 @@ export interface Appeared {
    * around it) or in a status region anywhere, at most a few pieces, each shortened.
    */
   texts: AppearedText[];
+  /** The status regions that read much at once: no fault, a reason for a recommendation (4.1.3). Absent when none did, and in older runs. */
+  muchRead?: MuchRead[];
   /** How many more such pieces appeared than are listed. */
   moreTexts: number;
   /** Pieces of new text elsewhere on the page, outside a status region: not counted as what the trigger did. */
@@ -413,10 +419,11 @@ export interface Appeared {
   /**
    * Only with text that has `via: "revealed"`: why it counts as the trigger's. `wisselt`: pressing again hid it and once more
    * showed it. `focus erin`: focus went into the part that became visible. `knop veranderde`: the trigger went away or changed
-   * its text or name. `niet opnieuw bediend`: none of these, and the trigger was not pressed again because something was sent or
+   * its text or name. `antwoord op een vraag`: the trigger is an answer to a question, which shows the same when it is pressed
+   * again. `niet opnieuw bediend`: none of these, and the trigger was not pressed again because something was sent or
    * refused or focus left it; the text may also have come by itself.
    */
-  revealedCheck?: "wisselt" | "focus erin" | "knop veranderde" | "niet opnieuw bediend";
+  revealedCheck?: "wisselt" | "focus erin" | "knop veranderde" | "antwoord op een vraag" | "niet opnieuw bediend";
 }
 
 /** What one rule of an engine found inside something that opened; see `DialogState.engineFailures`. */
@@ -441,6 +448,17 @@ export interface DialogState {
   viewport: string;
   trigger: string;
   triggerWhere: string;
+  /**
+   * Only for a button that is one of the answers to a question: the question, or an empty string for the buttons of a form
+   * without a field or a question in words. Every answer is pressed, each on a fresh page. Absent for any other button and in older runs.
+   */
+  question?: string;
+  /** The state of the site model the answer was pressed in. Absent for a button on a page. */
+  state?: string;
+  /** The page this answer wanted to go to or send its form to, without the query; held back, so what comes after it was not seen. */
+  wentTo?: string;
+  /** What an answer brought on screen outside a dialog: the fields and buttons in it, and the contrast of its text. Nothing is filled in or sent there. */
+  shown?: ShownByAnswer | NotMeasured;
   opened: boolean;
   /** How the trigger responded: to Enter, to Space, only to a mouse click, or not at all. */
   activatedBy: "Enter" | "Space" | "click" | null;
@@ -555,6 +573,14 @@ export interface RevealedRegion {
   enginesNotRunNl?: string;
 }
 
+/** What an answer to a question brought on screen without opening a dialog. */
+export interface ShownByAnswer {
+  fields: string[];
+  buttons: string[];
+  /** Text below its contrast requirement, or that could not be decided (1.4.3). */
+  contrast: UnknownDialogMeasurements["contrast"];
+}
+
 export interface UnknownDialogMeasurements {
   /** Text in the dialog below its contrast requirement, or that could not be decided. */
   contrast: { measured: number; rows: { text: string; ratio: number | null; required: number; foreground: string; background: string | null; outcome: string; reason: string | null }[] } | { error: string };
@@ -632,6 +658,8 @@ export interface FormErrorState {
     styleChangedOnly?: { name: string | null; changes: string[] }[] | NotMeasured;
     newVisibleMessages: string[];
     liveRegionMessages: string[];
+    /** The status regions that read much at once after this attempt: no fault, a reason for a recommendation (4.1.3). Absent when none did, and in older runs. */
+    muchRead?: MuchRead[];
     /**
      * What came between the click and sending: a window of the browser (dismissed, so nothing was sent by it), a dialog
      * of the page, a step that shows the input with a control to change it, or a request that can change something

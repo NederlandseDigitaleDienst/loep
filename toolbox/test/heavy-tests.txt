@@ -81,6 +81,8 @@ test/recipe-effect.test.ts
 test/repairs.test.ts
 test/replay-blockade.test.ts
 test/retry-alone.test.ts
+test/second-action-sweep.test.ts
+test/second-action.test.ts
 test/second-browsers.test.ts
 test/secrets.test.ts
 test/selector-quotes.test.ts

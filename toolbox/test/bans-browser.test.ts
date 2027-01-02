@@ -46,6 +46,15 @@ customElements.define("chat-schil", class extends HTMLElement {
   connectedCallback() { const root = this.attachShadow({ mode: "open" }); root.innerHTML = '<button type="button">Live chat</button>'; root.querySelector("button").addEventListener("click", () => openChat(this)); }
 });`;
 
+/** A question on the page and one in a part that a button opens. One answer of each is banned, and each answer tells the server that it was pressed. */
+const QUESTIONS = `
+<p>Hebt u nog een vraag over uw melding?</p>
+<p><button id="pagina-ja" type="button" ${OPEN}>Ja, bel mij terug</button> <button id="pagina-nee" type="button" ${OPEN}>Nee</button></p>
+<p><button id="meer" type="button" aria-expanded="false" onclick="this.setAttribute('aria-expanded', 'true'); document.getElementById('spoed').hidden = false">Spoed</button></p>
+<div id="spoed" hidden><p>Is het dringend?</p><p><button id="spoed-ja" type="button" ${OPEN}>Ja, bel direct</button> <button id="spoed-nee" type="button" ${OPEN}>Nee, het kan wachten</button></p></div>
+<div id="paneel" hidden>Wij hebben uw antwoord.</div><div id="kaal"></div><div id="los"></div>`;
+
+let body = BODY;
 let server: Server;
 let origin: string;
 let browser: Browser;
@@ -56,8 +65,8 @@ before(async () => {
   server = createServer((request, response) => {
     const url = request.url ?? "/";
     if (url.startsWith("/chat-open")) opened.push(url.split("?")[1]!);
-    const body = url === "/livechat/knop" ? `<button type="button" onclick="fetch('/chat-open?venster')">Start</button>` : `<main><h1>Contact</h1><p>Zo bereikt u ons.</p>${BODY}</main><script>${SCRIPT}</script>`;
-    response.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(`<!doctype html><html lang="nl"><head><meta charset="utf-8"><title>Contact</title></head><body>${body}</body></html>`);
+    const content = url === "/livechat/knop" ? `<button type="button" onclick="fetch('/chat-open?venster')">Start</button>` : `<main><h1>Contact</h1><p>Zo bereikt u ons.</p>${body}</main><script>${SCRIPT}</script>`;
+    response.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(`<!doctype html><html lang="nl"><head><meta charset="utf-8"><title>Contact</title></head><body>${content}</body></html>`);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -190,4 +199,32 @@ test("the sweep tries every button but the chat, and says that it left it alone"
   assert.ok(opened.includes("bot"), "the other buttons are tried");
   const { skipped } = await readJson<{ skipped: { step: string }[] }>(join(run, "states.json"));
   assert.match(skipped.map((entry) => entry.step).join("\n"), /live chat.*niet toegestaan, niet bediend/);
+});
+
+test("the answers to a question, on the page and in a state, are pressed but for the banned ones", { timeout: 600_000 }, async () => {
+  const run = tempDir("loep-bans-answers-");
+  runs.push(run);
+  body = QUESTIONS;
+  try {
+    await inventory({ baseUrl: `${origin}/`, out: run, maxPages: 1, fixedUrls: [`${origin}/`] });
+    await writeJson(join(run, BANS_FILE), { version: 1, forbidden: [], neverPress: ["bel"] });
+    mkdirSync(join(run, "recipes"));
+    await writeJson(join(run, "recipes", "component-spoed.json"), { savedBy: "verken-0001", start: { url: `${origin}/`, width: 1280, height: 800, scheme: "light" }, steps: [{ command: "click", args: [], options: {}, target: ["#meer"] }] });
+    await writeJson(join(run, "site.json"), { ...model({}), components: [{ id: "spoed", type: "other", descriptionNl: "Vraag over spoed", pageTypes: ["start"], viewport: null, recipe: "component-spoed", postcondition: { kind: "visible", selector: "#spoed" } }] });
+    await writeJson(join(run, "site-check.json"), { ok: true, siteSha256: await sha256File(join(run, "site.json")), checkedAt: new Date().toISOString(), problems: [], replays: [], unusedRecipes: [] });
+    await sample(run, "seed");
+    opened.length = 0;
+    setRunScope(run);
+    await collect({ run });
+    await states(run, { atOnce: 1, limits: { hover: 5, down: 1 } });
+  } finally {
+    setRunScope(null);
+    body = BODY;
+  }
+  assert.deepEqual([...new Set(opened)].sort(), ["pagina-nee", "spoed-nee"]);
+  const { skipped, dialogs } = await readJson<{ skipped: { page: string; step: string }[]; dialogs: { trigger: string }[] }>(join(run, "states.json"));
+  const steps = skipped.map((entry) => `${entry.page}: ${entry.step}`).join("\n");
+  assert.match(steps, /Ja, bel mij terug": niet toegestaan, niet bediend/);
+  assert.match(steps, /component-spoed: knop "Ja, bel direct": niet toegestaan, niet bediend/);
+  assert.doesNotMatch(JSON.stringify(dialogs.map((dialog) => dialog.trigger)), /bel/);
 });

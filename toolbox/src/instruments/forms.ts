@@ -13,6 +13,7 @@ import { isNotMeasured, measuredOr, orNotMeasured, type NotMeasured } from "../l
 import { REGULAR_PATH, type ConfirmationStep, type FormErrorState } from "../lib/rundata.ts";
 import { TEST_VALUES } from "../session/safety.ts";
 import { contextState, SETTLE_MS, where, type Described } from "./activate.ts";
+import { muchRead, type MessagesAfterSubmit } from "../lib/statusmessages.ts";
 import { spokenByItself, startListening, stopListening } from "./methods/speech.ts";
 
 interface Field extends Described {
@@ -314,6 +315,7 @@ async function attemptSubmit(page: Page, input: Input, state: FormErrorState, re
   const addressBefore = page.url();
   const origin = new URL(addressBefore).origin;
   const liveBefore = new Set(await call<string[]>(page, "liveRegionTexts"));
+  await call<number>(page, "markStatusRegions");
   // For WCAG 3.3.4: what stands between the click and sending. The values typed in, to recognise a step that shows them again.
   const typedValues = (await call<Field[]>(page, "fieldStates", formRef))
     .filter((field) => field.tag === "textarea" || (field.tag === "input" && !["checkbox", "radio", "file", "hidden", "range", "color"].includes(field.type ?? "")))
@@ -394,6 +396,8 @@ async function attemptSubmit(page: Page, input: Input, state: FormErrorState, re
   const chunksAfter = await call<string[]>(page, "textChunks");
   const newVisibleMessages = chunksAfter.filter((chunk) => !chunksBefore.has(chunk)).slice(0, 20);
   const liveRegionMessages = (await call<string[]>(page, "liveRegionTexts")).filter((chunk) => !liveBefore.has(chunk)).slice(0, 20);
+  // In a new document every region is there from the start, and none of them reads itself as a change.
+  const much = navigated ? [] : muchRead((await call<MessagesAfterSubmit>(page, "statusMessages")).messages);
   // Last, because reading the look takes focus away: compared with how the fields looked before the first attempt, after an empty or invalid submission on the same page only.
   const compareLooks = !navigated && LOOK_COMPARED.has(input) && (isNotMeasured(pristine) || pristine.length > 0);
   const looksAfter = !compareLooks ? null : isNotMeasured(pristine) ? pristine : await readLooks(page, formRef);
@@ -448,6 +452,7 @@ async function attemptSubmit(page: Page, input: Input, state: FormErrorState, re
     ...(styleChangedOnly ? { styleChangedOnly } : {}),
     newVisibleMessages,
     liveRegionMessages,
+    ...(much.length > 0 ? { muchRead: much } : {}),
     ...(confirmation ? { confirmation: { ...confirmation, control } } : {}),
     ...(isNotMeasured(heard) ? { spokenByItself: heard } : heard ? { spokenByItself: spokenByItself([heard]) } : {}),
     focusAfterSubmit: focus ? `${focus.tag} "${focus.text.slice(0, 40)}" [${focus.region ?? "-"}]` : null,

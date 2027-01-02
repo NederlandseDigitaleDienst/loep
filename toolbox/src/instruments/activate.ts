@@ -5,6 +5,7 @@ import { pictureFile } from "../browser/screenshot.ts";
 import { isNotMeasured, orNotMeasured, type NotMeasured } from "../lib/not-measured.ts";
 import type { Appeared, AppearedText } from "../lib/rundata.ts";
 import { isMeaningfulWrite, isRefusedWrite } from "../lib/meaningful-write.ts";
+import { muchRead, type StatusMessage } from "../lib/statusmessages.ts";
 import { compareChange, onlyDigitsChanged, pattern, patternsOf, readChangeState, volatileText, type Change, type ChangeState } from "./change.ts";
 
 export interface Described {
@@ -50,6 +51,8 @@ export interface TextWatch {
 export const newTextWatch = (): TextWatch => ({ patterns: new Set<string>(), regions: new Set<string>(), watched: false });
 
 export interface ActivateOptions {
+  /** The trigger is an answer to a question: what it shows stays when it is pressed again, also away from it, and is its own all the same. */
+  answer?: boolean;
   textWatch?: TextWatch;
   /** How many requests and messages the run refused so far, to see whether the activation caused one. */
   blocked?: () => number;
@@ -325,7 +328,7 @@ export async function activate(page: Page, path: string[], options: ActivateOpti
         continue;
       }
       // A reveal that a timer cannot fake: focus went into the part that became visible, or the trigger went away or changed its label.
-      const oneWay = !hasRevealed(appeared) ? null : focusIntoRevealed ? ("focus erin" as const) : labelAtFirst !== labelBefore ? ("knop veranderde" as const) : null;
+      const oneWay = !hasRevealed(appeared) ? null : focusIntoRevealed ? ("focus erin" as const) : labelAtFirst !== labelBefore ? ("knop veranderde" as const) : options.answer ? ("antwoord op een vraag" as const) : null;
       /**
        * Ends the reaction without a toggle. Revealed text stays when the reveal was one way (`oneWay`). Otherwise it is set aside;
        * when nothing else is left, the next way of pressing is tried, unless something was sent or refused or focus left the
@@ -456,14 +459,6 @@ interface TextPlace {
   statusRegion: { where: string; role: string | null; ariaLive: string | null } | null;
 }
 
-interface StatusMessage {
-  text: string;
-  role: string | null;
-  ariaLive: string | null;
-  where: string;
-  before: string;
-}
-
 /** Whether a status region tells its new text by itself; null where screen readers differ (a region that was hidden or not there, not an alert). */
 export function announcedBy(role: string | null, ariaLive: string | null, before: string | null): boolean | null {
   if (ariaLive === "off") return false;
@@ -503,7 +498,9 @@ async function appearedOf(page: Page, path: string[], change: Change, focusAfter
       .filter((place): place is TextPlace & { where: string } => place.where !== null && place.statusRegion === null && !place.near && place.revealed === true)
       .map((place) => ({ text: place.text.slice(0, MAX_TEXT_LENGTH), where: place.where, region: place.region, statusRegion: null, announced: false, ...(place.added === true ? { added: true as const } : {}), via: "revealed" as const })),
   ];
+  const much = muchRead(messages);
   return {
+    ...(much.length > 0 ? { muchRead: much } : {}),
     texts: all.slice(0, MAX_TEXTS),
     moreTexts: Math.max(0, all.length - MAX_TEXTS),
     elsewhere: places.filter((place) => place.where !== null && place.statusRegion === null && !place.near && place.revealed !== true).length,

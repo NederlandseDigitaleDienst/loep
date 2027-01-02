@@ -74,8 +74,10 @@ import type { Blocker, Postcondition } from "./sitemodel.ts";
  * past its edge is in `cutOffPastEdge` (1.4.10, 1.4.4, 1.4.12). A ring or a line that focus draws counts as the indicator, also when
  * the surface of the element changes with it (1.4.11), and a control that only the browser calls invalid says so (`invalidBy`, 3.3.1).
  * 31: 29 and 30 together; each of them also exists on its own, on the branch of its proposal.
+ * 32: a state with a list of choices open has the contrast of the choice the arrow keys go to (`chosenOption`, 1.4.3), every answer to a
+ * question is pressed (`dialogs[].question`, `shown`), and a status region that reads much at once says how much (`muchRead`, 4.1.3). Its own branch calls this 31.
  */
-export const SWEEP_STAMP_VERSION = 31;
+export const SWEEP_STAMP_VERSION = 32;
 
 /**
  * How the content of a page is read for its stamp. Raise when that changes: an older hash can then never match,
