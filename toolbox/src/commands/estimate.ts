@@ -141,7 +141,7 @@ export interface RunEstimate extends Estimate {
 
 const readIfThere = <T>(path: string): T | null => (existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as T) : null);
 
-/** The steps after which an agent of the evaluation gets a fresh task: each writes the tasks of the weighing and the merge proposal again. */
+/** The steps after which an agent of the evaluation gets a fresh task: each writes the tasks of the weighing and of the second step of the grouping again. */
 const WRITES_AGENT_TASKS = ["evaluate", "merge", "weigh"];
 
 /**
@@ -174,7 +174,7 @@ export function estimateRun(runDir: string, options: EstimateOptions = {}): RunE
   // Only the steps and the toolchain are read from the manifest; what else it holds is not the estimate's to read.
   const manifest = readIfThere<{ steps?: ManifestStep[]; toolbox?: { commit?: string | null } }>(join(runDir, "manifest.json"));
   const steps = manifest?.steps ?? [];
-  const evaluation = readIfThere<{ criteria?: { findings?: unknown[] }[]; weighing?: { status?: string }; merge?: { proposal?: { status?: string } } }>(join(runDir, "evaluation.json"));
+  const evaluation = readIfThere<{ criteria?: { findings?: unknown[] }[]; weighing?: { status?: string }; merge?: { proposal?: { status?: string; pairs?: number } } }>(join(runDir, "evaluation.json"));
 
   const limit = sessionLimit(runDir);
   const templates = new Set(inventory.pages.map((page) => page.templateHash).filter(Boolean)).size;
@@ -230,9 +230,12 @@ export function estimateRun(runDir: string, options: EstimateOptions = {}): RunE
   // The weighing is done once its agent wrote its answer, or the evaluation holds one. An evaluation with findings and no task for it was made by a version without the step.
   const withoutWeighing = finished && basis.findings !== 0 && !existsSync(join(runDir, "tasks", "weeg", "taak.md"));
   if (existsSync(join(runDir, "verdicts", "weging.json")) || evaluation?.weighing?.status === "applied" || (finished && basis.findings === 0)) done.push("weighing");
-  // `evaluate` always sets out the task of the merge proposal; the step counts as done in this run only once its agent answered.
-  const merged = existsSync(join(runDir, "verdicts", "samenvoeg.json")) || evaluation?.merge?.proposal?.status === "applied";
+  // The second step of the grouping has a row once `evaluate` found pairs for it, unless the weighing was done without it.
+  // Answers to other pairs than the task now has do not count.
+  const [answeredFor, setOutFor] = [join("verdicts", "samenvoeg.stamp.json"), join("tasks", "samenvoeg", "verdeling.json")].map((name) => readIfThere<{ inputSha256?: string }>(join(runDir, name))?.inputSha256);
+  const merged = (existsSync(join(runDir, "verdicts", "samenvoeg.json")) && answeredFor === setOutFor) || evaluation?.merge?.proposal?.status === "applied";
   if (merged) done.push("merge");
+  const mergeWaits = evaluation?.merge?.proposal?.status === "not-run" && (evaluation.merge.proposal.pairs ?? 0) > 0 && !done.includes("weighing");
 
   const first = steps[0];
   // A step that runs goes on until now; the run with it.
@@ -244,7 +247,7 @@ export function estimateRun(runDir: string, options: EstimateOptions = {}): RunE
     elapsedSeconds: finished ? elapsedSeconds(steps) : first ? Math.round((lastSeen - Date.parse(first.startedAt ?? first.at)) / 1000) : 0,
     running,
     ...(Object.keys(running).length > 0 ? { now: (options.now ?? new Date()).toISOString() } : {}),
-    agentSteps: { weighing: done.includes("weighing") ? agentSeconds(runDir, steps, "weging.json", "weigh") : null, ...(merged ? { merge: agentSeconds(runDir, steps, "samenvoeg.json", "merge") } : {}) },
+    agentSteps: { weighing: done.includes("weighing") ? agentSeconds(runDir, steps, "weging.json", "weigh") : null, ...(merged ? { merge: agentSeconds(runDir, steps, "samenvoeg.json", "merge") } : mergeWaits ? { merge: null } : {}) },
     ...(withoutWeighing ? { withoutWeighing } : {}),
   };
 

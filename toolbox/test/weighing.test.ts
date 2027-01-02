@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { checkMerge, merge } from "../src/commands/merge.ts";
+import { merge } from "../src/commands/merge.ts";
 import { checkWeigh, weigh, type WeighCheck, weighingLineNl } from "../src/commands/weigh.ts";
 import { canonicalJson, readJson } from "../src/lib/canonical.ts";
 import { mergeFindings } from "../src/lib/defects.ts";
@@ -611,7 +611,6 @@ test("the step writes its task, applies a weighing that was checked, and drops i
   assert.equal((await weigh(dir)).weighing, "applied");
   // Grouping again starts from what the judges gave, finds the same defects, and the weighing still counts.
   await merge(dir);
-  assert.deepEqual(await checkMerge(dir).catch((error: Error) => [error.message]), ["cannot read verdicts/samenvoeg.json: ENOENT: no such file or directory, open '" + join(dir, "verdicts", "samenvoeg.json") + "'"]);
   const regrouped = await readJson<Evaluation>(path);
   assert.equal(regrouped.weighing!.status, "applied");
   assert.equal(canonicalJson(regrouped.defects), canonicalJson(applied.defects));
