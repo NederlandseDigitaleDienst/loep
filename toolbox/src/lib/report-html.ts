@@ -1030,7 +1030,7 @@ function tools({ evaluation, derived }: Context): string {
     ["Wachttijden", `${toolchain.rendering.navigationTimeoutMs / 1000} seconden voor het laden van een pagina, ${toolchain.rendering.settleTimeoutMs / 1000} seconden voor het tot rust komen`],
     [REPORT_TEXT.model, `${inline(evaluation.judgment.model)} (${attr(agentModels ? REPORT_TEXT.modelNoteOperator : REPORT_TEXT.modelNote)})`],
     ...(agentModels ? [[REPORT_TEXT.agentModels, `${agentModels.perRoleNl.map(inline).join("; ")}. ${attr(REPORT_TEXT.agentModelsNote)}${agentModels.differsNl ? ` ${inline(agentModels.differsNl)}` : ""}`] as [string, string]] : []),
-    ...(derived.executive ? [[REPORT_TEXT.executiveLabel, inline(derived.executive.noteNl)] as [string, string]] : []),
+    ...(derived.executive || derived.executiveAbsentNl ? [[REPORT_TEXT.executiveLabel, inline(derived.executive?.noteNl ?? derived.executiveAbsentNl!)] as [string, string]] : []),
     ["Rondes", evaluation.judgment.rounds.map(inline).join(", ")],
     ...(derived.extensionsNl ? [[REPORT_TEXT.extensions, `${inline(derived.extensionsNl)}. ${attr(REPORT_TEXT.extensionsNote)}`] as [string, string]] : []),
     ["Opdrachtsjablonen", Object.keys(evaluation.judgment.promptTemplates).sort().map((name) => `${attr(name)} ${short(evaluation.judgment.promptTemplates[name])}`).join(", ")],

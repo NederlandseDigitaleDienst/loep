@@ -1066,6 +1066,8 @@
     },
     ..if derived.at("executive", default: none) != none {
       ((t.executiveLabel, derived.executive.noteNl),)
+    } else if derived.at("executiveAbsentNl", default: none) != none {
+      ((t.executiveLabel, derived.executiveAbsentNl),)
     },
     ("Rondes", evaluation.judgment.rounds.join(", ")),
     ..if derived.at("extensionsNl", default: none) != none {
