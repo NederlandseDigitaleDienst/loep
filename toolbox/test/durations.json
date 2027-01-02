@@ -156,6 +156,7 @@
   "test/pending-order.test.ts": 2,
   "test/pictures.test.ts": 30,
   "test/portrait.test.ts": 1,
+  "test/practice-sites.test.ts": 12,
   "test/probe.test.ts": 42,
   "test/probes.test.ts": 254,
   "test/procedure-fields.test.ts": 1,

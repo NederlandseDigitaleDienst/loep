@@ -248,6 +248,10 @@ testsite-lastig *args:
 testsite-pdf *args:
     node {{toolbox}}/fixtures/pdf/serve.ts {{args}}
 
+# Serveer de testsites die lijken op een grote overheidssite: Hazelmeer, waarop alles klopt, en Iepenmeer, met gebreken (poorten 4760 en 4761). Met --sealed <bestand> de verzegelde sites die alleen voor meten zijn (toolbox/fixtures/praktijk/README.md)
+testsite-praktijk *args:
+    node {{toolbox}}/fixtures/praktijk/serve.ts {{args}}
+
 # Toets zonder taalmodel op die pagina's: per geval of het dossier de feiten bevat waarop goed en fout uit elkaar te houden zijn (toolbox/fixtures/lastig/evidence.ts). Faalt als een feit ontbreekt dat er hoort te zijn, en als een bekend gat dicht blijkt. Met --out <map>, --variant clean of defect, --runs <map> om bestaande runs opnieuw te lezen
 lastig-check *flags:
     node {{toolbox}}/scripts/lastig-check.ts {{flags}}

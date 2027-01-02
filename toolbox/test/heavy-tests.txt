@@ -69,6 +69,7 @@ test/page-replaces-helpers.test.ts
 test/part-not-loaded.test.ts
 test/paste.test.ts
 test/pictures.test.ts
+test/practice-sites.test.ts
 test/probe.test.ts
 test/probes.test.ts
 test/radio-groups.test.ts
