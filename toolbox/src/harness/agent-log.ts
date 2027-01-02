@@ -1,4 +1,4 @@
-import { appendFileSync, closeSync, mkdirSync, openSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { maskText } from "../lib/secrets.ts";
 import { choiceNl, secretValues, type Choice } from "./backend.ts";
@@ -20,6 +20,15 @@ export const logStamp = (at: Date): string => at.toISOString().replace(/[-:]/g, 
 
 /** The log in the folder of the run for these logs, with a name a file system takes. */
 export const agentLogIn = (run: string, name: string, at: Date): string => join(run, AGENT_LOGS_DIR, `${logStamp(at)}-${name.replace(/[^A-Za-z0-9._-]+/g, "-")}.log`);
+
+/** The agents that `audit agent` started on a task of the run ("weeg" for tasks/weeg/taak.md) since a moment, by their logs. A subagent of Claude Code leaves none. */
+export function agentsSince(run: string, task: string, since: string): number {
+  const dir = join(run, AGENT_LOGS_DIR);
+  if (!existsSync(dir)) return 0;
+  const from = logStamp(new Date(since));
+  const ofTask = new RegExp(`^\\d{8}T\\d{6}Z-tasks-${task}-taak(?:-\\d+)?\\.log$`);
+  return readdirSync(dir).filter((name) => ofTask.test(name) && name.slice(0, from.length) >= from).length;
+}
 
 export interface AgentLog {
   /** The file, which no other agent writes into. */

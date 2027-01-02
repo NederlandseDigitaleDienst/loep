@@ -134,7 +134,7 @@ export const COEFFICIENTS = {
    */
   tokensMargin: { low: 0.8, high: 1.35 },
   /**
-   * The agent that weighs the findings, and the optional one that proposes to merge them, which is
+   * The agent that weighs the findings, and the one that says which of them are one defect, which is
    * not measured and reckoned as the weighing. A start plus a little per finding, fitted to the one
    * measurement of `WEIGHING_BASELINE` (60 + 15 × 2.5 = 97.5 seconds, 60 000 + 15 × 1 600 = 84 000
    * tokens); how the time grows with the findings is a guess. Before `evaluate` nobody knows how many
@@ -145,13 +145,13 @@ export const COEFFICIENTS = {
   weighing: { startSeconds: 60, secondsPerFinding: 2.5, startTokens: 60_000, tokensPerFinding: 1_600, findings: { expected: 30, high: 120 }, band: { low: 0.5, high: 2 } },
 } as const;
 
-/** Seconds of one agent that weighs (or proposes to merge) so many findings; none without findings. */
+/** Seconds of one agent that weighs (or looks for doubles in) so many findings; none without findings. */
 export function weighingSeconds(findings: number): number {
   const weighing = COEFFICIENTS.weighing;
   return findings <= 0 ? 0 : Math.round(weighing.startSeconds + weighing.secondsPerFinding * findings);
 }
 
-/** Tokens of one agent that weighs (or proposes to merge) so many findings. */
+/** Tokens of one agent that weighs (or looks for doubles in) so many findings. */
 export function weighingTokens(findings: number): number {
   const weighing = COEFFICIENTS.weighing;
   return findings <= 0 ? 0 : weighing.startTokens + weighing.tokensPerFinding * findings;
@@ -210,8 +210,8 @@ export interface Progress {
   now?: string;
   /**
    * The agents after `evaluate`, measured from the step that wrote their task to their last
-   * validated answer; null when the run does not say. The merge proposal is optional: absent
-   * means not done in this run, and it gets no row.
+   * validated answer; null when the run does not say. The second step of the grouping (merge) is
+   * absent, and gets no row, when `evaluate` found no pairs for it, did not run yet, or the weighing was done without it.
    */
   agentSteps?: { weighing?: number | null; merge?: number | null };
   /** The run was evaluated by a version without the weighing: it gets no row. */
@@ -273,7 +273,7 @@ const LABEL_NL: Record<RowId, string> = {
   judges: "beoordelen",
   verifiers: "verifiëren",
   finishers: "afmaakronde",
-  merge: "voorstel tot samenvoegen (één agent)",
+  merge: "samenvoegen (één agent)",
   weighing: "weging (één agent)",
   report: "rapport (evaluate, render, seal)",
   between: "tussen de stappen",
@@ -442,12 +442,12 @@ export function estimate(basis: EstimateBasis, progress: Progress = { stages: {}
   };
 }
 
-/** Said when the run has no merge proposal: the optional agent after `evaluate` is then not counted. */
-export const MERGE_NOT_COVERED_NL = "het voorstel tot samenvoegen, de agent die na evaluate bevindingen kan voorstellen om samen te voegen: die stap is optioneel en telt pas mee als hij in de run is gedaan";
+/** Said when there is no row for the second step of the grouping. */
+export const MERGE_NOT_COVERED_NL = "het samenvoegen, de agent die na evaluate nakijkt welke bevindingen hetzelfde gebrek zijn: dat telt pas mee als evaluate paren vond om na te kijken";
 
 /**
  * The tokens and their cost for so many agents per role: each agent as the average agent of its role in
- * `USAGE_BASELINE`, and the weighing and the merge proposal each at `perWeighing` tokens, split over the
+ * `USAGE_BASELINE`, and the weighing and the second step of the grouping each at `perWeighing` tokens, split over the
  * kinds as the status agents are (`WEIGHING_BASELINE`).
  */
 function usageOf(agents: Record<UsageRole, number>, perWeighing: number): Pick<Estimate, "tokens" | "cost"> {
@@ -545,7 +545,7 @@ export function estimateTextNl(result: Estimate, runName: string, notesNl: strin
   } else {
     const [low, high] = totals.remainingRange;
     // A part of unknown size makes the margin wider than the percentages: from none of it to its most.
-    const bandNl: Partial<Record<RowId, string>> = { finishers: "de afmaakronde van niets tot haar meeste", merge: "het voorstel tot samenvoegen van zijn minste tot zijn meeste", weighing: "de weging van haar minste tot haar meeste" };
+    const bandNl: Partial<Record<RowId, string>> = { finishers: "de afmaakronde van niets tot haar meeste", merge: "het samenvoegen van zijn minste tot zijn meeste", weighing: "de weging van haar minste tot haar meeste" };
     const named = result.rows.filter((row) => row.bandSeconds && row.remainingSeconds > 0).map((row) => bandNl[row.id]).filter((text): text is string => Boolean(text));
     const unknown = named.length === 0 ? "" : `, en ${named.length === 1 ? named[0] : `${named.slice(0, -1).join(", ")} en ${named.at(-1)}`}`;
     lines.push(`Nog te gaan: ongeveer ${durationNl(totals.remainingSeconds)} (marge ${durationNl(low)} tot ${durationNl(high)}: ${percent}${unknown}).`);
@@ -567,7 +567,7 @@ export function estimateTextNl(result: Estimate, runName: string, notesNl: strin
   if (result.rows.some((row) => row.id === "weighing")) {
     const { startSeconds, secondsPerFinding, startTokens, tokensPerFinding, band } = COEFFICIENTS.weighing;
     const base = WEIGHING_BASELINE;
-    const merge = result.rows.some((row) => row.id === "merge") ? " Het voorstel tot samenvoegen is niet gemeten en gerekend als de weging." : "";
+    const merge = result.rows.some((row) => row.id === "merge") ? " Het samenvoegen is niet gemeten en gerekend als de weging." : "";
     lines.push(`De weging is gerekend als een aanloop van ${startSeconds} seconden plus ${decimalNl(secondsPerFinding)} seconde per bevinding, en ${startTokens / 1000} duizend tokens plus ${decimalNl(tokensPerFinding / 1000)} duizend per bevinding. Dat rust op één meting: ${base.findings} bevindingen in ${base.seconds} seconden en ongeveer ${base.tokens / 1000} duizend tokens, met loep ${base.toolboxVersion} op ${base.modelNl}. Daarom is de band ruim, van ${decimalNl(band.low)} tot ${decimalNl(band.high)} keer de schatting.${merge}`);
   }
   if (basis.scheduling === "pool") lines.push("De fasen met agents zijn gerekend met een pool die steeds het volle aantal agents laat lopen. Zo is nog geen run gemeten: de zes runs liepen in groepen (reken die na met --groups).");

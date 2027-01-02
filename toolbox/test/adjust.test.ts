@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { checkMerge, merge, mergeInto } from "../src/commands/merge.ts";
+import { merge, mergeInto } from "../src/commands/merge.ts";
 import { weigh } from "../src/commands/weigh.ts";
 import { writeEvaluation } from "../src/commands/sign.ts";
 import { findingFingerprint, NOTHING_LEFT_NL, standingAdjustments, withWithdrawn, type AdjustedBy, type Adjustments, type StoredAdjustment } from "../src/lib/adjustment.ts";
@@ -14,6 +14,7 @@ import { resolveCriterion, summarise, type CriterionInput, type CriterionResult,
 import type { Finding, Outcome, Verdict } from "../src/lib/verdict.ts";
 import { criterionById } from "../src/lib/wcag.ts";
 import { exampleEvaluation } from "./fixtures/example-evaluation.ts";
+import { mergeAsAgent } from "./fixtures/merged.ts";
 import { weighAsAgent, weighed } from "./fixtures/weighed.ts";
 import { tempDir } from "./temp-dir.ts";
 
@@ -117,13 +118,20 @@ test("the grouping and the weighing hold after a withdrawal, without an agent do
   writeFileSync(join(dir, "manifest.json"), JSON.stringify({ steps: [] }));
   const path = join(dir, "evaluation.json");
   const read = (): Evaluation => ({ ...(JSON.parse(readFileSync(path, "utf8")) as Evaluation), signature: null });
-  await writeEvaluation(path, exampleEvaluation());
-  await merge(dir);
-  // A step that joins the two findings of 4.1.2, as an agent may propose; and the weighing of what came out.
-  const names = read().criteria.find((criterion) => criterion.id === "4.1.2")!.findings.map((entry) => entry.id);
+  // Another judge reported the search field without a name too, in other words.
+  const example = exampleEvaluation();
+  const named = example.criteria.find((criterion) => criterion.id === "4.1.2")!.findings;
+  const labels = example.criteria.find((criterion) => criterion.id === "3.3.2")!;
+  labels.outcome = "failed";
+  labels.findings = [{ ...named[1]!, id: "VRB-3.3.2-aaaa", criterion: "3.3.2", titleNl: "Zoekveld zonder label", fixNl: "Zet een label bij het zoekveld en koppel het.", component: null, locations: [{ page: "P01", where: "het zoekveld in de kop" }] }];
+  example.summary = summarise(example.criteria);
+  await writeEvaluation(path, example);
+  const grouped = await merge(dir);
+  assert.deepEqual([grouped.proposal, grouped.pairs], ["not-run", 1]);
+  // The second step joins them; and the weighing of what came out.
+  const names = ["VRB-3.3.2-aaaa", named[1]!.id];
   const single = read().defects!.filter((defect) => !defect.findingIds.some((id) => names.includes(id)));
-  writeFileSync(join(dir, "verdicts", "samenvoeg.json"), JSON.stringify({ defects: [{ findings: names, mainCriterion: "4.1.2", reasonNl: "Beide onderdelen staan in de kop en missen hun naam door dezelfde component." }, ...single.map((defect) => ({ findings: defect.findingIds, mainCriterion: defect.mainCriterion }))] }));
-  assert.deepEqual(await checkMerge(dir), []);
+  assert.deepEqual(await mergeAsAgent(dir, () => "both"), { problems: [], next: null });
   await merge(dir);
   const whole = weighed(read());
   const entries = whole.criteria.flatMap((criterion) => criterion.findings).map((entry) => ({ finding: entry.id, ...entry.weighing! }));
@@ -148,7 +156,7 @@ test("the grouping and the weighing hold after a withdrawal, without an agent do
   assert.deepEqual(now.defects!.filter((defect) => defect.id !== joined.id), before.defects!.filter((defect) => defect.id !== joined.id));
   assert.ok(!now.weighing!.together!.some((entry) => entry.findings.includes(gone)));
   assert.ok(!now.defects!.some((defect) => defect.findingIds.includes(gone)));
-  assert.deepEqual(withWithdrawn(now).criteria.find((criterion) => criterion.id === "4.1.2")!.findings.map((entry) => entry.id), names, "put back in their places");
+  assert.deepEqual(withWithdrawn(now).criteria.find((criterion) => criterion.id === "3.3.2")!.findings.map((entry) => entry.id), [gone], "put back in its place");
 
   // A defect that loses its only finding is gone.
   const lone = single[0]!;

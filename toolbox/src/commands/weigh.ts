@@ -1,4 +1,4 @@
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { canonicalJson, readJson, sha256, sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
@@ -14,7 +14,7 @@ import { applyWeighing, clearWeighing, onTheWaySoFar, partInput, PART_MAX, PARTS
 import { makeWorkDir } from "../lib/workdir.ts";
 import { readEvaluation, signatureIsCurrent, writeEvaluation } from "./sign.ts";
 import { cliCall } from "../lib/commands.ts";
-import { AGENT_LOGS_DIR, logStamp } from "../harness/agent-log.ts";
+import { agentsSince } from "../harness/agent-log.ts";
 
 const TASK_DIR = join("tasks", "weeg");
 const TASK = join(TASK_DIR, "taak.md");
@@ -80,7 +80,7 @@ function givenParts(runDir: string, division: Division): number {
  */
 async function waitsForNewAgent(runDir: string, division: Division, answered: number): Promise<boolean> {
   if (answered === 0 || answered % PARTS_PER_AGENT !== 0) return false;
-  const agents = agentsSince(runDir, division.since);
+  const agents = agentsSince(runDir, WEIGH_WORK, division.since);
   if (division.handedOver?.after === answered) return agents > 0 && agents <= division.handedOver.agents;
   division.handedOver = { after: answered, agents };
   await writeJson(join(runDir, DIVISION), division);
@@ -260,7 +260,7 @@ export async function weighInto(runDir: string, evaluation: Evaluation): Promise
   const state = await standing(runDir, division.inputSha256, core);
   // The last part given is the one that did not pass yet, unless the next one waits for a new agent.
   const given = givenParts(runDir, division);
-  const tried = { attempts: agentsSince(runDir, division.since), partsDone: division.handedOver?.after === given ? given : Math.max(0, given - 1), parts: division.parts.length };
+  const tried = { attempts: agentsSince(runDir, WEIGH_WORK, division.since), partsDone: division.handedOver?.after === given ? given : Math.max(0, given - 1), parts: division.parts.length };
   const answered = division.parts.every((_ids, index) => existsSync(join(runDir, answerPath(index))));
   // A weighing of before this task does not hide that an agent tried this one and did not finish it.
   if (state === "none" || (state !== "current" && !answered && (state === "unchecked" || tried.attempts > 0))) {
@@ -297,14 +297,6 @@ export async function weigh(runDir: string): Promise<WeighResult> {
   await writeEvaluation(path, evaluation);
   await writeManifest(runDir, { command: "weigh", startedAt, findings: result.findings, weighing: result.weighing });
   return result;
-}
-
-/** The agents that `audit agent` started on this task since it stands, by their logs. A subagent of Claude Code leaves none. */
-function agentsSince(runDir: string, since: string): number {
-  const dir = join(runDir, AGENT_LOGS_DIR);
-  if (!existsSync(dir)) return 0;
-  const from = logStamp(new Date(since));
-  return readdirSync(dir).filter((name) => /^\d{8}T\d{6}Z-tasks-weeg-taak(?:-\d+)?\.log$/.test(name) && name.slice(0, from.length) >= from).length;
 }
 
 /** The keys an answer may hold: the lists of the weighing. */
