@@ -632,3 +632,13 @@ Daarna gemeten met agents, op 75f728fa en alleen voor de criteria die geraakt ko
 - **Vennewaard, 1.3.1.** In ronde 1 onterecht afgekeurd: "Extra wensen" was een h3 en het nieuwe "Uw overzicht" een h2. Beide zijn nu een h2. Op Hollerwoude is "Extra wensen" met opzet geen kop, dus daar verandert de pagina niet. Met de nieuwe koppen (cac6aa1f) voldeed 1.3.1 op Vennewaard daarna in twee van de twee rondes.
 - **Vennewaard, 2.4.6.** In ronde 1 open en in de herhaling goed. Loep houdt het verzoek van het blok "voorlezen" tegen, dus de tekst die een bezoeker op de knop ziet, was niet te meten. Een open punt volgt dan uit de regel in `templates/bevinding.md` die bij elk criterium geldt. Niet gewijzigd.
 - De andere gemeten criteria op Vennewaard (1.4.10, 1.4.12, 1.4.13, 3.3.1, 3.3.4 en 4.1.3) voldoen. Op Hollerwoude zijn de uitkomsten gelijk aan de vijfde meting, behalve 3.3.4: dat voldoet nu, omdat er een overzicht is. In de herhaling voldeed 3.3.4 daar weer.
+
+## Verplaatsen met twee klikken, 1 januari 2027
+
+Op een echte site keurde loep 2.5.7 onterecht af. Een venster had een knop om het te verplaatsen: een klik pakt het venster op, het volgt de muis zonder ingedrukte knop, en een tweede klik zet het neer.
+
+- **Oorzaak.** `click` laat de muis daarna stilstaan, dus er veranderde niets. De procedure zei dan dat er geen bediening zonder slepen was, en regel R1 maakte daar een afkeuring van. Geen commando deed de hele handeling, en de procedure noemde haar niet.
+- **Herstel.** `carry` klikt, beweegt zonder ingedrukte knop en klikt weer. Versie 9 van de procedure laat dat proberen voordat iets een bevinding is, en `check-verdict` weigert een afkeuring zonder die proef.
+- **Norm.** WCAG noemt het slepen als het onderdeel de aanwijzer volgt van het indrukken tot het loslaten. Bewegen met de knop los valt daar niet onder. Of de bediening ook met een vinger zonder slepen werkt, meet `carry` niet; de procedure zegt dat in haar grenzen.
+- **Nagegaan zonder agents.** Op een venster dat beide manieren kent, ziet `click` niets en `carry` de verplaatsing. Op een venster en op de prijsschuif van Lindewaard (2.5.7-schuif), die alleen met slepen werken, verplaatst `carry` niets en blijft de afkeuring mogelijk.
+- Niet met agents gemeten.

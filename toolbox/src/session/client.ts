@@ -34,8 +34,9 @@ export const SESSION_USAGE = `  session start --run <run> [--session <name>] [--
                upload <ref> (puts the test file of loep in a file field, or the field of a label; nothing is sent),
                hover <ref>, scroll <ref|top|bottom|down|up|+n|-n>, back,
                drag <ref> <dx> <dy> | drag <ref> --to <ref> (press, move in steps, let go, with the mouse),
+               carry <ref> <dx> <dy> | carry <ref> --to <ref> (the same move without dragging: click, move with no button down, click again),
                swipe <ref> <left|right|up|down> (one finger on a touch screen: touch and pointer events of the kind touch);
-               both keep a picture of the window before and after
+               all three keep a picture of the window before and after
                click and key take --follow when they open a new window: the session goes on in that window, and so does a state
                saved after it; without it a new window is noted and closed
       a <ref> is a number from look or find, or css:<selector> when that matches exactly one element;
@@ -382,7 +383,7 @@ export async function sessionCli(argv: string[]): Promise<number> {
       vision: { type: "string" },
       "more-contrast": { type: "boolean" },
       against: { type: "string" },
-      // drag: --to <ref>
+      // drag, carry: --to <ref>
       to: { type: "string" },
       page: { type: "string" },
       tags: { type: "boolean" },

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, rmSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { startFixture, type FixtureServer } from "../fixtures/serve.ts";
@@ -12,7 +14,33 @@ import { tempDir } from "./temp-dir.ts";
  * series that moves on only by a swipe, and a price slider that works only by dragging.
  */
 
+/**
+ * A window with a button to move it. On `/oppakken` a click picks it up, it follows the pointer with no
+ * button down, and a second click puts it down; dragging works too. On `/slepen` only dragging works, and
+ * the button looks the same. The window on `/terug` follows the pointer but jumps back on the second click.
+ */
+const windowPage = (path: string): string => `<!doctype html><html lang="nl"><title>Venster</title>
+<style>body{margin:0;height:600px}#venster{position:absolute;left:300px;top:200px;width:240px;height:160px;border:1px solid}</style>
+<div id="venster" role="dialog" aria-label="Uitleg"><button id="verplaats" type="button">Verplaatsen</button><p>Tekst.</p></div>
+<script>
+const win = document.getElementById("venster"), button = document.getElementById("verplaats"), path = ${JSON.stringify(path)};
+let grip = null, carrying = false, moved = false;
+const grab = (event) => { grip = { x: event.clientX - win.offsetLeft, y: event.clientY - win.offsetTop, left: win.style.left, top: win.style.top }; moved = false; };
+button.addEventListener("pointerdown", (event) => { if (!carrying) grab(event); });
+addEventListener("pointermove", (event) => {
+  if (!grip || (event.buttons === 0 && !carrying)) return;
+  moved = true; win.style.left = event.clientX - grip.x + "px"; win.style.top = event.clientY - grip.y + "px";
+});
+addEventListener("click", (event) => {
+  if (carrying) { carrying = false; if (path === "/terug") { win.style.left = grip.left; win.style.top = grip.top; } grip = null; }
+  else if (path !== "/slepen" && event.target === button && !moved) carrying = true;
+  else grip = null;
+});
+</script></html>`;
+
 let fixture: FixtureServer;
+let windows: Server;
+let windowOrigin: string;
 let scratch: string;
 let run: string;
 let daemon: Daemon;
@@ -22,13 +50,17 @@ before(async () => {
   fixture = await startFixture({ ports: { defect: 0, clean: 0, thirdParty: 0 }, logFile: join(scratch, "server.log") });
   run = join(scratch, "run");
   const origin = fixture.origins.defect;
-  daemon = await Daemon.create(run, { hosts: [new URL(origin).host], baseUrl: `${origin}/`, strict: false }, { navigationDelayMs: 50, maxSessions: 1, secondBrowsers: false });
+  windows = createServer((request, response) => void response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(windowPage(request.url ?? "/")));
+  await new Promise<void>((resolve) => windows.listen(0, "127.0.0.1", resolve));
+  windowOrigin = `http://127.0.0.1:${(windows.address() as AddressInfo).port}`;
+  daemon = await Daemon.create(run, { hosts: [new URL(origin).host, new URL(windowOrigin).host], baseUrl: `${origin}/`, strict: false }, { navigationDelayMs: 50, maxSessions: 1, secondBrowsers: false });
   assert.equal((await daemon.handle({ op: "start", session: "main" })).ok, true);
 });
 
 after(async () => {
   await daemon.close();
   await fixture.close();
+  await new Promise((resolve) => windows.close(resolve));
   rmSync(scratch, { recursive: true, force: true });
 });
 
@@ -119,6 +151,54 @@ test("drag --to drags onto a second element, and the step keeps the shift so tha
   assert.equal("to" in step.options, false);
   const replayed = await loep("replay", [counted.id]);
   assert.equal(replayed.verdict, "same", JSON.stringify(replayed));
+});
+
+test("carry shows that a window moves without dragging, where a click alone shows nothing", async () => {
+  await loep("open", [`${windowOrigin}/oppakken`]);
+  const button = await ref("css:#verplaats");
+  const dragged = await loep("drag", [button, 120, 60]);
+  assert.equal(dragged.elementMoved, "120, 60 pixels", "dragging works");
+
+  // What the judge did when 2.5.7 was failed wrongly: a click, and the mouse stays where it is.
+  await loep("open", [`${windowOrigin}/oppakken`]);
+  assert.equal((await loep("click", [await ref("css:#verplaats")])).changed, false);
+
+  await loep("open", [`${windowOrigin}/oppakken`]);
+  const carried = await loep("carry", [await ref("css:#verplaats"), 120, 60]);
+  assert.equal(carried.followedPointer, "120, 60 pixels", JSON.stringify(carried));
+  assert.equal(carried.elementMoved, "120, 60 pixels");
+  assert.equal("changed" in carried || "changed" in dragged, false, "a window that stands elsewhere is not an answer that nothing changed");
+  const record = observation(carried.id);
+  assert.equal(record.images.length, 2);
+  assert.deepEqual((record.result as { elementMoved: unknown }).elementMoved, { x: 120, y: 60 });
+  // It is put down: the window no longer follows the mouse.
+  await loep("hover", ["css:p"]);
+  const at = await loep("find", ["css:#venster"]);
+  const replayed = await loep("replay", [at.id]);
+  assert.equal(replayed.verdict, "same", JSON.stringify(replayed));
+  assert.equal(observation(at.id).state.steps.some((step) => step.command === "carry"), true);
+});
+
+test("carry moves nothing where only dragging works, so that stays a failure", async () => {
+  await loep("open", [`${windowOrigin}/slepen`]);
+  assert.equal((await loep("drag", [await ref("css:#verplaats"), 120, 60])).elementMoved, "120, 60 pixels");
+  await loep("open", [`${windowOrigin}/slepen`]);
+  const carried = await loep("carry", [await ref("css:#verplaats"), 120, 60]);
+  assert.equal(carried.followedPointer, "nee", JSON.stringify(carried));
+  assert.equal(carried.elementMoved, "nee");
+
+  // The price slider of the test site, the built-in fault of 2.5.7.
+  await loep("open", ["/producten.html"]);
+  const slider = await loep("carry", [await ref("css:.schuif-knop"), -150, 0]);
+  assert.equal(slider.elementMoved, "nee", JSON.stringify(slider));
+  assert.match((await found("css:.aantal"))[0]!, /6 producten gevonden/);
+});
+
+test("carry tells a window that only follows the mouse from one that stays where it is put", async () => {
+  await loep("open", [`${windowOrigin}/terug`]);
+  const carried = await loep("carry", [await ref("css:#verplaats"), 120, 60]);
+  assert.equal(carried.followedPointer, "120, 60 pixels", JSON.stringify(carried));
+  assert.equal(carried.elementMoved, "nee");
 });
 
 test("drag without a shift or --to is refused", async () => {

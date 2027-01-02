@@ -37,7 +37,7 @@ import { KEY_PATTERN, TEST_VALUES, testValuesForRun } from "./safety.ts";
 import { speakActs, speakWith } from "./speak.ts";
 import { changeState, enter, find as findOnPage, followWindow, handleForRef, homeOf, locate, pageFacts, remember, resolveRef, sayFrame, settleAfter, syncRefs, tgs, type Env, type Surface, type TargetInfo } from "./surface.ts";
 import { isAriaRole } from "../lib/aria-roles.ts";
-import { isNotMeasured, measuredOr, orNotMeasured } from "../lib/not-measured.ts";
+import { isNotMeasured, measuredOr, type NotMeasured, orDocumentGone, orNotMeasured } from "../lib/not-measured.ts";
 
 export type Options = Record<string, string | boolean>;
 
@@ -402,20 +402,48 @@ async function gesture(context: Context, verb: string, move: (box: Box) => Promi
 
 const round = (point: Point): Point => ({ x: Math.round(point.x), y: Math.round(point.y) });
 
+/** How long a page gets between picking up and moving, and between moving and putting down: one that draws itself again adds its listeners a moment after the click. */
+const CARRY_PAUSE_MS = 150;
+
+/** How far the element moved over the page since `from`, in pixels. Null when it is gone, or when the window scrolled and a shift says nothing. */
+async function shiftSince(handle: Awaited<ReturnType<typeof handleOrThrow>>, from: Place): Promise<Point | null | NotMeasured> {
+  const now = await orDocumentGone("of het element meebewoog", placeOf(handle));
+  if (now === null || isNotMeasured(now)) return now;
+  return now.connected && now.scroll.join() === from.scroll.join() ? round({ x: now.x - from.x, y: now.y - from.y }) : null;
+}
+
+type Place = Point & { scroll: [number, number]; connected: boolean };
+const placeOf = (handle: Awaited<ReturnType<typeof handleOrThrow>>): Promise<Place> =>
+  handle.evaluate((element) => {
+    const rect = element.getBoundingClientRect();
+    return { x: rect.x, y: rect.y, scroll: [scrollX, scrollY] as [number, number], connected: element.isConnected };
+  });
+const shiftNl = (shift: Point | null | NotMeasured): string => (shift === null ? "onbekend: het element is vervangen of het venster scrolde" : isNotMeasured(shift) ? shift.reasonNl : shift.x === 0 && shift.y === 0 ? "nee" : `${shift.x}, ${shift.y} pixels`);
+
 /**
- * Drag an element with the mouse: press on its middle, move in steps and let go. The end is a
- * shift in pixels (`drag <ref> 120 0`) or the middle of a second element (`drag <ref> --to <ref>`).
- * A step of the recipe keeps the shift, so a fresh page drags just as far.
+ * Move an element with the mouse from its middle to an end, in one of two ways.
+ * - `drag`: press, move in steps and let go.
+ * - `carry`: click, move in the same steps with no button down, and click again. This is how a page
+ *   lets you move something without dragging (2.5.7): a click picks it up, it follows the pointer, and
+ *   a second click puts it down. A page that only needs to know where to, such as a slider that takes
+ *   a click on its track, gets that from the second click.
+ * The end is a shift in pixels (`drag <ref> 120 0`) or the middle of a second element (`drag <ref> --to <ref>`).
+ * A step of the recipe keeps the shift, so a fresh page moves it just as far.
  */
-const drag: Handler = async (context, args, options) => {
+const moveWith = (how: "drag" | "carry"): Handler => async (context, args, options) => {
+  // The first click of a carry is an ordinary click on the element, and `click` refuses a control that logs out.
+  if (how === "carry" && runLoginMark() && context.target && isLogout({ text: context.target.text })) throw new UsageError(LOGOUT_REFUSED_NL);
   const to = options.to !== undefined ? await otherElement(context, "--to", options.to) : null;
   const shift = args.map(Number);
-  if (to && args.length > 0) throw new UsageError("drag verwacht een verschuiving of --to, niet allebei");
-  if (!to && (args.length !== 2 || !args.every((value) => /^[+-]?\d+$/.test(value)))) throw new UsageError("drag verwacht een ref en een verschuiving in pixels, naar rechts en naar beneden (drag <ref> 120 0, drag <ref> -80 0), of een tweede element: drag <ref> --to <ref>");
+  if (to && args.length > 0) throw new UsageError(`${how} verwacht een verschuiving of --to, niet allebei`);
+  if (!to && (args.length !== 2 || !args.every((value) => /^[+-]?\d+$/.test(value)))) throw new UsageError(`${how} verwacht een ref en een verschuiving in pixels, naar rechts en naar beneden (${how} <ref> 120 0, ${how} <ref> -80 0), of een tweede element: ${how} <ref> --to <ref>`);
   if (shift.some((value) => Math.abs(value) > MAX_GESTURE_PX)) throw new UsageError(`een verschuiving is hooguit ${MAX_GESTURE_PX} pixels`);
   const { page } = context.surface;
+  const handle = await handleOrThrow(context);
   let step: string[] = [];
-  const outcome = await gesture(context, "slepen", async (box) => {
+  let from: Place | null = null;
+  const outcome = await gesture(context, how === "drag" ? "slepen" : "verplaatsen zonder slepen", async (box) => {
+    from = await placeOf(handle);
     const start = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
     const end = to
       ? await (async () => {
@@ -427,16 +455,33 @@ const drag: Handler = async (context, args, options) => {
       : { x: start.x + shift[0]!, y: start.y + shift[1]! };
     const distance = Math.hypot(end.x - start.x, end.y - start.y);
     const steps = Math.max(5, Math.min(30, Math.round(distance / 10)));
-    await page.mouse.move(start.x, start.y);
-    await page.mouse.down();
-    await page.mouse.move(end.x, end.y, { steps });
-    await page.mouse.up();
     const moved = round({ x: end.x - start.x, y: end.y - start.y });
     step = [String(moved.x), String(moved.y)];
-    return { result: { from: round(start), to: round(end), dx: moved.x, dy: moved.y, steps }, print: { dragged: `${moved.x}, ${moved.y} pixels in ${steps} stappen` } };
+    const result = { from: round(start), to: round(end), dx: moved.x, dy: moved.y, steps };
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    if (how === "drag") {
+      await page.mouse.move(end.x, end.y, { steps });
+      await page.mouse.up();
+      return { result, print: { dragged: `${moved.x}, ${moved.y} pixels in ${steps} stappen` } };
+    }
+    await page.mouse.up();
+    await page.waitForTimeout(CARRY_PAUSE_MS);
+    await page.mouse.move(end.x, end.y, { steps });
+    await page.waitForTimeout(CARRY_PAUSE_MS);
+    const followed = await shiftSince(handle, from);
+    await page.mouse.click(end.x, end.y);
+    return { result: { ...result, followed }, print: { carried: `klik, ${moved.x}, ${moved.y} pixels in ${steps} stappen zonder knop, klik`, followedPointer: shiftNl(followed) } };
   });
-  return to ? { ...outcome, step: { args: step, options: Object.fromEntries(Object.entries(options).filter(([name]) => name !== "to")) } } : outcome;
+  const elementMoved = await shiftSince(handle, from!);
+  const print: Record<string, unknown> = { ...outcome.print, elementMoved: shiftNl(elementMoved) };
+  // No text changed, but the element stands elsewhere: that is a change, and the answer may not deny it. Where that is not known, it does not say that nothing changed either.
+  if (elementMoved === null || isNotMeasured(elementMoved) || elementMoved.x !== 0 || elementMoved.y !== 0) delete print.changed;
+  const told = { ...outcome, result: { ...(outcome.result as Record<string, unknown>), elementMoved }, print };
+  return to ? { ...told, step: { args: step, options: Object.fromEntries(Object.entries(options).filter(([name]) => name !== "to")) } } : told;
 };
+const drag = moveWith("drag");
+const carry = moveWith("carry");
 
 /**
  * Swipe over an element with one finger: a touch on the element that moves in a direction and is
@@ -1242,6 +1287,7 @@ export const COMMANDS: Record<string, Spec> = {
   press: { target: "first-argument", changes: true, run: press },
   hover: { target: "first-argument", changes: true, run: actWith(hover) },
   drag: { target: "first-argument", changes: true, run: actWith(drag) },
+  carry: { target: "first-argument", changes: true, run: actWith(carry) },
   swipe: { target: "first-argument", changes: true, run: actWith(swipe) },
   scroll: { target: "optional-first-argument", changes: true, run: scroll },
   back: { target: "none", changes: true, run: actWith(back) },
