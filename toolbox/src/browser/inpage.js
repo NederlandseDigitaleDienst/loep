@@ -4582,6 +4582,8 @@
   const ANSWER_BUTTON = "button,[role=button],input[type=button],input[type=submit]";
   /** More buttons than this together are a toolbar or a list, not the answers to one question. */
   const MAX_ANSWERS = 6;
+  /** A button that says it opens a part, such as "Chat met ons" below "Hulp nodig?", is no answer, unless its words are one. */
+  const opensPart = (button) => (button.hasAttribute("aria-haspopup") || button.hasAttribute("aria-expanded")) && !/^(ja|nee|yes|no)\b/i.test(ownName(button));
   const oneLine = (value) => (value ?? "").replace(/\s+/g, " ").trim();
   /** The last sentence of a piece of text when it is a question, or null. */
   const questionIn = (value) => (/\?["'\u201d\u2019)]*$/.test(oneLine(value)) ? oneLine(value).split(/(?<=[.!])\s+/).at(-1).slice(0, 160) : null);
@@ -4636,7 +4638,7 @@
       .flatMap((element) => {
         const form = closestComposed(element, "form,[role=form]");
         const sends = element.getAttribute("type") === "submit" || form !== null;
-        const answer = element.matches(ANSWER_BUTTON) ? answerOf(element, form, all) : null;
+        const answer = element.matches(ANSWER_BUTTON) && !opensPart(element) ? answerOf(element, form, all) : null;
         // In a form with fields a button that submits goes with what is filled in: that is the probe of the forms.
         if (sends && (!answer || (form && isSubmitControl(element) && fieldsWithin(form).length > 0))) return [];
         if (element.localName === "input" && !answer) return [];
