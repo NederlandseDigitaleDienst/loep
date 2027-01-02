@@ -5,6 +5,7 @@
 test/activate-text.test.ts
 test/atonce-sweep.test.ts
 test/bans-browser.test.ts
+test/behind-layer.test.ts
 test/blockade.test.ts
 test/blocker-after-click.test.ts
 test/blocker-steps.test.ts

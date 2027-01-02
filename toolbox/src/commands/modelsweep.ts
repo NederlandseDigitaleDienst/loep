@@ -16,8 +16,8 @@ import { focusBack, focusCoveredInState, tabWalk } from "../instruments/keyboard
 import { languagesOf } from "../instruments/languages.ts";
 import { colourOnly } from "../instruments/colouronly.ts";
 import { picturesWithText, recountRecognised, type PictureCache, type PictureReport } from "../instruments/pictures.ts";
-import { visualOrder } from "../instruments/order.ts";
-import { overflowAtSize, spacingEffect, spacingFromLoad, TEXT_SPACING_NOTE, ZOOM200_MIN_WIDTH, type ContentInventory } from "../instruments/overflow.ts";
+import { behindLayer, visualOrder } from "../instruments/order.ts";
+import { atViewport, overflowAtSize, spacingEffect, spacingFromLoad, TEXT_SPACING_NOTE, ZOOM200_MIN_WIDTH, type ContentInventory } from "../instruments/overflow.ts";
 import { textScaling, textSizes, type TextSize } from "../instruments/textsize.ts";
 import { StepStop, withinTime } from "../instruments/limit.ts";
 import { PAGE_LIMITS_MS, tryPages, withPages } from "../browser/open.ts";
@@ -368,6 +368,8 @@ export interface SiteStates {
 
 export const SITE_STATES_FILE = RUN_FILES.siteStates.file;
 const STATE_TAB_STOPS = 60;
+/** The narrow window the pages are measured in. */
+const NARROW = { width: 360, height: 740 };
 /** Why a Tab walk in a state did not start where the opening left focus. */
 const START_AT_TOP_NL = "het element dat na het openen de focus had, nam de focus voor de Tab-loop niet meer terug; de loop begon bovenaan het document";
 const START_ELSEWHERE_NL = "het element dat na het openen de focus had, nam de focus voor de Tab-loop niet meer terug, en de pagina zette de focus ergens anders; de loop begon daar";
@@ -978,6 +980,8 @@ export class ModelSweep {
     await write("engines", retriedAfterTimeout ? { ...engines, retriedAfterTimeout: true } : engines);
     const stateFacts = await collectFacts(page);
     await write("facts", stateFacts);
+    // Whether the page is still read behind a menu over the whole window (1.3.2): before anything moves focus or the window.
+    const behind = await orNotMeasured("wat achter een laag over het hele venster ligt", behindLayer(page, openedFocus?.path ?? null));
     await writeFileAtomic(file("accessibilityTree"), `${await page.locator("body").ariaSnapshot()}\n`);
     // What is cut off in this state as it is: the wider text spacing is compared with this, on the state opened again.
     const clippedBefore = (await call<{ clipped: { path: string[] }[] }>(page, "overflowReport")).clipped;
@@ -1007,7 +1011,7 @@ export class ModelSweep {
     const size = outer.viewportSize() ?? DEFAULT_VIEWPORT;
     // Whether the state is still open at the small size itself, before the window is put back (#828).
     const atSize = (measured: { report: Record<string, unknown>; visibleControls: string[] }, viewport: { width: number; height: number }, held: boolean | null): Record<string, unknown> => ({ viewport, ...measured.report, visibleControls: measured.visibleControls, stateStillReachedAtSize: held });
-    await extra("order", async () => ({ ...(await visualOrder(page)) }));
+    await extra("order", async () => ({ ...(await visualOrder(page)), behind }));
     // The text of the opened state, and the language of that text and of every text alternative and name in it (3.1.2).
     await writeFileAtomic(file("text"), `${await call<string>(page, "bodyText")}\n`);
     await extra("languages", async () => ({ ...(await languagesOf(page, { blocks: "state" })) }));
@@ -1035,6 +1039,15 @@ export class ModelSweep {
         });
         return atSize(measured, half, held);
       });
+    // A panel next to the page in this window can cover all of it on a phone: what lies behind it is read there too (1.3.2).
+    if (files.order && size.width > NARROW.width) {
+      const narrow = atViewport(page, NARROW, async () => {
+        const stateStillReached = await stillThere();
+        return { stateStillReached, behind: stateStillReached === false ? null : await behindLayer(page, openedFocus?.path ?? null) };
+      });
+      const before = JSON.parse(await readFile(file("order"), "utf8")) as Record<string, unknown>;
+      await write("order", { ...before, behindNarrow: await orNotMeasured("wat er op een smal scherm achter een laag over het hele venster ligt", narrow) });
+    }
     // Only the text larger, in the window of the state (1.4.4): no new load, the font size is put back afterwards.
     // A failure is written down too: the state was tried, and the gate does not send the sweep back for it.
     const scaled = await (async () => {

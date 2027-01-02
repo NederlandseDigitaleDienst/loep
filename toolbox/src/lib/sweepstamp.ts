@@ -76,8 +76,11 @@ import type { Blocker, Postcondition } from "./sitemodel.ts";
  * 31: 29 and 30 together; each of them also exists on its own, on the branch of its proposal.
  * 32: a state with a list of choices open has the contrast of the choice the arrow keys go to (`chosenOption`, 1.4.3), every answer to a
  * question is pressed (`dialogs[].question`, `shown`), and a status region that reads much at once says how much (`muchRead`, 4.1.3). Its own branch calls this 31.
+ * 33: links and buttons of a few words that are a language name or an instruction in another language (`languages.shortNames`, 3.1.2), and per
+ * state what assistive technology still reads behind a layer over the whole window, there and at 360 pixels wide (`order.behind`, `order.behindNarrow`, 1.3.2),
+ * and a term in a list item that is bold by its style or stands on its own line without a break (`structure.boldLeads`, 1.3.1). Its own branch calls this 31.
  */
-export const SWEEP_STAMP_VERSION = 32;
+export const SWEEP_STAMP_VERSION = 33;
 
 /**
  * How the content of a page is read for its stamp. Raise when that changes: an older hash can then never match,

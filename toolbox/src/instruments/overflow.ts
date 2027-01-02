@@ -181,14 +181,21 @@ export async function overflowProbe(page: Page, screenshotPath: string): Promise
  * it back. A page that only arranges itself while loading is measured better on a fresh page at that size.
  */
 export async function overflowAtSize(page: Page, viewport: { width: number; height: number }, screenshotPath: string, alsoAtSize?: () => Promise<void>): Promise<OverflowResult> {
+  return atViewport(page, viewport, async () => {
+    const result = await overflowProbe(page, screenshotPath);
+    await alsoAtSize?.();
+    return result;
+  });
+}
+
+/** Do something with the window of an open page at another size, and put it back. */
+export async function atViewport<T>(page: Page, viewport: { width: number; height: number }, work: () => Promise<T>): Promise<T> {
   await refuseResizeInFullscreen(page);
   const original = page.viewportSize();
   await page.setViewportSize(viewport);
   await page.waitForTimeout(SETTLE_AFTER_RESIZE_MS);
   try {
-    const result = await overflowProbe(page, screenshotPath);
-    await alsoAtSize?.();
-    return result;
+    return await work();
   } finally {
     if (original) {
       await page.setViewportSize(original);

@@ -19,7 +19,7 @@ import { picture as drawnPicture } from "../instruments/thumb.ts";
 import { startAtTop } from "../instruments/focusstart.ts";
 import { tabWalk, withoutSmoothScrolling } from "../instruments/keyboard.ts";
 import { agreementLine, measuredBy, TOOLBOX_VERSION } from "../instruments/methods.ts";
-import { visualOrder } from "../instruments/order.ts";
+import { behindLayer, visualOrder } from "../instruments/order.ts";
 import { overflowAtSize, overlapFound, overlappingText, overlappingTextNl, overlappingWithoutSpacing, textSpacing, textUnderFixedLayers, underFixedLineNl, type OverlappingText, type TextUnderFixedLayers } from "../instruments/overflow.ts";
 import { RAISED_FONT_PX, textScaling, textSizes, zoomOnly, type TextGrowth } from "../instruments/textsize.ts";
 import { clearsWhenScrolledNl, targetSize } from "../instruments/target.ts";
@@ -1254,6 +1254,7 @@ const order: Handler = async (context) => {
   const { surface, images } = context;
   const { page } = surface;
   const report = await visualOrder(page);
+  const behind = await behindLayer(page);
   const doc = await syncRefs(surface);
   const refs = await tgs<(number | null)[]>(surface, "refsForPaths", report.sequence.map((item) => item.path));
   const sequence = report.sequence.map((item, index) => ({ ...item, ref: refs[index] ?? null }));
@@ -1265,7 +1266,7 @@ const order: Handler = async (context) => {
   const byIndex = new Map(sequence.map((item) => [item.index, item]));
   const listed = (items: { tag: string; text: string }[], extra: (item: never) => string): string[] => items.slice(0, MAX_LISTED).map((item) => `${where(item)} (${extra(item as never)})`);
   return {
-    result: { ...report, sequence },
+    result: { ...report, behind, sequence },
     print: {
       items: sequence.length,
       sequence: sequence.map((item) => item.ref).join(" "),
@@ -1275,8 +1276,9 @@ const order: Handler = async (context) => {
       ...(report.reversed.length > 0 ? { reversed: listed(report.reversed, (item: { flexDirection: string }) => item.flexDirection) } : {}),
       ...(report.positioned.length > 0 ? { positioned: listed(report.positioned, (item: { position: string }) => item.position) } : {}),
       ...(report.positiveTabindex.length > 0 ? { positiveTabindex: listed(report.positiveTabindex, (item: { tabindex: string }) => `tabindex ${item.tabindex}`) } : {}),
+      ...(behind ? { behindLayer: { layer: `${behind.layer.tag} "${behind.layer.text.slice(0, 40)}"`, share: behind.share, solidShare: behind.solidShare, ariaModal: behind.ariaModal, focusInLayer: behind.focusInLayer, button: behind.button?.text ?? null, ...behind.behind, betweenButtonAndLayer: behind.betweenButtonAndLayer, amongLayer: behind.amongLayer, examples: behind.examples.map((item) => item.text) } } : {}),
       image: images.relative(path),
-      note: "sequence: de refs in de volgorde van de code; jumps: waar die volgorde op het scherm terugspringt",
+      note: `sequence: de refs in de volgorde van de code; jumps: waar die volgorde op het scherm terugspringt${behind ? "; behindLayer: een laag bedekt (bijna) het hele venster, en exposed telt wat hulpsoftware daarachter nog voorleest" : ""}`,
     },
   };
 };
