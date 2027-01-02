@@ -217,3 +217,10 @@ test("what counts as much", () => {
   assert.match(why("status", { buttons: 3 }) ?? "", /3 knoppen/);
   assert.match(why("status", { options: 5 }) ?? "", /5 keuzes/);
 });
+
+test("a button that says it opens a part is no answer to the question beside it, unless its words are one", async () => {
+  await onHtml(`<div><p>Hulp nodig?</p><button type="button" aria-expanded="false">Chat met ons</button> <button type="button">Bel ons</button></div><div><p>Was dit nuttig?</p><button type="button" aria-expanded="false">Ja</button> <button type="button" aria-expanded="false">Nee</button></div>`, async (page) => {
+    const found = await call<(Described & { question?: string })[]>(page, "triggers");
+    assert.deepEqual(found.map((trigger) => [trigger.text, trigger.question]), [["Chat met ons", undefined], ["Bel ons", "Hulp nodig?"], ["Ja", "Was dit nuttig?"], ["Nee", "Was dit nuttig?"]]);
+  });
+});

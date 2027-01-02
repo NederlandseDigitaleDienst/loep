@@ -525,6 +525,12 @@ export async function probeTrigger(browserPage: Page, trigger: Described, option
     dialog.kind = trigger.roleAttr === "tab" ? "tabblad" : closes === true ? "uitklapper" : closes === false ? "tekst verschenen" : "tekst verschenen, niet opnieuw bediend";
     dialog.screenshot = await revealedScreenshot(browserPage, outDir, join("states", `${slug}.png`));
     if (dialog.question !== undefined && !measuredOr(dialog.modelState ?? null, null)) dialog.shown = await orNotMeasured("wat dit antwoord liet zien", shownByAnswer(browserPage, trigger, measuredOr(activation.appeared, null)));
+    const broken = measuredOr(dialog.shown, null)?.contrast;
+    if (broken && "error" in broken) {
+      // The contrast probe changes the page for a moment; when it broke off, what the engines would say about the page is no longer certain.
+      dialog.engineFailures = notMeasuredBecause(`wat de engines vinden, is niet gemeten: de contrastmeting ervoor mislukte (${broken.error})`);
+      return { dialog, forms, settings };
+    }
     // A message or a change of content has no region to look into; what shows and hides again does.
     if (dialog.kind === "uitklapper" || dialog.kind === "tabblad") await probeRevealed(browserPage, trigger, triggerRef, dialog, options);
     return { dialog, forms, settings };
