@@ -123,7 +123,7 @@ export async function compareWithoutFocus(page: Page, first: FocusPicture): Prom
   };
   const measured = (region: Clip, extra: Pick<FocusComparison, "indicatorOn" | "appearsOnFocus">): FocusComparison => {
     const { one, two } = picturesOf(region);
-    const found = focusIndicator(one, two)!;
+    const found = focusIndicator(one, two, { margin: FOCUS_MARGIN })!;
     // What appears as a whole has no indicator to set against what it replaced.
     const indicator = extra.appearsOnFocus ? null : found;
     return { clipVerified: true, focusPixelShare: found.changedShare, indicatorColour: indicator?.indicator ? hex(indicator.indicator) : null, indicatorOver: indicator?.replaced ? hex(indicator.replaced) : null, indicatorRatio: indicator?.ratio ?? null, ...extra, focused: PNG.sync.write(one), unfocused: PNG.sync.write(two) };
