@@ -344,7 +344,15 @@ test("a recorder that stops just before the player says it is at its end breaks 
               shared.stoppedEarly = !film.ended;
               recorder.stop();
             }, 10);
-            if (next) film.addEventListener("ended", () => setTimeout(() => void ((film.src = next), film.play()), 200), { once: true });
+            const goOn = (): void => {
+              // On a busy machine the browser names the new source only some time after it dropped the old one.
+              const old = film.currentSrc;
+              Object.defineProperty(film, "currentSrc", { configurable: true, get: () => old });
+              setTimeout(() => delete (film as { currentSrc?: string }).currentSrc, 300);
+              film.src = next;
+              void film.play();
+            };
+            if (next) film.addEventListener("ended", () => setTimeout(goOn, 200), { once: true });
           },
           [before, goesOn ? other : ""] as const,
         );

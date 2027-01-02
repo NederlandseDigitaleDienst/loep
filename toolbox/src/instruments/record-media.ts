@@ -233,7 +233,8 @@ function record(page: Page, moment: { from: number; seconds: number }): Promise<
         if (player.paused && !player.ended) await Promise.race([player.play().catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 1000))]);
       };
       // The length of a stream shifts a little while it loads; another film differs more.
-      const same = (): boolean => player.isConnected && player.currentSrc === source.address && player.srcObject === source.object && !(Math.abs(player.duration - source.duration) > Math.max(1, source.duration * 0.05));
+      // Just after it got another source it has no length, while `currentSrc` may still name the one before.
+      const same = (): boolean => player.isConnected && player.currentSrc === source.address && player.srcObject === source.object && Math.abs(player.duration - source.duration) <= Math.max(1, source.duration * 0.05);
       const elseNl = "de speler ging verder met iets anders, bijvoorbeeld van reclame naar de video of andersom: wat daarna kwam is niet gemeten";
       if (!same()) return { parts: [], reason: elseNl, ended: true };
       player.currentTime = from;
