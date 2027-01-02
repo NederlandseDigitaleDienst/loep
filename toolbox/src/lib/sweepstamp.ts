@@ -68,8 +68,10 @@ import type { Blocker, Postcondition } from "./sitemodel.ts";
  * the skip links it starts with point, a state which text came up outside a live region, and a player is no longer stopped before its button is tried.
  * 28: text, a control or a drawing that something fixed or sticky lies over is measured for contrast without that layer (1.4.3, 1.4.11),
  * and what is said by itself also names a live region that comes into the page with its text (`spokenByItself.revealed`, 4.1.3).
+ * 29: focus is also measured where CSS draws something outside the element or its label (`indicatorOn` ends in `::before` or
+ * `::after`), such as the square left of the label of a checkbox, and the picture of a checkbox shows that square (2.4.7).
  */
-export const SWEEP_STAMP_VERSION = 28;
+export const SWEEP_STAMP_VERSION = 29;
 
 /**
  * How the content of a page is read for its stamp. Raise when that changes: an older hash can then never match,
