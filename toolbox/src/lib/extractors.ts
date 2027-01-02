@@ -2537,7 +2537,7 @@ function textOnlyLarger(run: RunData): Record<string, unknown> {
   const controls = capped(controlsByRegion.rows, controlsByRegion.folded);
   const neither = capped(growthRows((scaling) => scaling.byNeither));
   const onlyText = capped(growthRows((scaling) => scaling.onlyByTextOnly));
-  const pagesCutOff = measured.filter((page) => scalingOf(page)!.textOnly.cutOffPastEdge).map((page) => page.label);
+  const pagesCutOff = measured.filter((page) => scalingOf(page)!.textOnly.cutOffPastEdge).map((page) => ({ page: page.label, cutOffPastEdge: pastEdgeRows(scalingOf(page)!.textOnly.cutOffPastEdge!) }));
   const pagesScroll = measured.filter((page) => scalingOf(page)!.textOnly.horizontalScroll).map((page) => page.label);
   // What a page already shows is not said again for a state.
   const onPages = new Set([...clippedRows, ...goneRows].map((row) => row.where));
