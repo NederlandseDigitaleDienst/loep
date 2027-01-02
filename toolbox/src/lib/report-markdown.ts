@@ -232,6 +232,10 @@ export const REPORT_TEXT = {
     chapter: "De besluiten staan in het hoofdstuk",
   },
   executiveCut: "Zinnen die de tweede lezer niet in het rapport terugvond, heeft loep weggelaten. Waar de uitkomst daardoor ontbrak, heeft loep die zelf in de samenvatting gezet. Daarna is de hele tekst opnieuw gelezen.",
+  executiveAbsent: {
+    unread: "Er is een samenvatting geschreven, maar de tweede lezer heeft niet elke zin naast het rapport gelegd. Daarom staat ze niet in dit rapport, en opent het met de uitkomst zoals loep die zelf opschrijft.",
+    refuted: "Er is een samenvatting geschreven, maar de tweede lezer vond er iets in wat het rapport niet zegt. Daarom staat ze niet in dit rapport, en opent het met de uitkomst zoals loep die zelf opschrijft.",
+  },
   executiveBeforeDecisions: "Deze samenvatting is geschreven vóór de besluiten van de organisatie. Wat er per gebrek is besloten, staat in het hoofdstuk",
   measures: {
     title: "Maatregelen en beslissingen",
@@ -424,6 +428,8 @@ export interface ReportDerived {
   /** The summary for the leadership, when one was written and passed its check: it opens the report in place of `statusSentenceNl`. `noteNl` says who wrote it, in the chapter about the tools. */
   /** `beforeDecisions`: the summary is part of the sealed evaluation, so it was written before any decision the report now shows. */
   executive: { paragraphs: string[]; noteNl: string; beforeDecisions: boolean } | null;
+  /** Why a summary that was written is not in the report, for the chapter about the tools; null when it is there or when nobody wrote one for this report. */
+  executiveAbsentNl: string | null;
   statusLine: StatusLine;
   /**
    * For an investigation to account for (#318): what the outcomes rest on, and per open criterion
@@ -1742,6 +1748,7 @@ export function deriveReport(input: Evaluation, decisions: DecisionLayer = { dec
     statusSentenceNl: statusSentence(evaluation),
     examinedPagesNl: `${evaluation.sample.items.length}${evaluation.unmeasuredPages?.length ? `, waarvan ${evaluation.unmeasuredPages.length} niet gemeten` : ""}`,
     unmeasuredNl: Object.fromEntries((evaluation.unmeasuredPages ?? []).map((page) => [page.label, UNMEASURED_PAGE_NL])),
+    executiveAbsentNl: evaluation.executiveSummary?.status === "stale" && (evaluation.executiveSummary.reason === "unread" || evaluation.executiveSummary.reason === "refuted") ? REPORT_TEXT.executiveAbsent[evaluation.executiveSummary.reason] : null,
     executive: evaluation.executiveSummary?.status === "applied" ? { paragraphs: [...evaluation.executiveSummary.paragraphs, ...(unmeasuredCountNl(evaluation) ? [unmeasuredCountNl(evaluation).trim()] : [])], beforeDecisions: decidedDefects(evaluation, decisions).size > 0, noteNl: REPORT_TEXT.executiveNote.replace("{model}", evaluation.executiveSummary.model ? ` (${evaluation.executiveSummary.model})` : "").replace("{reader}", evaluation.executiveSummary.readerModel ? ` (${evaluation.executiveSummary.readerModel})` : "") + (evaluation.executiveSummary.cut ? ` ${REPORT_TEXT.executiveCut}` : "") } : null,
     forB: forStatusB(evaluation, decisions),
     statusLine: statusLine(evaluation, stale),
@@ -2321,7 +2328,7 @@ function reportBlocks(input: Evaluation, decisions: DecisionLayer = { decisions:
       `Wachttijden: ${toolchain.rendering.navigationTimeoutMs / 1000} seconden voor het laden van een pagina, ${toolchain.rendering.settleTimeoutMs / 1000} seconden voor het tot rust komen`,
       `${REPORT_TEXT.model}: ${esc(evaluation.judgment.model)} (${agentModels ? REPORT_TEXT.modelNoteOperator : REPORT_TEXT.modelNote})`,
       ...(agentModels ? [`${REPORT_TEXT.agentModels}: ${agentModels.perRoleNl.map(esc).join("; ")}. ${REPORT_TEXT.agentModelsNote}${agentModels.differsNl ? ` ${esc(agentModels.differsNl)}` : ""}`] : []),
-      ...(derived.executive ? [`${REPORT_TEXT.executiveLabel}: ${esc(derived.executive.noteNl)}`] : []),
+      ...(derived.executive || derived.executiveAbsentNl ? [`${REPORT_TEXT.executiveLabel}: ${esc(derived.executive?.noteNl ?? derived.executiveAbsentNl!)}`] : []),
       `Rondes: ${evaluation.judgment.rounds.map(esc).join(", ")}`,
       ...(derived.extensionsNl ? [`${REPORT_TEXT.extensions}: ${esc(derived.extensionsNl)}. ${REPORT_TEXT.extensionsNote}`] : []),
       `Opdrachtsjablonen: ${Object.keys(evaluation.judgment.promptTemplates).sort().map((name) => `${esc(name)} ${shortHash(evaluation.judgment.promptTemplates[name])}`).join(", ")}`,

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { checkReading, checkSummary, summarize, summaryLineNl } from "../src/commands/summarize.ts";
+import { checkReading, checkSummary, READING_PART_MAX, summarize, summaryLineNl } from "../src/commands/summarize.ts";
 import { seal } from "../src/commands/verify.ts";
 import { writeManifest } from "../src/lib/manifest.ts";
 import { canonicalJson, sha256, sha256File } from "../src/lib/canonical.ts";
@@ -45,6 +45,17 @@ const carried = (sentences: string[], report: string): { n: number; sentence: st
     used.set(best[0], (used.get(best[0]) ?? 0) + 1);
     return { n: index + 1, sentence, verdict: "gedragen", quotes: [best[0]] };
   });
+};
+
+/** Have the second reader answer part by part, from the start, until every part is answered or the check says something is wrong. */
+const answerParts = async (dir: string, sentences: object[]): Promise<number> => {
+  rmSync(join(dir, "verdicts", "samenvatting-lezing"), { recursive: true, force: true });
+  let parts = 0;
+  for (let { next } = await checkReading(dir); next !== null; { next } = await checkReading(dir)) {
+    assert.equal(next.number, ++parts);
+    writeFileSync(next.output, JSON.stringify({ model: "lezer-model-5", sentences: sentences.slice((parts - 1) * READING_PART_MAX, parts * READING_PART_MAX) }));
+  }
+  return parts;
 };
 
 const problemsOf = (change: (proposal: SummaryProposal) => void, evaluation = example()): string[] => {
@@ -165,11 +176,11 @@ test("summarize writes the task and the report, and puts in only a summary that 
     writeFileSync(join(dir, "manifest.json"), JSON.stringify({ steps: [] }));
     const read = (): Evaluation => ({ ...(JSON.parse(readFileSync(path, "utf8")) as Evaluation), signature: null });
     // The second reader, for the summary that stands now: every sentence carried by a line of the report that is about it, unless `change` says otherwise.
-    const readBy = async (change: (sentences: Record<string, unknown>[]) => void = () => undefined, extra: object = {}): Promise<void> => {
+    const readBy = async (change: (sentences: Record<string, unknown>[]) => void = () => undefined): Promise<void> => {
       const proposal = JSON.parse(readFileSync(join(dir, "verdicts", "samenvatting.json"), "utf8")) as SummaryProposal;
       const sentences: Record<string, unknown>[] = carried(readingSentences(proposal), summarySourceText(read()));
       change(sentences);
-      writeFileSync(join(dir, "verdicts", "samenvatting-lezing.json"), JSON.stringify({ reportSha256: sha256(summarySourceText(read())), proposalSha256: await sha256File(join(dir, "verdicts", "samenvatting.json")), taskSha256: sha256(readTemplate("samenvat-lees")), model: "lezer-model-5", sentences, ...extra }));
+      await answerParts(dir, sentences);
     };
     const written = (proposal: object = good()): string => JSON.stringify({ reportSha256: sha256(summarySourceText(read())), taskSha256: sha256(readTemplate("samenvat")), ...proposal });
 
@@ -197,8 +208,10 @@ test("summarize writes the task and the report, and puts in only a summary that 
     assert.match(summaryLineNl(unread), /Nu legt een tweede lezer haar naast het rapport; een geldig oordeel over deze tekst is er nog niet\. Ze staat niet in het rapport\. De opdracht voor die lezer is nu geschreven\. Start een nieuwe agent, niet de schrijver/);
     const readTask = readFileSync(join(dir, "tasks", "samenvatting", "lees.md"), "utf8");
     assert.doesNotMatch(readTask, /\{\{/);
-    assert.match(readTask, /^1\. De site van Voorbeeldgemeente voldoet niet aan WCAG 2\.2 niveau A en AA, de norm voor toegankelijkheid\.$/m);
-    assert.deepEqual((await checkReading(dir)).problems, ["verdicts/samenvatting-lezing.json ontbreekt"]);
+    // The sentences are not in the task: the reader gets them a few at a time.
+    const sentencesNow = readingSentences(good());
+    for (const sentence of sentencesNow) assert.ok(!readTask.includes(sentence), sentence);
+    assert.deepEqual(unread.readingParts, { done: 0, of: Math.ceil(sentencesNow.length / READING_PART_MAX) });
 
     // The reader found a sentence the report does not carry: the summary stays out, and the line says how many.
     await readBy((sentences) => void Object.assign(sentences[2]!, { verdict: "niet-gedragen", quotes: undefined, noteNl: "Het rapport noemt hier mensen die niet zien, niet mensen die slecht horen." }));
@@ -217,14 +230,16 @@ test("summarize writes the task and the report, and puts in only a summary that 
     assert.match((await checkReading(dir)).problems.join(" | "), /zin \d+ heeft geen oordeel/);
     assert.equal((await summarize(dir)).reason, "unread");
 
-    // A reading made under another version of the reader's task does not count.
-    await readBy(() => undefined, { taskSha256: "van-een-eerdere-opdracht" });
-    assert.match((await checkReading(dir)).problems.join(" | "), /gemaakt met een andere versie van de opdracht/);
+    // A reading made under another version of the reader's task does not count: that task has parts of its own.
+    await readBy();
+    const answers = join(dir, "verdicts", "samenvatting-lezing");
+    renameSync(join(answers, readdirSync(answers)[0]!), join(answers, "van-een-eerdere-opdracht"));
+    assert.equal((await checkReading(dir)).next?.number, 1);
     assert.equal((await summarize(dir)).reason, "unread");
 
     // Read, every sentence carried: in the evaluation, and the report opens with it in every form.
     await readBy();
-    assert.deepEqual(await checkReading(dir), { problems: [], refuted: [] });
+    assert.deepEqual(await checkReading(dir), { problems: [], refuted: [], next: null });
     assert.equal((await summarize(dir)).summary, "applied");
     const applied = read();
     assert.equal(applied.executiveSummary!.status, "applied");
@@ -354,7 +369,7 @@ test("the writer repairs once; after a second refusal summarize takes the senten
     const write = (proposal: SummaryProposal): void => writeFileSync(file, JSON.stringify({ ...proposal, reportSha256: sha256(source), taskSha256: sha256(readTemplate("samenvat")) }));
     const readBy = async (refused: number[]): Promise<void> => {
       const sentences = carried(readingSentences(standing()), source).map((entry) => (refused.includes(entry.n) ? { n: entry.n, sentence: entry.sentence, verdict: "niet-gedragen", noteNl: "Het rapport geeft deze oorzaak niet." } : entry));
-      writeFileSync(join(dir, "verdicts", "samenvatting-lezing.json"), JSON.stringify({ reportSha256: sha256(source), proposalSha256: await sha256File(file), taskSha256: sha256(readTemplate("samenvat-lees")), model: "lezer-model-5", sentences }));
+      await answerParts(dir, sentences);
     };
     const round = async (proposal: SummaryProposal, refused: number[]) => {
       write(proposal);
@@ -398,6 +413,64 @@ test("the writer repairs once; after a second refusal summarize takes the senten
     const hopeless = await summarize(dir);
     assert.deepEqual([hopeless.reason, hopeless.hopeless, read().executiveSummary?.status], ["refuted", true, "stale"]);
     assert.match(summaryLineNl(hopeless), /blijft er geen samenvatting over .* Laat haar weg/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the second reader gets the sentences in parts, and a reader that stops leaves its parts for the next one", async () => {
+  const dir = tempDir("loep-summary-parts-");
+  try {
+    const path = join(dir, "evaluation.json");
+    writeFileSync(path, canonicalJson(example()));
+    writeFileSync(join(dir, "manifest.json"), JSON.stringify({ steps: [] }));
+    await summarize(dir);
+    const read = (): Evaluation => ({ ...(JSON.parse(readFileSync(path, "utf8")) as Evaluation), signature: null });
+    const source = summarySourceText(read());
+    writeFileSync(join(dir, "verdicts", "samenvatting.json"), JSON.stringify({ ...good(), reportSha256: sha256(source), taskSha256: sha256(readTemplate("samenvat")) }));
+    assert.deepEqual(await checkSummary(dir), []);
+    await summarize(dir);
+    const sentences = readingSentences(good());
+    assert.ok(sentences.length > READING_PART_MAX && sentences.length <= 2 * READING_PART_MAX, "the example has two parts");
+    const verdicts = carried(sentences, source);
+    const part = (next: { input: string }): { before: string[]; sentences: { n: number; sentence: string }[] } => JSON.parse(readFileSync(next.input, "utf8")) as never;
+
+    // The first part holds the first sentences and nothing of what comes after.
+    const one = (await checkReading(dir)).next!;
+    assert.deepEqual(part(one), { before: [], sentences: sentences.slice(0, READING_PART_MAX).map((sentence, index) => ({ n: index + 1, sentence })) });
+    assert.equal(readdirSync(join(one.input, "..")).length, 1);
+    // A reader that wrote nothing: the same part is there for the next one, and the summary is still waiting.
+    assert.deepEqual((await checkReading(dir)).next, one);
+    // A sentence of another part is not answered here.
+    writeFileSync(one.output, JSON.stringify({ sentences: verdicts.slice(0, READING_PART_MAX + 1) }));
+    const ahead = await checkReading(dir);
+    assert.match(ahead.problems.join(" | "), /zin 4 hoort niet bij dit deel; dat heeft de zinnen 1 tot en met 3/);
+    assert.equal(ahead.next, null);
+
+    // With the first part done the line says how far it is; the sentences before it come along to be read.
+    writeFileSync(one.output, JSON.stringify({ model: "lezer-model-5", sentences: verdicts.slice(0, READING_PART_MAX) }));
+    const halfway = await summarize(dir);
+    assert.deepEqual([halfway.reason, halfway.readingParts, halfway.readingProblems], ["unread", { done: 1, of: 2 }, undefined]);
+    assert.match(summaryLineNl(halfway), /Van de 2 delen van dat oordeel is er 1 klaar\. Start een nieuwe agent.*gaat verder waar de vorige ophield/);
+    assert.ok(!existsSync(join(dir, "verdicts", "samenvatting-lezing.json")), "half a reading is not recorded as one");
+    // Left like this, the report opens as loep writes it and says what became of the summary.
+    assert.ok(renderMarkdown(read()).includes(deriveReport(read()).statusSentenceNl));
+    assert.match(renderMarkdown(read()), /Samenvatting bovenaan het rapport: Er is een samenvatting geschreven, maar de tweede lezer heeft niet elke zin naast het rapport gelegd\./);
+    assert.match(renderHtml(read()), /de tweede lezer heeft niet elke zin naast het rapport gelegd/);
+    const two = (await checkReading(dir)).next!;
+    assert.deepEqual([part(two).before, part(two).sentences.map((entry) => entry.n)], [sentences.slice(0, READING_PART_MAX), sentences.slice(READING_PART_MAX).map((_sentence, index) => READING_PART_MAX + index + 1)]);
+
+    // One place carries at most two sentences of the whole summary, also over two parts.
+    const quote = verdicts[0]!.quotes;
+    writeFileSync(one.output, JSON.stringify({ sentences: verdicts.slice(0, READING_PART_MAX).map((entry, index) => (index < 2 ? { ...entry, quotes: quote, noteNl: "Volgt eruit." } : entry)) }));
+    writeFileSync(two.output, JSON.stringify({ sentences: verdicts.slice(READING_PART_MAX).map((entry, index) => (index === 0 ? { ...entry, quotes: quote, noteNl: "Volgt eruit." } : entry)) }));
+    assert.match((await checkReading(dir)).problems.join(" | "), /de zinnen 1, 2, 4 rusten op dezelfde plek/);
+
+    // Both parts done: loep puts the answers together, and summarize applies the summary without another check.
+    assert.equal(await answerParts(dir, verdicts), 2);
+    const whole = JSON.parse(readFileSync(join(dir, "verdicts", "samenvatting-lezing.json"), "utf8")) as { reportSha256: string; sentences: object[] };
+    assert.deepEqual([whole.reportSha256, whole.sentences.length], [sha256(source), sentences.length]);
+    assert.equal((await summarize(dir)).summary, "applied");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

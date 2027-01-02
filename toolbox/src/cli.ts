@@ -203,7 +203,8 @@ const AUDIT_USAGE = `loep audit <stap> [options]
   check-reading --run <run>              Hold the reading of the second reader (tasks/samenvatting/lees.md) to the summary and
                                          the report: a verdict for every sentence as it stands now, each quote literally in the
                                          report, of at most 300 characters, one place for at most two sentences; lists the
-                                         sentences the report does not carry. Whether a sentence follows from its quote is
+                                         sentences the report does not carry. The reader gets the sentences in parts of
+                                         at most 3; each run gives the next part. Whether a sentence follows from its quote is
                                          the reader's judgment, not this check. Non-zero exit on a fault in the reading
   answer --run <run> --criterion <id> [--point <n> --did <text> --outcome passed|failed|inapplicable --name <who> --role <function>]
                                          For an open point that asks a person or a choice of the owner: record what a person
@@ -643,10 +644,11 @@ async function main(): Promise<void> {
   const writesRunEvidence = new Set(["watch-session", "login", "sample", "explore", "check-site", "gate", "sweep", "collect", "contrast", "states", "documents", "tasks", "skip", "unskip", "writes", "merge", "weigh", "waves", "check-gate", "check-merge", "check-walk", "check-verdict", "check-weigh"]);
   // `evaluate` finishes a run after an answer or a changed purpose, and `summarize` rewrites the
   // summary that the answer made stale. `check-summary` belongs with it: that summary has to pass
-  // the check before it counts, and the check writes its stamp under the seal. They may go on once
+  // the check before it counts, and the check writes its stamp under the seal; `check-reading` writes the next
+  // part for the second reader. They may go on once
   // the run already differs from its seal, and no earlier: while the seal still covers the run,
   // they would add evidence under it. The seal that follows those steps names what changed.
-  const finishesChangedRun = new Set(["evaluate", "summarize", "check-summary"]);
+  const finishesChangedRun = new Set(["evaluate", "summarize", "check-summary", "check-reading"]);
   const mailWrites = command === "mail" && target !== "status" && target !== "links";
   const quickTarget = command === "quick" ? (target !== undefined || values.from !== undefined ? values.out : values.run) : undefined;
   const runToGuard = command === "inventory" ? values.out : command === "quick" ? quickTarget : writesRunEvidence.has(command) || finishesChangedRun.has(command) || mailWrites ? values.run : undefined;
@@ -1257,7 +1259,13 @@ async function main(): Promise<void> {
     case "check-reading": {
       if (!values.run) throw new Error("check-reading vraagt --run <run>");
       const { checkReading } = await import("./commands/summarize.ts");
-      const { problems, refuted } = await checkReading(values.run);
+      const { problems, refuted, next } = await checkReading(values.run);
+      if (next !== null) {
+        process.stdout.write(`Tot hier goed, maar het oordeel is nog niet af. Beoordeel nu deel ${next.number} van ${next.of}: lees ${next.input} en schrijf je antwoord naar ${next.output}. Draai daarna deze controle opnieuw. Leid je het onderzoek, start dan een nieuwe agent met ${join(values.run, "tasks", "samenvatting", "lees.md")}.\n`);
+        // Not complete is not a success either: whoever leads the run sees it in the exit code.
+        process.exitCode = 1;
+        return;
+      }
       for (const problem of problems) process.stdout.write(`- ${problem}\n`);
       for (const sentence of refuted) process.stdout.write(`niet gedragen, zin ${sentence.n}: ${sentence.sentence}\n  ${sentence.noteNl}\n`);
       process.stdout.write(problems.length > 0 ? `${problems.length} ${problems.length === 1 ? "probleem" : "problemen"}\n` : refuted.length > 0 ? `OK: het oordeel is volledig. ${refuted.length === 1 ? "1 zin is" : `${refuted.length} zinnen zijn`} niet gedragen; de samenvatting komt zo niet in het rapport\n` : "OK: het rapport draagt elke zin van de samenvatting\n");
