@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "baseUrl": "{origin}/",
+  "descriptionNl": "Dit is de website van een waterschap. Het waterschap zorgt voor dijken, gemalen en schoon water, en vertelt daar eenmaal per jaar over. De site heeft één pagina, met een korte inleiding en een link naar het jaarverslag over 2025. Dat verslag is een pdf van 24 pagina's en is de belangrijkste inhoud van de site. Er zijn geen formulieren, geen menu en geen films.",
+  "pageTypes": [
+    {
+      "id": "start",
+      "descriptionNl": "Startpagina met de link naar het jaarverslag",
+      "representative": "{origin}/",
+      "pages": ["{origin}/"]
+    },
+    {
+      "id": "niet-gevonden",
+      "descriptionNl": "Foutpagina voor een onbekend adres",
+      "representative": "{origin}/deze-pagina-bestaat-niet-toegankelijkheidsonderzoek",
+      "pages": ["{origin}/deze-pagina-bestaat-niet-toegankelijkheidsonderzoek"]
+    }
+  ],
+  "blockers": [],
+  "components": [],
+  "processes": [],
+  "content": [],
+  "frames": [],
+  "notesNl": []
+}

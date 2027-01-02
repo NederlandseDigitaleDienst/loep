@@ -244,6 +244,10 @@ testsite *args:
 testsite-lastig *args:
     node {{toolbox}}/fixtures/lastig/serve.ts {{args}}
 
+# Serveer de testsite met een lange pdf: een jaarverslag waarin alles klopt en een waarin beelden en tekst zonder tag staan (poorten 4730 en 4731)
+testsite-pdf *args:
+    node {{toolbox}}/fixtures/pdf/serve.ts {{args}}
+
 # Toets zonder taalmodel op die pagina's: per geval of het dossier de feiten bevat waarop goed en fout uit elkaar te houden zijn (toolbox/fixtures/lastig/evidence.ts). Faalt als een feit ontbreekt dat er hoort te zijn, en als een bekend gat dicht blijkt. Met --out <map>, --variant clean of defect, --runs <map> om bestaande runs opnieuw te lezen
 lastig-check *flags:
     node {{toolbox}}/scripts/lastig-check.ts {{flags}}
