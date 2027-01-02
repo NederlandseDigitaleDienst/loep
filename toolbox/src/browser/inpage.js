@@ -1122,6 +1122,30 @@
       boldLeads.push({ tag: element.localName, path: path(element), region: region(element), text: lead, kind: whole ? "whole-paragraph" : "lead-and-break", followedBy: rest });
     }
 
+    // The same in a list item whose term is bold by its style, or stands on its own line without a break (NL-BE #3).
+    const onOwnLine = (node) => node?.nodeType === Node.ELEMENT_NODE && !getComputedStyle(node).display.startsWith("inline");
+    for (const element of deepQueryAll("li")) {
+      if (!isVisible(element) || closestComposed(element, "nav,a[href],button,label")) continue;
+      // A wrapper around the whole content of the item is not the term: look inside it.
+      let children = meaningful(element);
+      while (children.length === 1 && children[0].nodeType === Node.ELEMENT_NODE && children[0].matches("div,section,article,p")) children = meaningful(children[0]);
+      const [first, second] = children;
+      if (!second || first.nodeType !== Node.ELEMENT_NODE || first.matches(`h1,h2,h3,h4,h5,h6,[role=heading],ul,ol,${INTERACTIVE}`) || first.querySelector(`h1,h2,h3,h4,h5,h6,[role=heading],ul,ol,${INTERACTIVE}`)) continue;
+      if (second.nodeName !== "BR" && !onOwnLine(first) && !onOwnLine(second)) continue;
+      const after = children.slice(1).filter((node) => node.nodeName !== "BR");
+      // Only a nested list below it: the term is the item that holds the list.
+      if (after.length === 0 || after.every((node) => node.nodeType === Node.ELEMENT_NODE && node.matches("ul,ol"))) continue;
+      const lead = text(first, 101);
+      if (lead.length > 100 || !/\p{L}{2}/u.test(lead)) continue;
+      const weightAt = (node) => Number(getComputedStyle(node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement).fontWeight);
+      let innermost = first;
+      while (innermost.childNodes.length === 1 && innermost.firstElementChild) innermost = innermost.firstElementChild;
+      if (weightAt(innermost) < 600 || weightAt(after[0]) >= 600) continue;
+      const known = [path(element).join(), path(first).join()];
+      if (boldLeads.some((entry) => known.includes(entry.path.join()))) continue;
+      boldLeads.push({ tag: "li", path: path(element), region: region(element), text: lead, kind: "lead-and-break", followedBy: squash(after.map((node) => node.textContent).join(" ")).slice(0, 80) });
+    }
+
     // A short block that is only styled as a heading: no heading in the code, but bolder or larger than the text it stands above.
     const lookOf = (element) => ({ weight: Number(getComputedStyle(element).fontWeight), size: Number.parseFloat(getComputedStyle(element).fontSize) });
     const naming = new Set(deepQueryAll("[aria-labelledby],[aria-describedby]").flatMap((element) => `${element.getAttribute("aria-labelledby") ?? ""} ${element.getAttribute("aria-describedby") ?? ""}`.split(/\s+/)));
