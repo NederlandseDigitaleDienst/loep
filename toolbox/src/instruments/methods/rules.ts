@@ -491,6 +491,16 @@ export function flagOf(verdicts: Record<string, Verdict | string>): Flag {
   return values.includes("cantTell") ? "cantTell" : "passed";
 }
 
+/**
+ * The engine whose failure is a lead and no evidence as long as no other engine fails the same. On the real
+ * sites of the rule register QualWeb failed 6587 elements: 66% of those no other engine failed or passed, 33%
+ * another engine passed, and under 2% another engine failed too.
+ */
+export const LEAD_ENGINE: EngineId = "qualweb";
+
+/** Whether the only one that fails here is that engine: a place to look at, that by itself shows nothing. */
+export const isLead = (verdicts: Record<string, string>): boolean => verdicts[LEAD_ENGINE] === "failed" && Object.entries(verdicts).every(([engine, verdict]) => engine === LEAD_ENGINE || verdict !== "failed");
+
 export interface ElementGroup {
   criterion: string;
   where: string;
@@ -498,6 +508,8 @@ export interface ElementGroup {
   /** Per engine that failed it or could not tell: the rules that said so. */
   rules: Partial<Record<EngineId, string[]>>;
   flag: Flag;
+  /** Only `LEAD_ENGINE` fails it. */
+  lead?: true;
   message: string | null;
   /** Engines whose answer here is of a kind they are known to get wrong, with the reason. */
   knownUnreliable?: { engine: EngineId; reason: string }[];
@@ -509,6 +521,8 @@ export interface CriterionGroup {
   /** Number of elements each engine failed. */
   failedElements: Record<EngineId, number>;
   flag: Flag;
+  /** Only `LEAD_ENGINE` fails anything under this criterion. */
+  lead?: true;
 }
 
 export interface Grouped {
@@ -573,13 +587,13 @@ export function groupFindings(run: RulesRun, only: { criterion?: string; places?
   const criteria = [...perCriterion.entries()]
     .map(([criterion, outcomes]) => {
       const own = verdicts(outcomes);
-      return { criterion, verdicts: own, failedElements: Object.fromEntries(engines.map((engine) => [engine, failedPlaces.get(criterion)?.get(engine)?.size ?? 0])) as Record<EngineId, number>, flag: flagOf(own) };
+      return { criterion, verdicts: own, failedElements: Object.fromEntries(engines.map((engine) => [engine, failedPlaces.get(criterion)?.get(engine)?.size ?? 0])) as Record<EngineId, number>, flag: flagOf(own), ...(isLead(own) ? { lead: true as const } : {}) };
     })
     .sort((a, b) => compareCriterionIds(a.criterion, b.criterion));
   const elements = [...perElement.values()]
     .map((element) => {
       const own = verdicts(element.outcomes);
-      return { criterion: element.criterion, where: element.where, verdicts: own, rules: Object.fromEntries([...element.rules.entries()].map(([engine, rules]) => [engine, [...rules].sort()])), flag: flagOf(own), message: element.message, ...(element.known.size > 0 ? { knownUnreliable: [...element.known.entries()].map(([engine, reason]) => ({ engine, reason })) } : {}) };
+      return { criterion: element.criterion, where: element.where, verdicts: own, rules: Object.fromEntries([...element.rules.entries()].map(([engine, rules]) => [engine, [...rules].sort()])), flag: flagOf(own), ...(isLead(own) ? { lead: true as const } : {}), message: element.message, ...(element.known.size > 0 ? { knownUnreliable: [...element.known.entries()].map(([engine, reason]) => ({ engine, reason })) } : {}) };
     })
     .filter((element) => only.places !== undefined || element.flag !== "passed")
     .sort((a, b) => compareCriterionIds(a.criterion, b.criterion) || a.where.localeCompare(b.where));

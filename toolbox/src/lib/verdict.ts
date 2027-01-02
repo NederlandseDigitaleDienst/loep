@@ -589,6 +589,8 @@ export interface ObservationRef {
   unanswered?: true;
   /** The instrument found nothing here (#967): what it did see. Such an outcome says nothing about what the site has. Absent when it found something. */
   empty?: EmptyOutcome;
+  /** Criteria under which only QualWeb failed something here (`leadFor`): a lead, so it does not carry a finding by itself. */
+  leadFor?: string[];
   /** For `taborder`: the walk ended before the page did, after this many stops. */
   cutShort?: { stops: number };
 }
@@ -635,7 +637,7 @@ function siteDidNotAnswer(record: ObservationRecordLike): boolean {
 export function indexObservations(records: Iterable<ObservationRecordLike>): Map<string, ObservationRef> {
   const index = new Map<string, ObservationRef>();
   for (const record of records) {
-    const result = (record.result ?? {}) as { agreement?: unknown; differences?: unknown; methods?: unknown; entered?: unknown };
+    const result = (record.result ?? {}) as { agreement?: unknown; differences?: unknown; methods?: unknown; entered?: unknown; leadFor?: unknown };
     const methods = Array.isArray(result.methods) ? (result.methods as { knownUnreliable?: unknown }[]) : [];
     const agreement = result.agreement === "single" || result.agreement === "agree" || result.agreement === "disagree" ? result.agreement : null;
     // What the guard refused while the command ran (see `Blocked`); a record from a test may leave it out.
@@ -659,6 +661,7 @@ export function indexObservations(records: Iterable<ObservationRecordLike>): Map
       ...(siteDidNotAnswer(record) ? { unanswered: true as const } : {}),
       ...(empty ? { empty } : {}),
       ...(cutShort ? { cutShort } : {}),
+      ...(Array.isArray(result.leadFor) && result.leadFor.length > 0 ? { leadFor: result.leadFor.filter((entry): entry is string => typeof entry === "string") } : {}),
     });
   }
   return index;
@@ -1300,6 +1303,7 @@ function instrumentRules(verdict: Partial<Verdict>, context: InstrumentContext, 
     } else {
       problems.push(...placeProblems(finding, at, refs, context, showsHere, whose, onMeasurement));
       problems.push(...absenceProblems(at, refs.filter(showsHere), context, whose));
+      if (refs.filter(showsHere).every((ref) => index.get(ref)!.leadFor?.includes(context.criterion))) problems.push(`${at}: under ${context.criterion} only QualWeb fails something in ${refs.filter(showsHere).join(", ")}, and that is a lead and no evidence. Cite a look or another measurement${whose} on the place that shows the defect; when that shows nothing wrong, it is no finding`);
     }
     problems.push(...contradictionProblems(verdict, finding, at, refs, context, ownSession, whose));
     (Array.isArray(finding.locations) ? finding.locations : []).forEach((location, place) => {

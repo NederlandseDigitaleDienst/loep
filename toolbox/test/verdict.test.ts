@@ -1096,3 +1096,16 @@ test("every decision rule of every procedure names an outcome, so the check on i
     }
   }
 });
+
+test("what only QualWeb fails is a lead: it carries no finding by itself, and a look on the place does", () => {
+  const log = indexObservations([
+    record("j143-0001", "look"),
+    record("j143-0002", "rules", { result: { agreement: "agree", differences: [], leadFor: ["1.4.3"] } }),
+    record("j143-0003", "rules", { result: { agreement: "agree", differences: [], leadFor: ["4.1.2"] } }),
+  ]);
+  assert.deepEqual(log.get("j143-0002")!.leadFor, ["1.4.3"]);
+  const said = (evidence: string[]): string[] => validateJudgeVerdict({ ...failed, findings: [{ ...finding, evidence }] }, { ...context, observations: log }).filter((problem) => problem.includes("only QualWeb"));
+  assert.equal(said(["j143-0002"]).length, 1);
+  assert.deepEqual(said(["j143-0002", "j143-0001"]), []);
+  assert.deepEqual(said(["j143-0003"]), [], "a lead under another criterion says nothing about this one");
+});
