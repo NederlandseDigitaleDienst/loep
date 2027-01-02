@@ -197,6 +197,23 @@ export function pdfStructureCandidates(run: RunData): SweepCandidate[] {
 /** A ratio as the report writes it: a decimal comma. */
 const ratioNl = (ratio: number): string => String(ratio).replace(".", ",");
 
+/** What was measured of the colours and the letters of a pdf and is likely a defect: one candidate per document and kind. */
+export function pdfColourCandidates(run: RunData): SweepCandidate[] {
+  return (run.documents ?? []).flatMap(({ label, facts }) => {
+    if (facts?.status !== "read" || !facts.pdf) return [];
+    const { colours, unreadableText } = facts.pdf;
+    const candidate = (criterion: string, rows: string[], total: number, what: string, noteNl: string): SweepCandidate[] =>
+      rows.length === 0 ? [] : [{ criterion, page: label, where: `${what} in ${label}: ${rows.slice(0, MAX_NAMED).join(", ")}${total > MAX_NAMED ? ` en ${total - MAX_NAMED} andere, zie het dossier` : ""}`, evidence: [], noteNl, support: "gemeten" }];
+    const low = colours?.failed.rows.map(({ foreground, background, ratio, required, pages, examples }) => `pagina ${pages[0]}: "${examples[0]!.text.slice(0, 80)}" (${foreground} op ${background}, ${ratioNl(ratio ?? 0)} op 1, nodig ${ratioNl(required)})`) ?? [];
+    const links = colours?.linksByColour.rows.filter((link) => link.ratio < 3) ?? [];
+    return [
+      ...candidate("1.4.3", low, colours?.failed.total ?? 0, "tekst met te weinig contrast", "Elke rij is een combinatie van kleuren, met de eerste plek. Bekijk de pagina en ga na of de tekst onder een uitzondering valt, zoals een logo of versiering."),
+      ...candidate("1.4.1", links.map((link) => `pagina ${link.page}: "${link.text.slice(0, 80)}" (${ratioNl(link.ratio)} op 1 met de tekst ernaast)`), links.length, "links in lopende tekst die alleen in kleur verschillen", "Er loopt geen lijn onder en de letters zijn even dik als die ernaast. Bekijk de pagina en ga na of iets anders de link herkenbaar maakt."),
+      ...candidate("1.1.1", (unreadableText?.pages ?? []).map((page) => `pagina ${page.page}: in het bestand staat "${page.textLayer.slice(0, 80)}"`), unreadableText?.pages.length ?? 0, "tekst die hulpsoftware niet kan lezen", "De letters zijn goed te zien, en het bestand zegt niet welke letters het zijn. Bekijk de pagina en leg de tekst van het dossier ernaast."),
+    ];
+  });
+}
+
 /** Repeated items that differ only in colour (1.4.1), one candidate per row of `colourOnly` in the dossier. */
 export function colourOnlyCandidates(run: RunData): SweepCandidate[] {
   const report = colourOnly(run, "1.4.1") as { groups?: { selector: string; members: { text: string; place: string }[]; ratio: number; screenshot: string | null; seenIn: string[] }[] };
@@ -479,9 +496,10 @@ const SOURCES: [prefix: string, find: (run: RunData) => SweepCandidate[]][] = [
   ["S-B", pictureFileCandidates],
   ["S-U", boldInRevealedCandidates],
   ["S-P", pdfStructureCandidates],
+  ["S-Q", pdfColourCandidates],
 ];
 
-/** Every candidate that code found in the sweep, numbered per source: `S-K01`, `S-M01`, `S-C01`, `S-G01`, `S-V01`, `S-H01`, `S-A01`, `S-T01`, `S-B01`, `S-U01`, `S-P01` and on. */
+/** Every candidate that code found in the sweep, numbered per source: `S-K01`, `S-M01`, `S-C01`, `S-G01`, `S-V01`, `S-H01`, `S-A01`, `S-T01`, `S-B01`, `S-U01`, `S-P01`, `S-Q01` and on. */
 export function sweepCandidates(run: RunData): Candidate[] {
   return SOURCES.flatMap(([prefix, find]) => find(run).map((candidate, index) => ({ id: `${prefix}${String(index + 1).padStart(2, "0")}`, ...candidate })));
 }

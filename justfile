@@ -252,6 +252,10 @@ testsite-pdf *args:
 testsite-pdf-structuur *args:
     node {{toolbox}}/fixtures/pdf-structure/serve.ts {{args}}
 
+# Serveer de testsite voor kleur in een pdf: een groenplan waarin alles klopt en een met te weinig contrast, betekenis door kleur alleen en onleesbare letters (poorten 4734 en 4735)
+testsite-pdf-kleur *args:
+    node {{toolbox}}/fixtures/pdf-colour/serve.ts {{args}}
+
 # Toets zonder taalmodel op die pagina's: per geval of het dossier de feiten bevat waarop goed en fout uit elkaar te houden zijn (toolbox/fixtures/lastig/evidence.ts). Faalt als een feit ontbreekt dat er hoort te zijn, en als een bekend gat dicht blijkt. Met --out <map>, --variant clean of defect, --runs <map> om bestaande runs opnieuw te lezen
 lastig-check *flags:
     node {{toolbox}}/scripts/lastig-check.ts {{flags}}

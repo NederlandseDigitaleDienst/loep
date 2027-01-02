@@ -358,6 +358,75 @@ export interface PdfDrawing {
   marking: "decoration" | "none";
 }
 
+/** Text with one combination of colours, and the contrast between them. */
+export interface PdfTextContrast {
+  foreground: string;
+  background: string | null;
+  /** Null when there is no single one: the background is a photo, or the text was not seen. */
+  ratio: number | null;
+  required: number;
+  reasonNl?: string;
+  pieces: number;
+  pages: number[];
+  /** On an uneven background with the ratio against its worst and its best part. */
+  examples: { page: number; text: string; worstRatio?: number; bestRatio?: number }[];
+}
+
+/** A link in running text that differs from the text next to it in colour alone. */
+export interface PdfColourLink {
+  page: number;
+  text: string;
+  beside: string;
+  link: string;
+  around: string;
+  ratio: number;
+}
+
+/** Text in the size and weight of the running text and in another colour, that is no link. */
+export interface PdfColouredText {
+  colour: string;
+  body: string;
+  ratio: number;
+  pieces: number;
+  pages: number[];
+  examples: { page: number; text: string }[];
+}
+
+/** The colours of what is drawn on a page outside its text, without what every page has. */
+export interface PdfPageColours {
+  page: number;
+  /** The colour most of the page has. */
+  paper: string;
+  /** How many clearly different colours there are, without grey. */
+  hues: number;
+  /** The largest first, each with its contrast with `paper`. */
+  colours: { colour: string; ratio: number }[];
+}
+
+export interface PdfColours {
+  pagesMeasured: number;
+  /** Absent when every page was. */
+  pagesNotMeasured?: number[];
+  pieces: number;
+  links: number;
+  linksInText: number;
+  failed: { total: number; rows: PdfTextContrast[] };
+  cantTell: { total: number; rows: PdfTextContrast[] };
+  lowestPassing: PdfTextContrast[];
+  linksByColour: { total: number; rows: PdfColourLink[] };
+  colouredText: PdfColouredText[];
+  pages: PdfPageColours[];
+}
+
+/** A page whose text layer says something else than what is to be read on it: assistive technology gets signs without meaning. */
+export interface UnreadablePage {
+  page: number;
+  /** What the text layer says. */
+  textLayer: string;
+  /** What text recognition read in the picture of the page; null when it was not available. */
+  onPage: string | null;
+}
+
 export interface PdfFacts {
   tagged: boolean;
   /** Whether the viewer shows the title in its title bar (ViewerPreferences/DisplayDocTitle). */
@@ -386,6 +455,10 @@ export interface PdfFacts {
   imageObjects: number;
   /** What the pages paint outside the tags; null when that was not measured, absent in an older measurement. In a file without tags `untagged` is empty: there nothing is tagged. */
   content?: { /** Counts of the whole document: `untagged` and `drawings` stop at a limit. */ total: { pages: number; textPieces: number; pictures: number; shapes: number; drawings: number }; untagged: UntaggedPage[]; drawings: PdfDrawing[] } | null;
+  /** The contrast of the text and the use of colour; null when that was not measured, absent in an older measurement. */
+  colours?: PdfColours | null;
+  /** Text that no program can read because the file does not say which letters it stands for; null when that was not measured, absent in an older measurement. `notChecked` counts pages whose font and words give reason for doubt and that were not laid next to text recognition. */
+  unreadableText?: { pages: UnreadablePage[]; notChecked: number } | null;
   /** Link annotations on the pages, tagged or not. */
   linkAnnotations: number;
   /** Link tags without text inside a link tag with the same href; they are counted as part of the outer link and not listed in `links`. */
@@ -543,6 +616,59 @@ export function pagesToLookAt(facts: DocumentFacts): PageToLookAt[] {
   for (const page of facts.pdf?.scanPages ?? []) on(page).scan = true;
   const rank = (entry: PageToLookAt): number => (entry.withoutAlternative || entry.scan ? 0 : entry.alternativeElsewhere || entry.drawnShapes || entry.markedDecorative ? 1 : 2);
   return [...pages.values()].sort((a, b) => rank(a) - rank(b) || a.page - b.page);
+}
+
+/** A page of a PDF to look at for the use of colour, with what the measurement saw there. */
+export interface PageForColour extends PageToLookAt {
+  /** Text below the required contrast, and text of which the contrast has no single value (1.4.3). */
+  tooLowContrast?: number;
+  contrastToJudge?: number;
+  /** Links in running text that only their colour tells apart (1.4.1). */
+  linksByColour?: number;
+  /** Coloured text among text of the same size and weight (1.4.1). */
+  colouredText?: true;
+  /** How many clearly different colours are drawn on the page outside the text (1.4.1). */
+  hues?: number;
+  fields?: number;
+  /** The colours drawn outside the text with their contrast with the page, whose own colour is `paper` (1.4.11). */
+  paper?: string;
+  colours?: { colour: string; ratio: number }[];
+}
+
+/**
+ * The pages of a PDF to look at for a criterion on colour: those with a measured sign first, then those with a picture
+ * or a scan, because a program does not know what a colour in a picture means.
+ */
+export function pagesForColour(facts: DocumentFacts, criterion: string): PageForColour[] {
+  const pages = new Map<number, PageForColour>(pagesToLookAt(facts).map((entry) => [entry.page, { ...entry }]));
+  const colours = facts.pdf?.colours;
+  const signs = new Set<number>();
+  const on = (page: number, sign = true): PageForColour => {
+    const known = pages.get(page) ?? { page };
+    pages.set(page, known);
+    if (sign) signs.add(page);
+    return known;
+  };
+  if (criterion === "1.4.3") {
+    for (const [key, rows] of [["tooLowContrast", colours?.failed.rows], ["contrastToJudge", colours?.cantTell.rows]] as const) {
+      for (const row of rows ?? []) {
+        // Of a combination of colours that returns on every page a few pages say enough.
+        for (const page of row.pages.slice(0, 3)) on(page)[key] = (on(page)[key] ?? 0) + 1;
+      }
+    }
+  } else if (criterion === "1.4.1") {
+    for (const link of colours?.linksByColour.rows ?? []) on(link.page).linksByColour = (on(link.page).linksByColour ?? 0) + 1;
+    for (const row of colours?.colouredText ?? []) for (const page of row.pages.slice(0, 3)) on(page).colouredText = true;
+    const withTable = new Set(facts.tables.map((table) => table.page));
+    for (const { page, hues } of colours?.pages ?? []) if (hues >= 2 || (hues === 1 && withTable.has(page))) on(page).hues = hues;
+  } else {
+    for (const { page, paper, colours: drawn } of colours?.pages ?? []) {
+      const pale = drawn.some(({ ratio }) => ratio < 3);
+      if (pale || pages.has(page)) Object.assign(on(page, pale), { paper, colours: drawn });
+    }
+    for (const field of facts.fields) if (field.page !== null) on(field.page).fields = (on(field.page).fields ?? 0) + 1;
+  }
+  return [...pages.values()].sort((a, b) => Number(signs.has(b.page)) - Number(signs.has(a.page)) || a.page - b.page);
 }
 
 /** A page of a PDF to lay next to its tags, with what the measurement saw there that asks for a closer look. */
@@ -715,6 +841,9 @@ export interface NeededDocument {
   recordedVia?: RecordedVia;
 }
 
+/** The criteria for which a document has to be seen: its contrast and its use of colour. */
+const COLOUR_CRITERIA = ["1.4.1", "1.4.3", "1.4.11"];
+
 const plural = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
 const listNl = (items: string[]): string => (items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} en ${items.at(-1)}`);
 
@@ -776,7 +905,8 @@ export function documentScopeNl(documents: EvaluationDocuments | null, origins: 
   const needed = documents.items.filter((item) => item.needed);
   const limitations = [
     `Documenten: op de site staan ${plural(documents.onSite, "document", "documenten")} (${kindsNl(documents.byKind)}). De toolbox leest de soorten ${readKinds} in. ${plural(read.length, "document is", "documenten zijn")} ingelezen en beoordeeld${read.length > 0 ? ` (${read.map((item) => item.label).join(", ")})` : ""}. Gelezen is wat in het bestand staat: tags, titel, taal, koppen, tekstalternatieven, tabellen, lijsten, links en formuliervelden, en bij een pdf de uitkomst van veraPDF (PDF/UA-1). Er is geen kantoorpakket en geen schermlezer gebruikt, en van een kantoorbestand is er geen beeld.`,
-    `Documenten zijn beoordeeld op de criteria ${listNl(documents.criteria)}. Op de andere criteria zijn ze niet beoordeeld, bijvoorbeeld contrast, bediening met het toetsenbord en foutmeldingen in formulieren.`,
+    `Documenten zijn beoordeeld op de criteria ${listNl(documents.criteria)}. Op de andere criteria zijn ze niet beoordeeld, bijvoorbeeld bediening met het toetsenbord en foutmeldingen in formulieren.`,
+    ...(COLOUR_CRITERIA.some((criterion) => documents.criteria.includes(criterion)) && documents.items.some((item) => item.status === "read" && item.kind !== "pdf" && item.kind !== "image" && item.kind !== "text") ? [`Contrast en het gebruik van kleur (${listNl(COLOUR_CRITERIA.filter((criterion) => documents.criteria.includes(criterion)))}) zijn alleen in pdf's en afbeeldingen beoordeeld. Van een kantoorbestand is er geen beeld, dus daar zegt een uitkomst "voldoet" op deze criteria niets over.`] : []),
     ...(partial.length > 0 ? [`${partial.map((item) => `Document ${item.label} is voor een deel ingelezen. ${item.partialNl!.join(" ")}`).join(" ")} Een uitkomst "voldoet" geldt niet voor wat niet is gelezen.`] : []),
     ...(tagText.length > 0 ? [`Van ${plural(tagText.length, "pdf-document", "pdf-documenten")} kon de toolbox de tekst bij de tags niet lezen (${tagText.map((item) => item.label).join(", ")}). Van de tags is dan alleen bekend welke er zijn, niet welke tekst erbij hoort. De koppen, links en tabellen in ${tagText.length === 1 ? "dit document zijn" : "deze documenten zijn"} daardoor minder zeker beoordeeld. Dat geldt voor de criteria 1.3.1, 1.3.2, 2.4.2, 2.4.4, 2.4.6 en 3.1.2. Een document zonder bevinding is hier dus geen goedkeuring.`] : []),
     ...(notRead.length > 0 ? [`${plural(notRead.length, "document is", "documenten zijn")} van een soort die niet wordt ingelezen (${kindsNl(countByKind(notRead))}: ${notRead.map((item) => item.label).join(", ")}) en ${notRead.length === 1 ? "is" : "zijn"} niet onderzocht. Dat is een open punt, geen goedkeuring.`] : []),
