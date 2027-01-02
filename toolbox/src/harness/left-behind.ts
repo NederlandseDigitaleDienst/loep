@@ -128,10 +128,11 @@ export function stopRunOfSite(slug: string): string[] {
   const { session, shells } = leftBehind(slug);
   const problems: string[] = [];
   try {
-    // A shell that does not stop has to be found again by the next stop, and keeps the site from starting.
-    putStarted(slug, shells);
+    // What does not stop has to be found again by the next look, and keeps the site from starting. The session
+    // process takes its file away before it ends, so from here on its number is the only thing that leads to it.
+    putStarted(slug, [...shells, ...session]);
   } catch (error) {
-    problems.push(`een wachtende opdracht is niet vast te leggen: ${error instanceof Error ? error.message : String(error)}`);
+    problems.push(`een wachtende opdracht of het sessieproces is niet vast te leggen: ${error instanceof Error ? error.message : String(error)}`);
   }
   problems.push(...stopStarted(slug));
   for (const { pid } of [...shells, ...session]) {

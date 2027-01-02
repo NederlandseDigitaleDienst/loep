@@ -513,6 +513,34 @@ for (const loose of [true, false]) {
   });
 }
 
+test("een stop wacht op een sessieproces dat zijn bestand al weghaalde maar nog loopt", { timeout: 120_000 }, async () => {
+  const here = home();
+  const { dir, env, call, pids } = here;
+  regieThatWaits(here, true);
+  const child = spawn("node", [cli, "run"], { env, stdio: "ignore" });
+  const closed = new Promise((done) => child.on("close", done));
+  let slow: number | undefined;
+  try {
+    await until("de regie werkt", () => pids("regie").length === 1 && stateOf(dir)?.regiePid != null);
+    const pointer = join(stateOf(dir)!.run!, "session-daemon.json");
+    call("stop", "voorbeeld.nl");
+    await closed;
+    // As the real one does: first its file goes, then the process. Here with time in between.
+    slow = spawn("node", ["-e", `const fs=require("fs");process.on("SIGTERM",()=>{fs.rmSync(${JSON.stringify(pointer)},{force:true});setTimeout(()=>process.exit(0),2000)});fs.appendFileSync("${dir}/pids","sessie "+process.pid+"\\n");setInterval(()=>{},1000)`], { stdio: "ignore" }).pid!;
+    await until("het sessieproces loopt", () => pids("sessie").length === 1);
+    writeFileSync(pointer, JSON.stringify({ pid: slow, socket: join(dir, "geen.sock"), startedAt: new Date().toISOString() }));
+    const stopped = call("stop", "voorbeeld.nl");
+    assert.equal(existsSync(pointer), false, "het sessieproces kreeg het signaal");
+    assert.equal(works(slow), false, "de stop is pas klaar als het proces weg is");
+    assert.match(String(stopped.stdout), /De run blijft staan; ga verder met: loep resume/);
+  } finally {
+    child.kill("SIGKILL");
+    if (slow !== undefined && isAlive(slow)) process.kill(slow, "SIGKILL");
+    endWaiting(here);
+    here.clean();
+  }
+});
+
 test("een tweede stop noemt wat nog loopt, tot het weg is", { timeout: 120_000 }, async () => {
   const here = home();
   const { dir, env, call, pids } = here;
