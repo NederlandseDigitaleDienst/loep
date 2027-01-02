@@ -158,7 +158,8 @@ export const REPORT_TEXT = {
   samplePageTypes:
     "Per paginatype uit het sitemodel: hoeveel unieke pagina's het heeft, hoeveel daarvan in de steekproef staan en waarom die. Een groot paginatype krijgt naast de voorbeeldpagina van de verkenner extra pagina's, gekozen op wat hun inhoud toevoegt aan de pagina's van dat type die er al in staan: afbeeldingen, tabellen, formulieren, video, geluid, ingesloten vensters, koppen, lijsten en lengte. Bij elke pagina hierboven staat wat ze toevoegt.",
   defectPageIntro: "Een gebrek staat hier bij elke pagina waar een van zijn bevindingen een plek aanwijst. Het kan op meer pagina's spelen; dat staat bij het gebrek.",
-  unfinished: "Zolang er een criterium open is, is status A of B niet mogelijk. Wat dit onderzoek niet heeft vastgesteld, sluit een nieuwe meting of een persoon die het vaststelt.",
+  noHigherStatus: "Zolang er een criterium open is, is status A of B niet mogelijk.",
+  unfinished: "Wat dit onderzoek niet heeft vastgesteld, sluit een nieuwe meting of een persoon die het vaststelt.",
   ownerOpen: "Daar kan geen instrument verder mee: een persoon legt het antwoord vast, en daarna telt het mee in de uitkomst.",
   ownerOpenNotSent: "Daar is geen persoon voor nodig: een instrument meet het in een nieuw onderzoek dat mag versturen, zie \"Nog uitzoeken\".",
   ownerOpenBudget: "Daar is geen oordeel van een persoon voor nodig: dit onderzoek mocht versturen, maar het budget voor versturen was op. Gaat het budget omhoog, dan meet een nieuwe afmaakronde ze in dit onderzoek, zie \"Nog uitzoeken\".",
@@ -229,6 +230,11 @@ export const REPORT_TEXT = {
     rests: "Waar status B op rust",
     restsNoDefect: "Waar de status op rust",
     chapter: "De besluiten staan in het hoofdstuk",
+  },
+  executiveCut: "Zinnen die de tweede lezer niet in het rapport terugvond, heeft loep weggelaten, met de zin erachter als die ernaar verwees. Waar daardoor de uitkomst kon ontbreken of wie er vastloopt, heeft loep dat zelf in de samenvatting gezet. Daarna is de hele tekst opnieuw gelezen.",
+  executiveAbsent: {
+    unread: "Er is een samenvatting geschreven, maar de tweede lezer heeft niet elke zin naast het rapport gelegd. Daarom staat ze niet in dit rapport, en opent het met de uitkomst zoals loep die zelf opschrijft.",
+    refuted: "Er is een samenvatting geschreven, maar de tweede lezer vond er iets in wat het rapport niet zegt. Daarom staat ze niet in dit rapport, en opent het met de uitkomst zoals loep die zelf opschrijft.",
   },
   executiveBeforeDecisions: "Deze samenvatting is geschreven vóór de besluiten van de organisatie. Wat er per gebrek is besloten, staat in het hoofdstuk",
   measures: {
@@ -422,6 +428,8 @@ export interface ReportDerived {
   /** The summary for the leadership, when one was written and passed its check: it opens the report in place of `statusSentenceNl`. `noteNl` says who wrote it, in the chapter about the tools. */
   /** `beforeDecisions`: the summary is part of the sealed evaluation, so it was written before any decision the report now shows. */
   executive: { paragraphs: string[]; noteNl: string; beforeDecisions: boolean } | null;
+  /** Why a summary that was written is not in the report, for the chapter about the tools; null when it is there or when nobody wrote one for this report. */
+  executiveAbsentNl: string | null;
   statusLine: StatusLine;
   /**
    * For an investigation to account for (#318): what the outcomes rest on, and per open criterion
@@ -546,6 +554,8 @@ export interface DefectWeighingDerived {
 export interface WeighingDerived {
   /** The answer before the account: at how many of the core tasks a group is stopped. */
   headlineNl: string;
+  /** Which groups are stopped at a core task, in one sentence; empty when none is. The report lists them per task; the summary says it once. */
+  stoppedGroupsNl: string;
   /** What a core task is, where the tasks come from, and what being stopped means. */
   introNl: string;
   /**
@@ -719,12 +729,13 @@ const unmeasuredCountNl = (evaluation: Evaluation): string => {
 
 const statusSentence = (evaluation: Evaluation): string => `${outcomeSentence(evaluation)}${unmeasuredCountNl(evaluation)}`;
 
-function outcomeSentence(evaluation: Evaluation): string {
+/** The outcome in one sentence. With `withPartly` false it leaves out what stands between brackets, for the summary for the leadership. */
+export function outcomeSentence(evaluation: Evaluation, withPartly = true): string {
   const tally = evaluation.summary["2.2"];
   const open = tally.cantTell + tally.untested;
   const norm = "WCAG 2.2 niveau A en AA";
   const ofAll = `van de ${tally.total} criteria`;
-  const partly = shownTally(evaluation, "2.2").nothingFound;
+  const partly = withPartly ? shownTally(evaluation, "2.2").nothingFound : 0;
   const partlyNl = partly > 0 ? ` (bij ${partly} daarvan is geen afwijking gevonden, maar is niet alles gemeten)` : "";
   // The count comes with the criteria it is taken from: "voldoet niet aan de 55 criteria" reads as if all 55 failed.
   if (tally.failed > 0) {
@@ -814,12 +825,12 @@ function statusLine(evaluation: Evaluation, stale: boolean): StatusLine {
     provisional,
     status: { "2.1": legal, "2.2": latest },
     noteNl: provisional ? `Deze status volgt uit de uitkomsten in dit rapport. Ze telt pas als een persoon met naam het rapport heeft afgetekend.${stale ? ` ${REPORT_TEXT.staleSignature}` : ""}` : null,
-    ...openCount(evaluation),
+    ...openCount(evaluation, [...(legal === "C" ? ["2.1"] : []), ...(latest === "C" ? ["2.2"] : [])]),
   };
 }
 
 /** How many criteria are open and why, for next to the status: the two reasons are counted apart, because only one of them is work for the owner. */
-function openCount(evaluation: Evaluation): { openNl: string; unfinished: boolean } {
+function openCount(evaluation: Evaluation, statusCFor: string[]): { openNl: string; unfinished: boolean } {
   const open = openCriteria(evaluation.criteria);
   const total = open.owner.length + open.evaluation.length;
   if (total === 0) {
@@ -866,10 +877,18 @@ function openCount(evaluation: Evaluation): { openNl: string; unfinished: boolea
   // A part of the site that did not load is counted apart too: the evaluation is not finished, and no fault of the site is established.
   const unreachable = open.evaluation.filter((id) => (evaluation.criteria.find((criterion) => criterion.id === id)?.missingNl ?? []).some((point) => openPoint(point).kind?.prefix === UNREACHABLE));
   const unreachableNl = unreachable.length > 0 ? ` Van de criteria die dit onderzoek niet vaststelde, ${unreachable.length === 1 ? "bleef" : "bleven"} er ${unreachable.length} open doordat een deel van de site tijdens het onderzoek niet bereikbaar was${list(unreachable)}, zie "Nog uitzoeken".` : "";
+  // Why the status is C stands next to the status: the chapter that explains it is an appendix, and whoever writes or checks the summary for the leadership does not get it.
+  const version = statusCFor.length === 1 ? `voor WCAG ${statusCFor[0]} ` : "";
+  const whyNl =
+    statusCFor.length > 0
+      ? ` ${version ? `Zolang ${version}een criterium open is, is status A of B daarvoor niet mogelijk.` : REPORT_TEXT.noHigherStatus} Daarom is het ${version}status C.`
+      : open.evaluation.length > 0
+        ? ` ${REPORT_TEXT.noHigherStatus}`
+        : "";
   return {
     openNl:
       `Open criteria: ${reasonsNl}${notSentNl}${outsideNl}${unreachableNl}` +
-      (open.evaluation.length > 0 ? ` ${REPORT_TEXT.unfinished}` : ` ${ownerNl}`),
+      (open.evaluation.length > 0 ? `${whyNl} ${REPORT_TEXT.unfinished}` : ` ${ownerNl}${whyNl}`),
     unfinished: open.evaluation.length > 0,
   };
 }
@@ -1369,6 +1388,7 @@ function deriveWeighing(evaluation: Evaluation): WeighingDerived | null {
   // A defect stops a group at a task when one of its findings says so: that finding names the task and says why it can not be finished.
   const stopping = (defect: Defect, task: string): ReportFinding[] =>
     [defect.mainFindingId, ...defect.findingIds.filter((id) => id !== defect.mainFindingId)].map((id) => findings.get(id)!).filter((finding) => finding.weighing?.task === task && finding.weighing.affected.some((entry) => entry.consequence === "cannot"));
+  const stoppedGroups = new Map<string, Set<AffectedGroup>>();
   const perTask = [{ id: TASK_ALL, nameNl: "Bij elke kerntaak" }, ...tasks].map((task) => {
     // The defects that stop the same groups share a paragraph. Each keeps the reason that was written for it, under the title of the finding that stops the group.
     const causes = new Map<string, { groups: AffectedGroup[]; defects: { id: string; titleNl: string; whyNl: string }[] }>();
@@ -1381,6 +1401,8 @@ function deriveWeighing(evaluation: Evaluation): WeighingDerived | null {
       cause.defects.push({ id: defect.id, titleNl: by.some((finding) => finding.id === defect.mainFindingId) ? defect.titleNl : by[0]!.titleNl, whyNl: closedSentence(by.map((finding) => finding.weighing!.blocksNl ?? "").find((text) => text !== "") ?? "") });
       causes.set(groups.join(" "), cause);
     }
+    const atTask = new Set([...[...causes.values()].flatMap((cause) => cause.groups), ...(record.together ?? []).filter((entry) => entry.task === task.id).map((entry) => entry.group)]);
+    if (atTask.size > 0) stoppedGroups.set(task.nameNl, atTask);
     const alone = [...causes.values()].map((cause) => {
       const shared = cause.defects.every((defect) => defect.whyNl === cause.defects[0]!.whyNl);
       return { whoNl: stoppedNl(cause.groups, false), whyNl: shared ? cause.defects[0]!.whyNl : "", together: false, defects: cause.defects.map((defect) => ({ ...defect, whyNl: shared ? "" : defect.whyNl })) };
@@ -1410,8 +1432,11 @@ function deriveWeighing(evaluation: Evaluation): WeighingDerived | null {
           : stoppedTasks === tasks.length
             ? `Bij ${tasks.length === 2 ? "beide" : `alle ${tasks.length}`} kerntaken loopt een groep bezoekers vast.`
             : `Bij ${stoppedTasks} van de ${tasks.length} kerntaken loopt een groep bezoekers vast.`;
+  const allStopped = new Set([...stoppedGroups.values()].flatMap((groups) => [...groups]));
+  const stoppedAt = stoppedGroups.size > 1 ? "Bij een of meer kerntaken" : everywhere ? "Bij elke kerntaak" : `Bij de kerntaak ${[...stoppedGroups.keys()][0]}`;
   return {
     headlineNl,
+    stoppedGroupsNl: allStopped.size === 0 ? "" : `${stoppedAt} lopen ${listNl(order.filter((group) => allStopped.has(group)).map((group) => groupLabelNl(group)))} vast.`,
     introNl: "Een kerntaak is iets waarvoor bezoekers naar de site komen. Het onderzoek heeft de kerntaken uit de site afgeleid. Vastlopen betekent dat een groep iets niet kan wat voor de taak nodig is.",
     // What stops the most stands first; the order of the tasks themselves breaks a tie.
     stopped: perTask
@@ -1731,7 +1756,8 @@ export function deriveReport(input: Evaluation, decisions: DecisionLayer = { dec
     statusSentenceNl: statusSentence(evaluation),
     examinedPagesNl: `${evaluation.sample.items.length}${evaluation.unmeasuredPages?.length ? `, waarvan ${evaluation.unmeasuredPages.length} niet gemeten` : ""}`,
     unmeasuredNl: Object.fromEntries((evaluation.unmeasuredPages ?? []).map((page) => [page.label, UNMEASURED_PAGE_NL])),
-    executive: evaluation.executiveSummary?.status === "applied" ? { paragraphs: [...evaluation.executiveSummary.paragraphs, ...(unmeasuredCountNl(evaluation) ? [unmeasuredCountNl(evaluation).trim()] : [])], beforeDecisions: decidedDefects(evaluation, decisions).size > 0, noteNl: REPORT_TEXT.executiveNote.replace("{model}", evaluation.executiveSummary.model ? ` (${evaluation.executiveSummary.model})` : "").replace("{reader}", evaluation.executiveSummary.readerModel ? ` (${evaluation.executiveSummary.readerModel})` : "") } : null,
+    executiveAbsentNl: evaluation.executiveSummary?.status === "stale" && (evaluation.executiveSummary.reason === "unread" || evaluation.executiveSummary.reason === "refuted") ? REPORT_TEXT.executiveAbsent[evaluation.executiveSummary.reason] : null,
+    executive: evaluation.executiveSummary?.status === "applied" ? { paragraphs: [...evaluation.executiveSummary.paragraphs, ...(unmeasuredCountNl(evaluation) ? [unmeasuredCountNl(evaluation).trim()] : [])], beforeDecisions: decidedDefects(evaluation, decisions).size > 0, noteNl: REPORT_TEXT.executiveNote.replace("{model}", evaluation.executiveSummary.model ? ` (${evaluation.executiveSummary.model})` : "").replace("{reader}", evaluation.executiveSummary.readerModel ? ` (${evaluation.executiveSummary.readerModel})` : "") + (evaluation.executiveSummary.cut ? ` ${REPORT_TEXT.executiveCut}` : "") } : null,
     forB: forStatusB(evaluation, decisions),
     statusLine: statusLine(evaluation, stale),
     followsUpNl: evaluation.followsUp ? `Dit is een heronderzoek. Het vorige onderzoek is van ${dateNl(evaluation.followsUp.evaluatedAt)}, afgetekend op ${dateNl(evaluation.followsUp.signedAt)}, met kenmerk ${evaluation.followsUp.sha256.slice(0, 12)}.` : null,
@@ -2310,7 +2336,7 @@ function reportBlocks(input: Evaluation, decisions: DecisionLayer = { decisions:
       `Wachttijden: ${toolchain.rendering.navigationTimeoutMs / 1000} seconden voor het laden van een pagina, ${toolchain.rendering.settleTimeoutMs / 1000} seconden voor het tot rust komen`,
       `${REPORT_TEXT.model}: ${esc(evaluation.judgment.model)} (${agentModels ? REPORT_TEXT.modelNoteOperator : REPORT_TEXT.modelNote})`,
       ...(agentModels ? [`${REPORT_TEXT.agentModels}: ${agentModels.perRoleNl.map(esc).join("; ")}. ${REPORT_TEXT.agentModelsNote}${agentModels.differsNl ? ` ${esc(agentModels.differsNl)}` : ""}`] : []),
-      ...(derived.executive ? [`${REPORT_TEXT.executiveLabel}: ${esc(derived.executive.noteNl)}`] : []),
+      ...(derived.executive || derived.executiveAbsentNl ? [`${REPORT_TEXT.executiveLabel}: ${esc(derived.executive?.noteNl ?? derived.executiveAbsentNl!)}`] : []),
       `Rondes: ${evaluation.judgment.rounds.map(esc).join(", ")}`,
       ...(derived.extensionsNl ? [`${REPORT_TEXT.extensions}: ${esc(derived.extensionsNl)}. ${REPORT_TEXT.extensionsNote}`] : []),
       `Opdrachtsjablonen: ${Object.keys(evaluation.judgment.promptTemplates).sort().map((name) => `${esc(name)} ${shortHash(evaluation.judgment.promptTemplates[name])}`).join(", ")}`,

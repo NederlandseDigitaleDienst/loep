@@ -97,7 +97,7 @@ test *flags:
 
 # Draai het i-de van n delen van de unittests, verdeeld op gemeten duur (toolbox/test/durations.json), zoals de volledige controle op GitHub doet
 test-shard i n:
-    cd {{toolbox}} && node --test $(node scripts/test-shard.ts {{i}} {{n}})
+    cd {{toolbox}} && node scripts/run-tests.ts $(node scripts/test-shard.ts {{i}} {{n}})
 
 # Bewust zonder --test-force-exit: die vlag verbergt een fout die na de laatste test valt en een handle die blijft openstaan. Dan is het voorstel groen en hangt of faalt hetzelfde bestand in de queue, waar de delen zonder die vlag draaien
 

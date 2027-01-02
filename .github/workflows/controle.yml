@@ -16,9 +16,11 @@
 # - installatie: REUSE, `just install` en `just tools` op een schone machine (zonder cache
 #   voor de browsers), `just doctor`, de types en de procedures.
 # - tests (1/4) tot en met (4/4): elk een deel van de testbestanden, verdeeld op gemeten duur
-#   (`just test-shard <i> <n>`, met toolbox/test/durations.json). Het langste bestand,
-#   atonce-sweep.test.ts met ruim 9 minuten, bepaalt hoe kort een job kan zijn. Meer of minder
-#   delen: pas `shard` en `total` aan. In deze jobs staat veraPDF (een vaste versie,
+#   (`just test-shard <i> <n>`, met toolbox/test/durations.json). Binnen een deel begint het langste
+#   bestand als eerste (toolbox/scripts/run-tests.ts); anders draait het aan het eind in zijn eentje
+#   door. Het langste bestand, atonce-sweep.test.ts met ruim 14 minuten, bepaalt hoe kort een job kan
+#   zijn: meer delen helpt pas als dat bestand korter is. Lopen de delen uit elkaar, werk dan
+#   durations.json bij. Meer of minder delen: pas `shard` en `total` aan. In deze jobs staat veraPDF (een vaste versie,
 #   toolbox/scripts/install-verapdf.sh): de tests die het nodig hebben, falen met CI=true als
 #   het ontbreekt, in plaats van stil terug te vallen.
 # - tests zonder browser (Node 22.18): de types en `just test-quick` (alle tests behalve die in
@@ -60,7 +62,7 @@
 #
 # De veegronde van Lindewaard bepaalt de duur: in de merge queue ongeveer 18 minuten zonder
 # storingen (mediaan van begin december 2026), en de ronde met storingen hoort daaronder te blijven.
-# De testshards duren ongeveer 13 minuten.
+# De testshards duren ongeveer 16 minuten.
 #
 # Een voorstel dat de veegronde raakt, kan de volledige controle vóór de queue krijgen zonder
 # eigen machine: `gh workflow run Controle --ref <branch>`. Met de hand meet ze altijd alles.

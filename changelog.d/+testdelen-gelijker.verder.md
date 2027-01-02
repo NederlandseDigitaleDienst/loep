@@ -1,0 +1,1 @@
+De vier testdelen van de volledige controle op GitHub duren nu ongeveer even lang. De gemeten duur per testbestand is bijgewerkt (78 van de 264 bestanden stonden er niet in), en binnen een deel begint het langste bestand als eerste. Deel 2 liep daardoor soms tegen de grens van 25 minuten terwijl alle tests slaagden.

@@ -8,11 +8,11 @@ import { CHALLENGE_RULE, isChallenge, servedByCloudflare } from "../lib/challeng
 import { LoginExpired, loginForRun, logsOut, registerSessionSecrets, runLoginMark, runLoginState, runOfLogin, sessionWithAliases, throwIfLoginExpired, watchLogin } from "../lib/login.ts";
 import { environmentReadFor, inTestEnvironment, type EnvironmentRead, type TestEnvironment } from "../lib/environment-reads.ts";
 import { recordReceived } from "../lib/received.ts";
-import { addressOf, fixedReadFor, noteFixedRead, noteRefusedRead, readDecision, readRuleFor, runReads, type ReadRequest } from "../lib/reads.ts";
+import { addressOf, fixedReadFor, fixedReadRefusalNl, noteFixedRead, noteRefusedRead, readDecision, readRuleFor, runReads, siteReadFor, type FixedRead, type ReadRequest } from "../lib/reads.ts";
 import { claimInTurn, claimLink, isThisMachine, isWriteOrigin, runWrites, testEnvironmentsForRun, SocketFrames, type PassedWrite, type SendDeadline, type WriteAccess } from "../lib/writes.ts";
 import { NO_ANSWER } from "../lib/no-answer.ts";
 import { OriginBlocked, REFUSAL_STATUSES, runBlockade, throwIfSiteUnavailable } from "../session/blockade.ts";
-import { excludedPageNl, guardSecretRedirects, loginScopeOf, siteHostsOfRun, MESSAGE_VALUES, noteRefusedByBlockade, onSite, runScope, secretLeavesRunNl, secretRedirectsWatched } from "../session/safety.ts";
+import { excludedPageNl, guardSecretRedirects, loginScopeOf, siteHostsOfRun, MESSAGE_VALUES, noteRefusedByBlockade, onSite, runHasSecrets, runScope, secretLeavesRunNl, secretRedirectsWatched } from "../session/safety.ts";
 import { answerRefusalNl, httpRecordings, httpReplayNl, httpSendOf, keptHeaders, playRecording, socketRecordings, type HttpRecordings, type PassedReplay, type Recorder } from "../lib/recordings.ts";
 import { shieldForRun, type Shield } from "../lib/secrets.ts";
 import { readableFrame } from "./call.ts";
@@ -23,6 +23,7 @@ import { gotoEnd, ONWARD_HEADER, onwardPage, passOnwardPage, REFUSED_ANSWER } fr
 import { boundaryForContext, markInsideBoundary, shieldedFetch, shieldOf } from "./boundary.ts";
 import { privateFromPublicSite } from "../lib/origins.ts";
 import { answerWorkerScript, asksWorkerScript, socketWantedBy, watchWorkers } from "./workers.ts";
+import { pictureDone, pictureTurn } from "./pictures.ts";
 import { scriptsInFlight, trackRequests, waitForQuietNetwork, type SettleNote } from "./settle.ts";
 
 /** The read-only helper library that is injected into every page under test. */
@@ -604,6 +605,19 @@ export function environmentFollow(context: BrowserContext, request: Request, rul
   };
 }
 
+/** Per context the hosts of the site itself, for a fixed read rule that holds only there. Without them such a rule covers nothing. */
+const readSites = new WeakMap<BrowserContext, { siteHosts?: string[] }>();
+
+/** Say for a context which hosts are the site itself: the sweep when it makes the context, a session with its own scope. */
+export const setReadSite = (context: BrowserContext, scope: { siteHosts?: string[] }): void => void readSites.set(context, scope);
+
+/** The fixed read rule of loep that covers a request of this context, by its address or, on the site itself, by its whole body too; never for a navigation. With `url` the same request at another address, as after a redirect. */
+export function fixedReadOf(context: BrowserContext, request: Request, url: string = request.url()): FixedRead | null {
+  if (request.isNavigationRequest()) return null;
+  const site = readSites.get(context);
+  return fixedReadFor(request.method(), url, request.headers()) ?? (site ? siteReadFor({ method: request.method(), url, headers: request.headers(), body: bodyOf(request) }, (target) => onSite(site, target)) : null);
+}
+
 /** Start a hold as `withWritesHeld` does; it lasts until `release`. Holds nest: writes pass again when the last one ends. */
 async function startHold(context: BrowserContext, playerReads = false): Promise<{ held: () => number; refused: () => string[]; release: () => Promise<void> }> {
   const state = heldWrites.get(context) ?? { holds: 0, held: 0 };
@@ -613,7 +627,7 @@ async function startHold(context: BrowserContext, playerReads = false): Promise<
   const route = (entry: Route): Promise<void> => {
     const request = entry.request();
     if (["GET", "HEAD", "OPTIONS"].includes(request.method())) return entry.fallback();
-    if (playerReads && !request.isNavigationRequest() && fixedReadFor(request.method(), request.url(), request.headers()) !== null) return entry.fallback();
+    if (playerReads && fixedReadOf(context, request) !== null) return entry.fallback();
     state.held++;
     refused.add(`${request.method()} ${request.url().split(/[?#]/)[0]!}`);
     markRefused(request);
@@ -678,6 +692,8 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
   await watchWorkers(context);
   // Settling counts the requests of a page, also those from before it was asked to settle.
   context.on("page", trackRequests);
+  context.on("requestfinished", pictureDone);
+  context.on("requestfailed", pictureDone);
   const viaCloudflare = new Set<string>();
   cloudflareHosts.set(context, viaCloudflare);
   // The blockade of the run, in a command of the sweep: a site that refused the evaluation is asked nothing, and a 429 it gives ends the asking.
@@ -720,6 +736,7 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
   // A fixed read without a scope (a run without a login): the hosts of the site are still the site, its own request does not leave. Read once, as the context opens.
   const fixedHosts = scope === null ? siteHostsOfRun(runDir) : [];
   const fixedScope = scope ?? { hosts: fixedHosts, siteHosts: fixedHosts, runDir };
+  setReadSite(context, fixedScope);
   // An evaluation must never change the site under test: only safe requests pass. The
   // exceptions are the origin of a test environment that the run was given at inventory, and
   // the read requests of a checked site model: a question to a search service, by method, origin and path.
@@ -749,7 +766,14 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
     if (logsOut(route.request().url()) && !personal) return refuse();
     // Nor does one to an origin that refused the evaluation. A short pause the site asked for is waited out, as before a navigation:
     // a page that was loading when another page got the 429 would otherwise lose its stylesheet or script. What is still refused, the page notes as not arrived.
-    const refusedBy = blockade?.blockade.refuses(route.request().url()) ? await blockade.blockade.pause(route.request().url(), PAUSE_IN_PAGE_SECONDS) : null;
+    const url = route.request().url();
+    let refusedBy = blockade?.blockade.refuses(url) ? await blockade.blockade.pause(url, PAUSE_IN_PAGE_SECONDS) : null;
+    // A picture waits for its turn, and a 429 can come in while it does. After that pause it waits again, or all of them would go at once.
+    if (!refusedBy) await pictureTurn(route.request(), blockade?.blockade);
+    while (!refusedBy && blockade?.blockade.refuses(url)) {
+      refusedBy = await blockade.blockade.pause(url, PAUSE_IN_PAGE_SECONDS);
+      if (!refusedBy) await pictureTurn(route.request(), blockade.blockade);
+    }
     if (refusedBy) {
       noteRefusedByBlockade(route.request(), refusedBy);
       return refuse().catch(() => undefined);
@@ -778,15 +802,20 @@ export async function newContext(browser: Browser, options: ContextOptions = {},
       return passOn(route, context, mayRepeat, mayFollow).then(() => undefined);
     }
     // A fixed read rule of loep, as in a session without --strict: an embedded player fetching what it shows. It takes nothing from the budget for sending.
-    const fixed = route.request().isNavigationRequest() ? null : fixedReadFor(method, route.request().url(), route.request().headers());
+    const fixed = fixedReadOf(context, route.request());
     // What passed is noted for the report, which names every fixed rule that let something through.
     if (fixed) {
+      const other = fixedReadRefusalNl(fixed, { method, url, body: bodyOf(route.request()) }, login !== undefined || (runDir !== undefined && runHasSecrets(runDir)));
+      if (other) {
+        noteRefusedRead({ method, address: addressOf(url), rule: fixed.id, reasonNl: other });
+        return refuse();
+      }
       const onTheSite = onSite(fixedScope, route.request().url());
       return (onTheSite ? Promise.resolve(false) : refuseLeaving(route, context, fixedScope)).then((refused) => {
         if (refused) return undefined;
         noteFixedRead({ method, address: addressOf(route.request().url()), rule: fixed.id });
         // A repeat or a step on is asked again, as the read itself was: it carries the headers, and a repeat the body, of the read.
-        return passOn(route, context, keepsSecrets(context, fixedScope, route.request(), (target) => fixedReadFor(method, target)?.id === fixed.id), keepsSecrets(context, fixedScope, route.request())).then(() => undefined);
+        return passOn(route, context, keepsSecrets(context, fixedScope, route.request(), (target) => fixedReadOf(context, route.request(), target)?.id === fixed.id), keepsSecrets(context, fixedScope, route.request())).then(() => undefined);
       });
     }
     // A read request passes only when a rule covers it and its body is a question to the service of that rule; a covered request with another body is noted.

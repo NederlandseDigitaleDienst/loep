@@ -187,7 +187,8 @@ export function readRuleFor(rules: readonly ReadRequest[], method: string, url: 
 /**
  * A read rule of loep itself, the same in every run: a POST that an embedded player or window of another party makes
  * to fetch what it shows, such as the player of a video asking for that video. Unlike a rule of the site model it
- * does not look at the body: the address alone is the question. So a rule names one exact origin and one exact path,
+ * does not look at the body, unless the rule says which fields tell two orders at one address apart (`body`): the address
+ * is the question. So a rule names one exact origin and one exact path,
  * without a wildcard in the path, and never a path with a word that points at writing (`WRITE_WORDS`). The rules are data, in
  * `toolbox/data/fixed-reads.json`, with a case that passes and one that does not per rule in
  * `test/fixtures/fixed-reads-corpus.json`. A strict scope lets none of them through.
@@ -197,7 +198,9 @@ export interface FixedRead {
   method: "POST";
   /**
    * Scheme, host and port, exactly. Only where a service gives every one of its servers a name of its own may the first
-   * label of the host be `*`, for exactly one label: "https://*.googlevideo.com".
+   * label of the host be `*`, for exactly one label: "https://*.googlevideo.com". Or `site`: every host of the site of
+   * the run itself, for a request of a content management system that is at the same path on every site it runs
+   * (`SITE_ORIGIN`). Such a rule has to say what the whole body is (`form`).
    */
   origin: string;
   /** The path, without query, exactly. */
@@ -207,13 +210,45 @@ export interface FixedRead {
    * there (`{ "cat": "Summary" }`). Other parameters may stand next to them. Without it the query is not looked at.
    */
   query?: Record<string, string>;
-  /** What the request asks for and why it changes nothing, for whoever signs the report. */
+  /**
+   * For a service that takes more than one kind of order at the same address: the fields an urlencoded body has to carry,
+   * so that loep knows it read the body, and the fields that make it another order, such as `save`. Those may stand neither
+   * in the body nor in the query. A body loep cannot read is held back. Without it the body is not looked at.
+   */
+  body?: { has: string[]; without: string[] };
+  /**
+   * Only for a rule on the site itself: every field of the urlencoded body, each there exactly once, and no other. A field
+   * of `exact` has that text; one of `free` has the shape it names (`FREE_VALUES`). Only a field of `free` that `optional`
+   * names too may be left out. The request has no query. Anything
+   * else at that address is not covered by the rule, and goes the way of every request that can change something.
+   */
+  form?: { exact: Record<string, string>; free: Record<string, FreeValue>; optional?: string[] };
+  /**
+   * The request takes the text of the page along. So it is held back in a run with a login or another secret: text from
+   * behind a login is not for another party, and a secret in a text that goes along in base64 would not be recognised.
+   */
+  publicOnly?: true;
+  /** What the request asks for and what is known of what the service does with it, for whoever signs the report. */
   reasonNl: string;
   /** Set by loep, never in a file: the rule came from an extra file for a test server on this machine, not from the rules of loep. */
   extra?: true;
 }
 
-export const FIXED_READ_FIELDS = ["id", "method", "origin", "path", "query", "reasonNl"] as const;
+export const FIXED_READ_FIELDS = ["id", "method", "origin", "path", "query", "body", "form", "publicOnly", "reasonNl"] as const;
+
+/** The origin of a rule that holds on the site of the run itself, whatever its address. */
+export const SITE_ORIGIN = "site";
+
+/** What a field of `FixedRead.form` may hold when its value differs per page: numbers and a flag, never text someone could have typed. */
+export const FREE_VALUES = {
+  /** One or more whole numbers with commas between them, such as the ids of the videos on a page. */
+  numbers: /^\d{1,12}(?:,\d{1,12}){0,199}$/,
+  /** A size in pixels, or empty. */
+  size: /^(?:\d{1,5}(?:\.\d{1,20})?)?$/,
+  /** `true`, or empty for no. */
+  flag: /^(?:true)?$/,
+} as const;
+export type FreeValue = keyof typeof FREE_VALUES;
 
 /** The origin of a rule with a wildcard: `*` as the whole first label, before a domain of at least two labels, without a port. */
 const WILD_ORIGIN = /^https:\/\/\*((?:\.[a-z0-9-]+)+\.[a-z]{2,})$/;
@@ -247,7 +282,11 @@ export function fixedReadProblems(value: unknown, where: string): string[] {
     parsed = null;
   }
   const wild = isText(value.origin) && value.origin.includes("*");
-  if (wild ? !WILD_ORIGIN.test(value.origin as string) : !parsed || parsed.protocol !== "https:" || parsed.origin !== value.origin) problems.push(`${where}: origin is precies schema, host en poort, met https://${wild ? "; een jokerteken staat alleen voor het hele eerste deel van de host, voor een domein van minstens twee delen: https://*.example.nl" : ""}`);
+  const ofSite = value.origin === SITE_ORIGIN;
+  if (ofSite !== (value.form !== undefined) || (ofSite && (value.query !== undefined || value.body !== undefined))) problems.push(`${where}: een regel voor de site zelf (origin "${SITE_ORIGIN}") noemt met form de hele body, zonder query of body; form hoort bij geen andere regel`);
+  if (ofSite) {
+    // The path below is checked as for any other rule.
+  } else if (wild ? !WILD_ORIGIN.test(value.origin as string) : !parsed || parsed.protocol !== "https:" || parsed.origin !== value.origin) problems.push(`${where}: origin is precies schema, host en poort, met https://${wild ? "; een jokerteken staat alleen voor het hele eerste deel van de host, voor een domein van minstens twee delen: https://*.example.nl" : ""}`);
   if (!isText(value.path)) problems.push(`${where}: path ontbreekt`);
   else {
     if (value.path.split("/").includes("*")) problems.push(`${where}: een vaste leesregel noemt een exact pad, zonder jokerteken`);
@@ -257,6 +296,22 @@ export function fixedReadProblems(value: unknown, where: string): string[] {
     const entries = isRecord(value.query) ? Object.entries(value.query) : [];
     if (entries.length === 0 || entries.some(([name, wanted]) => name.trim() === "" || !isText(wanted))) problems.push(`${where}: query noemt een of meer parameters, elk met de tekst die er precies moet staan, zoals { "cat": "Summary" }`);
   }
+  if (value.body !== undefined) {
+    const { has, without, ...rest } = isRecord(value.body) ? value.body : {};
+    if (![has, without].every((names) => Array.isArray(names) && names.length > 0 && names.every(isText)) || Object.keys(rest).length > 0) problems.push(`${where}: body noemt met has en without elk een of meer velden, zoals { "has": ["customerid"], "without": ["save"] }`);
+  }
+  if (value.form !== undefined) {
+    const { exact, free, optional: _optional, ...rest } = isRecord(value.form) ? value.form : {};
+    const filled = [exact, free].every((fields) => isRecord(fields) && Object.keys(fields).length > 0 && Object.keys(fields).every(isText));
+    if (!filled || Object.keys(rest).length > 0 || !Object.values(exact as object).every(isText) || !Object.values(free as object).every((kind) => typeof kind === "string" && Object.hasOwn(FREE_VALUES, kind)) || Object.keys(exact as object).some((name) => Object.hasOwn(free as object, name))) {
+      problems.push(`${where}: form noemt met exact en free elk een of meer velden, geen veld in allebei: exact met de tekst die er precies moet staan, free met ${Object.keys(FREE_VALUES).join(", ")}`);
+    }
+  }
+  if (isRecord(value.form) && value.form.optional !== undefined) {
+    const { free, optional } = value.form;
+    if (!Array.isArray(optional) || optional.length === 0 || !optional.every((name) => isText(name) && isRecord(free) && Object.hasOwn(free, name))) problems.push(`${where}: optional noemt een of meer velden van free die mogen ontbreken`);
+  }
+  if (value.publicOnly !== undefined && value.publicOnly !== true) problems.push(`${where}: publicOnly is true of staat er niet`);
   if (!isText(value.reasonNl) || value.reasonNl.trim().split(/\s+/).length < 6) problems.push(`${where}: reasonNl ontbreekt of is te kort`);
   return problems;
 }
@@ -289,6 +344,7 @@ export function extraFixedReadProblems(value: unknown, where: string): string[] 
   } catch {
     host = null;
   }
+  if (value.origin === SITE_ORIGIN) return [`${where}: een extra vaste leesregel geldt alleen voor een testserver op deze machine, niet voor de site zelf`];
   const problems = fixedReadProblems({ ...value, origin: value.origin.replace(/^http:\/\//, "https://") }, where);
   if (host !== null && !LOOPBACK_HOSTS.has(host)) problems.push(`${where}: een extra vaste leesregel noemt alleen een testserver op deze machine (127.0.0.1, localhost of [::1]), niet ${host}`);
   return problems;
@@ -340,6 +396,48 @@ export function fixedReadFor(method: string, url: string, headers: Record<string
   } catch {
     return null;
   }
+}
+
+/** Headers with which a server can be told to treat a POST as another method: a request with one is no read. */
+const OTHER_METHOD_HEADERS = ["x-http-method-override", "x-http-method", "x-method-override"];
+
+/**
+ * The fixed rule for the site itself (`SITE_ORIGIN`) that covers this request, or null. Unlike `fixedReadFor` the body
+ * decides too, because the same address takes other orders: an urlencoded body loep can read, with exactly the fields of
+ * the rule, each once (or not at all, where the rule says so) and with a value the rule allows, and no query, for a server may read an order there as well.
+ */
+export function siteReadFor(request: { method: string; url: string; headers: Record<string, string>; body: string | null }, ofSite: (url: string) => boolean, rules: readonly FixedRead[] = fixedReads()): FixedRead | null {
+  if (request.method.toUpperCase() !== "POST" || request.body === null || !ofSite(request.url)) return null;
+  const headers = Object.fromEntries(Object.entries(request.headers).map(([name, value]) => [name.toLowerCase(), value]));
+  if ((headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase() !== "application/x-www-form-urlencoded" || OTHER_METHOD_HEADERS.some((name) => name in headers)) return null;
+  const address = URL.parse(request.url);
+  if (!address || address.search !== "") return null;
+  const sent = [...new URLSearchParams(request.body)];
+  return rules.find(({ origin, path, form }) => {
+    if (origin !== SITE_ORIGIN || !form || path !== address.pathname) return false;
+    const names = [...Object.keys(form.exact), ...Object.keys(form.free)];
+    if (new Set(sent.map(([field]) => field)).size !== sent.length || sent.some(([field]) => !names.includes(field))) return false;
+    return names.every((name) => {
+      const value = sent.find(([field]) => field === name)?.[1];
+      if (value === undefined) return form.optional?.includes(name) === true;
+      return Object.hasOwn(form.exact, name) ? value === form.exact[name] : FREE_VALUES[form.free[name]!].test(value);
+    });
+  }) ?? null;
+}
+
+/**
+ * Why a request at the address of a fixed rule is held back all the same, or null when it may go: the run has a login or
+ * another secret (`publicOnly`), or the body is not the order the rule is about (`body`). A preflight has no body yet.
+ */
+export function fixedReadRefusalNl(rule: FixedRead, request: { method: string; url: string; body: string | null }, runHasSecrets: boolean): string | null {
+  if (rule.publicOnly && runHasSecrets) return `past bij vaste leesregel "${rule.id}", maar die geldt niet in een run met een inlog of een ander geheim: het verzoek stuurt de tekst van de pagina naar een andere partij`;
+  if (!rule.body || request.method.toUpperCase() === "OPTIONS") return null;
+  const fields = new URLSearchParams(request.body ?? "");
+  const missing = rule.body.has.find((name) => !fields.has(name));
+  if (missing !== undefined) return `past bij vaste leesregel "${rule.id}", maar loep leest in de body geen veld "${missing}" en weet dus niet wat het verzoek vraagt`;
+  const sent = [...fields.keys(), ...new URL(request.url).searchParams.keys()].map((name) => name.toLowerCase());
+  const other = rule.body.without.find((name) => sent.includes(name));
+  return other === undefined ? null : `past bij vaste leesregel "${rule.id}", maar het veld "${other}" maakt er een andere opdracht van`;
 }
 
 export type ReadDecision = { rule: ReadRequest; pass: true } | { rule: ReadRequest; pass: false; reasonNl: string };
@@ -541,7 +639,7 @@ type ReadText = { method: string; origin: string; path: string; query?: Record<s
 
 /** One rule in the words of a report: method, address, service and why it may pass. */
 export const readNl = (rule: ReadText): string =>
-  `${rule.method} ${rule.origin}${rule.path}${rule.query ? `?${new URLSearchParams(rule.query).toString()}` : ""}${rule.service && rule.service in SEARCH_SERVICES ? `, zoekvraag aan ${SEARCH_SERVICES[rule.service as SearchServiceId].nameNl}` : ""} (${rule.reasonNl.trim().replace(/\.$/, "")})`;
+  `${rule.method} ${rule.origin === SITE_ORIGIN ? "" : rule.origin}${rule.path}${rule.origin === SITE_ORIGIN ? " op de site zelf" : ""}${rule.query ? `?${new URLSearchParams(rule.query).toString()}` : ""}${rule.service && rule.service in SEARCH_SERVICES ? `, zoekvraag aan ${SEARCH_SERVICES[rule.service as SearchServiceId].nameNl}` : ""} (${rule.reasonNl.trim().replace(/\.$/, "")})`;
 
 /**
  * The sentence for the report and the dossier. Null without rules: then the report says what it
@@ -556,7 +654,7 @@ export const readsAllowedNl = (rules: readonly ReadText[]): string | null => {
     ...(model.length > 0
       ? [`${model.length === 1 ? "één adres is" : `${model.length} adressen zijn`} toegelaten voor leesverzoeken: ${model.map(readNl).join("; ")}. Een verzoek daarheen ging alleen door als loep de body herkende als zoekvraag aan die dienst; elk ander verzoek dat iets kan wijzigen is tegengehouden, behalve als de site dat via een gewone link doet`]
       : []),
-    ...(fixed.length > 0 ? [`${fixed.length === 1 ? "één vaste leesregel van loep liet" : `${fixed.length} vaste leesregels van loep lieten`} verzoeken door van een ingesloten speler of venster: ${fixed.map(readNl).join("; ")}`] : []),
+    ...(fixed.length > 0 ? [`${fixed.length === 1 ? "één vaste leesregel van loep liet" : `${fixed.length} vaste leesregels van loep lieten`} verzoeken door van een ingesloten speler of venster${fixed.some((rule) => rule.origin === SITE_ORIGIN) ? ", of van de site zelf die zo'n speler ophaalt" : ""}: ${fixed.map(readNl).join("; ")}`] : []),
     ...(environment.length > 0 ? [`${environment.length === 1 ? "één vaste leesregel van loep voor de testomgeving liet" : `${environment.length} vaste leesregels van loep voor de testomgeving lieten`} verzoeken door naar een verklaarde origin van de testomgeving, zonder dat ze van het budget voor versturen afgingen: ${environment.map(readNl).join("; ")}`] : []),
     ...(extra.length > 0 ? [`${extra.length === 1 ? "één extra vaste leesregel voor een testserver op deze machine liet" : `${extra.length} extra vaste leesregels voor een testserver op deze machine lieten`} verzoeken door, uit een bestand naast de regels van loep (LOEP_EXTRA_FIXED_READS of ${EXTRA_FIXED_READS_FILE} in de run): ${extra.map(readNl).join("; ")}`] : []),
   ];

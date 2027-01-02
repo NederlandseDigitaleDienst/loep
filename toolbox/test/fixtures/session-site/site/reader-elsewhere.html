@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="nl">
+<head><meta charset="utf-8"><title>Voorleesspeler van elders - Testsite sessie</title><link rel="stylesheet" href="/site.css"></head>
+<body>
+<main id="inhoud"><h1>Een pagina met een voorleesspeler van een andere partij</h1>
+<button type="button" id="lees">Lees voor</button>
+<button type="button" id="download">Geluid downloaden</button>
+<p id="speler" role="status"></p>
+<p id="tekst">De stalling staat naast de halte.</p></main>
+<script>
+// A rebuilt player in the way of ReadSpeaker's: it sends the text of the page in base64, in an urlencoded body, and reads sound
+// back in pieces. Without an answer it posts a form to a window that keeps the text. The download is the same address with
+// save=1. The text is made as long as that of a real page.
+const text = () => btoa(unescape(encodeURIComponent(document.getElementById("tekst").outerHTML.repeat(4000))));
+const order = (extra) => new URLSearchParams({ customerid: "1", lang: "nl_nl", readid: "tekst", url: location.href, html_base64: text(), audioformat: "mp3", ...extra });
+const keep = (body) => {
+  const frame = document.createElement("iframe");
+  frame.name = "voorleesvenster";
+  frame.title = "Voorlezen";
+  const form = document.createElement("form");
+  Object.assign(form, { method: "post", action: "__OTHER_ORIGIN__/enterprise/iframeproxy.php", target: frame.name });
+  for (const [name, value] of body) form.append(Object.assign(document.createElement("input"), { type: "hidden", name, value }));
+  document.body.append(frame, form);
+  form.submit();
+};
+const listen = async (extra, done) => {
+  const body = order(extra);
+  const shown = document.getElementById("speler");
+  try {
+    const answer = await fetch(`__OTHER_ORIGIN__/cgi-bin/rsent?logid=${new URLSearchParams(location.search).get("logid") ?? 1}`, { method: "POST", body });
+    shown.textContent = `${done}: ${(await answer.arrayBuffer()).byteLength} bytes`;
+  } catch {
+    shown.textContent = "Er ging iets mis met voorlezen";
+    keep(body);
+  }
+};
+document.getElementById("lees").addEventListener("click", () => void listen({}, "Voorlezen gestart"));
+document.getElementById("download").addEventListener("click", () => void listen({ save: "1" }, "Geluid opgeslagen"));
+</script>
+</body>
+</html>

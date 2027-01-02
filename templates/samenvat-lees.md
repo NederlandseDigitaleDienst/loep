@@ -8,9 +8,15 @@ Het rapport staat hier, als tekst en zonder de bijlagen:
 {{source}}
 ```
 
-Dit zijn de zinnen van de samenvatting, genummerd:
+De samenvatting heeft {{sentenceCount}} zinnen. Je krijgt ze in delen van hooguit {{partMax}}, en het volgende deel pas als je antwoord op het vorige klopt. Oordeel over een deel en schrijf het op voordat je verdergaat: wie eerst over de hele samenvatting nadenkt, heeft de beurt opgebruikt voordat er iets is opgeschreven.
 
-{{sentences}}
+Begin met de controle, ook als een ander al delen heeft gedaan:
+
+```
+{{check}}
+```
+
+Die zegt welk deel aan de beurt is, in welk bestand het staat en waar je antwoord komt. In dat bestand staan onder `sentences` de zinnen waarover je oordeelt, met hun nummer, en onder `before` de zinnen die er in de samenvatting voor staan. Die zijn al beoordeeld; je leest ze alleen om het verband te zien.
 
 ## Wat je per zin doet
 
@@ -34,7 +40,7 @@ Twee dingen tellen niet tegen een zin:
 - De zin noemt de status zonder "voorlopig" en zonder iets over tekenen. Dat hoort zo: of de status voorlopig is, staat bij de status zelf, naast de samenvatting, en de schrijver mag er niets over zeggen.
 - De zin zegt zelf, in haar eigen woorden, dat ze alleen gaat over wie vastloopt of over wie een omweg nodig heeft, en noemt daarvan elke groep die het rapport noemt. Een groep die volgens het rapport alleen extra moeite heeft, hoeft er dan niet bij. Zegt de zin algemener voor wie een gebrek geldt, wie het treft of wie er last van heeft, dan horen alle groepen erbij die het rapport bij dat gebrek noemt, ook een groep met alleen extra moeite. Ontbreekt er dan één, dan is de zin niet-gedragen. Dat de zin ervoor over omwegen ging, is niet genoeg.
 
-Lees een zin in haar verband: "zij", "daar" en "dezelfde groepen" betekenen wat de zinnen ervoor zeggen.
+Lees een zin in haar verband: "zij", "daar" en "dezelfde groepen" betekenen wat de zinnen ervoor zeggen. Verwijst een zin naar iets wat in de samenvatting niet staat, of krijgt ze door de zin ervoor een andere betekenis dan het rapport geeft, dan is ze niet-gedragen.
 
 Twijfel je of het rapport zegt wat de zin zegt, dan is de zin niet-gedragen. Je zegt in één of twee zinnen wat er niet klopt en wat het rapport wel zegt, zodat de schrijver het kan herstellen.
 
@@ -44,19 +50,10 @@ Je verandert de samenvatting niet en schrijft geen betere. Je oordeelt ook niet 
 
 ## Wat je inlevert
 
-Schrijf één JSON-bestand:
-
-```
-{{output}}
-```
-
-In deze vorm, met een regel voor elke zin:
+Schrijf per deel één JSON-bestand, op de plek die de controle noemt, met een regel voor elke zin van dat deel:
 
 ```json
 {
-  "reportSha256": "{{reportSha256}}",
-  "proposalSha256": "{{proposalSha256}}",
-  "taskSha256": "{{taskSha256}}",
   "model": "<het model waarmee je draait, zoals je het zelf kent>",
   "sentences": [
     { "n": 1, "sentence": "<zin 1, letterlijk>", "verdict": "gedragen", "quotes": ["<letterlijk uit het rapport>"] },
@@ -65,16 +62,16 @@ In deze vorm, met een regel voor elke zin:
 }
 ```
 
-`reportSha256`, `proposalSha256` en `taskSha256` neem je letterlijk over. In `sentence` staat de zin waarover je oordeelt, letterlijk zoals hierboven. Een stuk in `quotes` is minstens drie woorden en hooguit 300 tekens lang, en staat teken voor teken zo in het rapport. Kopieer het, typ het niet over. Geef de zin of de paar zinnen waar het staat, niet de alinea eromheen; twee stukken mag ook. Eén plek in het rapport draagt hooguit twee zinnen: een kop of een regel die overal bij past, wijst geen plek aan. Een plek is het stuk tekst dat je kopieert; twee stukken uit dezelfde alinea die elkaar niet voor meer dan de helft overlappen, zijn twee plekken. Zegt de zin het in andere woorden dan het rapport, zodat het stuk geen woord of getal met de zin deelt, zeg dan bij die zin in `noteNl` in één zin waarom ze eruit volgt. `taskSha256` is een kenmerk dat loep uitrekent, niet de hash van dit bestand.
+In `sentence` staat de zin waarover je oordeelt, letterlijk zoals in het deel. Een stuk in `quotes` is minstens drie woorden en hooguit 300 tekens lang, en staat teken voor teken zo in het rapport. Kopieer het, typ het niet over. Geef de zin of de paar zinnen waar het staat, niet de alinea eromheen; twee stukken mag ook. Eén plek in het rapport draagt hooguit twee zinnen van de hele samenvatting: een kop of een regel die overal bij past, wijst geen plek aan. Een plek is het stuk tekst dat je kopieert; twee stukken uit dezelfde alinea die elkaar niet voor meer dan de helft overlappen, zijn twee plekken. Zegt de zin het in andere woorden dan het rapport, zodat het stuk geen woord of getal met de zin deelt, zeg dan bij die zin in `noteNl` in één zin waarom ze eruit volgt.
 
 ## Controleren
 
-Draai daarna de controle:
+Draai na elk deel de controle:
 
 ```
 {{check}}
 ```
 
-Ze kijkt of elke zin een oordeel heeft en of elk stuk in `quotes` letterlijk in het rapport staat. Of een zin uit een stuk volgt, ziet ze niet: dat is jouw oordeel, en daarvoor ben je hier. Meldt ze iets, herstel dat in het bestand en draai haar opnieuw. Ze meldt ook hoeveel zinnen je niet-gedragen vond; dat is geen fout van jou en je past je oordeel er niet op aan. Verander verder niets in de run.
+Ze kijkt of elke zin een oordeel heeft en of elk stuk in `quotes` letterlijk in het rapport staat. Of een zin uit een stuk volgt, ziet ze niet: dat is jouw oordeel, en daarvoor ben je hier. Meldt ze iets, herstel dat in het bestand en draai haar opnieuw. Noemt ze een volgend deel, ga daar dan mee verder. Je bent klaar als ze "OK" zegt. Ze meldt ook hoeveel zinnen je niet-gedragen vond; dat is geen fout van jou en je past je oordeel er niet op aan. Verander verder niets in de run.
 
 Je werkmap is `{{workDir}}`. Schrijf daar wat je tussendoor wilt bewaren.

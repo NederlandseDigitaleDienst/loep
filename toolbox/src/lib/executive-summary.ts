@@ -16,6 +16,8 @@ export interface SummaryProposal {
   taskSha256?: string;
   /** The report the writer read, by the hash the task gave: a summary is held only to the report it was written from. */
   reportSha256?: string;
+  /** What loep took out because a second reader did not find it in the report, with what that reader said. */
+  cut?: { sentence: string; noteNl: string }[];
 }
 
 /** Why a summary that is there is not in the report. */
@@ -34,7 +36,7 @@ export interface SummaryReading {
 
 /** What the evaluation says about the summary: in the report, or there and not used. */
 export type SummaryRecord =
-  | { status: "applied"; paragraphs: string[]; sources: string[][]; model?: string; readerModel?: string; templateSha256: string; proposalSha256: string; readingSha256: string }
+  | { status: "applied"; paragraphs: string[]; sources: string[][]; model?: string; readerModel?: string; templateSha256: string; proposalSha256: string; readingSha256: string; /** How many sentences loep took out. */ cut?: number }
   | { status: "stale"; reason: SummaryStaleReason };
 
 export const SUMMARY_WORDS_MAX = 220;
@@ -98,7 +100,7 @@ export function summaryStatuses(evaluation: Evaluation): string[] {
 }
 
 /** The status letter for one version of WCAG, as it is once the report is signed. */
-function summaryStatusOf(evaluation: Evaluation, version: "2.1" | "2.2"): string {
+export function summaryStatusOf(evaluation: Evaluation, version: "2.1" | "2.2"): string {
   const signed: Evaluation = evaluation.signature === null ? { ...evaluation, signature: { name: "", role: "", organisation: "", signedAt: evaluation.evaluatedAt, statementNl: "", evaluationSha256: "", sealSha256: "" } } : evaluation;
   return complianceStatus(signed, version).status;
 }
@@ -106,9 +108,11 @@ function summaryStatusOf(evaluation: Evaluation, version: "2.1" | "2.2"): string
 /**
  * Hold a summary to the report it was written from. `reportText` is the text the agent read;
  * `stoppingDefects` are the defects by which a group is stopped at a core task, as the report names them.
+ * `ownGroups` is the sentence loep puts in itself for the groups that are stopped: it comes on top of the words the
+ * writer has, because a summary that leaves those groups out to stay short leaves out what matters most.
  * Every problem is one line in Dutch that says what is wrong and what to do.
  */
-export function validateSummary(proposal: unknown, evaluation: Evaluation, reportText: string, stoppingDefects: readonly string[] = []): string[] {
+export function validateSummary(proposal: unknown, evaluation: Evaluation, reportText: string, stoppingDefects: readonly string[] = [], ownGroups = ""): string[] {
   const problems: string[] = [];
   const paragraphs = (proposal as SummaryProposal | null)?.paragraphs;
   if (!Array.isArray(paragraphs)) return ['het antwoord heeft geen lijst "paragraphs"'];
@@ -127,7 +131,7 @@ export function validateSummary(proposal: unknown, evaluation: Evaluation, repor
       problems.push(`${where}: geen tekst in textNl`);
       continue;
     }
-    words += wordsOf(text).length;
+    words += sentencesOf(text).filter((sentence) => sentence !== ownGroups).reduce((total, sentence) => total + wordsOf(sentence).length, 0);
     if (/[\n\r]/.test(text)) problems.push(`${where}: een alinea is één stuk tekst, zonder regeleinde`);
     if (/[—–]/.test(text)) problems.push(`${where}: gebruik geen gedachtestreepje; maak er twee zinnen van of gebruik een komma`);
     if (/[*#|`_<>[\]]|^\s*[-•]\s/.test(text)) problems.push(`${where}: schrijf lopende tekst, zonder opmaak, lijsttekens of code`);
@@ -207,6 +211,81 @@ export function validateSummary(proposal: unknown, evaluation: Evaluation, repor
 
 /** The sentences of a summary as the second reader gets them, in order. */
 export const readingSentences = (proposal: SummaryProposal): string[] => proposal.paragraphs.flatMap((paragraph) => sentencesOf(paragraph.textNl.trim()));
+
+/** What loep writes itself in a summary that lost a sentence; an empty text is left out. */
+export interface SummaryOwnText {
+  /** Whether the site meets the norm, the counts and the status. */
+  outcome: string;
+  /** At how many core tasks a group is stopped. */
+  stopped: string;
+  /** Which groups that are. */
+  groups: string;
+}
+
+/** A sentence that opens by pointing at the one before it. */
+const OPENS_BACK = /^(?:ook|daar\p{L}*|hier\p{L}*|dat|dit|die|deze|dezelfde|diezelfde|hetzelfde|zij|ze|beide|allebei|bovendien|toch|maar|zo|zulke)(?!\p{L})/iu;
+/** Words that point back from anywhere in a sentence. "Daar" does so only in the main clause: after a comma it can mean the part before it. */
+const POINTS_BACK = /(?<!\p{L})(?:dezelfde|diezelfde|hetzelfde)(?!\p{L})|^[^,;:]*(?<!\p{L})(?:daar|hier|daardoor|hierdoor)(?!\p{L})/iu;
+const pointsBack = (sentence: string): boolean => OPENS_BACK.test(sentence) || POINTS_BACK.test(sentence);
+const LEANING_NL = "Deze zin verwees naar een zin die eruit ging.";
+
+/**
+ * The summary without the sentences a second reader did not find in the report; null when what is left is no summary.
+ * A sentence can be one the summary must have, such as the one that says why the status is C. The paragraph it stood in
+ * then makes way for `own.outcome`, which loep writes from the evaluation. Where a paragraph about who is stopped at a
+ * core task loses a sentence, `own.stopped` and `own.groups` take its place, each once in the whole summary: no script
+ * sees whether the lost sentence was the one that said so. A sentence right behind it that points back ("Ook ... daar",
+ * "met diezelfde omweg") goes along, because what it points at is gone. The first sentence of the next paragraph stays as
+ * it is: "Daarna wegen ... het zwaarst" says something else without "Daarna". A sentence that leans on the lost one
+ * without such a word is not seen here. The result is a new text: it goes through the check and to a new reader like any
+ * other.
+ */
+export function cutSummary(proposal: SummaryProposal, refuted: readonly { n: number; sentence: string; noteNl: string }[], evaluation: Evaluation, reportText: string, stoppingDefects: readonly string[], own: SummaryOwnText): SummaryProposal | null {
+  const out = new Map(refuted.map((entry) => [entry.n, entry.noteNl]));
+  const earlier = Array.isArray(proposal.cut) ? proposal.cut : [];
+  // What a reader refused does not come back, also not when loep wrote it.
+  const refused = new Set([...earlier, ...refuted].map((entry) => entry.sentence));
+  const without = (ownOutcome: boolean, withLeaning: boolean): SummaryProposal => {
+    let n = 0;
+    const leaning: { sentence: string; noteNl: string }[] = [];
+    const split = proposal.paragraphs.map((paragraph) => {
+      let behindCut = false;
+      // null: a sentence stood here and is gone.
+      const sentences = sentencesOf(paragraph.textNl.trim()).map((sentence) => {
+        const leans = withLeaning && behindCut && pointsBack(sentence);
+        const isRefuted = out.has(++n);
+        if (leans && !isRefuted) leaning.push({ sentence, noteNl: LEANING_NL });
+        behindCut = isRefuted || leans;
+        return behindCut ? null : sentence;
+      });
+      return { paragraph, sentences };
+    });
+    const standing = split.flatMap(({ sentences }) => sentences.filter((sentence) => sentence !== null));
+    // "Bij 1 van de 8 kerntaken" with what follows: the writer may say the same in a longer sentence.
+    const [countOfTasks] = own.stopped.split(" loopt ");
+    const pending = [
+      ...(standing.some((sentence) => sentence.startsWith(countOfTasks!) && /(?<!\p{L})vast(?!\p{L})/u.test(sentence)) ? [] : [own.stopped]),
+      ...(standing.includes(own.groups) ? [] : [own.groups]),
+    ].filter((sentence) => sentence !== "" && !refused.has(sentence));
+    const paragraphs = split.flatMap(({ paragraph, sentences }) => {
+      if (!sentences.includes(null)) return [paragraph];
+      const replaced = ownOutcome && paragraph.sources.includes("status");
+      const stopped = paragraph.sources.some((source) => source === "vastlopen" || stoppingDefects.includes(source)) ? pending.splice(0) : [];
+      const at = sentences.indexOf(null);
+      const kept = (part: (string | null)[]): string[] => (replaced ? [] : part.filter((sentence) => sentence !== null));
+      const text = [...(replaced ? [own.outcome] : []), ...kept(sentences.slice(0, at)), ...stopped, ...kept(sentences.slice(at))].join(" ");
+      if (text === "") return [];
+      return [{ textNl: text, sources: [...new Set([...paragraph.sources, ...(replaced ? ["open"] : []), ...(stopped.length > 0 ? ["vastlopen"] : [])])] }];
+    });
+    return { ...proposal, paragraphs, cut: [...earlier, ...refuted.map(({ sentence, noteNl }) => ({ sentence, noteNl })), ...leaning] };
+  };
+  // A text that did not change would go round for ever: a reader refused a sentence loep wrote itself.
+  const before = proposal.paragraphs.map((paragraph) => paragraph.textNl.trim()).join("\n");
+  // The best text first. What the check does not let through, such as too many words, gives way: first loep's own outcome
+  // comes in, then the sentence that points back stays. The groups never give way.
+  const candidates = [true, false].flatMap((withLeaning) => [false, true].map((ownOutcome) => without(ownOutcome, withLeaning)));
+  return candidates.find((candidate) => candidate.paragraphs.map((paragraph) => paragraph.textNl).join("\n") !== before && validateSummary(candidate, evaluation, reportText, stoppingDefects, own.groups).length === 0) ?? null;
+}
 
 const QUOTE_MIN = 12;
 const QUOTE_WORDS_MIN = 3;

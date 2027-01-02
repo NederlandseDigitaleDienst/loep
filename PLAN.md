@@ -2,7 +2,7 @@
 
 Wat er nu loopt en wat hierna komt, in volgorde. Wat de toolbox al doet staat in [docs/methode.md](docs/methode.md), de cijfers in [validatie/iteraties.md](validatie/iteraties.md), de lessen met hun status in [validatie/lessen.md](validatie/lessen.md), en per versie wat er veranderde in [CHANGELOG.md](CHANGELOG.md). Dit bestand wordt bijgewerkt bij elke afgeronde stap.
 
-Stand: 31 december 2026. De laatste versie is 0.52.0.
+Stand: 1 januari 2027. De laatste versie is 0.52.1, een herstel van 0.52.0.
 
 ## Waar het staat
 

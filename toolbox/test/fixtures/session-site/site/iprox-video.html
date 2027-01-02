@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="nl">
+<head><meta charset="utf-8"><title>Video van IPROX - Testsite sessie</title><link rel="stylesheet" href="/site.css"></head>
+<body>
+<main id="inhoud"><h1>Een pagina met een video in een site op IPROX</h1>
+<div id="Mwt_4711" class="mediawidget"><a href="/video.html">Video: wat doet de gemeente?</a></div>
+<button type="button" id="smal">Smaller venster</button>
+<button type="button" id="soorten">Soorten media</button>
+<button type="button" id="dubbel">Dubbele opdracht</button>
+<button type="button" id="query">Opdracht in de query</button>
+<button type="button" id="opslaan">Video opslaan</button>
+<p id="antwoord" role="status"></p></main>
+<script>
+// Rebuilt after what an IPROX site was seen to do: on loading, its script asks the site itself with a POST for the code of the
+// player, and the console of the editors asks the same address for something else. The buttons send the other orders its code knows.
+const post = (address, fields) => new Promise((resolve, reject) => {
+  const request = new XMLHttpRequest();
+  request.open("POST", address);
+  request.setRequestHeader("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8");
+  request.setRequestHeader("X-Requested-With", "XMLHttpRequest");
+  request.onload = () => resolve(JSON.parse(request.responseText));
+  request.onerror = () => reject(new Error("geen antwoord"));
+  request.send(new URLSearchParams(fields).toString());
+});
+const manager = { AppIdt: "00004600", xdl: "MediaWidgetManager", xsl: "MediaWidgetManager" };
+const video = { ids: "4711", dynamic: "true", cookieSafe: "", width: "560", height: "", method: "retrieve", ...manager };
+// The width only goes along where the column is narrower than the video; on loading a wide page it is left out.
+const { width, ...wide } = video;
+post("/aspx/read.aspx", wide).then((answer) => { document.getElementById("Mwt_4711").innerHTML = answer.retrieve[0].RewriteCode; }).catch(() => undefined);
+post("/aspx/read.aspx", { AppIdt: "10000009", PagClsIdt: "1,2", MwtIdt: "4711", ItmIdt: "1", IpxIdt: "0" }).catch(() => undefined);
+const button = (id, address, fields) => document.getElementById(id).addEventListener("click", () => {
+  const said = document.getElementById("antwoord");
+  post(address, fields).then(() => { said.textContent = `${id}: antwoord`; }, () => { said.textContent = `${id}: tegengehouden`; });
+});
+button("smal", "/aspx/read.aspx", video);
+button("soorten", "/aspx/read.aspx", { lang: "nl", method: "getTypes", ...manager });
+button("dubbel", "/aspx/read.aspx", [...Object.entries(video), ["method", "store"]]);
+button("query", "/aspx/read.aspx?method=store", video);
+button("opslaan", "/aspx/post.aspx", { ...manager, method: "retrieve", postback: "/aspx/read.aspx", "MediaWidgetStore.$action": "run", "MediaWidgetStore.Tit": "Video" });
+</script>
+</body>
+</html>
