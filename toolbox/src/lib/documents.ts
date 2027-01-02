@@ -743,6 +743,8 @@ export function pagesForColour(facts: DocumentFacts, criterion: string): PageFor
 
 /** The criteria for which the form in a pdf is judged. */
 export const FORM_CRITERIA = ["2.1.1", "2.4.3", "3.3.1", "3.3.2", "4.1.2"];
+/** Whether a document that was read has no form for sure: of an office file nobody knows. */
+export const hasNoForm = (facts: DocumentFacts): boolean => !facts.office && !(facts.pdf && (facts.pdf.structureRead === false || facts.pdf.forms !== null));
 
 /** Whether a field is there for a visitor to fill in or press. */
 export const isFillable = (field: DocumentField): boolean => !field.hidden && !field.readOnly;

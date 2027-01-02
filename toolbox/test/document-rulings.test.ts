@@ -99,18 +99,36 @@ test("a document cleared under a failure asks for its pages as a pass does", () 
 
 const factsOf = (kind: DocumentKind, more: object = {}): DocumentFacts => ({ ...emptyFacts("D01", `https://site.test/a.${kind}`, kind, "read", null), ...more }) as DocumentFacts;
 const pdf = (more: object = {}, counts: object = {}): DocumentFacts =>
-  factsOf("pdf", { pages: 2, pdf: { tagged: true, structureRead: true, displayDocTitle: true, tags: {}, lists: {}, pdfUa: { available: false, reasonNl: "geen veraPDF" }, languageParts: [], encryption: { encrypted: false, accessibilityAllowed: true }, pageText: [], scanPages: [], bookmarks: { count: 0 }, imageObjects: 0, nestedLinks: 0, linkAnnotations: 0, content: { total: { pages: 0, textPieces: 0, pictures: 0, shapes: 0, drawings: 0 }, untagged: [], drawings: [] }, counts: { headings: 0, images: 0, tables: 0, links: 0, fields: 0, ...counts }, ...more } });
+  factsOf("pdf", { pages: 2, pdf: { tagged: true, structureRead: true, displayDocTitle: true, tags: {}, lists: {}, pdfUa: { available: false, reasonNl: "geen veraPDF" }, languageParts: [], encryption: { encrypted: false, accessibilityAllowed: true }, pageText: [], scanPages: [], bookmarks: { count: 0 }, imageObjects: 0, nestedLinks: 0, linkAnnotations: 0, content: { total: { pages: 0, textPieces: 0, pictures: 0, shapes: 0, drawings: 0 }, untagged: [], drawings: [] }, unreadableText: { pages: [], notChecked: 0 }, forms: null, counts: { headings: 0, images: 0, tables: 0, links: 0, fields: 0, ...counts }, ...more } });
 
 test("a look is left out only where the file itself shows there is nothing", () => {
   const asked = (facts: DocumentFacts): string[] => ["1.1.1", "1.3.1", "1.3.2", "1.4.5", "2.4.2", "2.4.4", "2.4.6", "3.1.1", "3.1.2", "4.1.1", "4.1.2"].filter((criterion) => nothingToRuleOnNl(facts, criterion) === null);
   assert.deepEqual(asked(pdf()), ["1.3.1", "1.3.2", "2.4.2", "3.1.1", "3.1.2"]);
   assert.deepEqual(asked(pdf({ imageObjects: 1 }, { links: 1 })), ["1.1.1", "1.3.1", "1.3.2", "1.4.5", "2.4.2", "2.4.4", "3.1.1", "3.1.2", "4.1.2"]);
+  assert.deepEqual(asked(pdf({ unreadableText: { pages: [{ page: 2, textLayer: "##" }], notChecked: 0 } })).filter((criterion) => criterion === "1.1.1" || criterion === "1.4.5"), ["1.1.1"], "text without known letters is looked at, also without a picture");
+  assert.ok(asked(pdf({ unreadableText: null })).includes("1.1.1"));
   assert.ok(asked(pdf({ linkAnnotations: 1 })).includes("2.4.4"), "a link without a tag is a link");
   // What was not measured is no zero.
   assert.ok(asked(pdf({ content: null })).includes("1.1.1"));
   for (const facts of [pdf({ structureRead: false }), { ...pdf(), partialNl: ["Alleen het begin is gelezen."] }, factsOf("docx", { office: {} })]) assert.equal(asked(facts).length, 10);
   assert.deepEqual(asked(factsOf("text", { plain: { format: "csv" } })), ["1.1.1", "1.3.1", "1.3.2", "1.4.5", "2.4.4", "2.4.6", "4.1.2"]);
   assert.ok(asked(factsOf("text", { plain: { format: "markdown" } })).includes("4.1.1"));
+});
+
+test("colour and forms ask a look at a pdf that can have them, and at an office file nobody measured", () => {
+  const colour = ["1.4.1", "1.4.3", "1.4.11"];
+  const forms = ["2.1.1", "2.4.3", "3.3.1", "3.3.2"];
+  const asked = (facts: DocumentFacts): string[] => [...colour, ...forms].filter((criterion) => nothingToRuleOnNl(facts, criterion) === null);
+  assert.deepEqual(asked(pdf()), colour);
+  assert.deepEqual(asked(pdf({ forms: {} })), [...colour, ...forms]);
+  assert.deepEqual(asked(pdf({ forms: undefined })), [...colour, ...forms], "a form that was not looked for is no document without one");
+  assert.deepEqual(asked(factsOf("docx", { office: {} })), [...colour, ...forms]);
+  assert.deepEqual(asked(factsOf("text", { plain: { format: "csv" } })), []);
+  // The pages of a form in the old format of Adobe are built on opening, so a count of zero fields says nothing.
+  for (const criterion of ["2.4.6", "4.1.2"]) {
+    assert.ok(nothingToRuleOnNl(pdf(), criterion));
+    assert.equal(nothingToRuleOnNl(pdf({ forms: { xfa: "dynamic" } }), criterion), null);
+  }
 });
 
 test("the dossier asks a ruling on every document that was read, and the task names them", () => {

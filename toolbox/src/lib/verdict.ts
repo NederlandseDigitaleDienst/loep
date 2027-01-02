@@ -2029,7 +2029,7 @@ export function validateCandidates(input: unknown, context: CandidateContext): s
  * a rule changes, so a refusal can say that the verdict was accepted under an earlier one. `evaluate` applies
  * the rules again whatever the stamp says, so a version that was not raised lets nothing through.
  */
-export const VERDICT_RULES_VERSION = 9;
+export const VERDICT_RULES_VERSION = 10;
 
 /** Every observation id a verdict leans on, sorted: what a stamp binds the verdict to. */
 export function citedObservations(verdict: Verdict, observations: { has(ref: string): boolean }): string[] {

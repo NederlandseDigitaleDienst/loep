@@ -1,4 +1,4 @@
-import { charsetNoteNl, FORM_CRITERIA, formatNotSaid, isFillable, pagesForForm, headersUnclear, PAGES_PER_DOCUMENT, PAGES_PER_RUN, pagesForColour, pagesToCompare, shareOut, IMAGE_LANGUAGE_NOT_APPLICABLE_NL, IMAGE_TITLE_NOT_APPLICABLE_NL, KIND_NAME_NL, PLAIN_LANGUAGE_NOT_APPLICABLE_NL, pagesToLookAt, PLAIN_TITLE_NOT_APPLICABLE_NL, type DocumentFacts, type DocumentField, type PdfColours } from "./documents.ts";
+import { charsetNoteNl, FORM_CRITERIA, formatNotSaid, hasNoForm, isFillable, pagesForForm, headersUnclear, PAGES_PER_DOCUMENT, PAGES_PER_RUN, pagesForColour, pagesToCompare, shareOut, IMAGE_LANGUAGE_NOT_APPLICABLE_NL, IMAGE_TITLE_NOT_APPLICABLE_NL, KIND_NAME_NL, PLAIN_LANGUAGE_NOT_APPLICABLE_NL, pagesToLookAt, PLAIN_TITLE_NOT_APPLICABLE_NL, type DocumentFacts, type DocumentField, type PdfColours } from "./documents.ts";
 import { nothingToRuleOnNl, type DocumentToRuleOn } from "./document-rulings.ts";
 import type { RunData } from "./rundata.ts";
 
@@ -245,8 +245,6 @@ const withoutStructure: Part = (facts) => ({ tagged: facts.pdf!.tagged, structur
 const NEEDS_STRUCTURE = new Set(["1.1.1", "1.3.1", "1.3.2", "1.4.5", "2.4.4", "2.4.6", "3.1.1", "3.1.2", ...FORM_CRITERIA]);
 /** The criteria that ask nothing of a document without a form. */
 const ONLY_FORMS = new Set(FORM_CRITERIA.filter((criterion) => criterion !== "4.1.2"));
-/** Whether a document that was read has no form for sure: of an office file nobody knows. */
-const hasNoForm = (facts: DocumentFacts): boolean => !facts.office && !(facts.pdf && (facts.pdf.structureRead === false || facts.pdf.forms !== null));
 
 export function documents(run: RunData, criterion: string): unknown {
   const all = run.documents ?? [];

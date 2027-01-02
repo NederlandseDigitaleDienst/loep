@@ -1,5 +1,5 @@
 import { asksForTheRest, type ExemptDocuments } from "./exemption.ts";
-import { pagesToLookAt, type DocumentFacts } from "./documents.ts";
+import { FORM_CRITERIA, hasNoForm, pagesToLookAt, type DocumentFacts } from "./documents.ts";
 import { openPoint, sessionOfObservation, type PlacedRecordLike, type Verdict } from "./verdict.ts";
 
 /*
@@ -31,6 +31,10 @@ export interface DocumentToRuleOn {
   nothingNl?: string;
 }
 
+const COLOUR_CRITERIA = new Set(["1.4.1", "1.4.3", "1.4.11"]);
+/** Whether the file says of all its text which letters it is: text that cannot be read is a matter of 1.1.1 too. */
+const lettersAreKnown = (pdf: NonNullable<DocumentFacts["pdf"]>): boolean => pdf.unreadableText != null && pdf.unreadableText.pages.length === 0 && pdf.unreadableText.notChecked === 0;
+
 /**
  * Why a document has nothing this criterion is about, or null when somebody has to look. Only what the file itself
  * settles: a count of zero over the whole document, or a format without the property. In doubt it is a look.
@@ -41,19 +45,21 @@ export function nothingToRuleOnNl(facts: DocumentFacts, criterion: string): stri
   if (criterion === "4.1.1") return facts.plain?.format === "markdown" ? null : "volgt uit het soort bestand; zie Documenten in de procedure";
   if (criterion === "2.4.2" && (facts.plain || facts.image)) return "dit soort bestand heeft geen titeleigenschap";
   if ((criterion === "3.1.1" || criterion === "3.1.2") && (facts.plain || facts.image)) return "dit soort bestand kan geen taal opgeven";
+  if (COLOUR_CRITERIA.has(criterion) && facts.plain) return "platte tekst heeft geen kleuren";
+  if (criterion !== "4.1.2" && FORM_CRITERIA.includes(criterion) && hasNoForm(facts)) return "geen formulier";
   const { pdf } = facts;
   if (!pdf || !pdf.structureRead || facts.partialNl) return null;
   const links = pdf.counts.links + pdf.nestedLinks + pdf.linkAnnotations;
   switch (criterion) {
     case "1.1.1":
     case "1.4.5":
-      return pdf.content && pdf.counts.images === 0 && pdf.imageObjects === 0 && pdf.content.total.drawings === 0 && !pdf.scanNotCheckedNl && pagesToLookAt(facts).length === 0 ? "geen afbeeldingen, tekeningen of gescande pagina's" : null;
+      return pdf.content && pdf.counts.images === 0 && pdf.imageObjects === 0 && pdf.content.total.drawings === 0 && !pdf.scanNotCheckedNl && pagesToLookAt(facts).length === 0 && (criterion !== "1.1.1" || lettersAreKnown(pdf)) ? "geen afbeeldingen, tekeningen of gescande pagina's" : null;
     case "2.4.4":
       return links === 0 ? "geen links" : null;
     case "2.4.6":
-      return pdf.counts.headings === 0 && pdf.counts.fields === 0 && pdf.bookmarks.count === 0 ? "geen koppen, bladwijzers of formuliervelden in de tags" : null;
+      return pdf.counts.headings === 0 && pdf.counts.fields === 0 && pdf.bookmarks.count === 0 && !pdf.forms?.xfa ? "geen koppen, bladwijzers of formuliervelden in de tags" : null;
     case "4.1.2":
-      return links === 0 && pdf.counts.fields === 0 && !pdf.encryption.encrypted ? "geen links en geen formuliervelden" : null;
+      return links === 0 && pdf.counts.fields === 0 && !pdf.forms?.xfa && !pdf.encryption.encrypted ? "geen links en geen formuliervelden" : null;
     default:
       return null;
   }
