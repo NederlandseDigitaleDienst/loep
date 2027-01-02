@@ -73,7 +73,7 @@ import type { Blocker, Postcondition } from "./sitemodel.ts";
  * 30: a page that holds its content still (`overflow-x` hidden or clip) no longer counts as one that scrolls sideways; what stands
  * past its edge is in `cutOffPastEdge` (1.4.10, 1.4.4, 1.4.12). A ring or a line that focus draws counts as the indicator, also when
  * the surface of the element changes with it (1.4.11), and a control that only the browser calls invalid says so (`invalidBy`, 3.3.1).
- * 31: 29 and 30 together. Each was first measured alone, under its own number.
+ * 31: 29 and 30 together; each of them also exists on its own, on the branch of its proposal.
  */
 export const SWEEP_STAMP_VERSION = 31;
 
