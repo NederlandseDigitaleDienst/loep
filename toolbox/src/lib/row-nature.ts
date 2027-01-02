@@ -29,6 +29,8 @@ export const ROW_NATURE_PATHS: Record<string, NatureOf> = {
   // Measured against a fixed threshold.
   "contrast.failed": "meting",
   "contrast.hoverAndFocus.failed": "meting",
+  "contrast.chosenOption.failed": "meting",
+  "revealedContent.answers.failed": "meting",
   "targetSize.smallerThanMinimum": "meting",
   "targetSize.at320.smallerThanMinimum": "meting",
   "targetSize.states.smallerThanMinimum": "meting",
@@ -56,6 +58,9 @@ export const ROW_NATURE_PATHS: Record<string, NatureOf> = {
   "colourOnly.groups": "kandidaat",
   "contrast.cantTell": "kandidaat",
   "contrast.hoverAndFocus.cantTell": "kandidaat",
+  "contrast.chosenOption.cantTell": "kandidaat",
+  "revealedContent.answers.cantTell": "kandidaat",
+  "regionReads.regions": "kandidaat",
   "uiContrast.controls.candidates": "kandidaat",
   "uiContrast.graphics.candidates": "kandidaat",
   "uiContrast.pointedAt.candidates": "kandidaat",

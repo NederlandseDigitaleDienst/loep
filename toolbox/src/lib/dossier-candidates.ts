@@ -73,6 +73,8 @@ const MEASURED_LISTS: MeasuredList[] = [
   // In an embedded window the key was pressed with the focus inside it, which the norm allows.
   { criterion: "2.1.4", path: "singleKeys.reactions", noteNl: KEY_NL, notEmbedded: true },
   { criterion: "2.1.4", path: "singleKeys.states.reactions", noteNl: KEY_NL },
+  { criterion: "1.4.3", path: "contrast.chosenOption.failed", noteNl: `Met pijl omlaag aangewezen in een open lijst: ${TOO_LITTLE_CONTRAST_NL}` },
+  { criterion: "1.4.3", path: "revealedContent.answers.failed", noteNl: `Na een antwoord op een vraag: ${TOO_LITTLE_CONTRAST_NL}` },
 ];
 
 /** At most this many places are written out; the dossier lists them all. */
