@@ -301,7 +301,7 @@ test("summarize writes the task and the report, and puts in only a summary that 
   }
 });
 
-const OWN = { outcome: "Voorbeeldgemeente voldoet niet aan WCAG 2.2 niveau A en AA: van de 55 criteria zijn er 5 niet gehaald en 4 nog open. Voor WCAG 2.2 is het status C, omdat er nog criteria open staan.", stopped: "Bij 1 van de 2 kerntaken loopt een groep bezoekers vast." };
+const OWN = { outcome: "Voorbeeldgemeente voldoet niet aan WCAG 2.2 niveau A en AA: van de 55 criteria zijn er 5 niet gehaald en 4 nog open. Voor WCAG 2.2 is het status C, omdat er nog criteria open staan.", stopped: "Bij 1 van de 2 kerntaken loopt een groep bezoekers vast.", groups: "Bij de kerntaak Vergunning aanvragen lopen mensen die niet zien en mensen die slecht zien vast." };
 const refute = (proposal: SummaryProposal, ...numbers: number[]) => numbers.map((n) => ({ n, sentence: readingSentences(proposal)[n - 1]!, noteNl: "Staat er niet." }));
 
 test("the report says next to the status why it is C, in the text the writer and the reader get, also when a person has to close what is open", () => {
@@ -338,9 +338,65 @@ test("a refuted sentence goes and the rest stays, and what goes is kept with the
   assert.deepEqual(outcome.paragraphs.slice(1), proposal.paragraphs.slice(1));
   // A paragraph about who is stopped lost a sentence: it still says that a group is stopped.
   const stopped = cutSummary(proposal, refute(proposal, 3), evaluation, report, STOPPING, OWN)!;
-  assert.equal(stopped.paragraphs[1]!.textNl, `${OWN.stopped} ${sentences[3]}`);
+  assert.equal(stopped.paragraphs[1]!.textNl, `${OWN.stopped} ${OWN.groups} ${sentences[3]}`);
   // A second cut keeps what the first one took out.
   assert.equal(cutSummary(cut, refute(cut, 4), evaluation, report, STOPPING, OWN)!.cut!.length, 2);
+});
+
+test("what is left still reads as one text: who is stopped stands where the sentence was, once, and a sentence that pointed at it goes along", () => {
+  const evaluation = example();
+  const report = summarySourceText(evaluation);
+  const told = (...texts: string[]): SummaryProposal => {
+    const proposal = good();
+    const [status, stopped, next] = proposal.paragraphs as [SummaryProposal["paragraphs"][0], SummaryProposal["paragraphs"][0], SummaryProposal["paragraphs"][0]];
+    return { ...proposal, paragraphs: [status, ...texts.map((textNl) => ({ ...stopped, textNl })), next] };
+  };
+  const headline = OWN.stopped;
+  const lost = "Mensen die niet zien lopen vast op de knop om te versturen.";
+  const leaning = "Ook mensen die slecht zien lopen daar vast.";
+  const last = "Een zoekveld zonder naam kost mensen die niet zien extra moeite.";
+  const cut = cutSummary(told(`${headline} ${lost} ${leaning} ${last}`), [{ n: 4, sentence: lost, noteNl: "Staat er niet." }], evaluation, report, STOPPING, OWN)!;
+  assert.equal(cut.paragraphs[1]!.textNl, `${headline} ${OWN.groups} ${last}`);
+  assert.deepEqual(cut.cut!.map((entry) => entry.sentence), [lost, leaning]);
+  assert.match(cut.cut![1]!.noteNl, /verwees naar een zin die eruit ging/);
+
+  // Two paragraphs lose a sentence: the count of the tasks and the groups stand once in the whole text.
+  const two = cutSummary(told(`${headline} ${lost}`, `${lost} ${last}`), [{ n: 4, sentence: lost, noteNl: "Staat er niet." }, { n: 5, sentence: lost, noteNl: "Staat er niet." }], evaluation, report, STOPPING, OWN)!;
+  assert.deepEqual(two.paragraphs.slice(1, 3).map((paragraph) => paragraph.textNl), [`${headline} ${OWN.groups}`, last]);
+
+  // A paragraph that names no defect, only the part of the report about who is stopped, gets the groups as well.
+  const noDefect = told(`${headline} ${lost}`, last);
+  noDefect.paragraphs[1]!.sources = ["vastlopen", "groepen"];
+  assert.equal(cutSummary(noDefect, [{ n: 4, sentence: lost, noteNl: "Staat er niet." }], evaluation, report, STOPPING, OWN)!.paragraphs[1]!.textNl, `${headline} ${OWN.groups}`);
+
+  // A text that is full keeps the groups: they come on top of the words the writer has.
+  const full = told(`${headline} ${lost}`, last);
+  const words = (proposal: SummaryProposal): number => proposal.paragraphs.flatMap((paragraph) => paragraph.textNl.split(/\s+/)).length;
+  while (words(full) + 8 <= SUMMARY_WORDS_MAX) full.paragraphs[2]!.textNl += " Dat merken mensen die niet zien.";
+  assert.deepEqual(validateSummary(full, evaluation, report, STOPPING), []);
+  const fullCut = cutSummary(full, [{ n: 4, sentence: lost, noteNl: "Staat er niet." }], evaluation, report, STOPPING, { ...OWN, groups: `${OWN.groups.slice(0, -1)} en blijven ze dat ook na een tweede poging op een ander apparaat.` })!;
+  assert.ok(words(fullCut) > SUMMARY_WORDS_MAX);
+  assert.match(fullCut.paragraphs[1]!.textNl, /na een tweede poging/);
+  assert.match(validateSummary(fullCut, evaluation, report, STOPPING).join(" "), /woorden/, "the same words from the writer are too many");
+
+  // The next paragraph stays as it was: without "Daarna" this sentence would say that the field weighs most of all.
+  const counting = cutSummary(told(`${headline} ${lost} ${leaning}`, "Daarna weegt een zoekveld zonder naam het zwaarst voor mensen die niet zien."), [{ n: 4, sentence: lost, noteNl: "Staat er niet." }], evaluation, report, STOPPING, OWN)!;
+  assert.equal(counting.paragraphs[2]!.textNl, "Daarna weegt een zoekveld zonder naam het zwaarst voor mensen die niet zien.");
+
+  // A sentence that points at a part of itself stays.
+  const itself = "Een zoekveld zonder naam kost mensen die niet zien extra moeite, omdat ze daar niet horen wat ze zoeken.";
+  assert.ok(cutSummary(told(`${headline} ${lost} ${itself}`), [{ n: 4, sentence: lost, noteNl: "Staat er niet." }], evaluation, report, STOPPING, OWN)!.paragraphs[1]!.textNl.endsWith(itself));
+
+  // What a reader refused of loep's own text does not come back in the next round.
+  const again = cutSummary(cut, [{ n: 4, sentence: OWN.groups, noteNl: "Een groep te veel." }], evaluation, report, STOPPING, OWN)!;
+  assert.ok(!readingSentences(again).includes(OWN.groups));
+});
+
+test("the report names the groups that are stopped in one sentence, with the core task when there is one", () => {
+  const weighing = deriveReport(example()).weighing!;
+  assert.match(weighing.stoppedGroupsNl, /^Bij (?:de kerntaak .+|een of meer kerntaken|elke kerntaak) lopen mensen .+ vast\.$/);
+  const listed = weighing.stopped.flatMap((task) => task.causes.map((cause) => cause.whoNl.toLowerCase())).join(" ");
+  for (const group of weighing.stoppedGroupsNl.match(/mensen die [^,]+?(?=,| en mensen| vast)/g)!) assert.ok(listed.includes(group), group);
 });
 
 test("no summary is made of what is left when that does not pass the check, or when nothing changes", () => {
@@ -348,8 +404,8 @@ test("no summary is made of what is left when that does not pass the check, or w
   const report = summarySourceText(evaluation);
   const proposal = good();
   const all = readingSentences(proposal).map((_sentence, index) => index + 1);
-  assert.equal(cutSummary({ ...proposal, paragraphs: proposal.paragraphs.slice(0, 2) }, refute(proposal, 3, 4), evaluation, report, [], { ...OWN, stopped: "" }), null);
-  assert.equal(cutSummary(proposal, refute(proposal, ...all), evaluation, report, STOPPING, { outcome: "Alles is goed.", stopped: OWN.stopped }), null);
+  assert.equal(cutSummary({ ...proposal, paragraphs: proposal.paragraphs.slice(0, 2) }, refute(proposal, 3, 4), evaluation, report, [], { ...OWN, stopped: "", groups: "" }), null);
+  assert.equal(cutSummary(proposal, refute(proposal, ...all), evaluation, report, STOPPING, { ...OWN, outcome: "Alles is goed." }), null);
   // A reader who refuses what loep wrote itself does not start an endless round.
   const own = cutSummary(proposal, refute(proposal, 2), evaluation, report, STOPPING, OWN)!;
   assert.equal(cutSummary(own, refute(own, 2), evaluation, report, STOPPING, OWN), null);
@@ -403,7 +459,7 @@ test("the writer repairs once; after a second refusal summarize takes the senten
     const markdown = renderMarkdown(read());
     assert.ok(!markdown.includes(refusedSentence));
     assert.match(markdown, /Voor WCAG 2\.2 is het status C, omdat er nog criteria open staan\./);
-    assert.match(markdown, /Zinnen die de tweede lezer niet in het rapport terugvond, heeft loep weggelaten\./);
+    assert.match(markdown, /Zinnen die de tweede lezer niet in het rapport terugvond, heeft loep weggelaten, met de zin erachter als die ernaar verwees\./);
 
     // When loep's own words are refused too, no text is left: the summary stays out, and the line says so.
     const everything = (): number[] => readingSentences(standing()).map((_sentence, index) => index + 1);

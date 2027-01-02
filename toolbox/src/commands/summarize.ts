@@ -261,7 +261,7 @@ export async function summaryInto(runDir: string, evaluation: Evaluation): Promi
     evaluation.executiveSummary = { status: "stale", reason: "task" };
     return { ...none, summary: "stale", reason: "task" };
   }
-  if (validateSummary(proposal, evaluation, summarySourceText(evaluation), stoppingDefects(evaluation)).length > 0) {
+  if (validateSummary(proposal, evaluation, summarySourceText(evaluation), stoppingDefects(evaluation), ownGroups(evaluation)).length > 0) {
     evaluation.executiveSummary = { status: "stale", reason: "unchecked" };
     return { ...none, summary: "stale", reason: "unchecked" };
   }
@@ -305,6 +305,9 @@ async function refutedTexts(runDir: string, sourceSha256: string): Promise<numbe
   return new Set(readings.filter((reading) => reading?.reportSha256 === sourceSha256 && Array.isArray(reading.sentences) && reading.sentences.some((entry) => entry?.verdict === "niet-gedragen")).map((reading) => reading!.proposalSha256)).size;
 }
 
+/** What loep itself says about who is stopped at a core task; empty when nobody is. */
+const ownGroups = (evaluation: Evaluation): string => deriveReport(evaluation).weighing?.stoppedGroupsNl ?? "";
+
 /** What loep itself says about the outcome, for a summary that lost the sentence that said it. */
 function ownOutcome(evaluation: Evaluation): string {
   const status = summaryStatusOf(evaluation, "2.2");
@@ -319,7 +322,7 @@ async function cutRefuted(runDir: string, evaluation: Evaluation): Promise<numbe
   const proposal = await readJson<SummaryProposal>(join(runDir, PROPOSAL));
   const read = await standingReading(runDir, proposal, source);
   if (read.next !== null || read.problems.length > 0 || read.refuted.length === 0) return 0;
-  const cut = cutSummary(proposal, read.refuted, evaluation, source, stoppingDefects(evaluation), { outcome: ownOutcome(evaluation), stopped: deriveReport(evaluation).weighing?.headlineNl ?? "" });
+  const cut = cutSummary(proposal, read.refuted, evaluation, source, stoppingDefects(evaluation), { outcome: ownOutcome(evaluation), stopped: deriveReport(evaluation).weighing?.headlineNl ?? "", groups: ownGroups(evaluation) });
   if (!cut) return 0;
   await rename(join(runDir, PROPOSAL), join(await makeWorkDir(runDir, WORK), `samenvatting-${new Date().toISOString().replace(/[:.]/g, "-")}.json`));
   await writeJson(join(runDir, PROPOSAL), cut);
@@ -360,7 +363,7 @@ export async function checkSummary(runDir: string): Promise<string[]> {
   // A summary written from another report is not held to this one: the numbers may fit by chance, the rest was never read against it.
   if ((proposal as SummaryProposal | null)?.taskSha256 !== sha256(readTemplate("samenvat"))) return [`de samenvatting is geschreven met een andere versie van de opdracht dan die van nu. Draai eerst summarize: dat schrijft ${TASK} opnieuw. Lees die opdracht, schrijf de samenvatting ernaar en neem taskSha256 eruit over`];
   if ((proposal as SummaryProposal | null)?.reportSha256 !== sha256(source)) return [`de samenvatting is geschreven voor een ander rapport dan dat van nu. Lees ${SOURCE} opnieuw, schrijf de samenvatting opnieuw en neem reportSha256 over uit ${TASK}`];
-  const problems = validateSummary(proposal, evaluation, source, stoppingDefects(evaluation));
+  const problems = validateSummary(proposal, evaluation, source, stoppingDefects(evaluation), ownGroups(evaluation));
   if (problems.length > 0) return problems;
   const stamp = { sourceSha256: sha256(source), promptSha256: await taskSha256(runDir), proposalSha256: await sha256File(join(runDir, PROPOSAL)) };
   // A stamp that says the same already is left as it is: the file is under the seal of the run.

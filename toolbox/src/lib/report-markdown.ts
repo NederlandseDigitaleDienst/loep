@@ -231,7 +231,7 @@ export const REPORT_TEXT = {
     restsNoDefect: "Waar de status op rust",
     chapter: "De besluiten staan in het hoofdstuk",
   },
-  executiveCut: "Zinnen die de tweede lezer niet in het rapport terugvond, heeft loep weggelaten. Waar de uitkomst daardoor ontbrak, heeft loep die zelf in de samenvatting gezet. Daarna is de hele tekst opnieuw gelezen.",
+  executiveCut: "Zinnen die de tweede lezer niet in het rapport terugvond, heeft loep weggelaten, met de zin erachter als die ernaar verwees. Waar daardoor de uitkomst kon ontbreken of wie er vastloopt, heeft loep dat zelf in de samenvatting gezet. Daarna is de hele tekst opnieuw gelezen.",
   executiveAbsent: {
     unread: "Er is een samenvatting geschreven, maar de tweede lezer heeft niet elke zin naast het rapport gelegd. Daarom staat ze niet in dit rapport, en opent het met de uitkomst zoals loep die zelf opschrijft.",
     refuted: "Er is een samenvatting geschreven, maar de tweede lezer vond er iets in wat het rapport niet zegt. Daarom staat ze niet in dit rapport, en opent het met de uitkomst zoals loep die zelf opschrijft.",
@@ -554,6 +554,8 @@ export interface DefectWeighingDerived {
 export interface WeighingDerived {
   /** The answer before the account: at how many of the core tasks a group is stopped. */
   headlineNl: string;
+  /** Which groups are stopped at a core task, in one sentence; empty when none is. The report lists them per task; the summary says it once. */
+  stoppedGroupsNl: string;
   /** What a core task is, where the tasks come from, and what being stopped means. */
   introNl: string;
   /**
@@ -1386,6 +1388,7 @@ function deriveWeighing(evaluation: Evaluation): WeighingDerived | null {
   // A defect stops a group at a task when one of its findings says so: that finding names the task and says why it can not be finished.
   const stopping = (defect: Defect, task: string): ReportFinding[] =>
     [defect.mainFindingId, ...defect.findingIds.filter((id) => id !== defect.mainFindingId)].map((id) => findings.get(id)!).filter((finding) => finding.weighing?.task === task && finding.weighing.affected.some((entry) => entry.consequence === "cannot"));
+  const stoppedGroups = new Map<string, Set<AffectedGroup>>();
   const perTask = [{ id: TASK_ALL, nameNl: "Bij elke kerntaak" }, ...tasks].map((task) => {
     // The defects that stop the same groups share a paragraph. Each keeps the reason that was written for it, under the title of the finding that stops the group.
     const causes = new Map<string, { groups: AffectedGroup[]; defects: { id: string; titleNl: string; whyNl: string }[] }>();
@@ -1398,6 +1401,8 @@ function deriveWeighing(evaluation: Evaluation): WeighingDerived | null {
       cause.defects.push({ id: defect.id, titleNl: by.some((finding) => finding.id === defect.mainFindingId) ? defect.titleNl : by[0]!.titleNl, whyNl: closedSentence(by.map((finding) => finding.weighing!.blocksNl ?? "").find((text) => text !== "") ?? "") });
       causes.set(groups.join(" "), cause);
     }
+    const atTask = new Set([...[...causes.values()].flatMap((cause) => cause.groups), ...(record.together ?? []).filter((entry) => entry.task === task.id).map((entry) => entry.group)]);
+    if (atTask.size > 0) stoppedGroups.set(task.nameNl, atTask);
     const alone = [...causes.values()].map((cause) => {
       const shared = cause.defects.every((defect) => defect.whyNl === cause.defects[0]!.whyNl);
       return { whoNl: stoppedNl(cause.groups, false), whyNl: shared ? cause.defects[0]!.whyNl : "", together: false, defects: cause.defects.map((defect) => ({ ...defect, whyNl: shared ? "" : defect.whyNl })) };
@@ -1427,8 +1432,11 @@ function deriveWeighing(evaluation: Evaluation): WeighingDerived | null {
           : stoppedTasks === tasks.length
             ? `Bij ${tasks.length === 2 ? "beide" : `alle ${tasks.length}`} kerntaken loopt een groep bezoekers vast.`
             : `Bij ${stoppedTasks} van de ${tasks.length} kerntaken loopt een groep bezoekers vast.`;
+  const allStopped = new Set([...stoppedGroups.values()].flatMap((groups) => [...groups]));
+  const stoppedAt = stoppedGroups.size > 1 ? "Bij een of meer kerntaken" : everywhere ? "Bij elke kerntaak" : `Bij de kerntaak ${[...stoppedGroups.keys()][0]}`;
   return {
     headlineNl,
+    stoppedGroupsNl: allStopped.size === 0 ? "" : `${stoppedAt} lopen ${listNl(order.filter((group) => allStopped.has(group)).map((group) => groupLabelNl(group)))} vast.`,
     introNl: "Een kerntaak is iets waarvoor bezoekers naar de site komen. Het onderzoek heeft de kerntaken uit de site afgeleid. Vastlopen betekent dat een groep iets niet kan wat voor de taak nodig is.",
     // What stops the most stands first; the order of the tasks themselves breaks a tie.
     stopped: perTask
