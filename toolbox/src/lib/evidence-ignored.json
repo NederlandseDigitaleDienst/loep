@@ -455,6 +455,22 @@
     "issue": 854,
     "why": "DETAIL"
   },
+  "pages/*/facts.json:series[].cards[].ax": {
+    "children": [
+      "name",
+      "role"
+    ],
+    "note": "only a part that the browser passes on to assistive technology has its role and name in the row; of another the row says that it has none",
+    "why": "SOMETIMES"
+  },
+  "pages/*/facts.json:series[].wrappers[].ax": {
+    "children": [
+      "name",
+      "role"
+    ],
+    "note": "only a part that the browser passes on to assistive technology has its role and name in the row; of another the row says that it has none",
+    "why": "SOMETIMES"
+  },
   "pages/*/facts.json:structure.boldLeads[].kind": {
     "issue": 854,
     "why": "DERIVED"
@@ -2221,22 +2237,16 @@
   },
   "site-states/*/facts.json:series": {
     "children": [
-      "[].cardCount",
       "[].cards[].ax.description",
-      "[].cards[].ax.properties",
-      "[].cards[].inView",
       "[].cards[].inside[].path",
       "[].cards[].inside[].ref",
       "[].cards[].path",
       "[].cards[].ref",
-      "[].dotCount",
       "[].dots[].ax.description",
       "[].dots[].ax.properties",
       "[].dots[].path",
       "[].dots[].ref",
-      "[].foundBy",
       "[].next[].ax.description",
-      "[].next[].ax.properties",
       "[].next[].path",
       "[].next[].ref",
       "[].others[].ax.description",
@@ -2244,16 +2254,30 @@
       "[].others[].path",
       "[].others[].ref",
       "[].previous[].ax.description",
-      "[].previous[].ax.properties",
       "[].previous[].path",
       "[].previous[].ref",
       "[].wrappers[].ax.description",
-      "[].wrappers[].ax.properties",
       "[].wrappers[].path",
       "[].wrappers[].ref"
     ],
     "issue": 854,
     "why": "STATE_FACTS"
+  },
+  "site-states/*/facts.json:series[].cards[].ax": {
+    "children": [
+      "name",
+      "role"
+    ],
+    "note": "only a part that the browser passes on to assistive technology has its role and name in the row; of another the row says that it has none",
+    "why": "SOMETIMES"
+  },
+  "site-states/*/facts.json:series[].wrappers[].ax": {
+    "children": [
+      "name",
+      "role"
+    ],
+    "note": "only a part that the browser passes on to assistive technology has its role and name in the row; of another the row says that it has none",
+    "why": "SOMETIMES"
   },
   "site-states/*/facts.json:structure.boldLeads[].kind": {
     "issue": 854,
@@ -2363,7 +2387,7 @@
     "issue": 854,
     "why": "DETAIL"
   },
-  "site-states/*/order.json:behindNarrow": {
+  "site-states/*/order.json:behindNarrow.behind": {
     "children": [
       "amongLayer",
       "ariaModal",
@@ -2378,15 +2402,15 @@
     ],
     "why": "SOMETIMES"
   },
-  "site-states/*/order.json:behindNarrow.button.path": {
+  "site-states/*/order.json:behindNarrow.behind.button.path": {
     "issue": 854,
     "why": "DETAIL"
   },
-  "site-states/*/order.json:behindNarrow.examples[].path": {
+  "site-states/*/order.json:behindNarrow.behind.examples[].path": {
     "issue": 854,
     "why": "DETAIL"
   },
-  "site-states/*/order.json:behindNarrow.layer.role": {
+  "site-states/*/order.json:behindNarrow.behind.layer.role": {
     "issue": 854,
     "why": "DETAIL"
   },
@@ -2687,7 +2711,6 @@
   "site-states/*/timelimits-after-submit.json:": {
     "children": [
       "action",
-      "messages",
       "navigated",
       "probe",
       "startedAfterSubmit",
