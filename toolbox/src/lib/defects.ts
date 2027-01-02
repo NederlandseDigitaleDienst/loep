@@ -10,7 +10,7 @@ import { compareCriterionIds } from "./wcag.ts";
  * are never removed or rewritten here: the outcome per criterion stays what it was.
  */
 
-export const MERGE_RULES_VERSION = 3;
+export const MERGE_RULES_VERSION = 4;
 
 export type MergeBasis = "duplicate" | "measurement" | "cause" | "element" | "component" | "proposal";
 
@@ -428,6 +428,8 @@ function sameElement(a: Member, b: Member): number | null {
 function sameMeasurement(a: Member, b: Member): boolean {
   if (!COLOUR_CRITERIA.has(a.finding.criterion) || !COLOUR_CRITERIA.has(b.finding.criterion)) return false;
   if (![...a.colours].some((colour) => b.colours.has(colour))) return false;
+  // Both name what was measured on what, and not the same: pale text and a pale border on one white page share the white.
+  if (a.pairs.size > 0 && b.pairs.size > 0 && ![...a.pairs].some((pair) => b.pairs.has(pair))) return false;
   const theirs = new Set(observedKeys(b));
   return observedKeys(a).some((key) => theirs.has(key));
 }
@@ -467,6 +469,72 @@ function sameCause(a: Member, b: Member): boolean {
 function isDuplicate(a: Member, b: Member): boolean {
   const places = (entry: Member): string => entry.targets.map((target) => `${target.pages.join()}:${target.keys.join("|")}`).join("\n");
   return a.finding.criterion === b.finding.criterion && withoutMeasuredIn(a.finding.titleNl) === withoutMeasuredIn(b.finding.titleNl) && places(a) === places(b);
+}
+
+/**
+ * Criteria that one repair settles when they fail on the same element. Two findings about one
+ * element are not yet one defect: a field can miss its label, its `autocomplete` and a message
+ * for a wrong date, and that is three things to do. Only pairs of which the one names the cause
+ * of the other are here:
+ *
+ * - the name, the role and the label of a control, and a control that is not one in code and so
+ *   does not work with the keyboard;
+ * - a control that only reacts to one gesture, or that throws the focus away;
+ * - a focused element hidden behind something else, whose focus is then not visible either;
+ * - text set as an image, and text that does not fit when the window is narrow or the text large;
+ * - what a film only shows: 1.2.3 and 1.2.5 ask for the same description.
+ *
+ * A pair that is not here may still be one defect. Then the code of the repair shows it, or the
+ * findings stay apart: a defect reported twice costs a few lines, one hidden in another is lost.
+ */
+const ONE_REPAIR = new Set(
+  [
+    ["4.1.2", "1.1.1", "1.3.1", "2.1.1", "2.4.4", "2.5.3", "3.3.2"],
+    ["3.3.2", "1.3.1"],
+    ["2.4.4", "1.1.1", "2.5.3"],
+    ["1.1.1", "2.5.3"],
+    ["2.1.1", "2.5.1", "2.5.2", "2.5.7", "3.2.1"],
+    ["2.5.1", "2.5.7"],
+    ["2.4.11", "2.4.7"],
+    ["1.4.5", "1.1.1", "1.4.4", "1.4.10", "1.4.12"],
+    ["1.4.10", "1.4.4", "1.4.12"],
+    ["1.4.4", "1.4.12"],
+    ["1.2.3", "1.2.5"],
+  ].flatMap(([cause, ...others]) => others.flatMap((other) => [`${cause}+${other}`, `${other}+${cause}`])),
+);
+
+/** A 4.1.2 finding about nothing but a state, such as a missing `aria-invalid`: a name or a label does not repair that. */
+const aboutStateOnly = ({ finding }: Member): boolean => finding.criterion === "4.1.2" && /\baria-(?:invalid|expanded|checked|selected|pressed|current)\b/i.test(finding.fixNl) && !/naam|namen|label|\brol(?:len)?\b|\brole\b|\bmaak\b|\bgebruik\b|\bvervang|\bechte?\b/i.test(finding.fixNl);
+
+/** Letters and digits only, so code matches with other quotes, other spacing or without its backticks. */
+const bare = (text: string): string => ` ${text.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).join(" ")} `;
+const isSelector = (code: string): boolean => /^[#.]/.test(code) || / > /.test(code);
+/** The code a repair names, such as `autocomplete="email"`, without the selectors. */
+const repairCodeOf = (fix: string): string[] => [...new Set([...fix.matchAll(/`([^`]+)`/g)].map((match) => match[1]!.trim()))].filter((code) => bare(code).trim() !== "" && !isSelector(code));
+
+/**
+ * The one repair is part of the other: all code it names stands in the other one too, as in
+ * "zet autocomplete op current-password" and "sta plakken toe en zet autocomplete op
+ * current-password". One attribute without a value proves too little: every repair of a message
+ * names `aria-describedby`. So the code has a value, or there are two of them.
+ */
+function repairWithin(part: Member, whole: Member): boolean {
+  const repairCode = repairCodeOf(part.finding.fixNl);
+  if (repairCode.length < 2 && !repairCode.some((code) => /[=(]/.test(code))) return false;
+  const text = bare(whole.finding.fixNl);
+  return repairCode.every((code) => text.includes(bare(code)));
+}
+
+/** Decided by what was measured: no look at the criteria or the repair is needed. */
+const sameForSure = (a: Member, b: Member): boolean => isDuplicate(a, b) || sameMeasurement(a, b) || sameCause(a, b);
+
+/** Two findings about the same element that one repair settles. */
+function sameRepair(a: Member, b: Member): boolean {
+  if (sameForSure(a, b)) return true;
+  // One judge wrote both and kept them apart.
+  if (a.finding.criterion === b.finding.criterion || !sameKind(a, b)) return false;
+  if (repairWithin(a, b) || repairWithin(b, a)) return true;
+  return ONE_REPAIR.has(`${a.finding.criterion}+${b.finding.criterion}`) && !aboutStateOnly(a) && !aboutStateOnly(b);
 }
 
 /** A selector that fixes one spot in the page: an id, or a chain that starts at one. Only these can show that two places differ. */
@@ -553,6 +621,31 @@ function groupProblems(members: Member[]): string[] {
   // Reported against the finding that comes closest to holding the defect, so the message names what has to go.
   const best = candidates.sort((a, b) => a.problems.length - b.problems.length)[0]!;
   return best.problems.length === 0 ? [] : [`no finding holds this defect together; closest is ${best.holder.finding.id}: ${best.problems.join("; ")}`];
+}
+
+/**
+ * The main finding is at every place the other one names, or both are about the same component in the same
+ * words. Otherwise what is wrong at the other places would be hidden: "the cards, the tabs and the gallery do
+ * not work with the keyboard" does not fit under "the cards are not links".
+ */
+function reaches(main: Member, other: Member): boolean {
+  if (main.component !== null && main.component === other.component) return true;
+  const named = namedBy(other, main);
+  const near = (target: Target): boolean => main.targets.some((mine) => !mine.prose && mine.pages.some((page) => target.pages.includes(page)) && mine.keys.some((key) => target.keys.some((candidate) => related(key, candidate))));
+  return other.targets.every((target) => target.prose || named.includes(target) || near(target));
+}
+
+/**
+ * Whether the finding that names the defect speaks for all of them. The report shows its title
+ * and its repair first, so a finding that it does not settle would be hidden. Two findings of one
+ * criterion, which their judge kept apart, only meet under a main finding that names the places of both.
+ */
+function mainSpeaksForAll(members: Member[], index: PageIndex): boolean {
+  const { mainFindingId } = buildDefect(members, [], index);
+  const main = members.find((entry) => entry.finding.id === mainFindingId)!;
+  const others = members.filter((entry) => entry !== main);
+  if (!others.every((entry) => sameForSure(main, entry) || (sameRepair(main, entry) && reaches(main, entry)))) return false;
+  return others.every((a) => others.every((b) => a === b || a.finding.criterion !== b.finding.criterion || isDuplicate(a, b) || (coverage(a, main) === 1 && coverage(b, main) === 1)));
 }
 
 // ---------------------------------------------------------------- main criterion
@@ -672,8 +765,8 @@ const sortDefects = (defects: Defect[]): Defect[] => defects.sort((a, b) => comp
 
 /**
  * The deterministic step. Pairs of findings are joined by the strongest rule first; a pair
- * is only joined when the defect that results still has a page all its findings share and
- * no two findings in it point at demonstrably different places.
+ * is only joined when one repair settles both, and when the defect that results still has one
+ * place (see `groupProblems`) and a main finding that speaks for all the others.
  */
 export function mergeFindings(evaluation: Evaluation): Defect[] {
   const index = pageIndex(evaluation);
@@ -688,7 +781,7 @@ export function mergeFindings(evaluation: Evaluation): Defect[] {
       // Decided by what was measured, before anything that depends on how a judge named or listed things.
       else if (sameMeasurement(left, right)) pairs.push({ a, b, basis: "measurement", score: 2.5 });
       else if (sameCause(left, right)) pairs.push({ a, b, basis: "cause", score: 2.4 });
-      else if (!sameKind(left, right)) continue;
+      else if (!sameRepair(left, right)) continue;
       else if (element !== null) pairs.push({ a, b, basis: "element", score: 2 + element });
       // The same named component on the same pages, with at least one element in common. The name alone
       // is not enough: headings and contrast in "zoekresultaten" are two things to repair.
@@ -699,7 +792,7 @@ export function mergeFindings(evaluation: Evaluation): Defect[] {
   // separate findings belong to the broad one when each names nothing outside it and together they
   // name more than half of it.
   for (const [b, broad] of members.entries()) {
-    const inside = members.map((entry, a) => ({ entry, a })).filter(({ entry, a }) => a !== b && entry.finding.criterion !== broad.finding.criterion && sameKind(entry, broad) && sharesPage(entry, broad) && coverage(entry, broad) === 1);
+    const inside = members.map((entry, a) => ({ entry, a })).filter(({ entry, a }) => a !== b && sameRepair(entry, broad) && sharesPage(entry, broad) && coverage(entry, broad) === 1);
     for (const criterion of new Set(inside.map(({ entry }) => entry.finding.criterion))) {
       const parts = inside.filter(({ entry }) => entry.finding.criterion === criterion);
       const named = new Set(parts.flatMap(({ entry }) => namedBy(broad, entry)));
@@ -715,7 +808,7 @@ export function mergeFindings(evaluation: Evaluation): Defect[] {
     const [left, right] = [cluster[pair.a]!, cluster[pair.b]!];
     if (left === right) continue;
     const joined = members.filter((_entry, index) => cluster[index] === left || cluster[index] === right);
-    if (groupProblems(joined).length > 0) continue;
+    if (groupProblems(joined).length > 0 || !mainSpeaksForAll(joined, index)) continue;
     const [keep, drop] = [Math.min(left, right), Math.max(left, right)];
     for (const [index, value] of cluster.entries()) if (value === drop) cluster[index] = keep;
     basis.set(keep, new Set([...(basis.get(left) ?? []), ...(basis.get(right) ?? []), pair.basis]));
