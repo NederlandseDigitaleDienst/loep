@@ -84,7 +84,7 @@ test("the same contrast failure in the light and the dark scheme is one defect",
   assert.deepEqual(joined.alsoCriteria, []);
 });
 
-test("one element reported under five criteria is one defect, filed under the criterion about the cause", () => {
+test("one element reported under four criteria is one defect, filed under the criterion about the cause", () => {
   const each = ["#choice_6_5_1", "#choice_6_5_2", "#choice_6_5_3"];
   const evaluation = evaluationWith({
     "1.3.1": [{ where: "#choice_6_5_1 tot en met #choice_6_5_3", severity: "hoog", owner: "content" }],
@@ -94,13 +94,14 @@ test("one element reported under five criteria is one defect, filed under the cr
     "4.1.2": [{ where: "input#choice_6_5_1 tot en met #choice_6_5_3", titleNl: "Aankruisvakjes bestaan niet voor hulpsoftware", component: "aanmeldformulier" }, { where: "#search", titleNl: "Zoekveld heeft geen naam" }],
   });
   const defects = mergeFindings(evaluation);
-  assert.equal(defects.length, 2);
-  const defect = defects.find((entry) => entry.findingIds.length === 5)!;
+  // Which autocomplete a field needs is another repair than what it is called.
+  assert.deepEqual(groups(evaluation), [["T-1.3.1-1", "T-2.1.1-1", "T-2.5.3-1", "T-4.1.2-1"], ["T-1.3.5-1"], ["T-4.1.2-2"]]);
+  const defect = defects.find((entry) => entry.findingIds.length === 4)!;
   assert.equal(defect.mainCriterion, "4.1.2");
   assert.equal(defect.mainFindingId, "T-4.1.2-1");
   assert.equal(defect.titleNl, "Aankruisvakjes bestaan niet voor hulpsoftware");
-  assert.deepEqual(defect.alsoCriteria, ["1.3.1", "1.3.5", "2.1.1", "2.5.3"]);
-  assert.deepEqual(defect.findingIds, ["T-4.1.2-1", "T-1.3.1-1", "T-1.3.5-1", "T-2.1.1-1", "T-2.5.3-1"]);
+  assert.deepEqual(defect.alsoCriteria, ["1.3.1", "2.1.1", "2.5.3"]);
+  assert.deepEqual(defect.findingIds, ["T-4.1.2-1", "T-1.3.1-1", "T-2.1.1-1", "T-2.5.3-1"]);
   assert.equal(defect.severity, "hoog", "the highest severity among its findings");
   assert.equal(defect.owner, "techniek", "the owner of the main finding");
   assert.equal(defect.component, "aanmeldformulier");
@@ -143,22 +144,22 @@ test("findings at different places stay different defects", () => {
 test("contrast on an element is its own defect, apart from what else is wrong with the element", () => {
   const evaluation = evaluationWith({
     "3.3.2": [{ where: "#input_1_1 in formulier #gform_1", titleNl: "Veld heeft alleen een voorbeeldtekst" }],
-    "1.3.5": [{ where: "#input_1_1" }],
+    "4.1.2": [{ where: "#input_1_1" }],
     "1.4.3": [{ where: "#input_1_1", titleNl: "Voorbeeldtekst is te licht" }],
     "1.4.11": [{ where: "#input_1_1, in de groene balk", titleNl: "Veld valt weg tegen de balk" }],
   });
-  assert.deepEqual(groups(evaluation), [["T-1.3.5-1", "T-3.3.2-1"], ["T-1.4.11-1", "T-1.4.3-1"]]);
+  assert.deepEqual(groups(evaluation), [["T-1.4.11-1"], ["T-1.4.3-1"], ["T-3.3.2-1", "T-4.1.2-1"]]);
 });
 
 test("a frame is not an element two findings can meet in, and a defect's pages are those its findings point at", () => {
   const evaluation = evaluationWith({
     "4.1.2": [{ titleNl: "Videovenster zonder naam", where: "iframe#player (player.vimeo.com/video/1)", page: "P03" }],
     "2.1.4": [{ titleNl: "Video heeft sneltoetsen van één teken", where: "ingesloten venster (iframe#player) met adres https://player.vimeo.com/video/1", page: "P03" }],
-    "2.4.3": [{ where: "#menu > a", page: "P01", pagesAffected: "7 van 8 (P01 tot en met P07; P08 is een niet geladen ingesloten video)" }],
+    "2.4.11": [{ where: "#menu > a", page: "P01", pagesAffected: "7 van 8 (P01 tot en met P07; P08 is een niet geladen ingesloten video)" }],
     "2.4.7": [{ where: "#menu > a", page: "P02", pagesAffected: "7 van 8 (P01 tot en met P07)" }],
   });
   const defects = mergeFindings(evaluation);
-  assert.deepEqual(groups(evaluation), [["T-2.1.4-1"], ["T-2.4.3-1", "T-2.4.7-1"], ["T-4.1.2-1"]]);
+  assert.deepEqual(groups(evaluation), [["T-2.1.4-1"], ["T-2.4.11-1", "T-2.4.7-1"], ["T-4.1.2-1"]]);
   const menu = defects.find((defect) => defect.findingIds.length === 2)!;
   assert.deepEqual(menu.pages, ["P01", "P02"], "not the pages the free text mentions");
   assert.equal(menu.morePages, true);
@@ -169,12 +170,60 @@ test("a frame is not an element two findings can meet in, and a defect's pages a
 
 test("the same named component on the same pages is one defect when the findings share an element", () => {
   const evaluation = evaluationWith({
-    "1.1.1": [{ component: "Videoblok", where: ["div.icon-play.video-play-btn (#page > section:nth-of-type(2) > div:nth-of-type(3) > div)", "div.icon-play.youtube-play-btn, tweede video", "het pictogram ernaast"] }],
+    "4.1.2": [{ component: "Videoblok", where: ["div.icon-play.video-play-btn (#page > section:nth-of-type(2) > div:nth-of-type(3) > div)", "div.icon-play.youtube-play-btn, tweede video", "het pictogram ernaast"] }],
     "2.1.1": [{ component: "videoblok", where: ["#page > section:nth-of-type(2) > div:nth-of-type(3) > div (div.video-play-btn)", "#page > section:nth-of-type(2) > div:nth-of-type(5) > div", "de sluitknop", "de volumeknop"] }],
   });
   const [defect, ...rest] = mergeFindings(evaluation);
   assert.equal(rest.length, 0);
   assert.deepEqual(defect!.mergedBy, ["component"]);
+});
+
+test("different things wrong with one form are different defects", () => {
+  // As the judges of the test site wrote them: all about the same fields, each with a repair of its own.
+  const form = (where: string[], fixNl: string): Draft => ({ component: "contactformulier", page: "P03", where, fixNl });
+  const evaluation = evaluationWith({
+    "1.3.3": [form(["#uitleg", "#verstuur", "#naam"], "Noem de knop bij zijn naam.")],
+    "1.3.5": [form(["#naam", "#email", "#telefoon"], 'Zet `autocomplete="name"`, `autocomplete="email"` en `autocomplete="tel"` op de velden.')],
+    "2.4.3": [form(["#naam", "#email", "#telefoon"], "Haal de positieve tabindex weg.")],
+    "3.3.1": [form(["#verstuur", "#naam"], "Zet bij elk fout veld een tekst en koppel die met `aria-describedby` aan het veld.")],
+    "3.3.2": [form(["#email", "#telefoon"], "Zet een zichtbaar label bij elk veld.")],
+    "3.3.3": [form(["#datum", "#verstuur"], "Noem in de melding de verwachte datumvorm.")],
+    "4.1.2": [form(["#email", "#telefoon"], 'Zet `aria-invalid="true"` op de foute velden en koppel de fouttekst met `aria-describedby`.')],
+    "4.1.3": [form(["#verstuur", "#datum"], 'Zet de melding in een gebied met `role="alert"`.')],
+  });
+  assert.equal(mergeFindings(evaluation).length, 8);
+  // With a field that has no name in code either, the label settles both.
+  evaluation.criteria.find((criterion) => criterion.id === "4.1.2")!.findings[0]!.fixNl = "Geef elk veld een naam met een gekoppeld label.";
+  assert.deepEqual(mergeFindings(evaluation).filter((defect) => defect.findingIds.length > 1).map((defect) => defect.findingIds), [["T-3.3.2-1", "T-4.1.2-1"]]);
+});
+
+test("the code a repair names shows that it settles another finding about the same element", () => {
+  const fixes = (autocomplete: string, paste: string): number => mergeFindings(evaluationWith({ "1.3.5": [{ where: "#wachtwoord", fixNl: autocomplete }], "3.3.8": [{ where: "#wachtwoord", fixNl: paste }] })).length;
+  const autocomplete = 'Zet op `#wachtwoord` `autocomplete="current-password"`.';
+  assert.equal(fixes(autocomplete, "Haal `onpaste` weg en zet autocomplete='current-password' op het veld."), 1);
+  assert.equal(fixes(autocomplete, "Haal `onpaste` weg, zodat plakken werkt."), 2);
+  // One attribute without a value is in many repairs; the element itself is no repair.
+  assert.equal(fixes("Gebruik `autocomplete`.", "Haal `onpaste` weg en gebruik `autocomplete`."), 2);
+  assert.equal(fixes("Herstel `#wachtwoord`.", "Haal `onpaste` weg van `#wachtwoord`."), 2);
+});
+
+test("a finding is not hidden under a main finding that does not reach its places or its repair", () => {
+  // The keyboard finding is also about the tabs, so it does not go under "the card is no link".
+  const cards = (where: string[]): string[][] => groups(evaluationWith({ "4.1.2": [{ where: ["#kaart-1", "#kaart-2"] }], "2.1.1": [{ where }] }));
+  assert.equal(cards(["#kaart-1", "#kaart-2"]).length, 1);
+  assert.equal(cards(["#kaart-1", "#kaart-2", "#tabs"]).length, 2);
+  // The role settles the keyboard and the keyboard settles the drag, but the finding that names the defect does not settle the announcement.
+  const gallery = evaluationWith({ "2.1.1": [{ where: "#galerij" }], "2.5.1": [{ where: "#galerij" }], "4.1.3": [{ where: "#galerij" }] });
+  assert.deepEqual(groups(gallery), [["T-2.1.1-1", "T-2.5.1-1"], ["T-4.1.3-1"]]);
+  // Two findings of one criterion were kept apart by their judge.
+  assert.equal(mergeFindings(evaluationWith({ "1.4.1": [{ where: "#naam", titleNl: "Fout alleen met een rode rand" }, { where: "#naam", titleNl: "Verplicht alleen met een rood label" }] })).length, 2);
+});
+
+test("two colours on one background are two measurements", () => {
+  const draft = (observedNl: string): Draft => ({ where: "het zoekveld", observedNl, targets: [{ page: "P01", path: ["#search"], state: null }] });
+  const count = (text: string, border: string): number => mergeFindings(evaluationWith({ "1.4.3": [draft(text)], "1.4.11": [draft(border)] })).length;
+  assert.equal(count("De tekst is #949494 op #ffffff.", "De rand is #cccccc op #ffffff."), 2);
+  assert.equal(count("De tekst is #949494 op #ffffff.", "De rand is #949494 op #ffffff."), 1);
 });
 
 test("a finding per element belongs to the finding that names all of them", () => {
@@ -253,16 +302,16 @@ test("three findings with the same measured pair of colours at one element are o
 });
 
 test("the same input gives the same defects, and a defect keeps its identifier across evaluations", () => {
-  const build = (extra: Draft[] = []): Evaluation => evaluationWith({ "1.3.1": [{ where: "#search" }], "3.3.2": [{ where: "#search" }, ...extra], "4.1.2": [{ where: "#search" }, { where: "#menu > button" }], "2.4.7": [{ where: "#footer > a" }] });
+  const build = (extra: Draft[] = []): Evaluation => evaluationWith({ "1.3.1": [{ where: "#search" }], "3.3.2": [{ where: "#search" }], "4.1.2": [{ where: "#menu > button" }, ...extra], "2.4.7": [{ where: "#footer > a" }] });
   const first = mergeFindings(build());
   assert.equal(canonicalJson(mergeFindings(build())), canonicalJson(first));
   assert.equal(new Set(first.map((defect) => defect.id)).size, first.length);
   for (const defect of first) assert.match(defect.id, /^T-G-[0-9a-f]{4}$/);
 
   // A defect that gains a finding is still the same defect.
-  const grown = mergeFindings(build([{ where: "#search", titleNl: "Niet te zien dat het veld verplicht is" }]));
-  const search = (defects: typeof first) => defects.find((defect) => defect.findingIds.includes("T-4.1.2-1"))!;
-  assert.equal(search(grown).findingIds.length, 4);
+  const grown = mergeFindings(build([{ where: "#search", titleNl: "Het veld heeft geen naam" }]));
+  const search = (defects: typeof first) => defects.find((defect) => defect.findingIds.includes("T-3.3.2-1"))!;
+  assert.equal(search(grown).findingIds.length, 3);
   assert.equal(search(grown).id, search(first).id);
 
   // After a re-evaluation the identifier is carried by the findings the defect holds, like finding identifiers are.
@@ -362,7 +411,7 @@ test("the merge step runs without the proposal, applies a validated one, and dro
   const first = await merge(dir);
   assert.deepEqual({ findings: first.findings, criteria: first.criteria, byRules: first.byRules, defects: first.defects, proposal: first.proposal }, { findings: 6, criteria: 5, byRules: 5, defects: 5, proposal: "not-run" });
   const written = await readJson<Evaluation>(path);
-  assert.deepEqual(written.merge, { rulesVersion: 3, proposal: { status: "not-run" } });
+  assert.deepEqual(written.merge, { rulesVersion: 4, proposal: { status: "not-run" } });
   assert.equal(canonicalJson(written.criteria), canonicalJson(JSON.parse(canonicalJson(evaluation)).criteria), "the findings are untouched");
   const task = await readJson<{ defects: unknown[] }>(join(dir, "tasks", "samenvoeg", "invoer.json"));
   assert.equal(task.defects.length, 5);
