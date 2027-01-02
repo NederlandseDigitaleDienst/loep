@@ -11,7 +11,9 @@ import { createHash, createHmac } from "node:crypto";
 import { ESTABLISHED_BY_NL, TRIAL_NAME } from "./evaluation.ts";
 
 export { TRIAL_NAME };
-import { fixtureAt } from "./fixtures.ts";
+import { USAGE_ROLES, usagePerRole, type AgentUse, type RoleUsage } from "./agent-usage.ts";
+import { builtInProblems, type BuiltIn } from "./built-in.ts";
+import { isTestSite } from "./fixtures.ts";
 import { lossSeen, type QuickComparison, type QuickSummary } from "./quick.ts";
 import { RULINGS, type FieldRun, type Ruling } from "./rule-register.ts";
 import { openPoint } from "./verdict.ts";
@@ -64,10 +66,15 @@ export interface RunSheet {
   toolbox: { version: string | null };
   browser: string | null;
   engines: Record<string, string>;
-  /** Model ids as the agents gave them, reduced to the id. */
+  /** Model ids, reduced to the id: from the harness, and from the agents for a role it kept nothing of. */
   models: string[];
-  /** Per role which model how many agents said they ran on; `notGiven` counts the agents that said nothing. */
-  modelsPerRole: { role: string; model: string; agents: number }[];
+  /**
+   * Per role which model how many agents ran on. `harness`: loep started them on it, or the program named it. `agents`:
+   * what they said themselves, in a run from before loep kept it; `notGiven` counts the agents that said nothing.
+   */
+  modelsPerRole: { role: string; model: string; agents: number; from: "harness" | "agents" }[];
+  /** Per role and model what the agents used. Null for a run from before loep kept a log per agent. */
+  usage: RoleUsage[] | null;
   /** Whether the evaluation follows up on an earlier one of the same site. */
   followsUp: boolean;
   purpose: string | null;
@@ -76,6 +83,8 @@ export interface RunSheet {
   size: { pages: number; pageTypes: number; population: string | null; documents: number; frames: number };
   /** `findings` is a range: 0, 1, 2-5 or 6+. */
   criteria: { id: string; outcome: string; basis: string | null; agreement: string | null; establishedBy: string | null; rounds: { a: string | null; b: string | null; final: string | null }; findings: string; open: Record<string, number> }[];
+  /** On a test site of a measurement: per built-in defect, by its name in the key, whether the run found it. Null for any other site. */
+  builtIn: BuiltIn | null;
   /** What a judge ruled where it named a rule of an engine. */
   rulings: ({ rule: string; criterion: string } & Record<Ruling, number>)[];
   /**
@@ -146,6 +155,10 @@ export interface SheetSource {
   sweepPages: { page: string; results: { engine?: string; rule?: string; outcome?: string; nodeCount?: number }[] }[];
   /** The steps of the manifest. */
   steps: { command?: string; seconds?: number; at?: string }[];
+  /** The agents as loep kept them (agent-usage.ts). */
+  agentUses?: readonly AgentUse[] | undefined;
+  /** The run next to the key of its test site (built-in.ts). */
+  builtIn?: BuiltIn | null | undefined;
   /** The start address of the run, from its inventory. */
   baseUrl?: string | undefined;
   /** What tells this run from another run of the same site: the seed of its manifest, or the hash of its inventory. */
@@ -190,6 +203,15 @@ export function modelId(text: string): string | null {
   const tokens = text.match(/[a-z][a-z0-9.]*(?:-[a-z0-9.]+)+/gi) ?? [];
   const id = tokens.find((token) => /\d/.test(token))?.toLowerCase().replace(/\.+$/, "");
   return id && /^[a-z0-9.-]{3,60}$/.test(id) ? id : null;
+}
+
+/** Names of models without a version in them, that loep was measured on: words loep knows, not text somebody gave. */
+const KNOWN_MODELS = ["vlam-code-vast"];
+
+/** The model loep started an agent on, as a sheet may hold it: without the provider, a name a person chose. `other` when it is no id. */
+export function startedModel(name: string): string {
+  const model = name.slice(name.lastIndexOf("/") + 1).toLowerCase();
+  return KNOWN_MODELS.includes(model) ? model : (modelId(model) ?? "other");
 }
 
 /**
@@ -276,20 +298,23 @@ export function buildSheet(source: SheetSource, key: string): RunSheet {
     const command = safeWord(step.command, /^[a-z-]{1,40}$/);
     if (command && typeof step.seconds === "number") seconds[command] = (seconds[command] ?? 0) + step.seconds;
   }
-  const models = new Set<string>();
-  for (const role of evaluation.judgment?.models ?? []) for (const entry of role.models ?? []) if (entry.model && modelId(entry.model)) models.add(modelId(entry.model)!);
-  const perRole: RunSheet["modelsPerRole"] = [];
+  const usage = usagePerRole(source.agentUses ?? [], startedModel);
+  // What loep started an agent on goes before what the agent said: that cannot be checked, and is often wrong or missing.
+  const perRole: RunSheet["modelsPerRole"] = usage.filter((row) => row.agents > 0).map(({ role, model, agents }) => ({ role, model, agents, from: "harness" }));
+  const models = new Set(usage.map((row) => row.model).filter((model) => model !== "other"));
+  const kept = new Set<string>(usage.map((row) => row.role));
   for (const role of evaluation.judgment?.models ?? []) {
     const name = safeWord(role.role, /^[a-z-]{1,40}$/);
-    if (!name) continue;
+    if (!name || kept.has(name)) continue;
     const agents = new Map<string, number>();
     for (const entry of role.models ?? []) {
       // An agent that named its model in words without an id still ran: it counts, under "other".
       const id = (entry.model ? modelId(entry.model) : null) ?? "other";
+      if (id !== "other") models.add(id);
       agents.set(id, (agents.get(id) ?? 0) + (entry.agents ?? 1));
     }
-    for (const [model, count] of [...agents].sort(([a], [b]) => a.localeCompare(b))) perRole.push({ role: name, model, agents: count });
-    if ((role.notGiven ?? 0) > 0) perRole.push({ role: name, model: "notGiven", agents: role.notGiven! });
+    for (const [model, count] of [...agents].sort(([a], [b]) => a.localeCompare(b))) perRole.push({ role: name, model, agents: count, from: "agents" });
+    if ((role.notGiven ?? 0) > 0) perRole.push({ role: name, model: "notGiven", agents: role.notGiven!, from: "agents" });
   }
   const collected = source.collectPages;
   const quick = source.quick ? quickPart(source.quick.summary, source.quick.comparison) : null;
@@ -298,7 +323,7 @@ export function buildSheet(source: SheetSource, key: string): RunSheet {
   const byRule = <T extends { rule: string }>(a: T, b: T): number => a.rule.localeCompare(b.rule, "en", { numeric: true });
   const trialName = safeWord(source.trial ?? evaluation.trial, TRIAL_NAME);
   // A test site is known by its address, or by the key `evaluate` laid next to the run. Never by the name of a folder.
-  const testsite = evaluation.keyCheck != null || fixtureAt(source.baseUrl ?? evaluation.site?.baseUrl ?? source.quick?.summary.site) !== null;
+  const testsite = evaluation.keyCheck != null || isTestSite(source.baseUrl ?? evaluation.site?.baseUrl ?? source.quick?.summary.site);
 
   return {
     schema: SHEET_SCHEMA,
@@ -318,6 +343,7 @@ export function buildSheet(source: SheetSource, key: string): RunSheet {
     },
     models: [...models].sort(),
     modelsPerRole: perRole,
+    usage: usage.length > 0 ? usage : null,
     followsUp: evaluation.followsUp != null,
     purpose: safeWord(evaluation.purpose, /^[a-z-]{1,40}$/),
     technologies: (evaluation.technologies ?? []).filter((name) => TECHNOLOGIES.includes(name)).sort(),
@@ -336,6 +362,7 @@ export function buildSheet(source: SheetSource, key: string): RunSheet {
         open: count([...(criterion.missingNl ?? []), ...(criterion.limitsNl ?? [])], (point) => openPoint(point).kind?.prefix ?? "anders"),
       }))
       .sort((a, b) => compareCriterionIds(a.id, b.id)),
+    builtIn: source.builtIn ?? null,
     rulings: [...rulings.values()].sort((a, b) => byRule(a, b) || compareCriterionIds(a.criterion, b.criterion)),
     sessions: [...sessions.values()].sort((a, b) => a.engine.localeCompare(b.engine) || byRule(a, b) || compareCriterionIds(a.criterion, b.criterion)),
     sweep: [...sweep.values()].map((entry) => ({ engine: entry.engine, rule: entry.rule, pagesFailed: entry.failed.size, pagesCantTell: entry.cantTell.size, pagesPassed: [...entry.passed].filter((page) => !entry.failed.has(page)).length, elementsFailed: entry.elementsFailed })).sort((a, b) => a.engine.localeCompare(b.engine) || byRule(a, b)),
@@ -389,7 +416,7 @@ function runIdentity(source: SheetSource): string {
   return `evaluation\n${source.runMark ?? ""}\n${verdicts.sort().join("\n")}`;
 }
 
-const SHEET_FIELDS = ["schema", "kind", "id", "siteKey", "month", "runKind", "evidenceOf", "trialName", "toolbox", "browser", "engines", "models", "modelsPerRole", "followsUp", "purpose", "technologies", "size", "criteria", "rulings", "sessions", "sweep", "probes", "gate", "defects", "human", "seconds", "sessionsPerRole", "quick"];
+const SHEET_FIELDS = ["schema", "kind", "id", "siteKey", "month", "runKind", "evidenceOf", "trialName", "toolbox", "browser", "engines", "models", "modelsPerRole", "usage", "followsUp", "purpose", "technologies", "size", "criteria", "builtIn", "rulings", "sessions", "sweep", "probes", "gate", "defects", "human", "seconds", "sessionsPerRole", "quick"];
 
 /** Every string in a value with where it stands, also the names of its fields. */
 function stringsOf(value: unknown, at = "", into: { at: string; text: string }[] = []): { at: string; text: string }[] {
@@ -423,12 +450,16 @@ export function sheetLeaks(sheet: RunSheet, site: { baseUrl?: string | undefined
     else if (/https?:|\/\//i.test(text) || /[a-z0-9-]+\.(nl|com|org|net|eu|app|io|dev|be|de|info|frl|amsterdam)\b/i.test(text)) found.add(`een adres, in ${at}`);
   }
   if (sheet.technologies.some((technology) => !TECHNOLOGIES.includes(technology))) found.add("een techniek die loep niet kent, in technologies");
-  if (sheet.runKind !== undefined && !RUN_KINDS.includes(sheet.runKind)) found.add("een soort run die loep niet kent, in runKind");
+  // Without the kind a run on a test site would count as the site of an owner: a sheet is never written without it.
+  if (!RUN_KINDS.includes(sheet.runKind)) found.add("geen soort run, of een die loep niet kent, in runKind");
+  if ((sheet.usage ?? []).some((row) => !USAGE_ROLES.includes(row.role))) found.add("een rol die loep niet kent, in usage");
+  if (sheet.builtIn) for (const problem of builtInProblems(sheet.builtIn)) found.add(problem);
+  if (sheet.builtIn && sheet.runKind === "audit") found.add("een sleutel bij de site van een eigenaar, in builtIn");
   // A pointer to another sheet is its id and nothing else.
   if (sheet.evidenceOf != null && !/^[0-9a-f]{16}$/.test(sheet.evidenceOf)) found.add("een verwijzing die geen nummer van een meetblad is, in evidenceOf");
   if (sheet.trialName != null && !TRIAL_NAME.test(sheet.trialName)) found.add("een naam van een proef die geen woord van loep is, in trialName");
   // The strings an agent or an engine gave, or a person: a model, a rule, the name of a trial. Everything else on a sheet is a word of loep itself.
-  const given = [...sheet.models.map((text) => ({ at: "models", text })), ...sheet.modelsPerRole.map((entry) => ({ at: "modelsPerRole", text: entry.model })), ...sheet.rulings.map((entry) => ({ at: "rulings", text: entry.rule })), ...sheet.sessions.map((entry) => ({ at: "sessions", text: entry.rule })), ...sheet.sweep.map((entry) => ({ at: "sweep", text: entry.rule })), ...(sheet.quick?.rules ?? []).map((entry) => ({ at: "quick.rules", text: entry.rule })), ...(sheet.trialName ? [{ at: "trialName", text: sheet.trialName }] : [])];
+  const given = [...sheet.models.map((text) => ({ at: "models", text })), ...sheet.modelsPerRole.map((entry) => ({ at: "modelsPerRole", text: entry.model })), ...(sheet.usage ?? []).map((entry) => ({ at: "usage", text: entry.model })), ...sheet.rulings.map((entry) => ({ at: "rulings", text: entry.rule })), ...sheet.sessions.map((entry) => ({ at: "sessions", text: entry.rule })), ...sheet.sweep.map((entry) => ({ at: "sweep", text: entry.rule })), ...(sheet.quick?.rules ?? []).map((entry) => ({ at: "quick.rules", text: entry.rule })), ...(sheet.trialName ? [{ at: "trialName", text: sheet.trialName }] : [])];
   // Every host the site is known by: the start address, the address the report names (`evaluate --url`, such as a main domain the run did not visit) and each further origin.
   const hosts = new Set([site.baseUrl, site.address, ...(site.origins ?? [])].flatMap((url) => (url && URL.canParse(url) ? [new URL(url).hostname.toLowerCase().replace(/^www\./, "")] : [])).filter(Boolean));
   for (const host of hosts) {

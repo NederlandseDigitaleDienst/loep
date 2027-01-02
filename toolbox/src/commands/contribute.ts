@@ -10,6 +10,8 @@ import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
+import { agentUses } from "../lib/agent-usage.ts";
+import { builtInOf } from "../lib/built-in.ts";
 import { isPacked, openPack } from "../lib/pack.ts";
 import { engineName } from "../lib/quick.ts";
 import { loadRechecks } from "./recheck.ts";
@@ -178,6 +180,8 @@ export function sheetSource(runDir: string): SheetSource | null {
     sessionElements: evaluated ? sessionElements(runDir) : [],
     sweepPages,
     steps: manifest.steps ?? [],
+    agentUses: agentUses(runDir),
+    builtIn: evaluated ? builtInOf(runDir, evaluationText, inventory.baseUrl, manifest.steps?.[0]?.at) : null,
     runMark,
     baseUrl: inventory.baseUrl,
     // The signature stands in a file of its own; `sign` never writes it into the evaluation.
@@ -412,7 +416,7 @@ export function manyContributionsNl(result: ManyContributions, outDir: string | 
     `${result.runs} afgeronde onderzoeken en snelle metingen gevonden, ${result.sheets.length} meetbladen van ${sites} ${sites === 1 ? "site" : "sites"}${result.duplicates > 0 ? ` (${result.duplicates === 1 ? "1 run staat" : `${result.duplicates} runs staan`} ook in een andere map en ${result.duplicates === 1 ? "telt" : "tellen"} één keer)` : ""}.`,
     ...(result.sheets.length > 0 ? [`Versies van loep: ${versions.join(", ")}.`] : []),
     ...(result.sheets.length > 0 ? [kindsNl(result.sheets)] : []),
-    "Op een meetblad: de uitkomst per criterium, het taalmodel per rol, wat beoordelaars over een regel zeiden, welke regels afkeurden en of de regelsets het eens waren, gebreken geteld naar ernst en eigenaar, wat mensen besloten (alleen aantallen), en de duur per stap.",
+    "Op een meetblad: de uitkomst per criterium, het taalmodel per rol, wat beoordelaars over een regel zeiden, welke regels afkeurden en of de regelsets het eens waren, gebreken geteld naar ernst en eigenaar, wat mensen besloten (alleen aantallen), de duur per stap, en per rol het aantal agents, hun beurten, tokens en doorlooptijd.",
     "Niet erop: het adres en de naam van de site, pagina's, selectors, de tekst van een oordeel of bevinding, schermafbeeldingen, en wie tekende of besloot.",
     "Elke site staat erop als een sleutel die alleen op deze machine uit het adres te maken is.",
     ...(result.refused.length > 0 ? [`GEWEIGERD: ${result.refused.length} ${result.refused.length === 1 ? "meetblad bevat" : "meetbladen bevatten"} iets van de site en ${result.refused.length === 1 ? "is" : "zijn"} niet geschreven (${result.refused.map((entry) => entry.id).join(", ")}). Meld dit bij de makers van loep.`] : []),
@@ -434,7 +438,7 @@ export function contributionNl(result: Contribution): string {
       : `Meetblad ${sheet.id}: loep ${sheet.toolbox.version ?? "onbekend"}, ${sheet.month}${models}, ${counted(sheet.size.pages, "pagina", "pagina's")}, ${sheet.criteria.length} criteria waarvan ${failed} afgekeurd.`,
     sheet.quick && sheet.criteria.length === 0
       ? `Erop: ${sheet.quick.rules.length} regels en proeven met het aantal plekken op een sterke en op een zwakke grond${sheet.quick.comparison ? ", en hoe de vergelijking met de basislijn afliep" : ""}.`
-      : `Erop: de uitkomst per criterium, het taalmodel per rol, ${counted(sheet.rulings.length, "uitspraak", "uitspraken")} van een beoordelaar over een regel, ${counted(sheet.sessions.length, "regel die in een sessie afkeurde", "regels die in een sessie afkeurden")} en of de andere regelsets het daarmee eens waren, ${counted(sheet.sweep.length, "regel", "regels")} uit de veegronde, ${counted(sheet.defects.total, "gebrek", "gebreken")} geteld naar ernst en eigenaar, wat mensen besloten en lieten nameten (alleen aantallen), en de duur per stap.`,
+      : `Erop: de uitkomst per criterium, het taalmodel per rol, ${counted(sheet.rulings.length, "uitspraak", "uitspraken")} van een beoordelaar over een regel, ${counted(sheet.sessions.length, "regel die in een sessie afkeurde", "regels die in een sessie afkeurden")} en of de andere regelsets het daarmee eens waren, ${counted(sheet.sweep.length, "regel", "regels")} uit de veegronde, ${counted(sheet.defects.total, "gebrek", "gebreken")} geteld naar ernst en eigenaar, wat mensen besloten en lieten nameten (alleen aantallen), de duur per stap${sheet.usage ? `, en per rol het aantal agents, hun beurten, tokens en doorlooptijd (samen ${counted(sheet.usage.reduce((sum, row) => sum + row.agents, 0), "agent", "agents")})` : ""}.`,
     runKindNl(sheet),
     "Niet erop: het adres en de naam van de site, pagina's, selectors, de tekst van een oordeel of bevinding, schermafbeeldingen, en wie tekende of besloot.",
     "De site staat erop als een sleutel die alleen op deze machine uit het adres te maken is.",

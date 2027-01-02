@@ -99,7 +99,7 @@ test("a sheet holds rule ids, criteria, outcomes and counts, and no word of the 
   ]);
   // Which model ran in which role, with how many agents: the id only, not what an agent wrote around it.
   // An agent that named its model in words without an id still ran: under "other", not gone.
-  assert.deepEqual(sheet.modelsPerRole, [{ role: "judge", model: "claude-opus-5-5", agents: 3 }, { role: "judge", model: "other", agents: 4 }, { role: "judge", model: "notGiven", agents: 1 }]);
+  assert.deepEqual(sheet.modelsPerRole, [{ role: "judge", model: "claude-opus-5-5", agents: 3, from: "agents" }, { role: "judge", model: "other", agents: 4, from: "agents" }, { role: "judge", model: "notGiven", agents: 1, from: "agents" }]);
   assert.deepEqual([sheet.followsUp, sheet.probes, sheet.gate, sheet.quick], [false, null, null, null]);
   assert.deepEqual(sheet.defects, { total: 3, bySeverity: { hoog: 2, laag: 1 }, byOwner: { content: 2, techniek: 1 } });
   assert.deepEqual(sheet.human, { signed: true, criteriaByPerson: 1, decisions: {}, rechecks: 0, statement: null });
@@ -448,6 +448,9 @@ test("a sheet says what kind of run it is: an audit, a run on a test site of loe
   assert.equal(buildSheet(onTestSite, "een-sleutel").runKind, "testsite");
   assert.equal(buildSheet({ ...SOURCE, evaluation: { ...EVALUATION, keyCheck: { missed: [] } } }, "een-sleutel").runKind, "testsite");
   // Another port of this machine is no test site: a site of an owner can be served locally too.
+  // Under any name of this machine, and also a test site that no measurement uses.
+  for (const baseUrl of ["http://localhost:4710/", "http://0.0.0.0:4711/", "http://[::1]:4721/", "http://127.0.0.1:4730/", "http://localhost:4739/", "http://127.0.0.1:4760/", "http://127.0.0.1:4764/"]) assert.equal(buildSheet({ ...SOURCE, baseUrl }, "een-sleutel").runKind, "testsite", baseUrl);
+  assert.equal(buildSheet({ ...SOURCE, baseUrl: "https://www.voorbeeldstad.nl:4710/" }, "een-sleutel").runKind, "audit");
   assert.equal(buildSheet({ ...SOURCE, baseUrl: "http://127.0.0.1:8080/" }, "een-sleutel").runKind, "audit");
   // A trial is a trial, also on a test site; the name given to contribute wins over the one on the evaluation.
   const trial = buildSheet({ ...onTestSite, evaluation: { ...onTestSite.evaluation, trial: "procedures-877" } }, "een-sleutel");
@@ -464,13 +467,14 @@ test("a sheet says what kind of run it is: an audit, a run on a test site of loe
   // The register counts the runs on sites of owners; a sheet from before the field was there is one.
   const { runKind: _, evidenceOf: __, trialName: ___, ...old } = audit;
   assert.deepEqual([isAudit(old), isAudit(audit), isAudit(trial), isAudit(buildSheet(onTestSite, "een-sleutel"))], [true, true, false, false]);
-  assert.deepEqual(sheetLeaks(old as typeof audit, { baseUrl: EVALUATION.site.baseUrl }), []);
+  // It still reads as one, but loep never writes another: without the kind a run on a test site would count as a real one.
+  assert.deepEqual(sheetLeaks(old as typeof audit, { baseUrl: EVALUATION.site.baseUrl }), ["geen soort run, of een die loep niet kent, in runKind"]);
 });
 
 test("the check holds the kind of a run, the pointer to another sheet and the name of a trial to what they may be (#925)", () => {
   const sheet = buildSheet(SOURCE, "een-sleutel");
   const site = { baseUrl: EVALUATION.site.baseUrl, names: [EVALUATION.site.name, EVALUATION.site.organisation] };
-  assert.deepEqual(sheetLeaks({ ...sheet, runKind: "onderzoek" as never }, site), ["een soort run die loep niet kent, in runKind"]);
+  assert.deepEqual(sheetLeaks({ ...sheet, runKind: "onderzoek" as never }, site), ["geen soort run, of een die loep niet kent, in runKind"]);
   assert.deepEqual(sheetLeaks({ ...sheet, evidenceOf: "kopie-van-r1" }, site), ["een verwijzing die geen nummer van een meetblad is, in evidenceOf"]);
   assert.deepEqual(sheetLeaks({ ...sheet, runKind: "trial", trialName: "voorbeeldstad" }, site), ["de host van de site, in trialName", "de naam van de site, in trialName"]);
   assert.deepEqual(sheetLeaks({ ...sheet, runKind: "trial", trialName: "proef-voorbeeldstad" }, site), ["de host van de site, in trialName", "de naam van de site, in trialName"]);

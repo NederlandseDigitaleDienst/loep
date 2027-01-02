@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
+import { REGIE_USAGE_FILE } from "./agent-usage.ts";
 import { DECISIONS_DIR } from "./decisions.ts";
 import { ALL_SECRET_FILES } from "./login.ts";
 import { madeByPack, SUMMARY_FILE } from "./pack.ts";
@@ -32,11 +33,12 @@ export const DAEMON_POINTER = "session-daemon.json";
  * the site as it is later. Making any of them again changes nothing that was evaluated, so none of
  * them is sealed: `render`, `statement`, `decide`, `sign` and `recheck` may run on a sealed run.
  * The timeline of the run (`tijdlijn.html`, from `timeline`) is drawn from the run in the same way.
+ * What the turns of the regie used (`regie-verbruik.jsonl`) is no evidence, and her last turn ends after the seal.
  * Everything else in the run is evidence and is sealed. That includes the work folder of each
  * session (`werk/<session>/`): a helper script there shows how an agent called the toolbox, and so
  * how its observations came about. Nothing writes there after the agents are done.
  */
-export const OUTSIDE_SEAL = { files: ["verklaring-invoer.json", "tijdlijn.html"], dirs: [SIGNED_DIR, DECISIONS_DIR, "verklaring", RECHECKS_DIR, REPORT_DIR] };
+export const OUTSIDE_SEAL = { files: ["verklaring-invoer.json", "tijdlijn.html", REGIE_USAGE_FILE], dirs: [SIGNED_DIR, DECISIONS_DIR, "verklaring", RECHECKS_DIR, REPORT_DIR] };
 export const outsideSeal = (name: string): boolean => OUTSIDE_SEAL.files.includes(name) || OUTSIDE_SEAL.dirs.some((dir) => name.startsWith(`${dir}/`));
 
 /**

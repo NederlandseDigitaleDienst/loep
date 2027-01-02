@@ -475,6 +475,29 @@ De uitslag van een meting wordt zelf tegen de sleutel gelegd. `audit evaluate` l
 
 Naast deze meting met agents is er de regressietoets zonder taalmodel die de pijplijn zelf draait: `just sweep-check`. Die telt of elk ingebouwd gebrek in het dossier staat, zonder taalmodel en zonder een agent.
 
+### De meetbladen van een meting
+
+Wie loep zelf meet, stuurt van elke meting het [meetblad](meetblad.md) in, zodat te zien blijft of loep beter wordt en wat een meting kost. Zet daarvoor één keer een kloon van de verzameling in de map van de meting:
+
+```
+gh repo clone NederlandseDigitaleDienst/loep-meetbladen ~/onderzoeken/meting/meetbladen
+```
+
+Vanaf dan stuurt `loep dev meting` het meetblad van elke testsite in zodra die klaar is: het haalt de kloon bij, schrijft het meetblad erin, draait `check.mjs`, en pusht met de toegang van wie de meting draait. Lukt dat niet, dan zegt loep waarom en gaat de meting door. Blijft een push hangen, dan gaat hij met de volgende mee. Zonder die kloon verstuurt loep niets.
+
+Een eigen meting op een echte site gaat niet langs `dev meting`. Stuur die na afloop zelf in, met dezelfde kloon:
+
+```
+just submit-sheets --run <map van het onderzoek>
+just submit-sheets --under <map met onderzoeken>
+```
+
+Op het meetblad van een testsite staat per ingebouwd gebrek of het is gevonden. Hebben twee vergelijkers de bevindingen ingedeeld met `compare --findings`, stuur het meetblad dan nog een keer in met `just submit-sheets --run`: dan staan hun oordelen er ook op.
+
+Bij het insturen legt loep een meting op een testsite naast de vorige op dezelfde site en hetzelfde model. Kostte ze minstens 1,3 keer zoveel tokens, of ging een rol flink omhoog (1,5 keer zoveel, en minstens 20 agents of een tiende van alle tokens van de vorige meting erbij), dan volgt een regel die begint met "let op", met de aantallen van toen en nu. De grenzen komen uit de metingen van december 2026: die scheelden onderling hooguit 21 procent, op één na.
+
+Dit is alleen voor onze eigen metingen. Voor ieder ander onderzoek blijft insturen een keuze per keer, met de skill `nldd-a11y-contribute`.
+
 ### Hoeveel bevindingen zijn onterecht
 
 Lindewaard en Berkenveen zeggen wat loep mist. Hoe vaak loep iets afkeurt wat aan de norm voldoet, meet je op een tweede paar testwebsites. Op Vennewaard lijkt van alles fout en is alles goed; op Hollerwoude zijn dezelfde plekken echt fout.

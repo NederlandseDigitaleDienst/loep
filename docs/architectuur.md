@@ -360,6 +360,7 @@ Alles van één onderzoek staat in één map. Elk JSON-bestand wordt geschreven 
   compare/                 alleen na compare --findings tasks: invoer, een kopie van de procedures, twee opdrachten, twee indelingen met hun stempel en, met --previous, vorige.json
   writes.jsonl             elk verzoek dat naar een testomgeving is doorgelaten; de telling voor het budget voor versturen
   tijdlijn.jsonl           per pagina, toestand en stap van een recept in check-site en de veegronde: begin, duur, wachten op tempo of blokkade, uitkomst en een tijdgrens
+  regie-verbruik.jsonl     buiten het zegel: per keer dat loep de regie startte het model, de beurten, de tokens en de duur, voor het meetblad
   tijdlijn.html            alleen na audit timeline, buiten het zegel: de tijdlijn van de run om in te zoomen
   evidence-index.json      het zegel: sha256 van het bewijs hierboven, geschreven door seal; report/ staat erbuiten
   signed/                  na het tekenen, buiten het zegel: signature.json en het afgetekende rapport

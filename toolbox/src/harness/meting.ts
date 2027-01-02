@@ -43,6 +43,15 @@ export function metingHome(): string {
   return join(homeDir(), "meting");
 }
 
+/**
+ * The clone of the collection of sheets a meting sends its own sheets to, or null. Whoever runs measurements for loep
+ * puts it there once, by hand: that is the yes. Without it loep sends nothing, as for everybody else.
+ */
+export function metingCollection(): string | null {
+  const dir = join(metingHome(), "meetbladen");
+  return existsSync(join(dir, ".git")) ? dir : null;
+}
+
 /** Whether the testsite answers, so that no agent starts against a server nobody started. */
 export async function answering(url: string, timeoutMs = 5000): Promise<boolean> {
   try {

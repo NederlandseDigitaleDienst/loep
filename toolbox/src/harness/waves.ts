@@ -376,7 +376,7 @@ function agentFactory(choice: Choice, cwd: string, run: string, log: (line: stri
     // The log of the agent in the run, as `audit agent` keeps it: OpenCode keeps no session after its process.
     let agentLog: AgentLog;
     try {
-      agentLog = openAgentLog(agentLogIn(run, label, new Date()), choice, `# ${label}\n# opdracht\n${asked}`, log);
+      agentLog = openAgentLog(agentLogIn(run, label, new Date()), typeof options.model === "string" ? { ...choice, model: options.model } : choice, `# ${label}\n# opdracht\n${asked}`, log);
     } catch (error) {
       const problem = new Error(`het logboek van de agent is niet te maken in ${AGENT_LOGS_DIR} van de run, dus er start geen agent: ${error instanceof Error ? error.message : String(error)}`);
       onUnrecorded(problem);

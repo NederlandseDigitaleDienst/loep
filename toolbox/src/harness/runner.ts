@@ -7,6 +7,7 @@ import { choiceNl, dataHomeFor, gateFor, isClaude, leaderEnvOf, notReadyNl, prov
 import { removeDataHome, runDataDir, siteDataDir, sweepDataHomes } from "./opencode-data.ts";
 import { probeProblemNl } from "./probe.ts";
 import { continueFloorGb, freeFloorGb, freeGb } from "./doctor.ts";
+import { recordRegieUse } from "../lib/agent-usage.ts";
 import { isPacked } from "../lib/pack.ts";
 import { cliArgs, homeDir, reportsDir, runDirFor, siteDir, stateDir, statePath, toolboxCli } from "./paths.ts";
 import { fence, fenceNl, type Fence } from "./fence/fence.ts";
@@ -610,6 +611,7 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
         log(`de regie startte niet: ${error instanceof Error ? error.message : String(error)}`);
         return settle({ phase: "fout", pid: null, regiePid: null, regieSince: null, step: "start" });
       }
+      recordRegieUse(run, { model: choice.model, startedAt: new Date(turnSince).toISOString(), seconds: Math.round((Date.now() - turnSince) / 1000), stream: transcriptSince(transcriptPath(site), saidBefore) });
       // The regie is gone when its stream closes; what it left behind decides the rest. Not after a stop: that
       // also ends a filter in a start script, which closes the stream while the agent still stops. Only then
       // does loep wait for the group, because after a normal turn a tunnel of the script may stay in it.

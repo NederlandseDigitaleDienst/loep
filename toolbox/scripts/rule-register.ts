@@ -65,6 +65,8 @@ if (fromFolders.length < folders.length) process.stderr.write(`${folders.length 
 const all = [...fromFolders, ...sheets.values()];
 const notAudits = all.filter((sheet) => !isAudit(sheet)).length;
 if (notAudits > 0) process.stderr.write(`${notAudits} van de ${all.length} onderzoeken zijn een run op een testsite van loep of een proef en tellen niet mee\n`);
+const without = all.filter((sheet) => sheet.runKind === undefined).length;
+if (without > 0) process.stderr.write(`${without} meetbladen zeggen niet wat voor run het is en tellen als onderzoek van een echte site; stuur die onderzoeken opnieuw in met deze versie van loep, dan staat het erop\n`);
 const runs: FieldRun[] = all.filter(isAudit).map(fieldRunOfSheet);
 
 const date = new Date().toISOString().slice(0, 10);
