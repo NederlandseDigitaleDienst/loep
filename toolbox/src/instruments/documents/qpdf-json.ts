@@ -19,7 +19,7 @@ export interface PdfObjects {
 }
 
 /** The parts of the file that are taken in as a whole: none grows with the number of tags. */
-const WHOLE = new Set(["acroform", "encrypt", "outlines"]);
+const WHOLE = new Set(["encrypt", "outlines"]);
 const CHUNK = 4 * 1024 * 1024;
 const NEWLINE = 0x0a;
 const SPACE = 0x20;

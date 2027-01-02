@@ -256,6 +256,10 @@ testsite-pdf-structuur *args:
 testsite-pdf-kleur *args:
     node {{toolbox}}/fixtures/pdf-colour/serve.ts {{args}}
 
+# Serveer de testsite voor een formulier in een pdf: een aanvraag waarin alles klopt en een met fouten in labels, meldingen, toetsenbord, tabvolgorde en namen (poorten 4738 en 4739)
+testsite-pdf-formulier *args:
+    node {{toolbox}}/fixtures/pdf-forms/serve.ts {{args}}
+
 # Toets zonder taalmodel op die pagina's: per geval of het dossier de feiten bevat waarop goed en fout uit elkaar te houden zijn (toolbox/fixtures/lastig/evidence.ts). Faalt als een feit ontbreekt dat er hoort te zijn, en als een bekend gat dicht blijkt. Met --out <map>, --variant clean of defect, --runs <map> om bestaande runs opnieuw te lezen
 lastig-check *flags:
     node {{toolbox}}/scripts/lastig-check.ts {{flags}}
