@@ -5,7 +5,7 @@ import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ElementHandle } from "playwright";
 import { PNG } from "pngjs";
-import { axInfo, call, type AxInfo } from "../browser/call.ts";
+import { axInfo, call, INVALID_BY_BROWSER_NL, type AxInfo } from "../browser/call.ts";
 import { clipboardMark, clipboardReport, clipboardSince } from "../browser/clipboard.ts";
 import { fullscreenChange, fullscreenReading } from "../browser/fullscreen.ts";
 import { clipboardNote, hasClipboardPermission, settlePage } from "../browser/session.ts";
@@ -487,9 +487,29 @@ const swipe: Handler = async (context, args) => {
 const scroll: Handler = async (context, args) => {
   const { page } = context.surface;
   const where = args[0] ?? "";
+  /** The boxes this command moved and a visitor cannot: a script can move what `overflow: hidden` holds still. */
+  let held: string[] = [];
   if (context.target) {
     const handle = await handleOrThrow(context);
-    await handle.evaluate((element) => element.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" }));
+    held = await handle.evaluate((element) => {
+      const around: Element[] = [];
+      for (let current: Node | null = element; current; current = (current as Element).assignedSlot ?? current.parentNode ?? (current as ShadowRoot).host ?? null) if (current instanceof Element && current !== element) around.push(current);
+      const before = around.map((box) => [box.scrollLeft, box.scrollTop]);
+      element.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+      // The root scrolls the window, and the body speaks for it as long as the root says nothing.
+      const overflow = (box: Element): [string, string] => {
+        const own = getComputedStyle(box);
+        const speaks = box === document.documentElement && own.overflowX === "visible" && own.overflowY === "visible" && document.body ? getComputedStyle(document.body) : own;
+        return [speaks.overflowX, speaks.overflowY];
+      };
+      const still = (value: string): boolean => value === "hidden" || value === "clip";
+      return around.flatMap((box, index) => {
+        const [across, down] = overflow(box);
+        const [left, top] = before[index]!;
+        const axes = [...(box.scrollLeft !== left && still(across) ? ["opzij"] : []), ...(box.scrollTop !== top && still(down) ? ["omhoog of omlaag"] : [])];
+        return axes.length > 0 ? [`${box.localName}${box.id ? `#${box.id}` : ""} (${axes.join(" en ")})`] : [];
+      });
+    });
   } else if (where === "top" || where === "bottom") {
     await page.evaluate((to) => window.scrollTo({ top: to === "top" ? 0 : document.documentElement.scrollHeight, behavior: "instant" }), where);
   } else if (where === "down" || where === "up" || /^[+-]\d+$/.test(where)) {
@@ -497,8 +517,8 @@ const scroll: Handler = async (context, args) => {
   } else throw new UsageError("scroll verwacht een ref, css:<selector>, top, bottom, down, up of een afstand met teken (+400 of -400)");
   await page.waitForTimeout(150);
   const facts = await pageFacts(context.surface);
-  const result = { scroll: facts?.scroll ?? null, pageHeight: facts?.pageHeight ?? null, viewport: facts?.viewport ?? null };
-  return { result, print: { window: facts ? `${facts.scroll[1]}-${facts.scroll[1] + facts.viewport.height} van ${facts.pageHeight}` : null } };
+  const result = { scroll: facts?.scroll ?? null, pageHeight: facts?.pageHeight ?? null, viewport: facts?.viewport ?? null, ...(held.length > 0 ? { movedHeldStill: held } : {}) };
+  return { result, print: { ...(held.length > 0 ? { movedHeldStill: `${held.join(", ")}: dit kapt af en schuift niet voor een bezoeker, alleen voor een script. Dat het onderdeel nu in beeld staat, zegt dus niet dat de pagina schuift of dat een bezoeker het zo bereikt` } : {}), window: facts ? `${facts.scroll[1]}-${facts.scroll[1] + facts.viewport.height} van ${facts.pageHeight}` : null } };
 };
 
 const back: Handler = async (context) => {
@@ -523,7 +543,7 @@ const goto: Handler = async (context, args) => {
   return { result, print: result };
 };
 
-const STATE_PROPERTIES = ["expanded", "checked", "selected", "pressed", "disabled", "required", "invalid", "modal", "haspopup"];
+const STATE_PROPERTIES = ["expanded", "checked", "selected", "pressed", "disabled", "required", "invalid", "invalidBy", "modal", "haspopup"];
 
 function axStates(info: AxInfo | null): string[] {
   if (!info) return [];
@@ -784,7 +804,7 @@ const ax: Handler = async (context) => {
   const info = await axInfo(cdp, reg);
   await cdp.detach();
   if (!info) throw new Error("de browser gaf geen toegankelijkheidsinformatie voor dit element");
-  return { result: info, print: { role: info.role, name: info.name, ...(info.description ? { description: info.description } : {}), ...(info.ignored ? { ignored: true } : {}), states: info.properties } };
+  return { result: info, print: { role: info.role, name: info.name, ...(info.description ? { description: info.description } : {}), ...(info.ignored ? { ignored: true } : {}), states: info.properties, ...(info.properties["invalidBy"] === "browser" ? { invalidNote: INVALID_BY_BROWSER_NL } : {}) } };
 };
 
 /** Values that say nothing: left out of the printed summary when the agent did not ask for a property by name. */
@@ -948,6 +968,8 @@ const textLines = async (page: Context["surface"]["page"]): Promise<string[]> =>
 const closedNl = (width: number, standing: boolean): string =>
   `deze tekst verdween door het verkleinen van het venster: de maten hierboven zijn van de pagina zonder dat onderdeel. ${standing ? "Voor het geopende onderdeel geldt `asItStands`" : `Open de toestand in een venster van ${width} breed (\`loep open <label> --width ${width} --state <naam>\`) en meet opnieuw: dan staat er ook \`asItStands\``}`;
 
+const CUT_OFF_NL = "de pagina schuift niet opzij: ze kapt af wat voorbij de rand van het venster staat (overflow-x hidden of clip op html of body). De breedte in `scrollWidth` en op de afbeelding ziet een bezoeker niet. Ga na of de pagina de inhoud op een andere manier in beeld brengt, zoals met knoppen: zo niet, dan is ze op deze breedte niet te bereiken";
+
 async function overflow(context: Context, viewport: { width: number; height: number }, note: string, alsoAtSize?: () => Promise<void>): Promise<Outcome> {
   const { surface, images } = context;
   const path = images.image();
@@ -955,7 +977,7 @@ async function overflow(context: Context, viewport: { width: number; height: num
   let overlapping: OverlappingText | null = null;
   const textBefore = await textLines(surface.page);
   // A window that already has the width is measured as it stands too: changing only its height can close what the pointer or the focus opened.
-  const asItStands = surface.page.viewportSize()?.width === viewport.width ? await call<{ horizontalScroll: boolean; scrollWidth: number }>(surface.page, "overflowReport") : null;
+  const asItStands = surface.page.viewportSize()?.width === viewport.width ? await call<{ horizontalScroll: boolean; cutOffPastEdge?: unknown[]; scrollWidth: number }>(surface.page, "overflowReport") : null;
   let textAtSize = textBefore;
   // Text under something fixed or sticky is followed through the scroll positions at this size, after the picture.
   const measured = await overflowAtSize(surface.page, viewport, path, async () => {
@@ -971,7 +993,7 @@ async function overflow(context: Context, viewport: { width: number; height: num
   const closedByResize = textBefore.filter((line) => !atSize.has(line) && (asItStands !== null || !textAfter.has(line)));
   // Only when there is something to compare: looking scrolls the page, and a menu can close on that. The size measured comes first for the same reason.
   const overlappingBefore = overlapFound(overlapping!) ? await overlappingText(surface.page) : null;
-  const report = measured.report as { horizontalScroll: boolean; scrollsToNothing?: true; pastEdge?: { tag: string; text: string }[]; scrollWidth: number; viewportWidth: number; offenders: { tag: string; text: string; right: number; overflowContainer: { tag: string; overflowX: string } | null }[]; clipped: { tag: string; text: string }[] };
+  const report = measured.report as { horizontalScroll: boolean; scrollsToNothing?: true; pastEdge?: { tag: string; text: string }[]; cutOffPastEdge?: { tag: string; text: string }[]; scrollWidth: number; viewportWidth: number; offenders: { tag: string; text: string; right: number; overflowContainer: { tag: string; overflowX: string } | null }[]; clipped: { tag: string; text: string }[] };
   const under = (underFixedLayers as TextUnderFixedLayers | null)?.lines ?? [];
   return {
     result: { note, viewport, ...measured.report, visibleControls: measured.visibleControls, clickables: measured.clickables, ...(asItStands ? { asItStands } : {}), ...(closedByResize.length > 0 ? { closedByResize } : {}), ...(underFixedLayers ? { underFixedLayers } : {}), overlappingText: overlapping, overlappingTextBefore: overlappingBefore },
@@ -979,10 +1001,11 @@ async function overflow(context: Context, viewport: { width: number; height: num
       viewport: `${viewport.width}x${viewport.height}`,
       horizontalScroll: report.horizontalScroll,
       scrollWidth: report.scrollWidth,
-      ...(asItStands && (closedByResize.length > 0 || asItStands.horizontalScroll !== report.horizontalScroll) ? { asItStands: `voor het verkleinen, ook ${viewport.width} breed: ${asItStands.horizontalScroll ? "schuift opzij" : "schuift niet opzij"} (inhoud ${asItStands.scrollWidth} px breed)` } : {}),
+      ...(asItStands && (closedByResize.length > 0 || asItStands.horizontalScroll !== report.horizontalScroll || Boolean(asItStands.cutOffPastEdge) !== Boolean(report.cutOffPastEdge)) ? { asItStands: `voor het verkleinen, ook ${viewport.width} breed: ${asItStands.horizontalScroll ? "schuift opzij" : asItStands.cutOffPastEdge ? "schuift niet opzij en kapt af wat voorbij de rand staat" : "schuift niet opzij"} (inhoud ${asItStands.scrollWidth} px breed)` } : {}),
       ...(closedByResize.length > 0 ? { closedByResize: closedByResize.slice(0, MAX_LISTED).map((line) => line.slice(0, 80)), closedNote: closedNl(viewport.width, asItStands !== null) } : {}),
       ...(report.scrollsToNothing ? { note: "de pagina schuift opzij, maar voorbij de rand van het venster staat geen tekst, bedieningselement of afbeelding" } : {}),
       ...(report.pastEdge ? { pastEdge: report.pastEdge.map(where) } : {}),
+      ...(report.cutOffPastEdge ? { cutOffPastEdge: report.cutOffPastEdge.map(where), cutOffNote: CUT_OFF_NL } : {}),
       offenders: report.offenders.length,
       ...(report.offenders.length > 0 ? { first: report.offenders.slice(0, MAX_LISTED).map((offender) => `${where(offender)} (tot ${offender.right}px${offender.overflowContainer ? `, in ${offender.overflowContainer.tag} met overflow-x ${offender.overflowContainer.overflowX}` : ""})`) } : {}),
       clipped: report.clipped.length,
@@ -1041,6 +1064,7 @@ const zoom: Handler = async (context) => {
         ...(scaling.textOnly.textGone.length > 0 ? { firstGone: scaling.textOnly.textGone.slice(0, MAX_LISTED).map(where) } : {}),
         controlsGone: scaling.textOnly.controlsGone.length,
         horizontalScroll: scaling.textOnly.horizontalScroll,
+        ...(scaling.textOnly.cutOffPastEdge ? { cutOffPastEdge: scaling.textOnly.cutOffPastEdge.map(where) } : {}),
         image: context.images.relative(picture),
       },
     },
@@ -1067,6 +1091,7 @@ const spacing: Handler = async (context, _args, options) => {
       ...(clipped.length > 0 ? { textLost: clipped.filter((element) => element.textCut?.lost).length, first: clipped.slice(0, MAX_LISTED).map((element) => `${where(element)}${cutNl(element.textCut)}`) } : {}),
       textWithoutSpacing: measured.textWithoutSpacingCount,
       horizontalScrollAfter: measured.horizontalScrollAfter,
+      ...(measured.cutOffPastEdgeAfter ? { cutOffPastEdgeAfter: measured.cutOffPastEdgeAfter.map(where) } : {}),
       ...overlapPrint(overlapping!, overlappingBefore, "zonder de ruimere afstand"),
       ...(options.keep === true ? { kept: "de ruimere tekstafstand blijft aan tot de volgende open" } : {}),
       image: images.relative(path),

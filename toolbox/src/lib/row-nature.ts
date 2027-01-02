@@ -53,6 +53,7 @@ export const ROW_NATURE_PATHS: Record<string, NatureOf> = {
   "formErrors.afterFilledSubmit.states.messages": (row) => (typeof row.candidateNl === "string" ? "kandidaat" : null),
 
   // Candidates: a pattern code found, that needs looking at.
+  "reflow.pagesCuttingOff": "kandidaat",
   "colourOnly.groups": "kandidaat",
   "contrast.cantTell": "kandidaat",
   "contrast.hoverAndFocus.cantTell": "kandidaat",

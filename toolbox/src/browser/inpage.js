@@ -1696,6 +1696,20 @@
     return found;
   }
 
+  /**
+   * Whether a visitor can move the page sideways. The body speaks for the window as long as the root says
+   * nothing; once the root has an overflow of its own, the body is a box that can scroll by itself. What
+   * `hidden` or `clip` holds still is as wide as it is, and only a script moves it.
+   */
+  function pageMovesSideways() {
+    const root = document.documentElement;
+    const own = getComputedStyle(root).overflowX;
+    const body = getComputedStyle(document.body).overflowX;
+    const moves = (value) => value !== "hidden" && value !== "clip";
+    if (root.scrollWidth > root.clientWidth + 1 && moves(own === "visible" ? body : own)) return true;
+    return own !== "visible" && body !== "visible" && moves(body) && document.body.scrollWidth > document.body.clientWidth + 1;
+  }
+
   function overflowReport() {
     const viewportWidth = document.documentElement.clientWidth;
     const scrollWidth = Math.max(document.documentElement.scrollWidth, document.body.scrollWidth);
@@ -1724,8 +1738,10 @@
     // A page that scrolls sideways to nothing asks nobody to scroll: the width is reported, the scroll is not.
     const wider = scrollWidth > viewportWidth + 1;
     const pastEdge = wider ? contentPastEdge(viewportWidth) : [];
-    const horizontalScroll = pastEdge.length > 0;
-    return { viewportWidth, scrollWidth, horizontalScroll, ...(horizontalScroll ? { pastEdge } : wider ? { scrollsToNothing: true } : {}), offenders: offenders.slice(0, 50), clipped: clipped.slice(0, 50) };
+    // A page that holds its content still does not scroll: what stands past the edge is cut off, and a button may still bring it.
+    const horizontalScroll = pastEdge.length > 0 && pageMovesSideways();
+    const past = horizontalScroll ? { pastEdge } : pastEdge.length > 0 ? { cutOffPastEdge: pastEdge } : wider && pageMovesSideways() ? { scrollsToNothing: true } : {};
+    return { viewportWidth, scrollWidth, horizontalScroll, ...past, offenders: offenders.slice(0, 50), clipped: clipped.slice(0, 50) };
   }
 
   // Fixed and sticky layers. One implementation for what lies under them (`overlays`), for the text

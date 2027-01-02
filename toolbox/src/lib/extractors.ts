@@ -2165,6 +2165,12 @@ function openedComponents(run: RunData): Record<string, unknown> {
   };
 }
 
+/** What stands past the edge of the window, as the dossier names it. */
+const pastEdgeRows = (parts: Pick<Element, "tag" | "text" | "path">[]): Record<string, unknown>[] => parts.map((element) => ({ tag: element.tag, text: element.text.slice(0, 60), where: where(element) }));
+
+/** Why a wider page does not scroll, and what the judge still has to find out. */
+const CUT_OFF_NOTE = "Deze pagina's zijn breder dan het venster, maar schuiven niet opzij: html of body kapt af wat voorbij de rand staat (overflow-x hidden of clip). `cutOffPastEdge` noemt tot vijf onderdelen daar. Een bezoeker ziet ze alleen als de pagina ze zelf in beeld brengt, bijvoorbeeld met de knoppen van een carrousel. Zo niet, dan zijn ze op deze afmeting niet te bereiken.";
+
 function overflow(name: "reflow" | "zoom200" | "portrait", method: string): Extractor {
   return (run) => {
     const lost = (page: PageData): string[] => {
@@ -2175,7 +2181,8 @@ function overflow(name: "reflow" | "zoom200" | "portrait", method: string): Extr
     return {
       pagesExamined: run.pages.length,
       method,
-      pagesWithHorizontalScroll: run.pages.filter((page) => page[name].horizontalScroll).map((page) => ({ page: page.label, scrollWidth: page[name].scrollWidth, viewportWidth: page[name].viewportWidth, ...(page[name].pastEdge ? { pastEdge: page[name].pastEdge!.map((element) => ({ tag: element.tag, text: element.text.slice(0, 60), where: where(element) })) } : {}) })),
+      pagesWithHorizontalScroll: run.pages.filter((page) => page[name].horizontalScroll).map((page) => ({ page: page.label, scrollWidth: page[name].scrollWidth, viewportWidth: page[name].viewportWidth, ...(page[name].pastEdge ? { pastEdge: pastEdgeRows(page[name].pastEdge!) } : {}) })),
+      ...(run.pages.some((page) => page[name].cutOffPastEdge) ? { pagesCuttingOff: run.pages.filter((page) => page[name].cutOffPastEdge).map((page) => ({ page: page.label, scrollWidth: page[name].scrollWidth, viewportWidth: page[name].viewportWidth, cutOffPastEdge: pastEdgeRows(page[name].cutOffPastEdge!) })), cuttingOffNl: CUT_OFF_NOTE } : {}),
       ...(run.pages.some((page) => page[name].scrollsToNothing) ? { pagesScrollingToNothing: run.pages.filter((page) => page[name].scrollsToNothing).map((page) => ({ page: page.label, scrollWidth: page[name].scrollWidth, viewportWidth: page[name].viewportWidth })) } : {}),
       elementsWiderThanViewport: group(run, (page) => page[name].offenders, (element) => where(element)).map((entry) => ({ tag: entry.example.tag, text: entry.example.text.slice(0, 60), right: entry.example.right, ...scrollContainer(entry.example.overflowContainer), pages: pagesText(entry.pages, run.pages.length), where: where(entry.example) })),
       scrollContainersExamined: run.pages.every((page) => page[name].offenders.every((element) => element.overflowContainer !== undefined)),
@@ -2286,9 +2293,10 @@ function overflowInStates(run: RunData, name: "reflow" | "zoom200", lostOf: (pag
     // Compared with the controls of the state in its own window: what the opened part showed and is gone at this size.
     const lost = evidence!.targets ? [...new Set(evidence!.targets.map((target) => `${target.tag}:${target.text}`))].filter((control) => !present.has(control) && !lostOnPage.has(control)).sort() : null;
     const pageScrolls = page ? page[name].horizontalScroll : null;
+    const cutsOff = measured.cutOffPastEdge !== undefined && page?.[name].cutOffPastEdge === undefined;
     const closedAtSize = measured.stateStillReachedAtSize === false;
     const closedAfterwards = measured.stateStillReachedAfterwards === false;
-    if (!(measured.horizontalScroll && pageScrolls !== true) && offenders.length === 0 && clipped.length === 0 && lost !== null && lost.length === 0 && !closedAtSize && !closedAfterwards) {
+    if (!(measured.horizontalScroll && pageScrolls !== true) && !cutsOff && offenders.length === 0 && clipped.length === 0 && lost !== null && lost.length === 0 && !closedAtSize && !closedAfterwards) {
       withoutDifference.push(state.id);
       continue;
     }
@@ -2297,7 +2305,8 @@ function overflowInStates(run: RunData, name: "reflow" | "zoom200", lostOf: (pag
       comparedWith: page ? page.label : "alle pagina's: de toestand ging open op een pagina buiten de steekproef",
       viewport: measured.viewport ? `${measured.viewport.width}x${measured.viewport.height}` : null,
       horizontalScroll: measured.horizontalScroll,
-      ...(measured.horizontalScroll ? { scrollWidth: measured.scrollWidth, pageAlsoScrolls: pageScrolls, ...(measured.pastEdge ? { pastEdge: measured.pastEdge.map((element) => ({ tag: element.tag, text: element.text.slice(0, 60), where: where(element) })) } : {}) } : {}),
+      ...(measured.horizontalScroll ? { scrollWidth: measured.scrollWidth, pageAlsoScrolls: pageScrolls, ...(measured.pastEdge ? { pastEdge: pastEdgeRows(measured.pastEdge) } : {}) } : {}),
+      ...(measured.cutOffPastEdge ? { scrollWidth: measured.scrollWidth, pageAlsoCutsOff: page ? page[name].cutOffPastEdge !== undefined : null, cutOffPastEdge: pastEdgeRows(measured.cutOffPastEdge) } : {}),
       ...(offenders.length > 0 ? { elementsWiderThanViewport: capped(offenders, shown.offenders, contentKey, (element) => ({ tag: element.tag, text: element.text.slice(0, 60), right: element.right, ...scrollContainer(element.overflowContainer), where: where(element) })) } : {}),
       ...(clipped.length > 0 ? { clippedText: capped(clipped, shown.clipped, contentKey, (element) => ({ tag: element.tag, text: element.text.slice(0, 80), textOverflow: element.textOverflow, region: element.region, where: where(element) })) } : {}),
       ...(lost === null ? { controlsCompared: false, controlsNotComparedNl: "van deze toestand zijn de bedieningselementen in haar eigen venster niet vastgelegd, dus niet vast te stellen welke op deze afmeting wegvallen" } : lost.length > 0 ? { controlsNotVisibleAtThisSize: capped(lost, shown.controls, (control) => control, (control) => ({ control })) } : {}),
@@ -2528,6 +2537,7 @@ function textOnlyLarger(run: RunData): Record<string, unknown> {
   const controls = capped(controlsByRegion.rows, controlsByRegion.folded);
   const neither = capped(growthRows((scaling) => scaling.byNeither));
   const onlyText = capped(growthRows((scaling) => scaling.onlyByTextOnly));
+  const pagesCutOff = measured.filter((page) => scalingOf(page)!.textOnly.cutOffPastEdge).map((page) => ({ page: page.label, cutOffPastEdge: pastEdgeRows(scalingOf(page)!.textOnly.cutOffPastEdge!) }));
   const pagesScroll = measured.filter((page) => scalingOf(page)!.textOnly.horizontalScroll).map((page) => page.label);
   // What a page already shows is not said again for a state.
   const onPages = new Set([...clippedRows, ...goneRows].map((row) => row.where));
@@ -2550,12 +2560,13 @@ function textOnlyLarger(run: RunData): Record<string, unknown> {
       controlsGone: controlsGone.slice(0, TEXT_SCALING_ROWS),
       byNeither: evidence.byNeither.length,
       horizontalScroll: evidence.textOnly.horizontalScroll,
+      ...(evidence.textOnly.cutOffPastEdge ? { cutOffPastEdge: pastEdgeRows(evidence.textOnly.cutOffPastEdge) } : {}),
       stillInThisStateAfterwards: evidence.stateStillReachedAfterwards ?? null,
       screenshot: state.files.textScalingScreenshot ?? null,
     };
   });
   // Sideways scrolling in a state says something only when the pages do not already scroll sideways.
-  const saysSomething = (row: (typeof stateRows)[number]): boolean => row.newlyClippedText.length > 0 || row.textGone.length > 0 || row.controlsGone.length > 0 || row.byNeither > 0 || row.notComparedWithZoom || (row.horizontalScroll && pagesScroll.length === 0);
+  const saysSomething = (row: (typeof stateRows)[number]): boolean => row.newlyClippedText.length > 0 || row.textGone.length > 0 || row.controlsGone.length > 0 || row.byNeither > 0 || row.notComparedWithZoom || (row.horizontalScroll && pagesScroll.length === 0) || (row.cutOffPastEdge !== undefined && pagesCutOff.length === 0);
   return {
     examined: true,
     method: `${TEXT_SCALING_NOTE}. Op elke pagina is de pagina met de grotere lettergrootte gelegd naast dezelfde pagina op de gewone lettergrootte, in hetzelfde venster: \`newlyClippedText\` is tekst die pas met de grotere letters wordt afgekapt (regels die echt wegvallen eerst, de hoofdinhoud voor kop, navigatie en voet), \`textGone\` tekst die op de gewone grootte te zien was en met de grotere letters niet meer, \`controlsGone\` bedieningselementen die dan niet meer te zien zijn. Heeft een gebied rond de hoofdinhoud (navigatie, kop, voet) meer dan ${REGION_ROWS} rijen die het eens zijn over 200% zoom, dan staan ze als één rij met het aantal en de eerste voorbeelden; rijen die ook op 200% zoom niet te zien zijn, staan altijd los. De rijen die alleen in zo'n telling staan, tellen mee in \`textGoneNotListed\` en \`controlsGoneNotListed\`. \`alsoClippedAt200PercentZoom\` zegt of dezelfde tekst ook op 200% zoom is afgekapt (\`zoom.clippedText\`), \`alsoNotVisibleAt200PercentZoom\` of de tekst of het bedieningselement ook op 200% zoom niet te zien is (\`zoom.content\`, \`zoom.controlsNotVisibleAtThisSize\`). Waar: het gaat met beide manieren verloren. Onwaar: met zoom is het wel (volledig) te zien. Een lijst van pagina's: het geldt alleen op die pagina's. Null: niet na te gaan. \`byNeither\` is tekst die met geen van beide manieren twee keer zo groot wordt, \`onlyByTextOnly\` tekst die het alleen met de grotere lettergrootte haalt; \`notComparedWithZoom\` noemt pagina's met tekst waar de grootte op 200% zoom niet bekend was, zodat die twee lijsten daar niets zeggen. Tekst die over andere tekst heen valt, meet dit niet: bekijk daarvoor de schermafbeeldingen. In elke toestand uit het sitemodel is hetzelfde gemeten in het venster van die toestand (\`states\`); daar staat alleen wat de pagina's niet al tonen. Een toestand in een venster smaller dan ${ZOOM200_MIN_WIDTH} pixels heeft geen eigen meting op 200% zoom: op 200% is dat venster smaller dan 320 pixels, en dat is de meting op 320 pixels van 1.4.10 (\`reflow.states\`). Zo'n toestand heeft \`zoomNotApplicableNl\` en is geen plek die je zelf nameet; \`byNeither\` en \`onlyByTextOnly\` zeggen daar niets.`,
@@ -2579,6 +2590,7 @@ function textOnlyLarger(run: RunData): Record<string, unknown> {
     onlyByTextOnly: onlyText.rows,
     ...(onlyText.more > 0 ? { onlyByTextOnlyNotListed: onlyText.more } : {}),
     pagesWithHorizontalScroll: pagesScroll,
+    ...(pagesCutOff.length > 0 ? { pagesCuttingOff: pagesCutOff } : {}),
     screenshots: representativePages(of).map((page) => ({ page: page.label, file: `${page.dir}/probes/textscaling.png` })),
     states: stateRows.filter(saysSomething),
     statesWithoutLoss: stateRows.filter((row) => !saysSomething(row)).map((row) => row.state),
@@ -2654,6 +2666,7 @@ export const textSpacing: Extractor = (run) => {
     textThatDidNotTakeTheSpacing: resistant((page) => page.textspacing),
     textThatDidNotTakeTheSpacingCount: run.pages.reduce((sum, page) => sum + (page.textspacing.textWithoutSpacingCount ?? 0), 0),
     pagesWithHorizontalScrollAfter: run.pages.filter((page) => page.textspacing.horizontalScrollAfter).map((page) => page.label),
+    ...(run.pages.some((page) => page.textspacing.cutOffPastEdgeAfter) ? { pagesCuttingOffAfter: run.pages.filter((page) => page.textspacing.cutOffPastEdgeAfter).map((page) => ({ page: page.label, cutOffPastEdge: pastEdgeRows(page.textspacing.cutOffPastEdgeAfter!) })) } : {}),
     controlsOnlyWithSpacing: spacingControls(run),
     screenshots: representativePages(run).map((page) => ({ page: page.label, file: `${page.dir}/probes/textspacing.png` })),
     at320:
@@ -2667,6 +2680,7 @@ export const textSpacing: Extractor = (run) => {
             textThatDidNotTakeTheSpacingCount: measuredSmallest.reduce((sum, page) => sum + (atSmallest(page)!.textWithoutSpacingCount ?? 0), 0),
             // At this width a page may scroll sideways before the spacing too: compare with reflow.
             pagesWithHorizontalScrollAfter: measuredSmallest.filter((page) => atSmallest(page)!.horizontalScrollAfter).map((page) => page.label),
+            ...(measuredSmallest.some((page) => atSmallest(page)!.cutOffPastEdgeAfter) ? { pagesCuttingOffAfter: measuredSmallest.filter((page) => atSmallest(page)!.cutOffPastEdgeAfter).map((page) => ({ page: page.label, cutOffPastEdge: pastEdgeRows(atSmallest(page)!.cutOffPastEdgeAfter!) })) } : {}),
             screenshots: representativePages(run).filter((page) => page.smallest).map((page) => ({ page: page.label, file: `${page.dir}/probes/smallest-textspacing.png` })),
           },
     states: reachedStates(run).map((state) => {
@@ -2681,6 +2695,7 @@ export const textSpacing: Extractor = (run) => {
         newlyClippedText: (measured.newlyClipped ?? []).map((element) => ({ tag: element.tag, text: element.text.slice(0, 80), textOverflow: element.textOverflow, ...textCutOf(element), region: element.region, where: where(element) })),
         textThatDidNotTakeTheSpacingCount: measured.textWithoutSpacingCount ?? 0,
         horizontalScrollAfter: measured.horizontalScrollAfter ?? null,
+        ...(measured.cutOffPastEdgeAfter ? { cutOffPastEdgeAfter: pastEdgeRows(measured.cutOffPastEdgeAfter) } : {}),
         stillInThisStateAfterwards: measured.stateStillReachedAfterwards ?? null,
         screenshot: state.files.textSpacingScreenshot ?? null,
       };

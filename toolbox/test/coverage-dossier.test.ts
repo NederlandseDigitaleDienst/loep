@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { consistency, contrast, controls, hover, images, keyboard, language, orientation, pageCoverage, pointer, readingOrder, reflow, screenshots, stateCoverage, textSpacing, timing, zoom } from "../src/lib/extractors.ts";
 import type { PageData, RunData } from "../src/lib/rundata.ts";
 import { buildDossier, statesWith } from "../src/lib/dossier.ts";
+import { dossierCandidates } from "../src/lib/dossier-candidates.ts";
 import type { Procedure } from "../src/lib/procedures.ts";
 import { sweepCoverageGaps } from "../src/lib/sweep-coverage.ts";
 import { resizeOwedNl } from "../src/commands/modelsweep.ts";
@@ -403,6 +404,26 @@ test("1.4.10 and 1.4.4: every opened state is measured at 320 pixels and at 200%
   assert.equal(stateCoverage(state("component-smal") as never, run).zoom200, true);
   assert.equal((reflow(runOf([page("P1")]), "1.4.10") as { states: States }).states.examined, false);
   assert.equal("states" in (orientation(run, "1.3.4") as object), false);
+});
+
+test("a page that cuts off what stands past the edge is no page that scrolls, and its row stays a candidate", () => {
+  const past = [{ ...element("div", "#stap-2", "Stap 2"), right: 1208, overflowContainer: null }];
+  const atSize = (extra: Record<string, unknown>) => ({ ...probe(), viewport: { width: 320, height: 256 }, stateStillReachedAfterwards: true, stateStillReachedAtSize: true, ...extra });
+  const held = page("P01", { reflow: { ...probe(), scrollWidth: 1208, cutOffPastEdge: past } });
+  const run = withStates(runOf([held, page("P02")]), [
+    state("component-menu", { url: "https://site.nl/P02", files: { reflow: "r.json" } }),
+    state("component-zoek", { url: "https://site.nl/P01", files: { reflow: "r.json" } }),
+  ], { "component-menu": { targets: [], reflow: atSize({ scrollWidth: 900, cutOffPastEdge: past }) }, "component-zoek": { targets: [], reflow: atSize({ scrollWidth: 1208, cutOffPastEdge: past }) } });
+  const found = reflow(run, "1.4.10") as { pagesWithHorizontalScroll: unknown[]; pagesCuttingOff: Record<string, unknown>[]; cuttingOffNl: string; states: { rows: Record<string, unknown>[]; statesWithoutDifference: string[] } };
+  assert.deepEqual(found.pagesWithHorizontalScroll, []);
+  assert.deepEqual(found.pagesCuttingOff.map((row) => [row.page, row.scrollWidth, (row.cutOffPastEdge as { where: string }[])[0]!.where]), [["P01", 1208, "#stap-2"]]);
+  assert.match(found.cuttingOffNl, /schuiven niet opzij/);
+  // The state on a page that does not cut off is a difference; on the page that does so itself it is none.
+  assert.deepEqual(found.states.rows.map((row) => [row.state, row.pageAlsoCutsOff, (row.cutOffPastEdge as unknown[]).length]), [["component-menu", false, 1]]);
+  assert.deepEqual(found.states.statesWithoutDifference, ["component-zoek"]);
+  const [candidate] = dossierCandidates(run, "1.4.10", { reflow: found });
+  assert.deepEqual([candidate!.page, candidate!.support], ["P01", "gemeten"]);
+  assert.match(JSON.stringify(candidate), /schuift niet opzij/);
 });
 
 test("the gate: a measurement of a state that fails on full screen is a limitation at once, another failure goes back to the sweep once", () => {

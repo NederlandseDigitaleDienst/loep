@@ -73,6 +73,7 @@ const MEASURED_LISTS: MeasuredList[] = [
   // In an embedded window the key was pressed with the focus inside it, which the norm allows.
   { criterion: "2.1.4", path: "singleKeys.reactions", noteNl: KEY_NL, notEmbedded: true },
   { criterion: "2.1.4", path: "singleKeys.states.reactions", noteNl: KEY_NL },
+  { criterion: "1.4.10", path: "reflow.pagesCuttingOff", noteNl: "Deze pagina is op 320 pixels breder dan het venster, schuift niet opzij en kapt af wat voorbij de rand staat. Ga na of een bezoeker het op een andere manier in beeld krijgt, zoals met knoppen.", only: (row) => Number(row.scrollWidth) > SIDEWAYS_AT_320 },
 ];
 
 /** At most this many places are written out; the dossier lists them all. */

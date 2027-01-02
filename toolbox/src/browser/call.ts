@@ -60,6 +60,25 @@ export interface AxInfo {
   properties: Record<string, unknown>;
 }
 
+/**
+ * Who calls a field invalid. Chromium reports every field that its own rules do not let through, such as a required
+ * field that is still empty, before anybody typed or sent anything: that is no error the site detected (WCAG 3.3.1).
+ * A message the site set itself (`setCustomValidity`) is one.
+ */
+export async function invalidByBrowser(cdp: CDPSession, objectId: string): Promise<boolean> {
+  const { result } = await cdp.send("Runtime.callFunctionOn", {
+    objectId,
+    returnByValue: true,
+    functionDeclaration: `function () {
+      const own = (this.getAttribute?.("aria-invalid") ?? "").trim().toLowerCase();
+      return (own === "" || own === "false") && this.validity instanceof ValidityState && !this.validity.valid && !this.validity.customError;
+    }`,
+  });
+  return result.value === true;
+}
+
+export const INVALID_BY_BROWSER_NL = "`invalid` komt hier van de browser en niet van de site (geen aria-invalid): de browser noemt een veld zo zolang de waarde niet past, ook een leeg verplicht veld waar nog niemand iets heeft ingevuld. Dat is geen foutmelding van de site";
+
 /** What assistive technology gets for an element, straight from the browser's accessibility tree. */
 export async function axInfo(cdp: CDPSession, ref: number): Promise<AxInfo | null> {
   const { result } = await cdp.send("Runtime.evaluate", { expression: `window.__loep.registry[${ref}]` });
@@ -68,12 +87,14 @@ export async function axInfo(cdp: CDPSession, ref: number): Promise<AxInfo | nul
     const { nodes } = await cdp.send("Accessibility.getPartialAXTree", { objectId: result.objectId, fetchRelatives: false });
     const node = nodes[0];
     if (!node) return null;
+    const properties: Record<string, unknown> = Object.fromEntries((node.properties ?? []).map((property) => [property.name, property.value.value]));
+    if (properties["invalid"] === "true" && (await invalidByBrowser(cdp, result.objectId))) properties["invalidBy"] = "browser";
     return {
       role: (node.role?.value as string | undefined) ?? null,
       name: (node.name?.value as string | undefined) ?? null,
       description: (node.description?.value as string | undefined) ?? null,
       ignored: node.ignored,
-      properties: Object.fromEntries((node.properties ?? []).map((property) => [property.name, property.value.value])),
+      properties,
     };
   } catch {
     return null;

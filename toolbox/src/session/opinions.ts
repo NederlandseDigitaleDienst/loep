@@ -1,5 +1,6 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { PNG } from "pngjs";
+import { INVALID_BY_BROWSER_NL } from "../browser/call.ts";
 import { regionScreenshot } from "../browser/screenshot.ts";
 import { agreementLine, measuredBy, type Measured, type MethodFailure, type MethodResult } from "../instruments/methods.ts";
 import { chromiumBackgrounds, CONTRAST_RULES, computedContrast, contrastSummary, engineOpinions, focusStyles, ownMethod, styleChange, TARGET_RULES, verdictDifferences, withoutOpinion, type EngineOpinion, type Verdict } from "../instruments/methods/element.ts";
@@ -304,7 +305,7 @@ async function nameMethods(context: Context, options: Options, command: string, 
 
 export const name: Handler = holding((context, _args, options) => nameMethods(context, options, "name", nameOutcome, true));
 
-const STATE_PRINT = (answer: NameAnswer): Record<string, unknown> => ({ role: answer.role, name: answer.name, ...(answer.description ? { description: answer.description } : {}), ...(answer.ignored ? { ignored: true } : {}), states: answer.properties ?? {} });
+const STATE_PRINT = (answer: NameAnswer): Record<string, unknown> => ({ role: answer.role, name: answer.name, ...(answer.description ? { description: answer.description } : {}), ...(answer.ignored ? { ignored: true } : {}), states: answer.properties ?? {}, ...(answer.properties?.["invalidBy"] === "browser" ? { invalidNote: INVALID_BY_BROWSER_NL } : {}) });
 
 /** `ax`: what Chromium's tree says, as before, with the other name computations next to it. WebKit joins when its page is already there; `name` starts it. */
 export const axWith = (single: Handler): Handler => (context, args, options) => {
@@ -1148,6 +1149,8 @@ export const taborderWith = (raw: Handler, single: Handler, command: string): Ha
 export interface LayoutAnswer {
   /** Whether the page scrolls sideways. */
   horizontalScroll: boolean;
+  /** The page holds its content still and cuts off what stands past the edge of the window. */
+  cutsOff?: boolean;
   /** Width of the content in CSS pixels; null when the measurement does not give it. */
   scrollWidth: number | null;
   /** Elements that stick out past the edge of the window; absent for the text spacing, which does not list them. */
@@ -1173,7 +1176,7 @@ const placeLine = (place: LayoutPlace): string => `${place.tag}: ${short(place.t
 /** One line that says what a browser measured. */
 export function layoutLine(answer: LayoutAnswer): string {
   return [
-    answer.horizontalScroll ? `schuift opzij${answer.scrollWidth === null ? "" : ` (inhoud ${answer.scrollWidth} px breed)`}` : "schuift niet opzij",
+    answer.horizontalScroll ? `schuift opzij${answer.scrollWidth === null ? "" : ` (inhoud ${answer.scrollWidth} px breed)`}` : `schuift niet opzij${answer.cutsOff ? `, kapt af wat voorbij de rand staat${answer.scrollWidth === null ? "" : ` (inhoud ${answer.scrollWidth} px breed)`}` : ""}`,
     ...(answer.offenders ? [`${answer.offenders.length} steekt uit`] : []),
     `${answer.clipped.length} afgekapt`,
     ...(answer.textWithoutSpacing === undefined ? [] : [`${answer.textWithoutSpacing} zonder de afstand`]),
@@ -1191,6 +1194,7 @@ export function layoutDifferences(first: { id: string; answer: LayoutAnswer }, s
   const [a, b] = [first.answer, second.answer];
   const width = (answer: LayoutAnswer): string => (answer.scrollWidth === null ? "" : ` (inhoud ${answer.scrollWidth} px breed)`);
   if (a.horizontalScroll !== b.horizontalScroll) differences.push(`opzij schuiven: ${first.id} ${yesNo(a.horizontalScroll)}${width(a)}, ${second.id} ${yesNo(b.horizontalScroll)}${width(b)}`);
+  else if (Boolean(a.cutsOff) !== Boolean(b.cutsOff)) differences.push(`afkappen aan de rand: ${first.id} ${yesNo(Boolean(a.cutsOff))}${width(a)}, ${second.id} ${yesNo(Boolean(b.cutsOff))}${width(b)}`);
   const lists: [string, LayoutPlace[] | undefined, LayoutPlace[] | undefined][] = [["steekt uit", a.offenders, b.offenders], ["afgekapt", a.clipped, b.clipped]];
   for (const [what, inFirst, inSecond] of lists) {
     if (!inFirst || !inSecond) continue;
@@ -1208,8 +1212,8 @@ export function layoutDifferences(first: { id: string; answer: LayoutAnswer }, s
   return differences;
 }
 
-const overflowAnswer = (result: { horizontalScroll: boolean; scrollWidth: number; offenders: LayoutPlace[]; clipped: LayoutPlace[] }): LayoutAnswer => ({ horizontalScroll: result.horizontalScroll, scrollWidth: result.scrollWidth, offenders: result.offenders, clipped: result.clipped });
-const spacingAnswer = (result: { horizontalScrollAfter: boolean; newlyClipped: unknown[]; textWithoutSpacingCount: number }): LayoutAnswer => ({ horizontalScroll: result.horizontalScrollAfter, scrollWidth: null, clipped: result.newlyClipped as LayoutPlace[], textWithoutSpacing: result.textWithoutSpacingCount });
+const overflowAnswer = (result: { horizontalScroll: boolean; cutOffPastEdge?: unknown[]; scrollWidth: number; offenders: LayoutPlace[]; clipped: LayoutPlace[] }): LayoutAnswer => ({ horizontalScroll: result.horizontalScroll, ...(result.cutOffPastEdge ? { cutsOff: true } : {}), scrollWidth: result.scrollWidth, offenders: result.offenders, clipped: result.clipped });
+const spacingAnswer = (result: { horizontalScrollAfter: boolean; cutOffPastEdgeAfter?: unknown[]; newlyClipped: unknown[]; textWithoutSpacingCount: number }): LayoutAnswer => ({ horizontalScroll: result.horizontalScrollAfter, ...(result.cutOffPastEdgeAfter ? { cutsOff: true } : {}), scrollWidth: null, clipped: result.newlyClipped as LayoutPlace[], textWithoutSpacing: result.textWithoutSpacingCount });
 
 const LAYOUT_OPEN_POINT = "de browsers meten hier iets anders. Dat is een open punt en op zichzelf geen bevinding: bekijk beide beelden en stel vast wat een gebruiker in elke browser verliest";
 
