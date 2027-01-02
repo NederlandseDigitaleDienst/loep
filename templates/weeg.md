@@ -72,7 +72,7 @@ Bij elke bevinding staat onder `steps` welke stappen op haar pagina's horen, zoa
 
 1. `deel`: het gebrek raakt een deel onder `partsNl` als geheel, of een veld, keuze, tabblad of knop waarmee de bezoeker dat deel gebruikt of de inhoud ervan opent. Wat zo'n veld of knop als antwoord geeft, hoort bij het deel. Zet het deel in `part`, woord voor woord.
 2. `{{onTheWay}}`: het gebrek houdt de bezoeker op die pagina's tegen voordat die bij zo'n deel is: iets wat over de pagina ligt, de focus vasthoudt, of vanzelf geluid maakt of beweegt. Dit is het antwoord niet als de bezoeker de hindernis zelf kan wegdoen, met Escape of met een knop die te bereiken is, en ook niet als ze pas komt na het openen van iets wat geen stap nodig heeft, zoals een chat. De pagina opnieuw laden telt niet als wegdoen.
-3. `stuk`: het gebrek raakt één stuk inhoud, zoals een video, een afbeelding, een alinea of een document, en de rest van het deel is voor de groep te gebruiken. Een video bij een bericht dat ook tekst heeft, is zo'n stuk.
+3. `stuk`: het gebrek raakt één stuk inhoud, zoals een video, een afbeelding, een alinea of een document, en de rest van het deel is voor de groep te gebruiken. Een video bij een bericht dat ook tekst heeft, is zo'n stuk. Een aanwijzing die alleen zegt waar de bezoeker is, zoals het bolletje van de huidige stap onder een reeks beelden, is het ook.
 4. `ernaast`: al het andere, zoals een vinkje dat niet hoeft in hetzelfde formulier. Dat een gebrek op een belangrijke pagina staat, is niet genoeg voor `deel`.
 
 `"all"` staat altijd vooraan: elke kerntaak tegelijk. Dat is `deel` bij een deel onder `everywhereNl`, `{{onTheWay}}` als het gebrek de bezoeker op elke pagina of op de startpagina tegenhoudt, en anders `ernaast`.
