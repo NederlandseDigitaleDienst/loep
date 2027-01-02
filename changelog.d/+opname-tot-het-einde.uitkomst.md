@@ -1,0 +1,1 @@
+Een korte video die loep tot het einde opneemt, telt nu altijd als helemaal opgenomen. Meldde de speler zijn einde net iets later dan de browser de opname stopte, dan stond er "brak de browser het opnemen af" bij een video die er volledig op stond. In dezelfde situatie zag loep ook niet dat de speler na een reclame verderging met de video zelf.
