@@ -30,6 +30,27 @@ export const FIXTURES: Fixture[] = [
 
 export const fixturesOf = (set: FixtureSet): Fixture[] => FIXTURES.filter((fixture) => fixture.set === set);
 
+/** The test site at this address, or null: one of FIXTURES, whatever folder the run is in. */
+export function fixtureAt(baseUrl: string | undefined): Fixture | null {
+  if (baseUrl === undefined || !URL.canParse(baseUrl)) return null;
+  const host = new URL(baseUrl).host;
+  return FIXTURES.find((entry) => new URL(entry.url).host === host) ?? null;
+}
+
+/** The ports of every test site of loep in `toolbox/fixtures/`, as its recipes serve them: also the ones that are not in FIXTURES. */
+const TEST_SITE_PORTS = [4710, 4711, 4712, 4720, 4721, 4722, ...Array.from({ length: 10 }, (_, nr) => 4730 + nr)];
+const THIS_MACHINE = ["127.0.0.1", "localhost", "[::1]", "0.0.0.0"];
+
+/**
+ * Whether this is the address of a test site of loep, under any name of this machine: a run on one is never a run on
+ * the site of an owner, also when it was measured by hand on `localhost` or on a site that no measurement uses.
+ */
+export function isTestSite(baseUrl: string | undefined): boolean {
+  if (baseUrl === undefined || !URL.canParse(baseUrl)) return false;
+  const url = new URL(baseUrl);
+  return THIS_MACHINE.includes(url.hostname) && TEST_SITE_PORTS.includes(Number(url.port));
+}
+
 /** The test site a run measured, or null: both the slug of the run's folder and the address have to be that site's. */
 export function fixtureOff(slug: string, baseUrl: string): Fixture | null {
   const fixture = FIXTURES.find((entry) => entry.slug === slug);
@@ -39,14 +60,4 @@ export function fixtureOff(slug: string, baseUrl: string): Fixture | null {
   } catch {
     return null;
   }
-}
-
-/**
- * The test site at this address, or null. A test site serves on its own port of this machine, so the address alone
- * tells it, also for a run whose folder carries no slug, such as a copy of a measurement for a trial (#925).
- */
-export function fixtureAt(baseUrl: string | undefined): Fixture | null {
-  if (baseUrl === undefined || !URL.canParse(baseUrl)) return null;
-  const host = new URL(baseUrl).host;
-  return FIXTURES.find((entry) => new URL(entry.url).host === host) ?? null;
 }

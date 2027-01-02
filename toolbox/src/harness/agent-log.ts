@@ -1,5 +1,6 @@
 import { appendFileSync, closeSync, mkdirSync, openSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { AGENT_LOGS_DIR } from "../lib/agent-usage.ts";
 import { maskText } from "../lib/secrets.ts";
 import { choiceNl, secretValues, type Choice } from "./backend.ts";
 import { fenceNl } from "./fence/fence.ts";
@@ -12,8 +13,7 @@ import { redact } from "./redact.ts";
  * the agent said.
  */
 
-/** The folder in a run that holds the log of every agent loep started for it. */
-export const AGENT_LOGS_DIR = "agent-logs";
+export { AGENT_LOGS_DIR };
 
 /** The time in the name of a log, to the second: 20261209T141530Z. */
 export const logStamp = (at: Date): string => at.toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
@@ -75,6 +75,7 @@ export function openAgentLog(wanted: string, choice: Choice, heading: string, sa
     const seconds = Math.round((Date.now() - opened) / 1000);
     write("answer" in outcome ? `# klaar in ${seconds}s\n# eindtekst\n${outcome.answer}` : `# geen antwoord na ${seconds}s: ${outcome.error}`);
   };
+  // The first line and the lines of `ended` are read again for the sheet of the run (`useOfLog` in lib/agent-usage.ts).
   write(`# ${new Date().toISOString()} agent op ${choiceNl(choice)}\n# ${fenceNl()}\n${heading}`);
   return { file, transcript, ended };
 }

@@ -9,7 +9,7 @@ metadata:
 
 Je stuurt van een afgerond onderzoek of een snelle meting het meetblad in naar de verzameling van loep: de besloten repository `NederlandseDigitaleDienst/loep-meetbladen`. Uit die verzameling wordt gemeten hoe betrouwbaar elke regel van een regelset is, en hoe loep het doet over veel sites.
 
-Een meetblad zegt iets over loep en niets over de site. Er staan regelnummers, criteria, uitkomsten, versies, het taalmodel per rol en aantallen op. Geen adres, geen pagina, geen selector, geen zin uit een oordeel, geen schermafbeelding, en niet wie tekende of besloot.
+Een meetblad zegt iets over loep en niets over de site. Er staan regelnummers, criteria, uitkomsten, versies, het taalmodel, de tokens en de tijd per rol en aantallen op. Geen adres, geen pagina, geen selector, geen zin uit een oordeel, geen schermafbeelding, en niet wie tekende of besloot.
 
 ## Wat je nooit doet
 

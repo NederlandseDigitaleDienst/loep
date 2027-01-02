@@ -248,6 +248,11 @@ testsite-lastig *args:
 testsite-pdf *args:
     node {{toolbox}}/fixtures/pdf/serve.ts {{args}}
 
+# Stuur de meetbladen van onze eigen metingen in: trekt de kloon van de verzameling bij, schrijft de meetbladen erin, draait haar controle en pusht. Met --run <map van een onderzoek> of --under <map met onderzoeken>, en --collection <kloon> als die niet in de map van de meting staat. Alleen voor wie loep zelf meet; zie docs/harnas.md
+[no-cd]
+submit-sheets *flags:
+    node {{toolbox}}/scripts/submit-sheets.ts {{flags}}
+
 # Toets zonder taalmodel op die pagina's: per geval of het dossier de feiten bevat waarop goed en fout uit elkaar te houden zijn (toolbox/fixtures/lastig/evidence.ts). Faalt als een feit ontbreekt dat er hoort te zijn, en als een bekend gat dicht blijkt. Met --out <map>, --variant clean of defect, --runs <map> om bestaande runs opnieuw te lezen
 lastig-check *flags:
     node {{toolbox}}/scripts/lastig-check.ts {{flags}}

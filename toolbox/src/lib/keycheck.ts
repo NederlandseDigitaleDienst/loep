@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { pageLabels, readJson } from "./canonical.ts";
+import { pageLabels, readJson, sha256File } from "./canonical.ts";
 import { compare, type Comparison, type ReferenceAudit } from "./compare.ts";
 import type { CriterionOutcome, Evaluation } from "./evaluation.ts";
 import { fixtureOff } from "./fixtures.ts";
@@ -19,6 +19,8 @@ import { REPO_ROOT } from "./procedures.ts";
 export interface KeyCheck extends Comparison {
   /** The key, relative to the repository, so a reader can open it. */
   referenceNl: string;
+  /** The hash of the key as it was then: a key changes between versions. Absent in evaluations from before it was kept. */
+  referenceSha256?: string;
   /** Every finding of the run next to the places the key names. Absent in evaluations from before this was counted. */
   unfounded?: Unfounded;
 }
@@ -35,14 +37,13 @@ function keyPages(page: string, baseUrl: string): Set<string> | null {
   return new Set(page.split(", ").map((path) => new URL(path, baseUrl).href));
 }
 
-/**
- * The findings that the key does not know: no defect of the key has both the criterion (its own, or one it also
- * touches) and one of the pages of the finding. The comparison per criterion cannot show these. A false finding
- * under a criterion that fails with reason elsewhere on the site looks the same there as a right one. This reads
- * pages and not selectors, so a false finding next to a built-in defect of the same criterion on the same page
- * counts as founded: the count is a lower bound.
- */
-export function unfoundedOf(evaluation: Evaluation, reference: ReferenceAudit): Unfounded {
+/** A defect of the key as far as a finding can be held against it by code: its criteria, and its pages or null for every page. */
+function placeOf(entry: NonNullable<ReferenceAudit["findings"]>[number], baseUrl: string): { id: string; criteria: Set<string>; pages: Set<string> | null } {
+  return { id: entry.id, criteria: new Set([entry.criterion, ...(entry.alsoCriteria ?? [])]), pages: keyPages(entry.page, baseUrl) };
+}
+
+/** Every finding of a run with the addresses it lies on. */
+function findingsAt(evaluation: Evaluation): { finding: Evaluation["criteria"][number]["findings"][number]; at: string[] }[] {
   const { baseUrl } = evaluation.site;
   const { items, documents = [] } = evaluation.sample;
   const findings = evaluation.criteria.flatMap((criterion) => criterion.findings);
@@ -54,12 +55,36 @@ export function unfoundedOf(evaluation: Evaluation, reference: ReferenceAudit): 
     ...items.map((item, index): [string, string[]] => [labels[index]!, [item.url, ...item.aliases, ...(item.embeddedOn ?? [])]]),
     ...documents.map((document): [string, string[]] => [document.label, [document.url]]),
   ]);
-  const defects = (reference.findings ?? []).map((entry) => ({ criteria: new Set([entry.criterion, ...(entry.alsoCriteria ?? [])]), pages: keyPages(entry.page, baseUrl) }));
-  const outside = findings.filter((finding) => {
-    const at = finding.locations.flatMap((location) => addresses.get(location.page) ?? []).map((url) => new URL(url, baseUrl).href);
-    return !defects.some((defect) => defect.criteria.has(finding.criterion) && (defect.pages === null || at.some((url) => defect.pages!.has(url))));
-  });
-  return { findings: findings.length, outside: outside.map((finding) => ({ id: finding.id, criterion: finding.criterion, titleNl: finding.titleNl, pages: [...new Set(finding.locations.map((location) => location.page))] })) };
+  return findings.map((finding) => ({ finding, at: finding.locations.flatMap((location) => addresses.get(location.page) ?? []).map((url) => new URL(url, baseUrl).href) }));
+}
+
+const onThePlace = (defect: ReturnType<typeof placeOf>, { finding, at }: ReturnType<typeof findingsAt>[number]): boolean =>
+  defect.criteria.has(finding.criterion) && (defect.pages === null || at.some((url) => defect.pages!.has(url)));
+
+/**
+ * The findings that the key does not know: no defect of the key has both the criterion (its own, or one it also
+ * touches) and one of the pages of the finding. The comparison per criterion cannot show these. A false finding
+ * under a criterion that fails with reason elsewhere on the site looks the same there as a right one. This reads
+ * pages and not selectors, so a false finding next to a built-in defect of the same criterion on the same page
+ * counts as founded: the count is a lower bound.
+ */
+export function unfoundedOf(evaluation: Evaluation, reference: ReferenceAudit): Unfounded {
+  const defects = (reference.findings ?? []).map((entry) => placeOf(entry, evaluation.site.baseUrl));
+  const all = findingsAt(evaluation);
+  const outside = all.filter((entry) => !defects.some((defect) => onThePlace(defect, entry))).map((entry) => entry.finding);
+  return { findings: all.length, outside: outside.map((finding) => ({ id: finding.id, criterion: finding.criterion, titleNl: finding.titleNl, pages: [...new Set(finding.locations.map((location) => location.page))] })) };
+}
+
+/**
+ * The other way round: per defect of the key whether a finding of the run stands on its place. As coarse as
+ * `unfoundedOf`, so a defect without one is missed for certain, and one with it is not yet found for certain.
+ */
+export function defectsOnPlace(evaluation: Evaluation, reference: ReferenceAudit): Map<string, boolean> {
+  const all = findingsAt(evaluation);
+  return new Map((reference.findings ?? []).map((entry) => {
+    const defect = placeOf(entry, evaluation.site.baseUrl);
+    return [entry.id, all.some((finding) => onThePlace(defect, finding))];
+  }));
 }
 
 /**
@@ -74,7 +99,7 @@ export async function keyCheckFor(runDir: string, evaluation: Evaluation): Promi
   const file = join(REPO_ROOT, relative);
   if (!existsSync(file)) return null;
   const reference = await readJson<ReferenceAudit>(file);
-  return { ...compare(evaluation, reference), unfounded: unfoundedOf(evaluation, reference), referenceNl: relative };
+  return { ...compare(evaluation, reference), unfounded: unfoundedOf(evaluation, reference), referenceNl: relative, referenceSha256: await sha256File(file) };
 }
 
 /** Whether the run's judgement differs from the key anywhere: a missed defect or one the key does not know. */
