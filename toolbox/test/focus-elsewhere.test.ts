@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser, Page } from "playwright";
+import { PNG } from "pngjs";
 import { INPAGE_PATH, launchBrowser, loadPage, newContext } from "../src/browser/session.ts";
-import { focusIndicatorOf } from "../src/instruments/focus.ts";
+import { focusIndicatorOf, type FocusMeasurement } from "../src/instruments/focus.ts";
 import { tabWalk } from "../src/instruments/keyboard.ts";
 import { startServer, type FixtureServer } from "./fixtures/session-site/server.ts";
 import { tempDir } from "./temp-dir.ts";
@@ -101,5 +103,53 @@ test("what shows the focus can stick out of the box around the element, or stand
     // The whole button is in the picture: nearly all of it changes, next to the margin around it.
     assert.ok(stop.focusPixelShare! > 0.5, `${id}: ${stop.focusPixelShare}`);
   }
+  await page.context().close();
+});
+
+test("a checkbox that CSS draws left of its label shows its focus there, and one without a mark shows none", async () => {
+  const page = await open("/focus-generated.html");
+  const dir = tempDir("loep-focus-generated-");
+  const walk = (await tabWalk(page, { fromTop: true, focusDir: join(dir, "focus"), focusPath: "focus" })) as unknown as { stops: Stop[] };
+  const images = { focused: join(dir, "met.png"), unfocused: join(dir, "zonder.png") };
+  const both = async (id: string): Promise<[Stop, FocusMeasurement]> => [walk.stops.find((entry) => entry.path.at(-1) === `#${id}`)!, (await focusIndicatorOf(page, [`#${id}`], images))!];
+  for (const id of ["dik", "inline", "midden", "omvat", "stroom", "spanvak", "plat-een", "gerekt"]) {
+    for (const found of await both(id)) {
+      assert.equal(found.clipVerified, true, `${id} is gemeten: ${found.focusNotMeasured}`);
+      // A border of one pixel more is a small part of the label, and a clear part of the square itself.
+      assert.ok(found.focusPixelShare! > 2 * SEEN, `${id}: ${found.focusPixelShare}`);
+      assert.match(found.indicatorOn!, /::(before|after)$/, id);
+    }
+  }
+  // An outline on the input that nobody sees is no mark, and neither is one that is cut off.
+  for (const id of ["niets", "afgeknipt", "plat-niets", "gerekt-niets"]) {
+    for (const found of await both(id)) {
+      assert.equal(found.clipVerified, true, id);
+      assert.equal(found.focusPixelShare, 0, id);
+      assert.equal(found.indicatorOn, undefined, id);
+    }
+  }
+  // The picture shows the square, also when nothing changes: whoever judges it has to see the control and not only its words.
+  await focusIndicatorOf(page, ["#niets"], images);
+  const picture = PNG.sync.read(await readFile(images.focused));
+  assert.ok(picture.width > 600 + 40, `${picture.width}`);
+  await page.context().close();
+});
+
+test("the place worked out for what CSS draws is the place the browser gives it", async () => {
+  const page = await open("/focus-generated.html");
+  const cdp = await page.context().newCDPSession(page);
+  const { root } = await cdp.send("DOM.getDocument", { depth: -1 });
+  for (const [selector, id] of [["#dik + label", "dik"], ["#inline + label", "inline"], ["#midden + label", "midden"], ["#omvat + label", "omvat"], ["#stroom + label", "stroom"], ["#spanvak + label span", "spanvak"]]) {
+    const { nodeId } = await cdp.send("DOM.querySelector", { nodeId: root.nodeId, selector: selector! });
+    const { node } = await cdp.send("DOM.describeNode", { nodeId });
+    const drawn = node.pseudoElements!.find((part) => part.pseudoType === "before")!;
+    const { model } = await cdp.send("DOM.getBoxModel", { backendNodeId: drawn.backendNodeId });
+    const look = await page.evaluate((id) => {
+      const library = (window as unknown as { __loep: { registry: Element[]; focusLook: (ref: number) => { shown: { x: number; y: number } } } }).__loep;
+      return library.focusLook(library.registry.push(document.getElementById(id)!) - 1).shown;
+    }, id!);
+    assert.ok(Math.abs(look.x - Math.min(model.border[0]!, model.border[2]!)) <= 1, `${id}: ${look.x} tegenover ${model.border[0]}`);
+  }
+  await cdp.detach();
   await page.context().close();
 });

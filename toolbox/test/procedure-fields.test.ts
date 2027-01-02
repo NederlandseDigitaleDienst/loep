@@ -52,6 +52,14 @@ test("the procedures on documents name what the dossier gives for a picture file
   namedAndThere("2.4.2", documents(read, "2.4.2"), ["titleProperty", "notApplicableNl", "linkTexts"]);
   for (const id of ["3.1.1", "3.1.2"]) namedAndThere(id, documents(read, id), ["languageProperty", "notApplicableNl"]);
   // Without text recognition the count is null and notMeasuredNl says why: 1.4.5 names both, so the judge looks instead.
+  const withForm = { ...read, documents: [{ ...read.documents![0]!, facts: { ...read.documents![0]!.facts!, pictureFile: null, pages: 1, fields: [], pdf: { tagged: true, pageText: [], scanPages: [], counts: { fields: 0, fieldsWithoutName: 0 }, forms: { xfa: "static", sends: 0, aboutRequired: [], tabOrder: [], groups: [] } } } }] } as unknown as RunData;
+  const shared = ["xfa", "formExamined", "pagesToLookAt"];
+  namedAndThere("2.1.1", documents(withForm, "2.1.1"), [...shared, "onlyOnMouse", "buttons"]);
+  namedAndThere("2.4.3", documents(withForm, "2.4.3"), [...shared, "tabOrder"]);
+  namedAndThere("3.3.1", documents(withForm, "3.3.1"), [...shared, "fieldsWithCheck", "requiredFields", "buttonsThatSend"]);
+  namedAndThere("3.3.2", documents(withForm, "3.3.2"), [...shared, "fields", "choices", "textAboutRequired"]);
+  namedAndThere("4.1.2", documents(withForm, "4.1.2"), ["xfa", "fields", "pagesToLookAt"]);
+
   const unread = documents(runWith(picture(false)), "1.4.5") as { documents: { pictureFile: { recognisedWords: number | null }; notMeasuredNl?: string[] }[] };
   assert.equal(unread.documents[0]!.pictureFile.recognisedWords, null);
   assert.ok(unread.documents[0]!.notMeasuredNl!.length > 0);
@@ -75,7 +83,7 @@ test("1.4.11 names what the dossier gives under uiContrast.pointedAt, and a run 
 
 test("every procedure with documents names the limitation document-limit of the gate, and the dossier lists such a document as not read (#636)", () => {
   const withDocuments = loadAllProcedures().procedures.filter((procedure) => procedure.evidence.includes("documents"));
-  assert.equal(withDocuments.length, 11);
+  assert.equal(withDocuments.length, 18);
   for (const procedure of withDocuments) assert.ok(procedure.body.includes("`document-limit`") && procedure.body.includes("`notRead`"), `${procedure.id} does not name document-limit`);
   const tooLarge = { label: "D02", item: { url: "https://voorbeeld.example/groot.pdf", kind: "pdf", linkedFrom: [] }, facts: { status: "failed", kind: "pdf", reasonNl: "het bestand is 300 MB; de grens is 250 MB", limit: "size" } };
   const part = documents({ documents: [tooLarge], sample: {} } as unknown as RunData, "1.1.1") as { notRead: { document: string; reasonNl: string }[] };

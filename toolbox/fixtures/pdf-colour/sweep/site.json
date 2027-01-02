@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "baseUrl": "{origin}/",
+  "descriptionNl": "Dit is de website van een gemeente over haar plannen voor bomen, parken en bermen. De site heeft één pagina, met een korte inleiding en een link naar het groenplan voor 2026. Dat plan is een pdf van 14 pagina's en is de belangrijkste inhoud van de site. Er zijn geen formulieren, geen menu en geen films.",
+  "pageTypes": [
+    {
+      "id": "start",
+      "descriptionNl": "Startpagina met de link naar het groenplan",
+      "representative": "{origin}/",
+      "pages": ["{origin}/"]
+    },
+    {
+      "id": "niet-gevonden",
+      "descriptionNl": "Foutpagina voor een onbekend adres",
+      "representative": "{origin}/deze-pagina-bestaat-niet-toegankelijkheidsonderzoek",
+      "pages": ["{origin}/deze-pagina-bestaat-niet-toegankelijkheidsonderzoek"]
+    }
+  ],
+  "blockers": [],
+  "components": [],
+  "processes": [],
+  "content": [],
+  "frames": [],
+  "notesNl": []
+}

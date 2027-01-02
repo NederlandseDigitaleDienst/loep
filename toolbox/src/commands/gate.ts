@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { mkdir, rename, rm } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { PNG } from "pngjs";
+import { bansOfRun, NOT_ALLOWED, notAllowed } from "../lib/bans.ts";
 import { readJson, sha256, sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
 import { imagesNotSeen, imagesNotSeenIn, imagesNotSeenNl, IMAGES_NOT_SEEN_PROBLEM_NL } from "../lib/images-not-seen.ts";
 import { startedDownload } from "../lib/documents.ts";
@@ -475,6 +476,10 @@ export function gateChecks(run: RunData): { checks: Check[]; gaps: Gap[]; warnin
     return requestVerdict(run.writes, run.sendRefusals ?? [], run.writesSent ?? [], request.method, request.address).holds;
   };
 
+  // What loep was not allowed to open is no gap for the explorer: the report says that it was not examined.
+  const closedChats = bansOfRun(run.dir).chatNl;
+  const keptShut = (component: { type: string; recipe: string | null; notOpenedNl?: string }): boolean => component.recipe === null && (notAllowed(component.notOpenedNl) || (component.type === "chat" && closedChats !== null));
+
   // 6. Components: did what the model describes open?
   const componentGaps: Gap[] = [];
   let componentNote = "";
@@ -483,7 +488,7 @@ export function gateChecks(run: RunData): { checks: Check[]; gaps: Gap[]; warnin
     const label = (url: string | null): string | null => run.pages.find((page) => page.item.url === url)?.label ?? null;
     // A component that needs a request an evaluation does not send cannot be opened by anyone: it is a limitation, not a failure of the model.
     // Nor can the tools operate what stands inside an embedded window: named in the model, it is a limitation too.
-    const notExaminable = new Set(model.components.filter((component) => component.recipe === null && ((component.blockedRequests ?? []).some(holdsBack) || component.frame !== undefined)).map((component) => component.id));
+    const notExaminable = new Set(model.components.filter((component) => component.recipe === null && ((component.blockedRequests ?? []).some(holdsBack) || component.frame !== undefined || keptShut(component))).map((component) => component.id));
     // A state that the run was refused for the rest of it is not a gap of its own: the site-answered gap covers it.
     const openable = run.siteStates.states.filter((state) => state.kind !== "blocker" && !(state.kind === "component" && notExaminable.has(state.modelId)) && !REFUSED_FOR_RUN.test(state.reasonNl ?? ""));
     // A component that only stands between the measured widths and that the sweep opened there has been looked at: that opening is the evidence.
@@ -558,7 +563,11 @@ export function gateChecks(run: RunData): { checks: Check[]; gaps: Gap[]; warnin
     }
   }
   if (model) {
-    for (const component of model.components.filter((entry) => entry.recipe === null && entry.frame !== undefined)) {
+    for (const component of model.components.filter(keptShut)) {
+      const whyNl = notAllowed(component.notOpenedNl) ? component.notOpenedNl!.trim().slice(NOT_ALLOWED.length + 1).trim() : closedChats!;
+      limitations.push({ check: "not-allowed-to-open", page: null, url: model.pageTypes.find((type) => component.pageTypes.includes(type.id))?.representative ?? null, state: `component-${component.id}`, missingNl: `Niet onderzocht: "${component.descriptionNl.replace(/[.\s]+$/, "")}" is niet geopend, want dat was niet toegestaan (${whyNl.replace(/[.\s]+$/, "")}). Wat daarna verschijnt, staat niet in dit onderzoek.` });
+    }
+    for (const component of model.components.filter((entry) => entry.recipe === null && entry.frame !== undefined && !keptShut(entry))) {
       limitations.push({ check: "frame-not-operated", page: null, url: model.pageTypes.find((type) => component.pageTypes.includes(type.id))?.representative ?? null, state: `component-${component.id}`, missingNl: `Het ingesloten venster ${component.frame} (onderdeel "${component.id}") is niet bediend: ${component.notOpenedNl ?? "geen reden vastgelegd"}. Het staat in de pagina en de bezoeker moet het gebruiken; het is onderzocht zoals het op de pagina staat, niet in een geopende toestand.` });
     }
   }

@@ -385,12 +385,17 @@
     };
     const ancestors = [];
     for (let current = composedParent(element); current && ancestors.length < 6; current = composedParent(current)) ancestors.push({ where: where(current), style: read(current) });
-    const generated = {};
-    for (const pseudo of ["::before", "::after"]) {
-      const style = getComputedStyle(element, pseudo);
-      if (style.content && style.content !== "none" && style.content !== "normal") generated[pseudo] = Object.fromEntries(FOCUS_PROPERTIES.map((name) => [name, style.getPropertyValue(name)]));
-    }
-    return { own: read(element), ancestors, generated, focused: element.matches(":focus"), focusVisible: element.matches(":focus-visible") };
+    const generatedBy = (node) => {
+      const generated = {};
+      for (const pseudo of ["::before", "::after"]) {
+        const style = getComputedStyle(node, pseudo);
+        if (style.content && style.content !== "none" && style.content !== "normal") generated[pseudo] = Object.fromEntries(FOCUS_PROPERTIES.map((name) => [name, style.getPropertyValue(name)]));
+      }
+      return generated;
+    };
+    // A checkbox whose input is not to be seen is drawn by its label: what changes on the input then shows nowhere.
+    const label = (window.__loep?.labelParts(element) ?? []).map((node) => ({ where: where(node), style: read(node), generated: generatedBy(node) }));
+    return { own: read(element), ancestors, generated: generatedBy(element), label, focused: element.matches(":focus"), focusVisible: element.matches(":focus-visible") };
   }
 
   const langOf = (element) => {

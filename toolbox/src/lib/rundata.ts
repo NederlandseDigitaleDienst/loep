@@ -86,6 +86,8 @@ export interface StateEvidence {
   /** Whether the state still held after the measurement at half the window size, which ran just before the Tab walk. For older runs, whose walk does not say so itself. */
   heldAfterZoom200?: boolean | null;
   /** Walks back with Shift+Tab and along with the arrow keys, with what lay over each stop. Absent in older runs. */
+  /** The choice the arrow keys go to in a list that is open in this state, and the contrast of its text, per colour scheme (1.4.3). Absent without an open list and in older runs. */
+  chosenOption?: { measured: ChosenOption[] };
   focusCovered?: { walks: CoverWalk[]; stateStillReachedAfterwards?: boolean | null };
   /** What the facts counted in this state (forms, video, password fields...), for applicability. Absent in older runs. */
   counts?: Facts["counts"];
@@ -98,6 +100,8 @@ export interface StateEvidence {
   /** Fixed and sticky elements in this state, with what of the page lies under them. */
   overlays?: Overlay[];
 }
+import type { ChosenOption } from "../instruments/chosen-option.ts";
+import type { MuchRead } from "./statusmessages.ts";
 import type { SiteStates } from "../commands/modelsweep.ts";
 import type { Listened } from "../commands/listen-media.ts";
 import type { Overlay } from "../session/recipe.ts";
@@ -186,6 +190,33 @@ export interface ChoiceGroup {
   unknown: boolean;
 }
 
+/** One part of a carousel or sliding row: its wrapper, a button, a dot, a card or what can be operated in a card. */
+export interface SeriesPart {
+  ref: number;
+  tag: string;
+  path: string[];
+  roleAttr: string | null;
+  roledescription: string | null;
+  /** The aria-current of a dot. */
+  current?: string | null;
+  ax?: AxInfo | null;
+}
+
+/** A carousel or sliding row with its parts, also those out of view (`seriesParts` in the in-page library). At most 15 dots and cards are listed; the counts say how many there are. */
+export interface Series {
+  path: string[];
+  /** What told that this is a series: what the code calls it, a pair of buttons for previous and next, or a row that snaps. */
+  foundBy: string;
+  wrappers: SeriesPart[];
+  previous: SeriesPart[];
+  next: SeriesPart[];
+  dots: SeriesPart[];
+  dotCount: number;
+  others: SeriesPart[];
+  cards: (SeriesPart & { inView: boolean; inside: SeriesPart[] })[];
+  cardCount: number;
+}
+
 export interface Facts {
   url: string;
   title: string;
@@ -221,6 +252,8 @@ export interface Facts {
   })[];
   /** Absent in runs collected before these were recorded. */
   clickables?: Clickable[];
+  /** Carousels and sliding rows with their parts. */
+  series?: Series[];
   structure?: StructureCandidates;
   langParts: (Element & { langValue: string })[];
   iframes: (Element & { title: string | null; src: string | null })[];
@@ -274,6 +307,8 @@ export interface OverflowProbe {
   viewportWidth: number;
   /** What there is to read, see or operate past the right edge, at most five. Absent when the page does not scroll sideways, and in older runs. */
   pastEdge?: Pick<Element, "tag" | "text" | "path">[];
+  /** The same for a page that holds its content still (`overflow-x` hidden or clip): a visitor cannot scroll there, so `horizontalScroll` is false. */
+  cutOffPastEdge?: Pick<Element, "tag" | "text" | "path">[];
   /** The page is wider than the window, with nothing to read, see or operate past its edge: `horizontalScroll` is false. */
   scrollsToNothing?: true;
   /** `overflowContainer` is the nearest ancestor that clips or scrolls sideways; null when none does, absent in older runs. */
@@ -308,7 +343,7 @@ export interface PageData {
   reflow: OverflowProbe;
   zoom200: OverflowProbe;
   portrait: OverflowProbe;
-  textspacing: { shadowRootsStyled: number; clippedBefore: number; newlyClipped: Element[]; horizontalScrollAfter: boolean; textWithoutSpacing?: Element[]; textWithoutSpacingCount?: number; /** Controls that came and went with the wider spacing, and what a button that came showed. Absent in older runs. */ controls?: SpacingControls };
+  textspacing: { shadowRootsStyled: number; clippedBefore: number; newlyClipped: Element[]; horizontalScrollAfter: boolean; /** What stands past the edge of a page that holds its content still. */ cutOffPastEdgeAfter?: Pick<Element, "tag" | "text" | "path">[]; textWithoutSpacing?: Element[]; textWithoutSpacingCount?: number; /** Controls that came and went with the wider spacing, and what a button that came showed. Absent in older runs. */ controls?: SpacingControls };
   /** Only the text larger: the default font size doubled in the default window, against the page at the default size and next to 200% zoom (1.4.4). Absent in older runs. */
   textScaling?: TextScaling | { failedNl: string };
   /** Headings, images and blocks of text in the default window. Absent in older runs. */
@@ -372,9 +407,16 @@ export interface AppearedText {
   regionBefore?: string;
   /**
    * `revealed`: the text stands away from the trigger, in a part of the page that was hidden with this text in it and
-   * became visible, and pressing the trigger again hid it and once more showed it. Absent for text near the trigger or in a status region.
+   * became visible, and pressing the trigger again hid it and once more showed it. `drawn`: the text of the page stayed the
+   * same and this came into view. Absent for new text near the trigger or in a status region.
    */
-  via?: "revealed";
+  via?: "revealed" | "drawn";
+  /**
+   * Only with `via: "drawn"`: the text or picture stood in the page all the time, for assistive technology as well, and a
+   * visitor did not see it. `omgedraaid`: on the back of a part that turns over. `afgekapt`: cut off, such as an answer
+   * without height. `doorzichtig`: fully transparent. `verborgen`: a picture that was not shown.
+   */
+  hiddenBefore?: "omgedraaid" | "afgekapt" | "doorzichtig" | "buiten beeld" | "verborgen";
   /**
    * True when the element that holds the text was not in the page right before the press: the page added it, as a chat adds
    * a message, rather than showing a part it already held (an answer, a menu). Absent otherwise, and in runs before this field.
@@ -389,6 +431,8 @@ export interface Appeared {
    * around it) or in a status region anywhere, at most a few pieces, each shortened.
    */
   texts: AppearedText[];
+  /** The status regions that read much at once: no fault, a reason for a recommendation (4.1.3). Absent when none did, and in older runs. */
+  muchRead?: MuchRead[];
   /** How many more such pieces appeared than are listed. */
   moreTexts: number;
   /** Pieces of new text elsewhere on the page, outside a status region: not counted as what the trigger did. */
@@ -411,10 +455,11 @@ export interface Appeared {
   /**
    * Only with text that has `via: "revealed"`: why it counts as the trigger's. `wisselt`: pressing again hid it and once more
    * showed it. `focus erin`: focus went into the part that became visible. `knop veranderde`: the trigger went away or changed
-   * its text or name. `niet opnieuw bediend`: none of these, and the trigger was not pressed again because something was sent or
+   * its text or name. `antwoord op een vraag`: the trigger is an answer to a question, which shows the same when it is pressed
+   * again. `niet opnieuw bediend`: none of these, and the trigger was not pressed again because something was sent or
    * refused or focus left it; the text may also have come by itself.
    */
-  revealedCheck?: "wisselt" | "focus erin" | "knop veranderde" | "niet opnieuw bediend";
+  revealedCheck?: "wisselt" | "focus erin" | "knop veranderde" | "antwoord op een vraag" | "niet opnieuw bediend";
 }
 
 /** What one rule of an engine found inside something that opened; see `DialogState.engineFailures`. */
@@ -439,6 +484,17 @@ export interface DialogState {
   viewport: string;
   trigger: string;
   triggerWhere: string;
+  /**
+   * Only for a button that is one of the answers to a question: the question, or an empty string for the buttons of a form
+   * without a field or a question in words. Every answer is pressed, each on a fresh page. Absent for any other button and in older runs.
+   */
+  question?: string;
+  /** The state of the site model the answer was pressed in. Absent for a button on a page. */
+  state?: string;
+  /** The page this answer wanted to go to or send its form to, without the query; held back, so what comes after it was not seen. */
+  wentTo?: string;
+  /** What an answer brought on screen outside a dialog: the fields and buttons in it, and the contrast of its text. Nothing is filled in or sent there. */
+  shown?: ShownByAnswer | NotMeasured;
   opened: boolean;
   /** How the trigger responded: to Enter, to Space, only to a mouse click, or not at all. */
   activatedBy: "Enter" | "Space" | "click" | null;
@@ -491,6 +547,12 @@ export interface DialogState {
   /** Role and name of the trigger in the accessibility tree after it was activated, also for a trigger that only exists on a narrow screen. Absent in older runs. */
   triggerRole?: string | null | NotMeasured;
   triggerName?: string | null | NotMeasured;
+  /**
+   * Only when the name of the trigger changed, or another control stands where it stood. `zelfde`: one button that changed
+   * its name, so there is no second button that closes. `ander op dezelfde plek`: the page drew another control there.
+   * `weg`: no control is left there, and `nameAfter` is null. Absent when nothing changed, and in older runs.
+   */
+  triggerChange?: { nameBefore: string | null; nameAfter: string | null; element: "zelfde" | "ander op dezelfde plek" | "weg" } | NotMeasured;
   /** The state of the site model whose postcondition the activation made true; null when it matches none. Absent without a site model and in older runs. */
   modelState?: string | null | NotMeasured;
   /** What became visible when the trigger opened something that is no dialog. Absent for a dialog and in older runs. */
@@ -551,6 +613,14 @@ export interface RevealedRegion {
   images: { tag: string; src: string | null; alt: string | null; accessibleName: string | null; role: string | null; ignored: boolean | null; size: string; inControl: string | null }[];
   /** Set when the rule engines were not run on what opened, with why. */
   enginesNotRunNl?: string;
+}
+
+/** What an answer to a question brought on screen without opening a dialog. */
+export interface ShownByAnswer {
+  fields: string[];
+  buttons: string[];
+  /** Text below its contrast requirement, or that could not be decided (1.4.3). */
+  contrast: UnknownDialogMeasurements["contrast"];
 }
 
 export interface UnknownDialogMeasurements {
@@ -630,6 +700,8 @@ export interface FormErrorState {
     styleChangedOnly?: { name: string | null; changes: string[] }[] | NotMeasured;
     newVisibleMessages: string[];
     liveRegionMessages: string[];
+    /** The status regions that read much at once after this attempt: no fault, a reason for a recommendation (4.1.3). Absent when none did, and in older runs. */
+    muchRead?: MuchRead[];
     /**
      * What came between the click and sending: a window of the browser (dismissed, so nothing was sent by it), a dialog
      * of the page, a step that shows the input with a control to change it, or a request that can change something

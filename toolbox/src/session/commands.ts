@@ -5,7 +5,7 @@ import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ElementHandle } from "playwright";
 import { PNG } from "pngjs";
-import { axInfo, call, type AxInfo } from "../browser/call.ts";
+import { axInfo, call, INVALID_BY_BROWSER_NL, type AxInfo } from "../browser/call.ts";
 import { clipboardMark, clipboardReport, clipboardSince } from "../browser/clipboard.ts";
 import { fullscreenChange, fullscreenReading } from "../browser/fullscreen.ts";
 import { clipboardNote, hasClipboardPermission, settlePage } from "../browser/session.ts";
@@ -19,12 +19,14 @@ import { picture as drawnPicture } from "../instruments/thumb.ts";
 import { startAtTop } from "../instruments/focusstart.ts";
 import { tabWalk, withoutSmoothScrolling } from "../instruments/keyboard.ts";
 import { agreementLine, measuredBy, TOOLBOX_VERSION } from "../instruments/methods.ts";
-import { visualOrder } from "../instruments/order.ts";
+import { behindLayer, visualOrder } from "../instruments/order.ts";
 import { overflowAtSize, overlapFound, overlappingText, overlappingTextNl, overlappingWithoutSpacing, textSpacing, textUnderFixedLayers, underFixedLineNl, type OverlappingText, type TextUnderFixedLayers } from "../instruments/overflow.ts";
 import { RAISED_FONT_PX, textScaling, textSizes, zoomOnly, type TextGrowth } from "../instruments/textsize.ts";
 import { clearsWhenScrolledNl, targetSize } from "../instruments/target.ts";
 import { timeLimits } from "../instruments/timelimits.ts";
 import { timerNl } from "../lib/timelimits.ts";
+import { whyNotKey, whyNotPress } from "../browser/bans.ts";
+import { NOT_ALLOWED } from "../lib/bans.ts";
 import { isLogout, LOGOUT_REFUSED_NL, runLoginMark } from "../lib/login.ts";
 import { drawMarks, MARK_COLOURS, type Mark } from "./marks.ts";
 import { OriginBlocked } from "./blockade.ts";
@@ -37,7 +39,7 @@ import { KEY_PATTERN, TEST_VALUES, testValuesForRun } from "./safety.ts";
 import { speakActs, speakWith } from "./speak.ts";
 import { changeState, enter, find as findOnPage, followWindow, handleForRef, homeOf, locate, pageFacts, remember, resolveRef, sayFrame, settleAfter, syncRefs, tgs, type Env, type Surface, type TargetInfo } from "./surface.ts";
 import { isAriaRole } from "../lib/aria-roles.ts";
-import { isNotMeasured, measuredOr, orNotMeasured } from "../lib/not-measured.ts";
+import { isNotMeasured, measuredOr, type NotMeasured, orDocumentGone, orNotMeasured } from "../lib/not-measured.ts";
 
 export type Options = Record<string, string | boolean>;
 
@@ -205,10 +207,16 @@ function actionError(verb: string, error: Error): Error {
   return new Error(`${verb} lukt niet: ${message.split("\n")[0]}`, cause);
 }
 
+/** Say in words that a press is not allowed, before it is made. The page holds it back as well (`installBans`), and would then only seem to do nothing. */
+export function refuseBanned(whyNl: string | null): void {
+  if (whyNl !== null) throw new UsageError(`${NOT_ALLOWED}: ${whyNl}. loep drukt hier niet op. In een sitemodel leg je dit vast als onderdeel met "recipe": null, met deze reden in notOpenedNl`);
+}
+
 const click: Handler = async (context) => {
   // In a run with a login a control that logs out is never clicked: it would end the session for everybody after this.
   if (runLoginMark() && context.target && isLogout({ text: context.target.text })) throw new UsageError(LOGOUT_REFUSED_NL);
   const handle = await handleOrThrow(context);
+  refuseBanned(await whyNotPress(handle));
   return act(context, SETTLE_MS, () => handle.click({ timeout: ACTION_TIMEOUT_MS }).catch((error: Error) => Promise.reject(actionError("klikken", error))));
 };
 
@@ -230,6 +238,8 @@ async function pressTab(surface: Surface, name: string): Promise<void> {
 const key: Handler = async (context, args) => {
   const name = args[0] ?? "";
   if (!KEY_PATTERN.test(name)) throw new UsageError(`toets "${name}" is niet toegestaan; wel: Enter, Space, Escape, Tab, pijltoetsen (ArrowDown), Home, End, PageUp, PageDown, Backspace, Delete, F1-F12, een letter, cijfer of leesteken, met Shift+ Control+ Alt+ Meta+ ervoor`);
+  const presses = /^(?:\w+\+)*(Enter|Space)$/.exec(name)?.[1];
+  if (presses) refuseBanned(await whyNotKey(context.surface.page, presses === "Space" ? " " : "Enter"));
   return act(context, SETTLE_MS, () => scrollingAtOnce(context.surface, () => (/^(?:Shift\+)?Tab$/.test(name) ? pressTab(context.surface, name) : context.surface.page.keyboard.press(name))));
 };
 
@@ -402,20 +412,48 @@ async function gesture(context: Context, verb: string, move: (box: Box) => Promi
 
 const round = (point: Point): Point => ({ x: Math.round(point.x), y: Math.round(point.y) });
 
+/** How long a page gets between picking up and moving, and between moving and putting down: one that draws itself again adds its listeners a moment after the click. */
+const CARRY_PAUSE_MS = 150;
+
+/** How far the element moved over the page since `from`, in pixels. Null when it is gone, or when the window scrolled and a shift says nothing. */
+async function shiftSince(handle: Awaited<ReturnType<typeof handleOrThrow>>, from: Place): Promise<Point | null | NotMeasured> {
+  const now = await orDocumentGone("of het element meebewoog", placeOf(handle));
+  if (now === null || isNotMeasured(now)) return now;
+  return now.connected && now.scroll.join() === from.scroll.join() ? round({ x: now.x - from.x, y: now.y - from.y }) : null;
+}
+
+type Place = Point & { scroll: [number, number]; connected: boolean };
+const placeOf = (handle: Awaited<ReturnType<typeof handleOrThrow>>): Promise<Place> =>
+  handle.evaluate((element) => {
+    const rect = element.getBoundingClientRect();
+    return { x: rect.x, y: rect.y, scroll: [scrollX, scrollY] as [number, number], connected: element.isConnected };
+  });
+const shiftNl = (shift: Point | null | NotMeasured): string => (shift === null ? "onbekend: het element is vervangen of het venster scrolde" : isNotMeasured(shift) ? shift.reasonNl : shift.x === 0 && shift.y === 0 ? "nee" : `${shift.x}, ${shift.y} pixels`);
+
 /**
- * Drag an element with the mouse: press on its middle, move in steps and let go. The end is a
- * shift in pixels (`drag <ref> 120 0`) or the middle of a second element (`drag <ref> --to <ref>`).
- * A step of the recipe keeps the shift, so a fresh page drags just as far.
+ * Move an element with the mouse from its middle to an end, in one of two ways.
+ * - `drag`: press, move in steps and let go.
+ * - `carry`: click, move in the same steps with no button down, and click again. This is how a page
+ *   lets you move something without dragging (2.5.7): a click picks it up, it follows the pointer, and
+ *   a second click puts it down. A page that only needs to know where to, such as a slider that takes
+ *   a click on its track, gets that from the second click.
+ * The end is a shift in pixels (`drag <ref> 120 0`) or the middle of a second element (`drag <ref> --to <ref>`).
+ * A step of the recipe keeps the shift, so a fresh page moves it just as far.
  */
-const drag: Handler = async (context, args, options) => {
+const moveWith = (how: "drag" | "carry"): Handler => async (context, args, options) => {
+  // The first click of a carry is an ordinary click on the element, and `click` refuses a control that logs out.
+  if (how === "carry" && runLoginMark() && context.target && isLogout({ text: context.target.text })) throw new UsageError(LOGOUT_REFUSED_NL);
   const to = options.to !== undefined ? await otherElement(context, "--to", options.to) : null;
   const shift = args.map(Number);
-  if (to && args.length > 0) throw new UsageError("drag verwacht een verschuiving of --to, niet allebei");
-  if (!to && (args.length !== 2 || !args.every((value) => /^[+-]?\d+$/.test(value)))) throw new UsageError("drag verwacht een ref en een verschuiving in pixels, naar rechts en naar beneden (drag <ref> 120 0, drag <ref> -80 0), of een tweede element: drag <ref> --to <ref>");
+  if (to && args.length > 0) throw new UsageError(`${how} verwacht een verschuiving of --to, niet allebei`);
+  if (!to && (args.length !== 2 || !args.every((value) => /^[+-]?\d+$/.test(value)))) throw new UsageError(`${how} verwacht een ref en een verschuiving in pixels, naar rechts en naar beneden (${how} <ref> 120 0, ${how} <ref> -80 0), of een tweede element: ${how} <ref> --to <ref>`);
   if (shift.some((value) => Math.abs(value) > MAX_GESTURE_PX)) throw new UsageError(`een verschuiving is hooguit ${MAX_GESTURE_PX} pixels`);
   const { page } = context.surface;
+  const handle = await handleOrThrow(context);
   let step: string[] = [];
-  const outcome = await gesture(context, "slepen", async (box) => {
+  let from: Place | null = null;
+  const outcome = await gesture(context, how === "drag" ? "slepen" : "verplaatsen zonder slepen", async (box) => {
+    from = await placeOf(handle);
     const start = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
     const end = to
       ? await (async () => {
@@ -427,16 +465,33 @@ const drag: Handler = async (context, args, options) => {
       : { x: start.x + shift[0]!, y: start.y + shift[1]! };
     const distance = Math.hypot(end.x - start.x, end.y - start.y);
     const steps = Math.max(5, Math.min(30, Math.round(distance / 10)));
-    await page.mouse.move(start.x, start.y);
-    await page.mouse.down();
-    await page.mouse.move(end.x, end.y, { steps });
-    await page.mouse.up();
     const moved = round({ x: end.x - start.x, y: end.y - start.y });
     step = [String(moved.x), String(moved.y)];
-    return { result: { from: round(start), to: round(end), dx: moved.x, dy: moved.y, steps }, print: { dragged: `${moved.x}, ${moved.y} pixels in ${steps} stappen` } };
+    const result = { from: round(start), to: round(end), dx: moved.x, dy: moved.y, steps };
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    if (how === "drag") {
+      await page.mouse.move(end.x, end.y, { steps });
+      await page.mouse.up();
+      return { result, print: { dragged: `${moved.x}, ${moved.y} pixels in ${steps} stappen` } };
+    }
+    await page.mouse.up();
+    await page.waitForTimeout(CARRY_PAUSE_MS);
+    await page.mouse.move(end.x, end.y, { steps });
+    await page.waitForTimeout(CARRY_PAUSE_MS);
+    const followed = await shiftSince(handle, from);
+    await page.mouse.click(end.x, end.y);
+    return { result: { ...result, followed }, print: { carried: `klik, ${moved.x}, ${moved.y} pixels in ${steps} stappen zonder knop, klik`, followedPointer: shiftNl(followed) } };
   });
-  return to ? { ...outcome, step: { args: step, options: Object.fromEntries(Object.entries(options).filter(([name]) => name !== "to")) } } : outcome;
+  const elementMoved = await shiftSince(handle, from!);
+  const print: Record<string, unknown> = { ...outcome.print, elementMoved: shiftNl(elementMoved) };
+  // No text changed, but the element stands elsewhere: that is a change, and the answer may not deny it. Where that is not known, it does not say that nothing changed either.
+  if (elementMoved === null || isNotMeasured(elementMoved) || elementMoved.x !== 0 || elementMoved.y !== 0) delete print.changed;
+  const told = { ...outcome, result: { ...(outcome.result as Record<string, unknown>), elementMoved }, print };
+  return to ? { ...told, step: { args: step, options: Object.fromEntries(Object.entries(options).filter(([name]) => name !== "to")) } } : told;
 };
+const drag = moveWith("drag");
+const carry = moveWith("carry");
 
 /**
  * Swipe over an element with one finger: a touch on the element that moves in a direction and is
@@ -487,9 +542,29 @@ const swipe: Handler = async (context, args) => {
 const scroll: Handler = async (context, args) => {
   const { page } = context.surface;
   const where = args[0] ?? "";
+  /** The boxes this command moved and a visitor cannot: a script can move what `overflow: hidden` holds still. */
+  let held: string[] = [];
   if (context.target) {
     const handle = await handleOrThrow(context);
-    await handle.evaluate((element) => element.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" }));
+    held = await handle.evaluate((element) => {
+      const around: Element[] = [];
+      for (let current: Node | null = element; current; current = (current as Element).assignedSlot ?? current.parentNode ?? (current as ShadowRoot).host ?? null) if (current instanceof Element && current !== element) around.push(current);
+      const before = around.map((box) => [box.scrollLeft, box.scrollTop]);
+      element.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+      // The root scrolls the window, and the body speaks for it as long as the root says nothing.
+      const overflow = (box: Element): [string, string] => {
+        const own = getComputedStyle(box);
+        const speaks = box === document.documentElement && own.overflowX === "visible" && own.overflowY === "visible" && document.body ? getComputedStyle(document.body) : own;
+        return [speaks.overflowX, speaks.overflowY];
+      };
+      const still = (value: string): boolean => value === "hidden" || value === "clip";
+      return around.flatMap((box, index) => {
+        const [across, down] = overflow(box);
+        const [left, top] = before[index]!;
+        const axes = [...(box.scrollLeft !== left && still(across) ? ["opzij"] : []), ...(box.scrollTop !== top && still(down) ? ["omhoog of omlaag"] : [])];
+        return axes.length > 0 ? [`${box.localName}${box.id ? `#${box.id}` : ""} (${axes.join(" en ")})`] : [];
+      });
+    });
   } else if (where === "top" || where === "bottom") {
     await page.evaluate((to) => window.scrollTo({ top: to === "top" ? 0 : document.documentElement.scrollHeight, behavior: "instant" }), where);
   } else if (where === "down" || where === "up" || /^[+-]\d+$/.test(where)) {
@@ -497,8 +572,8 @@ const scroll: Handler = async (context, args) => {
   } else throw new UsageError("scroll verwacht een ref, css:<selector>, top, bottom, down, up of een afstand met teken (+400 of -400)");
   await page.waitForTimeout(150);
   const facts = await pageFacts(context.surface);
-  const result = { scroll: facts?.scroll ?? null, pageHeight: facts?.pageHeight ?? null, viewport: facts?.viewport ?? null };
-  return { result, print: { window: facts ? `${facts.scroll[1]}-${facts.scroll[1] + facts.viewport.height} van ${facts.pageHeight}` : null } };
+  const result = { scroll: facts?.scroll ?? null, pageHeight: facts?.pageHeight ?? null, viewport: facts?.viewport ?? null, ...(held.length > 0 ? { movedHeldStill: held } : {}) };
+  return { result, print: { ...(held.length > 0 ? { movedHeldStill: `${held.join(", ")}: dit kapt af en schuift niet voor een bezoeker, alleen voor een script. Dat het onderdeel nu in beeld staat, zegt dus niet dat de pagina schuift of dat een bezoeker het zo bereikt` } : {}), window: facts ? `${facts.scroll[1]}-${facts.scroll[1] + facts.viewport.height} van ${facts.pageHeight}` : null } };
 };
 
 const back: Handler = async (context) => {
@@ -523,7 +598,7 @@ const goto: Handler = async (context, args) => {
   return { result, print: result };
 };
 
-const STATE_PROPERTIES = ["expanded", "checked", "selected", "pressed", "disabled", "required", "invalid", "modal", "haspopup"];
+const STATE_PROPERTIES = ["expanded", "checked", "selected", "pressed", "disabled", "required", "invalid", "invalidBy", "modal", "haspopup"];
 
 function axStates(info: AxInfo | null): string[] {
   if (!info) return [];
@@ -784,7 +859,7 @@ const ax: Handler = async (context) => {
   const info = await axInfo(cdp, reg);
   await cdp.detach();
   if (!info) throw new Error("de browser gaf geen toegankelijkheidsinformatie voor dit element");
-  return { result: info, print: { role: info.role, name: info.name, ...(info.description ? { description: info.description } : {}), ...(info.ignored ? { ignored: true } : {}), states: info.properties } };
+  return { result: info, print: { role: info.role, name: info.name, ...(info.description ? { description: info.description } : {}), ...(info.ignored ? { ignored: true } : {}), states: info.properties, ...(info.properties["invalidBy"] === "browser" ? { invalidNote: INVALID_BY_BROWSER_NL } : {}) } };
 };
 
 /** Values that say nothing: left out of the printed summary when the agent did not ask for a property by name. */
@@ -948,6 +1023,8 @@ const textLines = async (page: Context["surface"]["page"]): Promise<string[]> =>
 const closedNl = (width: number, standing: boolean): string =>
   `deze tekst verdween door het verkleinen van het venster: de maten hierboven zijn van de pagina zonder dat onderdeel. ${standing ? "Voor het geopende onderdeel geldt `asItStands`" : `Open de toestand in een venster van ${width} breed (\`loep open <label> --width ${width} --state <naam>\`) en meet opnieuw: dan staat er ook \`asItStands\``}`;
 
+const CUT_OFF_NL = "de pagina schuift niet opzij: ze kapt af wat voorbij de rand van het venster staat (overflow-x hidden of clip op html of body). De breedte in `scrollWidth` en op de afbeelding ziet een bezoeker niet. Ga na of de pagina de inhoud op een andere manier in beeld brengt, zoals met knoppen: zo niet, dan is ze op deze breedte niet te bereiken";
+
 async function overflow(context: Context, viewport: { width: number; height: number }, note: string, alsoAtSize?: () => Promise<void>): Promise<Outcome> {
   const { surface, images } = context;
   const path = images.image();
@@ -955,7 +1032,7 @@ async function overflow(context: Context, viewport: { width: number; height: num
   let overlapping: OverlappingText | null = null;
   const textBefore = await textLines(surface.page);
   // A window that already has the width is measured as it stands too: changing only its height can close what the pointer or the focus opened.
-  const asItStands = surface.page.viewportSize()?.width === viewport.width ? await call<{ horizontalScroll: boolean; scrollWidth: number }>(surface.page, "overflowReport") : null;
+  const asItStands = surface.page.viewportSize()?.width === viewport.width ? await call<{ horizontalScroll: boolean; cutOffPastEdge?: unknown[]; scrollWidth: number }>(surface.page, "overflowReport") : null;
   let textAtSize = textBefore;
   // Text under something fixed or sticky is followed through the scroll positions at this size, after the picture.
   const measured = await overflowAtSize(surface.page, viewport, path, async () => {
@@ -971,7 +1048,7 @@ async function overflow(context: Context, viewport: { width: number; height: num
   const closedByResize = textBefore.filter((line) => !atSize.has(line) && (asItStands !== null || !textAfter.has(line)));
   // Only when there is something to compare: looking scrolls the page, and a menu can close on that. The size measured comes first for the same reason.
   const overlappingBefore = overlapFound(overlapping!) ? await overlappingText(surface.page) : null;
-  const report = measured.report as { horizontalScroll: boolean; scrollsToNothing?: true; pastEdge?: { tag: string; text: string }[]; scrollWidth: number; viewportWidth: number; offenders: { tag: string; text: string; right: number; overflowContainer: { tag: string; overflowX: string } | null }[]; clipped: { tag: string; text: string }[] };
+  const report = measured.report as { horizontalScroll: boolean; scrollsToNothing?: true; pastEdge?: { tag: string; text: string }[]; cutOffPastEdge?: { tag: string; text: string }[]; scrollWidth: number; viewportWidth: number; offenders: { tag: string; text: string; right: number; overflowContainer: { tag: string; overflowX: string } | null }[]; clipped: { tag: string; text: string }[] };
   const under = (underFixedLayers as TextUnderFixedLayers | null)?.lines ?? [];
   return {
     result: { note, viewport, ...measured.report, visibleControls: measured.visibleControls, clickables: measured.clickables, ...(asItStands ? { asItStands } : {}), ...(closedByResize.length > 0 ? { closedByResize } : {}), ...(underFixedLayers ? { underFixedLayers } : {}), overlappingText: overlapping, overlappingTextBefore: overlappingBefore },
@@ -979,10 +1056,11 @@ async function overflow(context: Context, viewport: { width: number; height: num
       viewport: `${viewport.width}x${viewport.height}`,
       horizontalScroll: report.horizontalScroll,
       scrollWidth: report.scrollWidth,
-      ...(asItStands && (closedByResize.length > 0 || asItStands.horizontalScroll !== report.horizontalScroll) ? { asItStands: `voor het verkleinen, ook ${viewport.width} breed: ${asItStands.horizontalScroll ? "schuift opzij" : "schuift niet opzij"} (inhoud ${asItStands.scrollWidth} px breed)` } : {}),
+      ...(asItStands && (closedByResize.length > 0 || asItStands.horizontalScroll !== report.horizontalScroll || Boolean(asItStands.cutOffPastEdge) !== Boolean(report.cutOffPastEdge)) ? { asItStands: `voor het verkleinen, ook ${viewport.width} breed: ${asItStands.horizontalScroll ? "schuift opzij" : asItStands.cutOffPastEdge ? "schuift niet opzij en kapt af wat voorbij de rand staat" : "schuift niet opzij"} (inhoud ${asItStands.scrollWidth} px breed)` } : {}),
       ...(closedByResize.length > 0 ? { closedByResize: closedByResize.slice(0, MAX_LISTED).map((line) => line.slice(0, 80)), closedNote: closedNl(viewport.width, asItStands !== null) } : {}),
       ...(report.scrollsToNothing ? { note: "de pagina schuift opzij, maar voorbij de rand van het venster staat geen tekst, bedieningselement of afbeelding" } : {}),
       ...(report.pastEdge ? { pastEdge: report.pastEdge.map(where) } : {}),
+      ...(report.cutOffPastEdge ? { cutOffPastEdge: report.cutOffPastEdge.map(where), cutOffNote: CUT_OFF_NL } : {}),
       offenders: report.offenders.length,
       ...(report.offenders.length > 0 ? { first: report.offenders.slice(0, MAX_LISTED).map((offender) => `${where(offender)} (tot ${offender.right}px${offender.overflowContainer ? `, in ${offender.overflowContainer.tag} met overflow-x ${offender.overflowContainer.overflowX}` : ""})`) } : {}),
       clipped: report.clipped.length,
@@ -1041,6 +1119,7 @@ const zoom: Handler = async (context) => {
         ...(scaling.textOnly.textGone.length > 0 ? { firstGone: scaling.textOnly.textGone.slice(0, MAX_LISTED).map(where) } : {}),
         controlsGone: scaling.textOnly.controlsGone.length,
         horizontalScroll: scaling.textOnly.horizontalScroll,
+        ...(scaling.textOnly.cutOffPastEdge ? { cutOffPastEdge: scaling.textOnly.cutOffPastEdge.map(where) } : {}),
         image: context.images.relative(picture),
       },
     },
@@ -1067,6 +1146,7 @@ const spacing: Handler = async (context, _args, options) => {
       ...(clipped.length > 0 ? { textLost: clipped.filter((element) => element.textCut?.lost).length, first: clipped.slice(0, MAX_LISTED).map((element) => `${where(element)}${cutNl(element.textCut)}`) } : {}),
       textWithoutSpacing: measured.textWithoutSpacingCount,
       horizontalScrollAfter: measured.horizontalScrollAfter,
+      ...(measured.cutOffPastEdgeAfter ? { cutOffPastEdgeAfter: measured.cutOffPastEdgeAfter.map(where) } : {}),
       ...overlapPrint(overlapping!, overlappingBefore, "zonder de ruimere afstand"),
       ...(options.keep === true ? { kept: "de ruimere tekstafstand blijft aan tot de volgende open" } : {}),
       image: images.relative(path),
@@ -1174,6 +1254,7 @@ const order: Handler = async (context) => {
   const { surface, images } = context;
   const { page } = surface;
   const report = await visualOrder(page);
+  const behind = await behindLayer(page);
   const doc = await syncRefs(surface);
   const refs = await tgs<(number | null)[]>(surface, "refsForPaths", report.sequence.map((item) => item.path));
   const sequence = report.sequence.map((item, index) => ({ ...item, ref: refs[index] ?? null }));
@@ -1185,7 +1266,7 @@ const order: Handler = async (context) => {
   const byIndex = new Map(sequence.map((item) => [item.index, item]));
   const listed = (items: { tag: string; text: string }[], extra: (item: never) => string): string[] => items.slice(0, MAX_LISTED).map((item) => `${where(item)} (${extra(item as never)})`);
   return {
-    result: { ...report, sequence },
+    result: { ...report, behind, sequence },
     print: {
       items: sequence.length,
       sequence: sequence.map((item) => item.ref).join(" "),
@@ -1195,8 +1276,9 @@ const order: Handler = async (context) => {
       ...(report.reversed.length > 0 ? { reversed: listed(report.reversed, (item: { flexDirection: string }) => item.flexDirection) } : {}),
       ...(report.positioned.length > 0 ? { positioned: listed(report.positioned, (item: { position: string }) => item.position) } : {}),
       ...(report.positiveTabindex.length > 0 ? { positiveTabindex: listed(report.positiveTabindex, (item: { tabindex: string }) => `tabindex ${item.tabindex}`) } : {}),
+      ...(behind ? { behindLayer: { layer: `${behind.layer.tag} "${behind.layer.text.slice(0, 40)}"`, share: behind.share, solidShare: behind.solidShare, ariaModal: behind.ariaModal, focusInLayer: behind.focusInLayer, button: behind.button?.text ?? null, ...behind.behind, betweenButtonAndLayer: behind.betweenButtonAndLayer, amongLayer: behind.amongLayer, examples: behind.examples.map((item) => item.text) } } : {}),
       image: images.relative(path),
-      note: "sequence: de refs in de volgorde van de code; jumps: waar die volgorde op het scherm terugspringt",
+      note: `sequence: de refs in de volgorde van de code; jumps: waar die volgorde op het scherm terugspringt${behind ? "; behindLayer: een laag bedekt (bijna) het hele venster, en exposed telt wat hulpsoftware daarachter nog voorleest" : ""}`,
     },
   };
 };
@@ -1242,6 +1324,7 @@ export const COMMANDS: Record<string, Spec> = {
   press: { target: "first-argument", changes: true, run: press },
   hover: { target: "first-argument", changes: true, run: actWith(hover) },
   drag: { target: "first-argument", changes: true, run: actWith(drag) },
+  carry: { target: "first-argument", changes: true, run: actWith(carry) },
   swipe: { target: "first-argument", changes: true, run: actWith(swipe) },
   scroll: { target: "optional-first-argument", changes: true, run: scroll },
   back: { target: "none", changes: true, run: actWith(back) },

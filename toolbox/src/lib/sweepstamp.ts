@@ -68,8 +68,22 @@ import type { Blocker, Postcondition } from "./sitemodel.ts";
  * the skip links it starts with point, a state which text came up outside a live region, and a player is no longer stopped before its button is tried.
  * 28: text, a control or a drawing that something fixed or sticky lies over is measured for contrast without that layer (1.4.3, 1.4.11),
  * and what is said by itself also names a live region that comes into the page with its text (`spokenByItself.revealed`, 4.1.3).
+ * 29: focus is also measured where CSS draws something outside the element or its label (`indicatorOn` ends in `::before` or
+ * `::after`), such as the square left of the label of a checkbox, and the picture of a checkbox shows that square (2.4.7).
+ * 30: a page that holds its content still (`overflow-x` hidden or clip) no longer counts as one that scrolls sideways; what stands
+ * past its edge is in `cutOffPastEdge` (1.4.10, 1.4.4, 1.4.12). A ring or a line that focus draws counts as the indicator, also when
+ * the surface of the element changes with it (1.4.11), and a control that only the browser calls invalid says so (`invalidBy`, 3.3.1).
+ * 31: 29 and 30 together; each of them also exists on its own, on the branch of its proposal.
+ * 32: a state with a list of choices open has the contrast of the choice the arrow keys go to (`chosenOption`, 1.4.3), every answer to a
+ * question is pressed (`dialogs[].question`, `shown`), and a status region that reads much at once says how much (`muchRead`, 4.1.3). Its own branch calls this 31.
+ * 33: links and buttons of a few words that are a language name or an instruction in another language (`languages.shortNames`, 3.1.2), and per
+ * state what assistive technology still reads behind a layer over the whole window, there and at 360 pixels wide (`order.behind`, `order.behindNarrow`, 1.3.2),
+ * and a term in a list item that is bold by its style or stands on its own line without a break (`structure.boldLeads`, 1.3.1). Its own branch calls this 31.
+ * 34: a button that brings something into view without the text of the page changing (a card that turns over, an answer without
+ * height, a picture) is a reaction, a row says whether the button is still the same one and how it is called after the press
+ * (`triggerChange`), and a page has its carousels and sliding rows with all their parts (`series`, 4.1.2). Its own branch calls this 31.
  */
-export const SWEEP_STAMP_VERSION = 28;
+export const SWEEP_STAMP_VERSION = 34;
 
 /**
  * How the content of a page is read for its stamp. Raise when that changes: an older hash can then never match,
@@ -120,7 +134,7 @@ export const DOCUMENT_STAMP = "document.stamp.json";
  * Raise when what `measureDocument` reads from a file changes, so that a document measured before is read again.
  * The versions of the programs it calls are in the stamp as well.
  */
-export const DOCUMENTS_STAMP_VERSION = 5;
+export const DOCUMENTS_STAMP_VERSION = 8;
 
 export const PAGE_STAMP = "sweep.stamp.json";
 export const STATE_STAMP = "sweep.stamp.json";

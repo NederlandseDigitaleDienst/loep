@@ -73,6 +73,11 @@ const MEASURED_LISTS: MeasuredList[] = [
   // In an embedded window the key was pressed with the focus inside it, which the norm allows.
   { criterion: "2.1.4", path: "singleKeys.reactions", noteNl: KEY_NL, notEmbedded: true },
   { criterion: "2.1.4", path: "singleKeys.states.reactions", noteNl: KEY_NL },
+  { criterion: "1.4.10", path: "reflow.pagesCuttingOff", noteNl: "Deze pagina is op 320 pixels breder dan het venster, schuift niet opzij en kapt af wat voorbij de rand staat. Ga na of een bezoeker het op een andere manier in beeld krijgt, zoals met knoppen.", only: (row) => Number(row.scrollWidth) > SIDEWAYS_AT_320 },
+  { criterion: "1.4.3", path: "contrast.chosenOption.failed", noteNl: `Met pijl omlaag aangewezen in een open lijst: ${TOO_LITTLE_CONTRAST_NL}` },
+  { criterion: "1.4.3", path: "revealedContent.answers.failed", noteNl: `Na een antwoord op een vraag: ${TOO_LITTLE_CONTRAST_NL}` },
+  { criterion: "3.1.2", path: "language.shortNames.rows", noteNl: "Deze link of knop is in een andere taal dan de taal die er in de code voor geldt. Meet haar met `loep lang` en ga per rij na of een uitzondering geldt, zoals een eigennaam." },
+  { criterion: "1.3.2", path: "readingOrder.behindLayers.rows", noteNl: "Een laag bedekt hier het hele venster, en hulpsoftware leest de onzichtbare pagina voor vóór of midden in die laag. Open de toestand, doe `loep order` en lees `behindLayer`.", only: (row) => row.breaksSequence === true },
 ];
 
 /** At most this many places are written out; the dossier lists them all. */

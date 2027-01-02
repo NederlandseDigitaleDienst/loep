@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { checkMerge, merge } from "../src/commands/merge.ts";
+import { merge } from "../src/commands/merge.ts";
 import { checkWeigh, weigh, type WeighCheck, weighingLineNl } from "../src/commands/weigh.ts";
 import { canonicalJson, readJson } from "../src/lib/canonical.ts";
 import { mergeFindings } from "../src/lib/defects.ts";
@@ -326,6 +326,42 @@ test("the answers are held to the questions, and a claim about the finding to it
   assert.match(wrong("2.1.1", [{ question: "toetsenbord", answer: "anders", quote: "niet te bereiken" }]), /"anders" takes no quote/);
 });
 
+test("what a group still gets another way, or only misses for a moment, does not come out as something it can not do", () => {
+  const evaluation = weighCase();
+  /** The severity of a finding whose answers lead here, also when it is in a step of a core task. */
+  const severity = (criterion: string, text: string, steps: [string, string, string?][]): string => {
+    const answers = steps.map(([question, answer, quote]) => ({ question, answer, ...(quote === undefined ? {} : { quote }) }));
+    const { fixed, problems } = caseFrom(criterion, answers, (quote) => text.includes(quote));
+    assert.deepEqual(problems, [], text);
+    return severityOf({ task: "zoeken", affected: Object.entries(fixed!.groups).map(([group, consequence]) => affected(group as Affected["group"], consequence)) });
+  };
+  // Each pair: the light defect, and the heavy one next to it that has to stay where it was.
+  const step = "Het huidige stapje onder de beelden heeft alleen een andere kleur.";
+  assert.equal(severity("1.4.1", step, [["kleur", "plek", "huidige stapje"]]), "laag");
+  assert.equal(severity("1.4.1", "In welke bak iets hoort, blijkt alleen uit de kleur.", [["kleur", "informatie"], ["kleur-andere-weg", "nergens"]]), "blokkerend");
+  assert.equal(severity("1.1.1", "Het logo van de gemeente heet alleen logo.", [["mist-tekst", "beeld"], ["beeld-informatie", "eigen-logo", "logo van de gemeente"]]), "laag");
+  assert.equal(severity("1.1.1", "De plattegrond heeft geen tekst.", [["mist-tekst", "beeld"], ["beeld-informatie", "nergens"]]), "blokkerend");
+  const label = "Het label boven de controle tegen robots is niet aan het ingesloten venster gekoppeld.";
+  assert.equal(severity("1.3.1", label, [["structuur", "veld"], ["veld-voorgelezen", "ingesloten", "het ingesloten venster"]]), "laag");
+  assert.equal(severity("1.3.1", "Het label is niet aan het veld gekoppeld.", [["structuur", "veld"], ["veld-voorgelezen", "niet"]]), "blokkerend");
+  assert.equal(severity("4.1.2", "Een klikbaar blok zonder rol. De echte link staat ernaast.", [["naam-rol-waarde", "rol"], ["rol-ernaast", "ja", "echte link staat ernaast"]]), "laag");
+  assert.equal(severity("4.1.2", "De schuif heeft geen rol.", [["naam-rol-waarde", "rol"], ["rol-ernaast", "nee"]]), "midden");
+  assert.equal(severity("4.1.2", "De eerste suggestie heet 0 van 4.", [["naam-rol-waarde", "toestand"], ["toestand", "volgnummer", "0 van 4"]]), "laag");
+  assert.equal(severity("4.1.2", "Het menu heet dicht terwijl het open is.", [["naam-rol-waarde", "toestand"], ["toestand", "verkeerd"]]), "midden");
+  assert.equal(severity("3.3.1", "Het lege veld heet al ongeldig bij het openen.", [["foutmelding", "te-vroeg", "al ongeldig bij het openen"]]), "laag");
+  assert.equal(severity("3.3.1", "Een fout veld krijgt alleen een rode rand.", [["foutmelding", "alleen-te-zien"]]), "blokkerend");
+  assert.equal(severity("1.4.3", "De tekst van de knop verdwijnt bij focus.", [["contrast-van-tekst", "weg-bij-focus", "verdwijnt bij focus"]]), "midden");
+  assert.equal(severity("1.4.3", "De witte tekst valt weg op de foto.", [["contrast-van-tekst", "onder-1-5"]]), "blokkerend");
+  // What makes it lighter has to stand in the finding, and the case holds the agent to it.
+  for (const [criterion, known] of [["1.4.1", "huidige-plek-alleen-in-kleur"], ["1.1.1", "logo-van-de-organisatie-zelf"], ["1.3.1", "zelfde-functie-ernaast"], ["3.3.1", "melding-klopt-niet-bediening-wel"], ["1.4.3", "tekst-weg-bij-focus"]] as const) {
+    assert.match(caseFrom(criterion, answersTo(criterion, known), () => false).problems.join(), /is not found literally/, known);
+  }
+  assert.match(refused(evaluation, (proposal) => {
+    const entry = proposal.findings[WINDOW_NAME]!;
+    entry.answers = answersTo("4.1.2", "melding-klopt-niet-bediening-wel", evaluation.criteria.flatMap((criterion) => criterion.findings).find((finding) => finding.id === "T-4.1.2-1")!.titleNl);
+  }), /"no-vision" the consequence effort, and here it is cannot/);
+});
+
 test("a weighing that contradicts the case its answers lead to is refused, and none of the cases is said with a reason", () => {
   const evaluation = weighCase();
   const name = (change: (entry: WeighingProposal["findings"][number]) => void): string => refused(evaluation, (proposal) => {
@@ -575,7 +611,6 @@ test("the step writes its task, applies a weighing that was checked, and drops i
   assert.equal((await weigh(dir)).weighing, "applied");
   // Grouping again starts from what the judges gave, finds the same defects, and the weighing still counts.
   await merge(dir);
-  assert.deepEqual(await checkMerge(dir).catch((error: Error) => [error.message]), ["cannot read verdicts/samenvoeg.json: ENOENT: no such file or directory, open '" + join(dir, "verdicts", "samenvoeg.json") + "'"]);
   const regrouped = await readJson<Evaluation>(path);
   assert.equal(regrouped.weighing!.status, "applied");
   assert.equal(canonicalJson(regrouped.defects), canonicalJson(applied.defects));

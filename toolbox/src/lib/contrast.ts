@@ -157,17 +157,78 @@ export interface FocusIndicator {
   ratio: number | null;
 }
 
-/** A colour has to cover at least this share of the changed pixels to count as part of the indicator. */
+/** A colour has to cover at least this share of the changed pixels to count as part of the indicator, unless it draws a contour. */
 const INDICATOR_SHARE = 0.08;
+/** WCAG 1.4.11: from this ratio on an indicator stands out, and no thinner part has to be looked for. */
+const INDICATOR_RATIO = 3;
+/** Sum of the differences per channel up to which a pixel has the colour of a contour: its curves are mixed with what lies beside it. */
+const CONTOUR_TOLERANCE = 90;
+/** A ring spans this part of the width and of the height, and a line this part of one of the two. */
+const CONTOUR_SPAN = 0.75;
+/** A ring of dashes or dots has gaps up to this size. Letters stand that close together too, so such a ring has to go all the way around. */
+const DASH_GAP = 10;
+const DASHED_SPAN = 0.95;
+/** A shorter line can be a stroke of a letter. */
+const CONTOUR_LINE = 24;
+
+/**
+ * Whether the marked pixels draw a contour around or along the element: a ring, in one piece, that spans
+ * its width and its height, or a straight line along one side. Letters and pictograms do neither.
+ * `width` and `height` are those of the picture, `span` the size of what stands in it.
+ */
+function drawsContour(marked: Uint8Array, width: number, height: number, span: { width: number; height: number }): boolean {
+  const line = (length: number, across: number, at: (along: number, side: number) => number, needed: number): boolean => {
+    if (needed < CONTOUR_LINE) return false;
+    for (let side = 0; side < across; side++) {
+      let count = 0;
+      for (let along = 0; along < length; along++) count += marked[at(along, side)]!;
+      if (count >= needed) return true;
+    }
+    return false;
+  };
+  if (line(width, height, (x, y) => y * width + x, span.width * CONTOUR_SPAN)) return true;
+  if (line(height, width, (y, x) => y * width + x, span.height * CONTOUR_SPAN)) return true;
+  return spansInOnePiece(marked, width, height, 1, { width: span.width * CONTOUR_SPAN, height: span.height * CONTOUR_SPAN }) || spansInOnePiece(marked, width, height, DASH_GAP, { width: span.width * DASHED_SPAN, height: span.height * DASHED_SPAN });
+}
+
+/** Whether marked pixels that lie at most `reach` from one another together span this width and height. */
+function spansInOnePiece(marked: Uint8Array, width: number, height: number, reach: number, needed: { width: number; height: number }): boolean {
+  const seen = new Uint8Array(marked.length);
+  for (let start = 0; start < marked.length; start++) {
+    if (marked[start] === 0 || seen[start] === 1) continue;
+    let [left, right, top, bottom] = [width, -1, height, -1];
+    const queue = [start];
+    seen[start] = 1;
+    while (queue.length > 0) {
+      const at = queue.pop()!;
+      const [x, y] = [at % width, Math.floor(at / width)];
+      [left, right, top, bottom] = [Math.min(left, x), Math.max(right, x), Math.min(top, y), Math.max(bottom, y)];
+      for (let ny = Math.max(0, y - reach); ny <= Math.min(height - 1, y + reach); ny++) {
+        for (let nx = Math.max(0, x - reach); nx <= Math.min(width - 1, x + reach); nx++) {
+          const next = ny * width + nx;
+          if (marked[next] === 0 || seen[next] === 1) continue;
+          seen[next] = 1;
+          queue.push(next);
+        }
+      }
+    }
+    if (right - left + 1 >= needed.width && bottom - top + 1 >= needed.height) return true;
+  }
+  return false;
+}
 
 /**
  * Compare a region with and without keyboard focus. An indicator can consist of several
  * parts, such as a faint background tint and a strong ring. It is sufficient when one part
  * of real size stands out, so the part with the highest contrast against what it replaced is reported.
+ * A ring of two pixels is a small part of what changes when the surface of a large button changes too:
+ * such a part counts by its shape (`drawsContour`). `margin` is the room the region leaves around the element.
  */
-export function focusIndicator(withFocus: PNG, withoutFocus: PNG, noise = 24): FocusIndicator | null {
+export function focusIndicator(withFocus: PNG, withoutFocus: PNG, { noise = 24, margin = 0 }: { noise?: number; margin?: number } = {}): FocusIndicator | null {
   if (withFocus.width !== withoutFocus.width || withFocus.height !== withoutFocus.height) return null;
+  const { width, height } = withFocus;
   const parts = new Map<number, Map<number, number>>();
+  const changedAt = new Uint8Array(width * height);
   let changed = 0;
   for (let offset = 0; offset < withFocus.data.length; offset += 4) {
     const delta =
@@ -176,6 +237,7 @@ export function focusIndicator(withFocus: PNG, withoutFocus: PNG, noise = 24): F
       Math.abs(withFocus.data[offset + 2]! - withoutFocus.data[offset + 2]!);
     if (delta <= noise) continue;
     changed++;
+    changedAt[offset / 4] = 1;
     const after = (withFocus.data[offset]! << 16) | (withFocus.data[offset + 1]! << 8) | withFocus.data[offset + 2]!;
     const before = (withoutFocus.data[offset]! << 16) | (withoutFocus.data[offset + 1]! << 8) | withoutFocus.data[offset + 2]!;
     const replaced = parts.get(after) ?? new Map<number, number>();
@@ -183,16 +245,25 @@ export function focusIndicator(withFocus: PNG, withoutFocus: PNG, noise = 24): F
     replaced.set(before, (replaced.get(before) ?? 0) + 1);
   }
   const rgb = (key: number): Rgb => [(key >> 16) & 255, (key >> 8) & 255, key & 255];
-  let best: { indicator: Rgb; replaced: Rgb; ratio: number } | null = null;
-  for (const [after, replacedCounts] of parts) {
+  const measured = [...parts].map(([after, replacedCounts]) => {
     const size = [...replacedCounts.values()].reduce((sum, count) => sum + count, 0);
-    if (size < Math.max(12, changed * INDICATOR_SHARE)) continue;
     const before = [...replacedCounts.entries()].sort(([, a], [, b]) => b - a)[0]![0];
-    const ratio = contrastRatio(rgb(after), rgb(before));
-    if (!best || ratio > best.ratio) best = { indicator: rgb(after), replaced: rgb(before), ratio };
+    return { size, indicator: rgb(after), replaced: rgb(before), ratio: contrastRatio(rgb(after), rgb(before)) };
+  }).sort((a, b) => b.ratio - a.ratio);
+  const substantial = measured.filter((part) => part.size >= Math.max(12, changed * INDICATOR_SHARE));
+  let best = substantial[0] ?? null;
+  if ((best?.ratio ?? 0) < INDICATOR_RATIO) {
+    const span = { width: Math.max(1, width - 2 * margin), height: Math.max(1, height - 2 * margin) };
+    const contour = measured.find((part) => {
+      // A ring without its curves, or a line of one pixel.
+      if (part.ratio <= (best?.ratio ?? 0) || part.size < Math.min(span.width, span.height) / 2 || part.size < 12) return false;
+      const marked = changedAt.map((value, at) => (value === 1 && part.indicator.reduce((sum, channelValue, index) => sum + Math.abs(channelValue - withFocus.data[at * 4 + index]!), 0) <= CONTOUR_TOLERANCE ? 1 : 0));
+      return drawsContour(marked, width, height, span);
+    });
+    best = contour ?? best;
   }
   return {
-    changedShare: changed / (withFocus.width * withFocus.height),
+    changedShare: changed / (width * height),
     indicator: best?.indicator ?? null,
     replaced: best?.replaced ?? null,
     ratio: best ? floorRatio(best.ratio) : null,

@@ -1195,7 +1195,7 @@ test("4.1.1 gets the documents with only the rules of veraPDF on how the structu
   const failed = (clause: string, test: number, description: string) => ({ clause, test, description, failedChecks: 2 });
   const facts = {
     status: "read", kind: "pdf", title: "Brief", pages: 2, url: "https://a.test/brief.pdf", images: [], headings: [], tables: [], links: [], fields: [], notMeasuredNl: [], files: { text: null, tagTree: null, pageImages: [] },
-    pdf: { tagged: true, tags: {}, tagTextRead: true, lists: 0, counts: { links: 0, images: 0 }, linkAnnotations: 0, encryption: null, pdfUa: { available: true, compliant: false, reasonNl: null, failedRules: [failed("7.1", 11, "The logical structure of the conforming file shall be described by a structure hierarchy rooted in the StructTreeRoot entry"), failed("7.2", 17, "LI element should be contained in L element"), failed("7.9", 2, "Each Note tag shall have unique ID key"), failed("7.18.5", 2, "Links shall contain an alternate description via their Contents key"), failed("7.21.4.1", 1, "The font programs for all fonts used for rendering within a conforming file shall be embedded")] } },
+    pdf: { tagged: true, pageText: [], tags: {}, tagTextRead: true, lists: 0, counts: { links: 0, images: 0 }, linkAnnotations: 0, encryption: null, pdfUa: { available: true, compliant: false, reasonNl: null, failedRules: [failed("7.1", 11, "The logical structure of the conforming file shall be described by a structure hierarchy rooted in the StructTreeRoot entry"), failed("7.2", 17, "LI element should be contained in L element"), failed("7.9", 2, "Each Note tag shall have unique ID key"), failed("7.18.5", 2, "Links shall contain an alternate description via their Contents key"), failed("7.21.4.1", 1, "The font programs for all fonts used for rendering within a conforming file shall be embedded")] } },
   } as unknown as DocumentFacts;
   const data = { dir: scratch, inventory: inventoryWith([]), sample: { documents: [] }, pages: [], documents: [{ label: "D01", item: { label: "D01", url: facts.url, kind: "pdf", slug: "brief-00000000", reason: "", linkedFrom: [], bytes: null, lastModified: null }, dir: scratch, facts }] } as unknown as RunData;
   const rules = (criterion: string) => ((documentsExtractor(data, criterion) as { documents: { pdfUa: { failedRulesForThisCriterion: { rule: string }[] } }[] }).documents[0]!.pdfUa.failedRulesForThisCriterion.map((rule) => rule.rule));
@@ -1295,6 +1295,12 @@ test("a document that ran into a limit of loep is not blamed on the site, and a 
   ]);
   const html = renderHtml(evaluation);
   assert.match(html, /Niet ingelezen door een grens van loep, want het bestand is met 300 MB/);
+});
+
+test("the report says that the colours of an office file were not judged", () => {
+  const limitations = (kind: "docx" | "pdf"): string => documentScopeNl({ ...REPORTED, criteria: ["1.1.1", "1.4.1", "1.4.3", "1.4.11"], items: [{ ...REPORTED.items[0]!, kind, status: "read" }] }, "https://voorbeeld.overheid.example", 4).limitationsNl.join("\n");
+  assert.match(limitations("docx"), /Contrast en het gebruik van kleur \(1\.4\.1, 1\.4\.3 en 1\.4\.11\) zijn alleen in pdf's en afbeeldingen beoordeeld/);
+  assert.doesNotMatch(limitations("pdf"), /gebruik van kleur/);
 });
 
 test("without open criteria the status line says that this does not hold for documents that were not read", () => {

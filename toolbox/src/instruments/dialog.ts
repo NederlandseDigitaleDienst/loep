@@ -7,14 +7,14 @@ import { slugForUrl } from "../lib/canonical.ts";
 import { holdWritesUntilClosed, withWritesHeld } from "../browser/session.ts";
 import { allNodesOf, enginesWithoutResult, runEngines, type EngineRun } from "../lib/engines.ts";
 import { isNotMeasured, measuredOr, notMeasuredBecause, orNotMeasured, type NotMeasured } from "../lib/not-measured.ts";
-import type { DialogState, EngineFailure, FormErrorState, RevealedRegion, States, TriggerAttributes, UnknownDialogMeasurements } from "../lib/rundata.ts";
+import type { Appeared, DialogState, EngineFailure, FormErrorState, RevealedRegion, ShownByAnswer, States, TriggerAttributes, UnknownDialogMeasurements } from "../lib/rundata.ts";
 import type { Postcondition } from "../lib/sitemodel.ts";
 import { compareCriterionIds, criterionById } from "../lib/wcag.ts";
 import { holds } from "../session/recipe.ts";
 import { activate, namesWithin, revealedScreenshot, SETTLE_MS, where, type Described, type TextWatch } from "./activate.ts";
-import { pageContrast } from "./contrast.ts";
+import { pageContrast, type ContrastMeasurement } from "./contrast.ts";
 import { probeForms } from "./forms.ts";
-import { tabWalk } from "./keyboard.ts";
+import { focusBack, tabWalk } from "./keyboard.ts";
 import { probeSettings } from "./settings.ts";
 import { MINIMUM_TARGET, tooClose } from "./target.ts";
 
@@ -66,6 +66,13 @@ export interface TriggerProbeOptions {
    * and measures contrast, target size and focus in a dialog that is none of them. Without them it records no state.
    */
   modelParts?: ModelPart[];
+  /**
+   * Nothing leaves the page while the trigger is pressed and after it, whatever the run may send, and the page goes nowhere:
+   * for an answer that can send its form, and for an answer that is pressed on top of what the sweep did before.
+   */
+  holdAll?: boolean;
+  /** The state of the site model the trigger is pressed in. */
+  state?: string;
   /** How many more times the rule engines may run on what an expander revealed; shared by every trigger of a run. Unlimited when absent. */
   revealedEngines?: RevealedEngines;
 }
@@ -93,6 +100,43 @@ async function heldParts(page: Page, parts: ModelPart[]): Promise<Set<string>> {
   }
   return held;
 }
+
+/**
+ * Hold back every time the page itself wants to go somewhere else: an answer that submits its form, also with GET, or a script
+ * that opens the next page. The browser gets "no content", so the page stays, and `went` names the address without the query.
+ */
+async function holdNavigation(page: Page): Promise<{ count: () => number; went: () => string | null }> {
+  const addresses: string[] = [];
+  await page.route("**/*", (route) => {
+    const request = route.request();
+    if (!request.isNavigationRequest() || request.frame() !== page.mainFrame()) return route.fallback();
+    addresses.push(`${request.method()} ${request.url().split(/[?#]/)[0]!}`);
+    return route.fulfill({ status: 204, body: "" });
+  });
+  return { count: () => addresses.length, went: () => addresses[0] ?? null };
+}
+
+/** The fields, buttons and contrast of what an answer brought on screen: content that no state of the site model and no other probe looks at. */
+async function shownByAnswer(page: Page, trigger: Described, appeared: Appeared | null): Promise<ShownByAnswer> {
+  const parts = await call<{ roots: string[][]; fields: string[]; buttons: string[] }>(page, "shownParts", trigger.path);
+  // Other text in a part that was on screen already is no new part: the places of what appeared name it.
+  const places = [...parts.roots.map((path) => path.join(" >>> ")), ...(appeared?.texts ?? []).map((text) => text.where)];
+  const focus = await call<Described | null>(page, "focusState");
+  const contrast: ShownByAnswer["contrast"] = await (async () => {
+    const own = (await pageContrast(page, { moveSliders: false })).measurements.filter((row) => places.some((place) => row.where === place || row.where.startsWith(`${place} > `) || row.where.startsWith(`${place} >>> `)));
+    return { measured: own.length, rows: contrastRows(own) };
+  })().catch((error: Error) => ({ error: error.message.split("\n")[0]! }));
+  // The contrast probe presses Tab; what follows starts where the answer left focus.
+  await focusBack(page, focus?.path ?? null);
+  return { fields: parts.fields, buttons: parts.buttons, contrast };
+}
+
+/** The pieces of text that do not reach their contrast, or of which it could not be told. */
+const contrastRows = (measurements: ContrastMeasurement[]): { text: string; ratio: number | null; required: number; foreground: string; background: string | null; outcome: string; reason: string | null }[] =>
+  measurements
+    .filter((row) => row.outcome === "failed" || row.outcome === "cantTell")
+    .slice(0, UNKNOWN_DIALOG_ROWS)
+    .map((row) => ({ text: row.text.slice(0, 60), ratio: row.ratio, required: row.required, foreground: row.foreground, background: row.background, outcome: row.outcome, reason: row.reason }));
 
 const TARGETS_NAMED = 3;
 /** The rule of the one row that says the engines' findings could not be placed inside or outside what opened. */
@@ -375,13 +419,28 @@ async function measureUnknownDialog(page: Page, ref: number, startAt: string[] |
     const measured = await pageContrast(page, { moveSliders: false });
     const within = await inside(measured.measurements.map((row) => row.where.split(" >>> ")));
     const own = measured.measurements.filter((_row, index) => within[index]);
-    const rows = own
-      .filter((row) => row.outcome === "failed" || row.outcome === "cantTell")
-      .slice(0, UNKNOWN_DIALOG_ROWS)
-      .map((row) => ({ text: row.text.slice(0, 60), ratio: row.ratio, required: row.required, foreground: row.foreground, background: row.background, outcome: row.outcome, reason: row.reason }));
-    return { measured: own.length, rows };
+    return { measured: own.length, rows: contrastRows(own) };
   })().catch((error: Error) => ({ error: error.message.split("\n")[0]! }));
   return { contrast, targets, focus };
+}
+
+async function nameOfRef(page: Page, ref: number): Promise<string | null> {
+  if (ref < 0) return null;
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    return (await axInfo(cdp, ref))?.name?.replace(/\s+/g, " ").trim() ?? null;
+  } finally {
+    await cdp.detach();
+  }
+}
+
+/** Whether the trigger is still the same control with the same name after it was pressed; null when it is. */
+async function changeOfTrigger(page: Page, path: string[], nameBefore: string | null): Promise<Exclude<DialogState["triggerChange"], NotMeasured | undefined> | null> {
+  const now = await call<{ same: boolean; ref: number } | null>(page, "triggerNow", path);
+  if (!now) return { nameBefore, nameAfter: null, element: "weg" };
+  const nameAfter = await nameOfRef(page, now.ref);
+  if (now.same) return nameAfter === nameBefore ? null : { nameBefore, nameAfter, element: "zelfde" };
+  return { nameBefore, nameAfter, element: "ander op dezelfde plek" };
 }
 
 /**
@@ -397,6 +456,8 @@ export async function probeTrigger(browserPage: Page, trigger: Described, option
     viewport,
     trigger: label,
     triggerWhere: where(trigger),
+    ...(typeof trigger.question === "string" ? { question: trigger.question } : {}),
+    ...(options.state !== undefined ? { state: options.state } : {}),
     opened: false,
     activatedBy: null,
     kind: null,
@@ -419,6 +480,7 @@ export async function probeTrigger(browserPage: Page, trigger: Described, option
   const heldBefore = options.modelParts ? await partsHeld(options.modelParts) : null;
   const triggerAttributes = (): Promise<TriggerAttributes | null | NotMeasured> => orNotMeasured("welke toestand de knop aan hulpsoftware geeft", call<TriggerAttributes | null>(browserPage, "triggerState", trigger.path));
   const stateBefore = await triggerAttributes();
+  const nameBefore = await nameOfRef(browserPage, await call<number>(browserPage, "rememberTrigger", trigger.path));
   // A button that says it copies is the one cheap place to see whether it does: what it writes is recorded in the page.
   const copies = COPIES_BY_NAME.test(`${trigger.text} ${String(trigger.ariaLabel ?? "")} ${String(trigger.title ?? "")}`);
   const clipboardBefore = copies ? await clipboardMark(browserPage) : null;
@@ -427,7 +489,9 @@ export async function probeTrigger(browserPage: Page, trigger: Described, option
   await call<number>(browserPage, "markShown");
   await browserPage.waitForTimeout(IDLE_BASELINE_MS);
   await call<number>(browserPage, "markShown", true);
-  const activation = await activate(browserPage, trigger.path, { blocked: options.socketMessagesBlocked, ...(options.socketMessagesSent !== undefined ? { socketsSent: options.socketMessagesSent } : {}), ...(options.textWatch !== undefined ? { textWatch: options.textWatch } : {}) });
+  const held = options.holdAll ? await holdNavigation(browserPage) : null;
+  if (held) await holdWritesUntilClosed(browserPage);
+  const activation = await activate(browserPage, trigger.path, { ...(trigger.question !== undefined ? { answer: true } : {}), blocked: () => options.socketMessagesBlocked() + (held?.count() ?? 0), ...(options.socketMessagesSent !== undefined ? { socketsSent: options.socketMessagesSent } : {}), ...(options.textWatch !== undefined ? { textWatch: options.textWatch } : {}) });
   if (clipboardBefore && activation.found) {
     // Enter, Space and a click may each have copied: every write counts, and none at all is the signal.
     const writes = await clipboardSince(browserPage, clipboardBefore);
@@ -436,6 +500,12 @@ export async function probeTrigger(browserPage: Page, trigger: Described, option
   dialog.activatedBy = activation.by;
   if (activation.requestBlocked) dialog.requestBlocked = true;
   if (activation.stoppedBy) dialog.stoppedBy = activation.stoppedBy;
+  const went = held?.went() ?? null;
+  if (went !== null) {
+    dialog.wentTo = went;
+    dialog.stoppedBy = went;
+    if (activation.by === null) dialog.kind = "navigatie";
+  }
   if (!activation.found || activation.by === null) return { dialog, forms, settings };
   dialog.stateChanged = activation.stateChanged;
   if (activation.appeared) dialog.appeared = activation.appeared;
@@ -460,18 +530,29 @@ export async function probeTrigger(browserPage: Page, trigger: Described, option
     dialog.triggerRole = null;
     dialog.triggerName = null;
   }
+  const triggerChange = await orNotMeasured("of de knop na het bedienen dezelfde knop is, met dezelfde naam", changeOfTrigger(browserPage, trigger.path, nameBefore));
+  if (triggerChange) dialog.triggerChange = triggerChange;
   if (heldBefore && options.modelParts) {
     const heldAfter = await partsHeld(options.modelParts);
     dialog.modelState = isNotMeasured(heldBefore) ? heldBefore : isNotMeasured(heldAfter) ? heldAfter : (options.modelParts.find((part) => heldAfter.has(part.id) && !heldBefore.has(part.id))?.id ?? null);
   }
   const dialogsAfter = await call<(Described & { modal: boolean })[]>(browserPage, "visibleDialogs");
   dialog.opened = true;
-  const slug = `${slugForUrl(url)}-${slugForUrl(`https://x/${label}`)}${viewport === DESKTOP ? "" : `-${viewport}`}`;
+  // The same answer to another question, or in a state, has a picture of its own.
+  const asked = `${options.state ? `-${options.state}` : ""}${trigger.question ? `-${slugForUrl(`https://x/${String(trigger.question).slice(0, 40)}`)}` : ""}`;
+  const slug = `${slugForUrl(url)}-${slugForUrl(`https://x/${label}`)}${asked}${viewport === DESKTOP ? "" : `-${viewport}`}`;
   if (dialogsAfter.length <= dialogsBefore) {
     // Only text appeared: an expander when activating again hid it and once more showed it, otherwise a message or other content.
     const closes = activation.stateChanged ? true : measuredOr(activation.appeared, null)?.closesAgain;
     dialog.kind = trigger.roleAttr === "tab" ? "tabblad" : closes === true ? "uitklapper" : closes === false ? "tekst verschenen" : "tekst verschenen, niet opnieuw bediend";
     dialog.screenshot = await revealedScreenshot(browserPage, outDir, join("states", `${slug}.png`));
+    if (dialog.question !== undefined && !measuredOr(dialog.modelState ?? null, null)) dialog.shown = await orNotMeasured("wat dit antwoord liet zien", shownByAnswer(browserPage, trigger, measuredOr(activation.appeared, null)));
+    const broken = measuredOr(dialog.shown, null)?.contrast;
+    if (broken && "error" in broken) {
+      // The contrast probe changes the page for a moment; when it broke off, what the engines would say about the page is no longer certain.
+      dialog.engineFailures = notMeasuredBecause(`wat de engines vinden, is niet gemeten: de contrastmeting ervoor mislukte (${broken.error})`);
+      return { dialog, forms, settings };
+    }
     // A message or a change of content has no region to look into; what shows and hides again does.
     if (dialog.kind === "uitklapper" || dialog.kind === "tabblad") await probeRevealed(browserPage, trigger, triggerRef, dialog, options);
     return { dialog, forms, settings };

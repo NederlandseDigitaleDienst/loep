@@ -5,6 +5,7 @@ import { pictureFile } from "../browser/screenshot.ts";
 import { isNotMeasured, orNotMeasured, type NotMeasured } from "../lib/not-measured.ts";
 import type { Appeared, AppearedText } from "../lib/rundata.ts";
 import { isMeaningfulWrite, isRefusedWrite } from "../lib/meaningful-write.ts";
+import { muchRead, type StatusMessage } from "../lib/statusmessages.ts";
 import { compareChange, onlyDigitsChanged, pattern, patternsOf, readChangeState, volatileText, type Change, type ChangeState } from "./change.ts";
 
 export interface Described {
@@ -50,6 +51,8 @@ export interface TextWatch {
 export const newTextWatch = (): TextWatch => ({ patterns: new Set<string>(), regions: new Set<string>(), watched: false });
 
 export interface ActivateOptions {
+  /** The trigger is an answer to a question: what it shows stays when it is pressed again, also away from it, and is its own all the same. */
+  answer?: boolean;
   textWatch?: TextWatch;
   /** How many requests and messages the run refused so far, to see whether the activation caused one. */
   blocked?: () => number;
@@ -213,6 +216,7 @@ export async function activate(page: Page, path: string[], options: ActivateOpti
   if (!watch.watched) await watchIdle(page, watch);
   const volatile = watch.patterns;
   const startUrl = page.url();
+  let labelAtStart: string | null = null;
   const writes = watchWrites(page, options);
   /** The label of the trigger read at once after the last press, before the page settles: a handler that removes the trigger has run by then, a timer seldom. */
   let labelAtPress: string | null = null;
@@ -244,9 +248,55 @@ export async function activate(page: Page, path: string[], options: ActivateOpti
     return { ...appeared, texts: kept, moreTexts: 0, elsewhere: appeared.elsewhere + appeared.texts.length - kept.length + appeared.moreTexts };
   };
   /** Remember what is visible right before a press: what showed while the page was watched or the pointer moved is no reveal. */
-  const markBeforePress = (): Promise<number> => call<number>(page, "markShown", true);
+  /** Whether the trigger was in view before anything was pressed: what a button on the back of a card does is not seen by whoever looks at the front. */
+  let triggerSeen: boolean | null = null;
+  const markBeforePress = async (): Promise<void> => {
+    await call<number>(page, "markShown", true);
+    const inView = await call<boolean>(page, "markDrawn", path);
+    triggerSeen ??= inView;
+  };
   const hasRevealed = (appeared: Appeared): boolean => appeared.texts.some((text) => text.via === "revealed");
+  const redrawn = (): Promise<boolean> => adoptRedrawn(page, path, labelAtStart);
+  const mayPress = async (by: ActivatedBy): Promise<boolean> => writes.count() === 0 && ((by === "click" && (await triggerConnected(page))) || (await triggerHasFocus(page)) || (await redrawn()));
+  /**
+   * The text of the page stayed the same, and something came into view all the same: a card that turned over, an answer
+   * that had no height, a layer that was transparent, a picture. It is the trigger's when it stands near it, or when
+   * pressing again hides it and once more shows it. Null when nothing came into view or only something far away.
+   */
+  const drawnReaction = async (by: ActivatedBy, focusAfter: string | null): Promise<Activation | null> => {
+    const key = (place: DrawnPlace): string => `${place.where}|${place.text}`;
+    const read = (): Promise<DrawnPlace[]> => call<DrawnPlace[]>(page, "drawnSince", path);
+    const stable = async (): Promise<DrawnPlace[]> => {
+      let last = await read();
+      for (let waited = 0; waited < STABLE_MS; waited += POLL_MS) {
+        await page.waitForTimeout(POLL_MS);
+        const next = await read();
+        const still = next.map(key).join("\n") === last.map(key).join("\n");
+        last = next;
+        if (still) break;
+      }
+      return last;
+    };
+    if (triggerSeen === false || (await read()).length === 0) return null;
+    const shown = await stable();
+    const appeared = (places: DrawnPlace[], closesAgain: boolean | null): Appeared => ({ ...drawnTexts(places), elsewhere: shown.length - places.length, disappeared: 0, focusAfter, transient: false, closesAgain });
+    const near = shown.filter((place) => place.near);
+    const once = (closesAgain: boolean | null): Activation | null => (near.length === 0 ? null : result(by, false, closesAgain === null && writes.count() > 0 ? stopped(appeared(near, null)) : appeared(near, closesAgain)));
+    if (shown.length === 0) return null;
+    if (!(await mayPress(by))) return once(null);
+    await press(by);
+    const second = new Set((await stable()).map(key));
+    const gone = shown.filter((place) => !second.has(key(place)));
+    if (gone.length === 0) return once(false);
+    if (!(await mayPress(by))) return once(null);
+    await press(by);
+    const third = new Set((await stable()).map(key));
+    const back = gone.filter((place) => third.has(key(place)));
+    if (back.length === 0 || (await call<boolean>(page, "isSeriesControl", path))) return once(false);
+    return result(by, false, appeared(back, true));
+  };
   try {
+    labelAtStart = await triggerLabel(page);
     let before = await readChangeState(page);
     await call<number>(page, "markStatusRegions");
     let signalBefore = await snapshot();
@@ -295,7 +345,9 @@ export async function activate(page: Page, path: string[], options: ActivateOpti
       const focusIntoRevealed = await call<boolean>(page, "focusInRevealed", path, revealOptions);
       // Space scrolls a page: a button that shows on scrolling (back to the top) is no reaction to it.
       if (!textChanged(firstChange) || (by === "Space" && firstChange.scrolled !== null)) {
-        before = first;
+        const drawn = by === "Space" && firstChange.scrolled !== null ? null : await drawnReaction(by, first.focus);
+        if (drawn) return drawn;
+        before = await readChangeState(page);
         continue;
       }
       // A clock or a countdown that ticked meanwhile: set it aside and go on.
@@ -325,7 +377,7 @@ export async function activate(page: Page, path: string[], options: ActivateOpti
         continue;
       }
       // A reveal that a timer cannot fake: focus went into the part that became visible, or the trigger went away or changed its label.
-      const oneWay = !hasRevealed(appeared) ? null : focusIntoRevealed ? ("focus erin" as const) : labelAtFirst !== labelBefore ? ("knop veranderde" as const) : null;
+      const oneWay = !hasRevealed(appeared) ? null : focusIntoRevealed ? ("focus erin" as const) : labelAtFirst !== labelBefore ? ("knop veranderde" as const) : options.answer ? ("antwoord op een vraag" as const) : null;
       /**
        * Ends the reaction without a toggle. Revealed text stays when the reveal was one way (`oneWay`). Otherwise it is set aside;
        * when nothing else is left, the next way of pressing is tried, unless something was sent or refused or focus left the
@@ -365,8 +417,7 @@ export async function activate(page: Page, path: string[], options: ActivateOpti
         if (ended) return ended;
         continue;
       }
-      const mayPress = async (): Promise<boolean> => writes.count() === 0 && (by === "click" || (await triggerHasFocus(page)));
-      if (!(await mayPress())) {
+      if (!(await mayPress(by))) {
         const ended = await endWith(appeared, (kept) => kept);
         if (ended) return ended;
         continue;
@@ -397,14 +448,15 @@ export async function activate(page: Page, path: string[], options: ActivateOpti
         if (ended) return ended;
         continue;
       }
-      if (!(await mayPress())) {
+      if (!(await mayPress(by))) {
         const ended = await endWith(shown, (kept) => (writes.count() > 0 ? stopped(kept) : kept));
         if (ended) return ended;
         continue;
       }
       await press(by);
       const third = await readAfter(page, second, volatile);
-      const closesAgain = stillShown(third.chunks);
+      // A series of two parts comes back to the first one on the second press: that is going on, not closing.
+      const closesAgain = stillShown(third.chunks) && !(await call<boolean>(page, "isSeriesControl", path));
       // Revealed text that did not come back on the third press was not the trigger's either (a carousel that turned meanwhile).
       if (!closesAgain) {
         const ended = await endWith(shown, (kept) => ({ ...kept, closesAgain: false }));
@@ -415,12 +467,57 @@ export async function activate(page: Page, path: string[], options: ActivateOpti
       const back = near.length > 0 ? hidden.filter((text) => shownIn(third.chunks, text)) : hidden;
       if (back.length < hidden.length) shown = { ...shown, texts: [...near, ...back], elsewhere: shown.elsewhere + hidden.length - back.length };
       shown = { ...shown, closesAgain, ...(back.length > 0 ? { revealedCheck: "wisselt" as const } : {}) };
+      // Next to a changed label or a line of text, a part that stood in the page without being seen can have opened as well.
+      const drawn = (await call<DrawnPlace[]>(page, "drawnSince", path)).filter((place) => place.near && !shown.texts.some((text) => text.text === place.text.slice(0, MAX_TEXT_LENGTH)));
+      const room = drawnTexts(drawn).texts.slice(0, MAX_TEXTS - shown.texts.length);
+      if (drawn.length > 0) shown = { ...shown, texts: [...shown.texts, ...room], moreTexts: shown.moreTexts + drawn.length - room.length };
       return result(by, false, shown);
     }
     return { found: true, by: null, stateChanged: false, appeared: null, requestBlocked: writes.refused() };
   } finally {
     writes.stop();
   }
+}
+
+/** What came into view without the text of the page changing, as `Appeared` lists it. Assistive technology had it all along, so nothing was told. */
+function drawnTexts(places: DrawnPlace[]): Pick<Appeared, "texts" | "moreTexts"> {
+  const texts = places.map((place) => ({ text: place.text.slice(0, MAX_TEXT_LENGTH), where: place.where, region: place.region, statusRegion: null, announced: false, via: "drawn" as const, hiddenBefore: place.was }));
+  return { texts: texts.slice(0, MAX_TEXTS), moreTexts: Math.max(0, texts.length - MAX_TEXTS) };
+}
+
+function triggerConnected(page: Page): Promise<boolean> {
+  return page.evaluate(() => (window as unknown as { __loep: { registry: Element[] } }).__loep.registry[0]?.isConnected === true);
+}
+
+/**
+ * When the page drew the trigger again (the old element left the document), go on with the button that stands in its
+ * place: only one whose name undoes what the trigger did, or is the name it had before. It gets focus. False otherwise.
+ */
+async function adoptRedrawn(page: Page, path: string[], labelAtStart: string | null): Promise<boolean> {
+  if (await triggerConnected(page)) return false;
+  const take = (adopt: boolean): Promise<string[] | null> =>
+    page.evaluate(
+      ([chain, really]) => {
+        const library = (window as unknown as { __loep: { registry: Element[]; resolve: (chain: string[]) => HTMLElement | null } }).__loep;
+        const element = library.resolve(chain as string[]);
+        if (!element || !element.matches("button,[role=button],summary") || element.getBoundingClientRect().width === 0) return null;
+        if (really) {
+          library.registry.length = 0;
+          library.registry.push(element);
+          element.focus();
+        }
+        return [element.textContent ?? "", element.getAttribute("aria-label") ?? "", element.getAttribute("title") ?? ""].map((part) => part.replace(/\s+/g, " ").trim());
+      },
+      [path, adopt] as const,
+    );
+  const names = await take(false);
+
+  if (!names) return false;
+  const same = labelAtStart !== null && names.join("|").replace(/\d+/g, "#") === labelAtStart;
+  const name = names.find((part) => part !== "");
+  if (!same && (name === undefined || !UNDOES_NAME.test(names[1] || name))) return false;
+  await take(true);
+  return await triggerHasFocus(page);
 }
 
 /** The text, name and title of the trigger as it is now, with digits masked; null when it left the page or is not shown. */
@@ -456,14 +553,6 @@ interface TextPlace {
   statusRegion: { where: string; role: string | null; ariaLive: string | null } | null;
 }
 
-interface StatusMessage {
-  text: string;
-  role: string | null;
-  ariaLive: string | null;
-  where: string;
-  before: string;
-}
-
 /** Whether a status region tells its new text by itself; null where screen readers differ (a region that was hidden or not there, not an alert). */
 export function announcedBy(role: string | null, ariaLive: string | null, before: string | null): boolean | null {
   if (ariaLive === "off") return false;
@@ -471,6 +560,21 @@ export function announcedBy(role: string | null, ariaLive: string | null, before
   if (before === "verborgen" || before === "niet in de pagina") return null;
   return true;
 }
+
+/** What a visitor sees since the last `markDrawn` that stood in the page out of view (see `drawnSince`). */
+interface DrawnPlace {
+  text: string;
+  where: string;
+  region: string | null;
+  near: boolean;
+  was: NonNullable<AppearedText["hiddenBefore"]>;
+}
+
+/**
+ * A control drawn again in the place of the trigger is pressed as the trigger only when its name says it undoes what the
+ * trigger did, or is the name the trigger had. Any other name ("Ja, verwijderen") is another action.
+ */
+const UNDOES_NAME = /^(sluit(en)?|verberg(en)?|inklappen|dichtklappen|terugdraaien|close|hide|collapse|×|✕|✖)\b|\b(sluiten|verbergen|inklappen|minder)$|^[×✕✖]$/i;
 
 const regionName = (role: string | null, ariaLive: string | null): string => [role ? `role=${role}` : null, ariaLive !== null ? `aria-live=${ariaLive}` : null].filter(Boolean).join(" ");
 
@@ -503,7 +607,9 @@ async function appearedOf(page: Page, path: string[], change: Change, focusAfter
       .filter((place): place is TextPlace & { where: string } => place.where !== null && place.statusRegion === null && !place.near && place.revealed === true)
       .map((place) => ({ text: place.text.slice(0, MAX_TEXT_LENGTH), where: place.where, region: place.region, statusRegion: null, announced: false, ...(place.added === true ? { added: true as const } : {}), via: "revealed" as const })),
   ];
+  const much = muchRead(messages);
   return {
+    ...(much.length > 0 ? { muchRead: much } : {}),
     texts: all.slice(0, MAX_TEXTS),
     moreTexts: Math.max(0, all.length - MAX_TEXTS),
     elsewhere: places.filter((place) => place.where !== null && place.statusRegion === null && !place.near && place.revealed !== true).length,

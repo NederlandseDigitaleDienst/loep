@@ -70,7 +70,7 @@ De LGPL vraagt dat wie de module krijgt, `cabac` kan vervangen door een eigen ve
 | Firefox (via Playwright) | 155 | MPL-2.0 | Alleen voor tweede metingen; `npx playwright install firefox` |
 | Java-runtime | 17 | afhankelijk van de leverancier | Alleen voor de Nu Html Checker; ontbreekt hij, dan meldt `loep tools` dat |
 | Tesseract met taaldata `nld` en `eng` | 5.5.1 | Apache-2.0 | Voor `loep ocr` en voor scans in pdf-bestanden van de site; ontbreekt hij, dan meldt `loep tools` dat |
-| poppler (`pdfinfo`, `pdftotext`, `pdftoppm`) | 25.06.0 | GPL-2.0-or-later | Als los programma aangeroepen, voor pdf-bestanden van de site (`documents`) en de controle van het eigen rapport; ontbreekt het, dan staat in de feiten van het document wat niet is gemeten |
+| poppler (`pdfinfo`, `pdftotext`, `pdftoppm`, `pdftohtml`) | 25.06.0 | GPL-2.0-or-later | Als los programma aangeroepen, voor pdf-bestanden van de site (`documents`) en de controle van het eigen rapport; ontbreekt het, dan staat in de feiten van het document wat niet is gemeten |
 | qpdf | 12.2.0 | Apache-2.0 | Als los programma aangeroepen, voor de tags en objecten van pdf-bestanden van de site |
 | veraPDF | 1.30 | GPL-3.0-or-later of MPL-2.0 | Als los programma aangeroepen, voor PDF/UA-1 van pdf-bestanden van de site en van het eigen rapport |
 

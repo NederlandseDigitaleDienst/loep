@@ -1,7 +1,9 @@
 import type { Candidate } from "./verdict.ts";
+import { type DocumentField, formatNotSaid, headersUnclear } from "./documents.ts";
 import { isNotMeasured, measuredOr } from "./not-measured.ts";
 import type { AppearedText, DialogState, Facts, PageData, RunData } from "./rundata.ts";
 import { colourOnly, helpLinksOf, isRepeatedRegion, landmarkSignature, pageOfState, radioSets, regionOrders, type HelpLink, type RadioSet } from "./extractors.ts";
+import { seriesRows } from "./series.ts";
 import { orderChange, type OrderChange, type OrderVariant } from "./item-order.ts";
 import { STAYS_UNKNOWN_NL } from "../instruments/hover.ts";
 import { whyCandidateNl } from "./statusmessages.ts";
@@ -102,22 +104,71 @@ export function buttonCandidates(run: RunData): SweepCandidate[] {
   return [...byPlace.values()].map(({ triggers, where, ...candidate }) => ({ ...candidate, where: `${where}, na de knop ${triggers.map((name) => `"${name}"`).join(" of ")}` }));
 }
 
+/** What the sweep saw of the name of the button, in words: one button with two names is no button and a close button. */
+function changedNameNl(dialog: DialogState): string {
+  const change = measuredOr(dialog.triggerChange, null);
+  if (!change) return "";
+  const before = `"${change.nameBefore ?? ""}"`;
+  if (change.element === "weg") return ` Na het bedienen is de knop ${before} zelf niet meer in beeld.`;
+  const after = `"${change.nameAfter ?? ""}"`;
+  if (change.element === "zelfde") return ` Het is één knop die eerst ${before} heet en daarna ${after}: er is dus geen aparte sluitknop. Leg beide namen naast R4.`;
+  return ` Op de plek van de knop ${before} staat daarna een ander element, ${after}.`;
+}
+
+/** How what the button showed was kept out of view, when the text of the page never changed. */
+function drawnNl(dialog: DialogState): string {
+  const how = new Set((measuredOr(dialog.appeared, null)?.texts ?? []).flatMap((text) => (text.via === "drawn" && text.hiddenBefore ? [text.hiddenBefore] : [])));
+  return how.size > 0 ? ` Wat verscheen, stond al in de pagina, maar was niet te zien (${[...how].join(", ")}).` : "";
+}
+
+/** Whether one of the states the trigger gives assistive technology changed with the press. */
+function toldByAttribute(dialog: DialogState): boolean {
+  const before = measuredOr(dialog.triggerState?.before, null);
+  const after = measuredOr(dialog.triggerState?.after, null);
+  return !!before && !!after && (before.expanded !== after.expanded || before.selected !== after.selected || before.pressed !== after.pressed);
+}
+
 /**
  * Candidates for 4.1.2 from the buttons the sweep pressed: a button that showed something, hid it and showed it again,
- * while it reported no other state. The row stands in the dossier among everything else, and a judge read past it.
+ * while it reported no other state; and a button that opened a panel and then itself got another name, without a state.
+ * The row stands in the dossier among everything else, and a judge read past it, or took the new name for a second button.
  * One candidate per button: the same trigger on the same place of two pages is one.
  */
 export function silentExpanderCandidates(run: RunData): SweepCandidate[] {
   const byTrigger = new Map<string, SweepCandidate & { places: string[] }>();
   for (const dialog of run.states?.dialogs ?? []) {
-    if (dialog.kind !== "uitklapper" || dialog.stateChanged !== false || dialog.requestBlocked || measuredOr(dialog.appeared, null)?.closesAgain !== true) continue;
+    if (dialog.requestBlocked || toldByAttribute(dialog)) continue;
+    const toggles = dialog.kind === "uitklapper" && dialog.stateChanged === false && measuredOr(dialog.appeared, null)?.closesAgain === true;
+    // A modal dialog holds the visitor and tells that it is open by being there; a panel beside the page does not.
+    const renamed = measuredOr(dialog.triggerChange, null)?.element === "zelfde" && (dialog.kind === "dialoog of zijpaneel" || dialog.kind === "tekst verschenen, niet opnieuw bediend");
+    if (!toggles && !renamed) continue;
     const key = `${dialog.triggerWhere}|${dialog.trigger}`;
     const known = byTrigger.get(key);
     const place = `${dialog.page}: ${dialog.triggerWhere}`;
-    if (known) known.places.push(place);
-    else byTrigger.set(key, { criterion: "4.1.2", page: dialog.page, where: `de knop "${dialog.trigger}" (${dialog.triggerWhere})`, places: [place], evidence: dialog.screenshot ? [dialog.screenshot] : [], noteNl: "De knop toont en verbergt iets, en meldt daarbij geen andere toestand. Ga na of hij een andere toestand meldt (loep ax).", support: "gemeten" });
+    if (known) {
+      known.places.push(place);
+      continue;
+    }
+    const what = toggles ? "De knop toont en verbergt iets, en meldt daarbij geen andere toestand. Ga na of hij een andere toestand meldt (loep ax)." : "De knop laat iets verschijnen en krijgt daarna zelf een andere naam, zonder een toestand te melden. Bedien hem nog een keer: sluit hij ook, dan geldt R4.";
+    byTrigger.set(key, { criterion: "4.1.2", page: dialog.page, where: `de knop "${dialog.trigger}" (${dialog.triggerWhere})`, places: [place], evidence: dialog.screenshot ? [dialog.screenshot] : [], noteNl: `${what}${changedNameNl(dialog)}${drawnNl(dialog)}`, support: "gemeten" });
   }
   return [...byTrigger.values()].map(({ places, ...candidate }) => ({ ...candidate, ...(places.length > 1 ? { places } : {}) }));
+}
+
+/**
+ * Candidates for 4.1.2 from the carousels and sliding rows: one per build. A judge that met such a row ruled on one part,
+ * often the dots, and left the wrapper, the arrows and the cards; the ruling asked for here is about all of them.
+ */
+export function seriesCandidates(run: RunData): SweepCandidate[] {
+  return seriesRows(run).map((row) => ({
+    criterion: "4.1.2",
+    page: row.page,
+    where: `de reeks ${row.where}`,
+    ...(row.places.length > 1 ? { places: row.places } : {}),
+    evidence: row.evidence,
+    noteNl: `Een carrousel of schuifreeks met ${row.cardCount} delen. Loop alle onderdelen uit \`series\` na: omhulsel, vorige en volgende, stippen, kaarten en wat daarin te bedienen is.${row.lookAt.length > 0 ? ` Let op: ${row.lookAt.join("; ")}.` : ""}`,
+    support: "gemeten",
+  }));
 }
 
 /**
@@ -167,8 +218,76 @@ export function boldInRevealedCandidates(run: RunData): SweepCandidate[] {
   return [...byPart.values()].map(({ places, ...candidate }) => ({ ...candidate, ...(places.size > 1 ? { places: [...places] } : {}) }));
 }
 
+/** At most this many places in one candidate by name: the dossier has the rest. */
+const MAX_NAMED = 8;
+
+/**
+ * Candidates for 1.3.1 from the pdfs: lines drawn as a heading with another tag, headings drawn as running text, and
+ * tables whose header cells are missing or leave open what they belong to. One candidate per document and kind. The
+ * counts in the dossier look sound when a heading was never tagged, and a judge passed a long report on them.
+ */
+export function pdfStructureCandidates(run: RunData): SweepCandidate[] {
+  return (run.documents ?? []).flatMap(({ label, facts }) => {
+    if (facts?.status !== "read" || !facts.pdf?.tagged) return [];
+    const candidate = (rows: { page: number | null; text: string }[], what: string, noteNl: string): SweepCandidate[] => {
+      if (rows.length === 0) return [];
+      const named = rows.slice(0, MAX_NAMED).map((row) => `${row.page === null ? "" : `pagina ${row.page}: `}"${row.text.slice(0, 80)}"`).join(", ");
+      return [{ criterion: "1.3.1", page: label, where: `${what} in ${label}: ${named}${rows.length > MAX_NAMED ? ` en ${rows.length - MAX_NAMED} andere, zie het dossier` : ""}`, evidence: [], noteNl, support: "gemeten" }];
+    };
+    const tables = facts.tables.map((table) => ({ table, page: table.page, text: table.firstRow.join(" | ") }));
+    return [
+      ...candidate(facts.pdf.visualHeadings?.notTagged ?? [], "regels die eruitzien als kop en een andere tag hebben", "Groter dan de lopende tekst of helemaal vet, en geen koptag. Bekijk elke pagina en ga per regel na of hij als kop boven een stuk tekst staat."),
+      ...candidate(facts.pdf.visualHeadings?.drawnAsText ?? [], "koppen in de tags die eruitzien als lopende tekst", "Deze tekst heeft een koptag en ziet eruit als gewone tekst. Ga na of het een kop is."),
+      ...candidate(tables.filter(({ table }) => !table.hasHeader && (table.rows ?? 0) > 1), "tabellen zonder kopcellen", "Bekijk elke tabel. Ga na of ze gegevens bevat die zonder kop niet te begrijpen zijn."),
+      ...candidate(tables.filter(({ table }) => headersUnclear(table)), "tabellen met kopcellen zonder richting", "Zowel rijen als kolommen hebben kopcellen, of er zijn meer koprijen, en het bestand zegt niet waar elke kopcel bij hoort. Ga per tabel na of dat uit de plek van de kopcellen duidelijk is."),
+    ];
+  });
+}
+
 /** A ratio as the report writes it: a decimal comma. */
 const ratioNl = (ratio: number): string => String(ratio).replace(".", ",");
+
+/** What was measured of the colours and the letters of a pdf and is likely a defect: one candidate per document and kind. */
+export function pdfColourCandidates(run: RunData): SweepCandidate[] {
+  return (run.documents ?? []).flatMap(({ label, facts }) => {
+    if (facts?.status !== "read" || !facts.pdf) return [];
+    const { colours, unreadableText } = facts.pdf;
+    const candidate = (criterion: string, rows: string[], total: number, what: string, noteNl: string): SweepCandidate[] =>
+      rows.length === 0 ? [] : [{ criterion, page: label, where: `${what} in ${label}: ${rows.slice(0, MAX_NAMED).join(", ")}${total > MAX_NAMED ? ` en ${total - MAX_NAMED} andere, zie het dossier` : ""}`, evidence: [], noteNl, support: "gemeten" }];
+    const low = colours?.failed.rows.map(({ foreground, background, ratio, required, pages, examples }) => `pagina ${pages[0]}: "${examples[0]!.text.slice(0, 80)}" (${foreground} op ${background}, ${ratioNl(ratio ?? 0)} op 1, nodig ${ratioNl(required)})`) ?? [];
+    const links = colours?.linksByColour.rows.filter((link) => link.ratio < 3) ?? [];
+    return [
+      ...candidate("1.4.3", low, colours?.failed.total ?? 0, "tekst met te weinig contrast", "Elke rij is een combinatie van kleuren, met de eerste plek. Bekijk de pagina en ga na of de tekst onder een uitzondering valt, zoals een logo of versiering."),
+      ...candidate("1.4.1", links.map((link) => `pagina ${link.page}: "${link.text.slice(0, 80)}" (${ratioNl(link.ratio)} op 1 met de tekst ernaast)`), links.length, "links in lopende tekst die alleen in kleur verschillen", "Er loopt geen lijn onder en de letters zijn even dik als die ernaast. Bekijk de pagina en ga na of iets anders de link herkenbaar maakt."),
+      ...candidate("1.1.1", (unreadableText?.pages ?? []).map((page) => `pagina ${page.page}: in het bestand staat "${page.textLayer.slice(0, 80)}"`), unreadableText?.pages.length ?? 0, "tekst die hulpsoftware niet kan lezen", "De letters zijn goed te zien, en het bestand zegt niet welke letters het zijn. Bekijk de pagina en leg de tekst van het dossier ernaast."),
+    ];
+  });
+}
+
+/** What was read of the form in a pdf and is likely a defect: one candidate per document and kind. */
+export function pdfFormCandidates(run: RunData): SweepCandidate[] {
+  return (run.documents ?? []).flatMap(({ label, facts }) => {
+    const forms = facts?.status === "read" ? facts.pdf?.forms : null;
+    if (!facts || !forms) return [];
+    const shown = facts.fields.filter((field) => !field.hidden);
+    const called = (field: DocumentField): string => `pagina ${field.page}: ${field.label ? `"${field.label.slice(0, 80)}"` : `veld "${field.name ?? field.id}" zonder tekst erbij`}`;
+    const candidate = (criterion: string, rows: string[], what: string, noteNl: string): SweepCandidate[] =>
+      rows.length === 0 ? [] : [{ criterion, page: label, where: `${what} in ${label}: ${rows.slice(0, MAX_NAMED).join(", ")}${rows.length > MAX_NAMED ? ` en ${rows.length - MAX_NAMED} andere, zie het dossier` : ""}`, evidence: [], noteNl, support: "gemeten" }];
+    const fields = (criterion: string, which: (field: DocumentField) => boolean, what: string, noteNl: string): SweepCandidate[] => candidate(criterion, shown.filter(which).map(called), what, noteNl);
+    return [
+      ...fields("3.3.2", (field) => field.label === null && !field.labelNotMeasured && !field.readOnly, "velden zonder zichtbaar label", "Loep vond geen tekst bij het veld. Bekijk de pagina en ga na of iets anders zegt wat erin moet."),
+      ...fields("3.3.2", (field) => Boolean(field.requiredNotSaid), "verplichte velden zonder aanduiding", "Het bestand zegt dat het veld verplicht is. De tekst bij het veld en zijn naam zeggen dat niet. Ga na of een zin elders in het document het zegt."),
+      ...fields("3.3.2", formatNotSaid, "velden die een vorm eisen die er niet bij staat", "Een script keurt een andere vorm af. Ga na of de vorm ergens te lezen is voordat iemand iets invult."),
+      ...candidate("3.3.2", forms.groups.filter((group) => group.question === null && !group.questionNotMeasured).map((group) => `pagina ${group.page}: ${group.options.map((option) => `"${option.slice(0, 40)}"`).join(", ")}`), "keuzes zonder vraag erboven", "Bekijk de pagina en ga na of duidelijk is waar de keuze over gaat."),
+      ...fields("3.3.1", (field) => field.check?.tells === "nothing" || field.check?.tells === "colourOnly", "velden die invoer afkeuren zonder tekst", "Het script weigert een waarde of geeft het veld een kleur, en zegt niets. Lees het script in het dossier."),
+      ...fields("4.1.2", (field) => !field.name, "velden zonder naam", "Hulpsoftware leest alleen de soort veld voor. Bekijk de pagina en neem de tekst bij het veld over."),
+      ...fields("4.1.2", (field) => Boolean(field.nameSaysNothing), "velden met een naam die een programma heeft ingevuld", "Leg de naam naast de tekst bij het veld."),
+      ...fields("4.1.2", (field) => Boolean(field.looksLikeCheckbox), "velden die eruitzien als een vakje om aan te kruisen", "Het is in het bestand een knop of een tekstveld. Bekijk de pagina en ga na of iemand er een keuze mee maakt."),
+      ...fields("2.1.1", (field) => Boolean(field.onlyOnMouse), "velden en knoppen met een script dat alleen op de muis reageert", "Ga na wat het script doet en of dat ook zonder muis te bereiken is."),
+      ...candidate("2.4.3", forms.tabOrder.filter((order) => order.back.length > 0 && order.setBy !== "file").map((order) => `pagina ${order.page}: ${order.back.slice(0, 3).join("; ")}`), "pagina's waar Tab terugspringt", "Bekijk de pagina en loop de velden na in de volgorde van het dossier."),
+    ];
+  });
+}
 
 /** Repeated items that differ only in colour (1.4.1), one candidate per row of `colourOnly` in the dossier. */
 export function colourOnlyCandidates(run: RunData): SweepCandidate[] {
@@ -451,9 +570,13 @@ const SOURCES: [prefix: string, find: (run: RunData) => SweepCandidate[]][] = [
   ["S-T", silentExpanderCandidates],
   ["S-B", pictureFileCandidates],
   ["S-U", boldInRevealedCandidates],
+  ["S-P", pdfStructureCandidates],
+  ["S-Q", pdfColourCandidates],
+  ["S-F", pdfFormCandidates],
+  ["S-W", seriesCandidates],
 ];
 
-/** Every candidate that code found in the sweep, numbered per source: `S-K01`, `S-M01`, `S-C01`, `S-G01`, `S-V01`, `S-H01`, `S-A01`, `S-T01`, `S-B01`, `S-U01` and on. */
+/** Every candidate that code found in the sweep, numbered per source: `S-K01`, `S-M01`, `S-C01`, `S-G01`, `S-V01`, `S-H01`, `S-A01`, `S-T01`, `S-B01`, `S-U01`, `S-P01`, `S-Q01`, `S-F01`, `S-W01` and on. */
 export function sweepCandidates(run: RunData): Candidate[] {
   return SOURCES.flatMap(([prefix, find]) => find(run).map((candidate, index) => ({ id: `${prefix}${String(index + 1).padStart(2, "0")}`, ...candidate })));
 }

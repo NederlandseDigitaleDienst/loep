@@ -1,0 +1,1 @@
+Wat de opdrachtgever verbiedt, staat nu boven de opdracht van elke agent: zet het in de backlog onder `forbidden` (`--forbid`), en knoppen waar ook loep zelf van af moet blijven onder `never-press`. Op een site waar niets verstuurd mag worden, opent loep geen chat meer, ook niet bij de controle van het sitemodel en in de veegronde. Het rapport noemt die chat als niet onderzocht.

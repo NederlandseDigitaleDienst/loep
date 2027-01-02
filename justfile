@@ -248,6 +248,26 @@ testsite-lastig *args:
 testsite-pdf *args:
     node {{toolbox}}/fixtures/pdf/serve.ts {{args}}
 
+# Serveer de testsite voor de structuur van een lange pdf: een woonplan waarvan de tags kloppen en een met fouten in koppen, tabellen, lijsten en volgorde (poorten 4732 en 4733)
+testsite-pdf-structuur *args:
+    node {{toolbox}}/fixtures/pdf-structure/serve.ts {{args}}
+
+# Serveer de testsite voor kleur in een pdf: een groenplan waarin alles klopt en een met te weinig contrast, betekenis door kleur alleen en onleesbare letters (poorten 4734 en 4735)
+testsite-pdf-kleur *args:
+    node {{toolbox}}/fixtures/pdf-colour/serve.ts {{args}}
+
+# Serveer de testsite voor een formulier in een pdf: een aanvraag waarin alles klopt en een met fouten in labels, meldingen, toetsenbord, tabvolgorde en namen (poorten 4738 en 4739)
+testsite-pdf-formulier *args:
+    node {{toolbox}}/fixtures/pdf-forms/serve.ts {{args}}
+
+# Serveer de testsite waar een gebrek pas na een tweede handeling te zien is: een waarin alles klopt en een met vijf gebreken (poorten 4740 en 4741)
+testsite-tweede-handeling *args:
+    node {{toolbox}}/fixtures/tweede-handeling/serve.ts {{args}}
+
+# Serveer de testsite met samengestelde onderdelen (4.1.2): knoppen die van naam wisselen, kaarten die omdraaien en carrousels, een keer goed en een keer fout (poorten 4745 en 4746)
+testsite-samengesteld *args:
+    node {{toolbox}}/fixtures/composed/serve.ts {{args}}
+
 # Toets zonder taalmodel op die pagina's: per geval of het dossier de feiten bevat waarop goed en fout uit elkaar te houden zijn (toolbox/fixtures/lastig/evidence.ts). Faalt als een feit ontbreekt dat er hoort te zijn, en als een bekend gat dicht blijkt. Met --out <map>, --variant clean of defect, --runs <map> om bestaande runs opnieuw te lezen
 lastig-check *flags:
     node {{toolbox}}/scripts/lastig-check.ts {{flags}}

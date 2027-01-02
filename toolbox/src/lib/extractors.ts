@@ -18,12 +18,15 @@ import { documents } from "./document-evidence.ts";
 import { listening } from "./listening-evidence.ts";
 import { judgeTimer, TIMER_RULE_NL, timerNl, watchNl, type TimeLimitProbe } from "./timelimits.ts";
 import { canonicalJson } from "./canonical.ts";
-import { whyCandidateNl } from "./statusmessages.ts";
+import { MUCH_TEXT, muchRead, whyCandidateNl } from "./statusmessages.ts";
 import { atNewPlace, contentKey, contentKeyAt, domName, elementPath, indexOnLoad, mergeOnLoad, newInState, stateWalkValidity, withoutPageStops, type IdentifiableElement, type OnLoadIndex } from "./element-identity.ts";
+import type { LanguagesFound } from "../instruments/languages.ts";
+import { breaksSequence, type BehindLayer } from "../instruments/order.ts";
 import { underFixedLineNl, ZOOM200_MIN_WIDTH, type UnderFixedLine } from "../instruments/overflow.ts";
 import { clearsWhenScrolledNl, MINIMUM_TARGET, spacing } from "../instruments/target.ts";
 import { coversContent, type Overlay } from "../session/recipe.ts";
 import { sameRelativeOrder, type OrderVariant } from "./item-order.ts";
+import { seriesExamined, seriesRows } from "./series.ts";
 import { knownPlayer } from "./known-players.ts";
 import { darkScreenshot, DARK_SAME_AS_LIGHT_NL } from "./dark-screenshot.ts";
 
@@ -786,7 +789,7 @@ export const language: Extractor = (run, criterion) => ({
   pagesExamined: run.pages.length,
   pageLanguages: group(run, (page) => [page.facts.lang ?? "(geen lang-attribuut)"], (lang) => lang).map((entry) => ({ lang: entry.example, pages: pagesText(entry.pages, run.pages.length) })),
   elementsWithOwnLanguage: group(run, (page) => page.facts.langParts, (part) => `${part.langValue}|${part.text.slice(0, 60)}`).map((entry) => ({ lang: entry.example.langValue, text: entry.example.text.slice(0, 120), pages: pagesText(entry.pages, run.pages.length) })),
-  ...(criterion === "3.1.2" ? { textBlocks: pageBlocksLanguage(run) } : {}),
+  ...(criterion === "3.1.2" ? { shortNames: shortNamesLanguage(run), textBlocks: pageBlocksLanguage(run) } : {}),
   ...(criterion === "3.1.1" || criterion === "3.1.2" ? { pagesInAnotherLanguage: pagesInAnotherLanguage(run) } : {}),
   textExcerpts: run.pages.map((page) => ({ page: page.label, text: page.facts.mainText.slice(0, 1200), fullTextFile: `${page.dir}/text.txt` })),
   note: "De uittreksels zijn de eerste 1200 tekens van de hoofdinhoud. De volledige zichtbare tekst van elke pagina staat in het genoemde bestand; lees die als het criterium over alle tekst gaat.",
@@ -799,6 +802,63 @@ type LanguagePiece = NonNullable<PageData["languages"]>["textAlternatives"][numb
 const pieceRow = (piece: LanguagePiece) => ({ kind: piece.kind, text: piece.text, words: piece.words, declaredLang: piece.declared, detected: piece.detected, verdict: piece.verdict, ...(piece.reason ? { reason: piece.reason } : {}) });
 /** Pieces where the language may be wrong come first: a mismatch, then what has no lang at all. */
 const VERDICT_ORDER = ["mismatch", "undeclared", "cantTell", "match"];
+
+/**
+ * Links and buttons of a few words that are the name of a language or start an instruction in another language than the
+ * lang that holds for them, or than the main language of a page without lang (WCAG 3.1.2). One row per text, over the pages and the states.
+ */
+function shortNamesLanguage(run: RunData): Record<string, unknown> {
+  const pages = run.pages.filter((page) => page.languages?.shortNames);
+  const states = reachedStates(run).filter((state) => run.stateEvidence?.[state.id]?.languages?.shortNames);
+  if (pages.length + states.length === 0) return { examined: false, note: "Korte namen van links en knoppen zijn in deze run niet op hun taal nagegaan (de run is ouder dan de meting)." };
+  type Found = NonNullable<LanguagesFound["shortNames"]>["found"][number];
+  const rows = new Map<string, { item: Found; expected: string; pages: string[]; states: string[] }>();
+  let marked = 0;
+  const take = (found: Found[], main: string | null, add: (row: { pages: string[]; states: string[] }) => void): void => {
+    for (const item of found) {
+      const expected = primaryLang(item.declared) ?? main;
+      // Without a lang and without a main language nothing says what the text would be read as: that is 3.1.1.
+      if (expected === null) continue;
+      if (item.languages.every((language) => language === expected)) {
+        marked++;
+        continue;
+      }
+      const key = [norm(item.text), expected, item.region].join("|");
+      const row = rows.get(key) ?? { item, expected, pages: [], states: [] };
+      rows.set(key, row);
+      add(row);
+    }
+  };
+  const addTo = (list: string[], label: string): void => void (list.includes(label) || list.push(label));
+  for (const page of pages) take(page.languages!.shortNames!.found, mainLanguageOf(page.languages!.textBlocks ?? [])?.language ?? null, (row) => addTo(row.pages, page.label));
+  for (const state of states) {
+    const main = mainLanguageOf(run.pages.find((page) => page.item.url === state.url)?.languages?.textBlocks ?? [])?.language ?? null;
+    take(run.stateEvidence![state.id]!.languages!.shortNames!.found, main, (row) => addTo(row.states, state.id));
+  }
+  return {
+    examined: true,
+    method:
+      "Van elke zichtbare link en knop op de pagina's en in de toestanden is de korte tekst (tot zes woorden) gelegd naast een vaste lijst: hoe een taal zichzelf noemt (English, Deutsch, Türkçe) en het begin van een aansporing in het Engels, Duits of Frans (Read more, Skip to). Een rij staat hier als voor die woorden in de code een andere taal geldt (`declaredLang`, van het element met de tekst zelf). `hreflang` is de taal van de bestemming en zegt niets over de linktekst. Een rij is een kandidaat. Niet herkend betekent niet dat een naam in de taal van de pagina is: andere talen, andere woorden en afkortingen als EN staan er niet in.",
+    pagesExamined: pages.length,
+    statesExamined: states.length,
+    alreadyMarked: marked,
+    rows: [...rows.values()].map(({ item, expected, pages: on, states: seenIn }) => ({
+      text: item.text,
+      language: item.languages.filter((language) => language !== expected).join(", "),
+      because: item.because,
+      kind: item.kind,
+      declaredLang: item.declared,
+      ...(item.hreflang ? { hreflang: item.hreflang } : {}),
+      tag: item.tag,
+      region: item.region,
+      ...(on.length > 0 ? { pages: pagesText(on, pages.length) } : {}),
+      ...(seenIn.length > 0 ? { states: seenIn.slice(0, 5), ...(seenIn.length > 5 ? { statesMore: seenIn.length - 5 } : {}) } : {}),
+      // For a name that only a state shows: the page to open it on.
+      ...(on.length === 0 ? { page: run.pages.find((page) => page.item.url === run.siteStates?.states.find((state) => state.id === seenIn[0])?.url)?.label ?? null } : {}),
+      where: where(item),
+    })),
+  };
+}
 
 /** The language of text alternatives and names on the pages (WCAG 3.1.2), one row per text. */
 function alternativesLanguage(run: RunData): Record<string, unknown> {
@@ -1215,6 +1275,32 @@ export const images: Extractor = (run) => {
   };
 };
 
+/** Names of picture formats; "svg" and the like say how a picture was saved, never where a link goes. */
+const PICTURE_FORMAT = /(^|[^\p{L}\p{N}])(png|jpe?g|gif|svg|webp|avif|bmp|tiff?|ico)(?=$|[^\p{L}\p{N}])/iu;
+/** Document formats, in groups that are the same to a reader. */
+const DOCUMENT_FORMATS: [RegExp, RegExp][] = [
+  [/(^|[^\p{L}\p{N}])pdf(?=$|[^\p{L}\p{N}])/iu, /\.pdf$/i],
+  [/(^|[^\p{L}\p{N}])(docx?|odt|rtf)(?=$|[^\p{L}\p{N}])/iu, /\.(docx?|odt|rtf)$/i],
+  [/(^|[^\p{L}\p{N}])(xlsx?|ods|csv)(?=$|[^\p{L}\p{N}])/iu, /\.(xlsx?|ods|csv)$/i],
+  [/(^|[^\p{L}\p{N}])(pptx?|odp)(?=$|[^\p{L}\p{N}])/iu, /\.(pptx?|odp)$/i],
+];
+const PICTURE_ADDRESS = /\.(png|jpe?g|gif|svg|webp|avif|bmp|tiff?|ico)$/i;
+/** An address that names any kind of file, a web page included: only then does it say that the format in the name is wrong. */
+const FILE_ADDRESS = /\.(pdf|docx?|odt|rtf|xlsx?|ods|csv|pptx?|odp|zip|html?|aspx?|php|png|jpe?g|gif|svg|webp)$/i;
+/** What is left of a file or of the code: a camera or export number, a size in pixels, a class name, a value that was never filled in. */
+const LEFTOVER = /\b(img|dsc|dscn|image|icon|thumb|screenshot)[-_ ]?\d{2,}\b|\b\d{3,4}x\d{3,4}(px)?\b|(^|\s)[a-z0-9]+_[a-z0-9_]+(?=$|\s)|\b(thumbnail|undefined|placeholder|btn|cta)\b|\[object \w+\]|\{\{/i;
+
+export const TECHNICAL_NAME = "technische rest in de naam";
+
+/** Whether the name of a link holds a format that its destination does not have, or a leftover of a file name or of the code (WCAG 2.4.4). An address as link text is not meant. */
+export function technicalName(name: string, href: string | null): boolean {
+  if (/:\/\/|www\.|@/i.test(name)) return false;
+  const address = (href ?? "").replace(/[?#].*$/, "");
+  if (PICTURE_FORMAT.test(name) && !PICTURE_ADDRESS.test(address)) return true;
+  if (FILE_ADDRESS.test(address) && DOCUMENT_FORMATS.some(([inName]) => inName.test(name)) && !DOCUMENT_FORMATS.some(([inName, inAddress]) => inName.test(name) && inAddress.test(address))) return true;
+  return LEFTOVER.test(name);
+}
+
 const GENERIC_LINK = /^(lees meer|meer|klik hier|hier|verder|meer informatie|link|bekijk|download|details|more|read more|click here)$/i;
 
 export const ARIA_LABEL_REPLACES = "aria-label vervangt de zichtbare tekst door iets anders";
@@ -1258,10 +1344,10 @@ export const links: Extractor = (run, criterion) => {
   const inStates = newInStates(run, { pick: (facts) => facts.links.filter((link) => link.visible && !link.ax?.ignored), all: (facts) => facts.links });
   for (const row of inStates) byName.set(norm(axName(row.item)), new Set([...(byName.get(norm(axName(row.item))) ?? []), row.item.href ?? ""]));
   const rows = grouped.map((entry) => {
-    const { flags, detail } = linkFlags(entry.example, byName, scoped);
+    const { flags, detail } = linkFlags(entry.example, byName, scoped, criterion);
     return { ...detail, flags, ...(entry.example.seenAt ? { seenAt: entry.example.seenAt } : {}), occurrences: entry.count, pages: pagesText(entry.pages, run.pages.length), where: flags.length ? where(entry.example) : undefined };
   });
-  const stateRows = inStates.map((row) => ({ row, ...linkFlags(row.item, byName, scoped) }));
+  const stateRows = inStates.map((row) => ({ row, ...linkFlags(row.item, byName, scoped, criterion) }));
   const notExamined = statesNotExaminedNl(run);
   return {
     sentenceScope: scoped
@@ -1292,7 +1378,7 @@ type LinkFact = Facts["links"][number];
 const linkKey = (link: LinkFact): string => `${norm(axName(link))}|${link.href}`;
 
 /** What a reviewer of a link needs, and the flags of 2.4.4 and 4.1.2 on it. `byName` holds the destinations of each name. */
-function linkFlags(link: LinkFact, byName: Map<string, Set<string>>, scoped: boolean): { flags: string[]; detail: { name: string; href: string | null; region: string | null; context: string } & Record<string, unknown> } {
+function linkFlags(link: LinkFact, byName: Map<string, Set<string>>, scoped: boolean, criterion: string | undefined): { flags: string[]; detail: { name: string; href: string | null; region: string | null; context: string } & Record<string, unknown> } {
   const name = axName(link);
   // What a sighted user reads in the clickable area: the link's own text, or the card it is stretched over.
   const visibleText = link.text || link.coveredText || "";
@@ -1301,6 +1387,8 @@ function linkFlags(link: LinkFact, byName: Map<string, Set<string>>, scoped: boo
     GENERIC_LINK.test(name.trim()) ? "algemene linktekst" : null,
     (byName.get(norm(name))?.size ?? 0) > 1 ? "zelfde naam, verschillende bestemming" : null,
     ariaLabelReplacesText(name, link.ariaLabel, visibleText) ? ARIA_LABEL_REPLACES : null,
+    // Only whoever judges the purpose of a link has a step for it.
+    criterion === "2.4.4" && technicalName(name, link.href) ? TECHNICAL_NAME : null,
     link.target === "_blank" ? "opent nieuw venster" : null,
   ].filter((flag): flag is string => flag !== null);
   // A sentence that only repeats the link says nothing more than the link does.
@@ -2165,6 +2253,12 @@ function openedComponents(run: RunData): Record<string, unknown> {
   };
 }
 
+/** What stands past the edge of the window, as the dossier names it. */
+const pastEdgeRows = (parts: Pick<Element, "tag" | "text" | "path">[]): Record<string, unknown>[] => parts.map((element) => ({ tag: element.tag, text: element.text.slice(0, 60), where: where(element) }));
+
+/** Why a wider page does not scroll, and what the judge still has to find out. */
+const CUT_OFF_NOTE = "Deze pagina's zijn breder dan het venster, maar schuiven niet opzij: html of body kapt af wat voorbij de rand staat (overflow-x hidden of clip). `cutOffPastEdge` noemt tot vijf onderdelen daar. Een bezoeker ziet ze alleen als de pagina ze zelf in beeld brengt, bijvoorbeeld met de knoppen van een carrousel. Zo niet, dan zijn ze op deze afmeting niet te bereiken.";
+
 function overflow(name: "reflow" | "zoom200" | "portrait", method: string): Extractor {
   return (run) => {
     const lost = (page: PageData): string[] => {
@@ -2175,7 +2269,8 @@ function overflow(name: "reflow" | "zoom200" | "portrait", method: string): Extr
     return {
       pagesExamined: run.pages.length,
       method,
-      pagesWithHorizontalScroll: run.pages.filter((page) => page[name].horizontalScroll).map((page) => ({ page: page.label, scrollWidth: page[name].scrollWidth, viewportWidth: page[name].viewportWidth, ...(page[name].pastEdge ? { pastEdge: page[name].pastEdge!.map((element) => ({ tag: element.tag, text: element.text.slice(0, 60), where: where(element) })) } : {}) })),
+      pagesWithHorizontalScroll: run.pages.filter((page) => page[name].horizontalScroll).map((page) => ({ page: page.label, scrollWidth: page[name].scrollWidth, viewportWidth: page[name].viewportWidth, ...(page[name].pastEdge ? { pastEdge: pastEdgeRows(page[name].pastEdge!) } : {}) })),
+      ...(run.pages.some((page) => page[name].cutOffPastEdge) ? { pagesCuttingOff: run.pages.filter((page) => page[name].cutOffPastEdge).map((page) => ({ page: page.label, scrollWidth: page[name].scrollWidth, viewportWidth: page[name].viewportWidth, cutOffPastEdge: pastEdgeRows(page[name].cutOffPastEdge!) })), cuttingOffNl: CUT_OFF_NOTE } : {}),
       ...(run.pages.some((page) => page[name].scrollsToNothing) ? { pagesScrollingToNothing: run.pages.filter((page) => page[name].scrollsToNothing).map((page) => ({ page: page.label, scrollWidth: page[name].scrollWidth, viewportWidth: page[name].viewportWidth })) } : {}),
       elementsWiderThanViewport: group(run, (page) => page[name].offenders, (element) => where(element)).map((entry) => ({ tag: entry.example.tag, text: entry.example.text.slice(0, 60), right: entry.example.right, ...scrollContainer(entry.example.overflowContainer), pages: pagesText(entry.pages, run.pages.length), where: where(entry.example) })),
       scrollContainersExamined: run.pages.every((page) => page[name].offenders.every((element) => element.overflowContainer !== undefined)),
@@ -2286,9 +2381,10 @@ function overflowInStates(run: RunData, name: "reflow" | "zoom200", lostOf: (pag
     // Compared with the controls of the state in its own window: what the opened part showed and is gone at this size.
     const lost = evidence!.targets ? [...new Set(evidence!.targets.map((target) => `${target.tag}:${target.text}`))].filter((control) => !present.has(control) && !lostOnPage.has(control)).sort() : null;
     const pageScrolls = page ? page[name].horizontalScroll : null;
+    const cutsOff = measured.cutOffPastEdge !== undefined && page?.[name].cutOffPastEdge === undefined;
     const closedAtSize = measured.stateStillReachedAtSize === false;
     const closedAfterwards = measured.stateStillReachedAfterwards === false;
-    if (!(measured.horizontalScroll && pageScrolls !== true) && offenders.length === 0 && clipped.length === 0 && lost !== null && lost.length === 0 && !closedAtSize && !closedAfterwards) {
+    if (!(measured.horizontalScroll && pageScrolls !== true) && !cutsOff && offenders.length === 0 && clipped.length === 0 && lost !== null && lost.length === 0 && !closedAtSize && !closedAfterwards) {
       withoutDifference.push(state.id);
       continue;
     }
@@ -2297,7 +2393,8 @@ function overflowInStates(run: RunData, name: "reflow" | "zoom200", lostOf: (pag
       comparedWith: page ? page.label : "alle pagina's: de toestand ging open op een pagina buiten de steekproef",
       viewport: measured.viewport ? `${measured.viewport.width}x${measured.viewport.height}` : null,
       horizontalScroll: measured.horizontalScroll,
-      ...(measured.horizontalScroll ? { scrollWidth: measured.scrollWidth, pageAlsoScrolls: pageScrolls, ...(measured.pastEdge ? { pastEdge: measured.pastEdge.map((element) => ({ tag: element.tag, text: element.text.slice(0, 60), where: where(element) })) } : {}) } : {}),
+      ...(measured.horizontalScroll ? { scrollWidth: measured.scrollWidth, pageAlsoScrolls: pageScrolls, ...(measured.pastEdge ? { pastEdge: pastEdgeRows(measured.pastEdge) } : {}) } : {}),
+      ...(measured.cutOffPastEdge ? { scrollWidth: measured.scrollWidth, pageAlsoCutsOff: page ? page[name].cutOffPastEdge !== undefined : null, cutOffPastEdge: pastEdgeRows(measured.cutOffPastEdge) } : {}),
       ...(offenders.length > 0 ? { elementsWiderThanViewport: capped(offenders, shown.offenders, contentKey, (element) => ({ tag: element.tag, text: element.text.slice(0, 60), right: element.right, ...scrollContainer(element.overflowContainer), where: where(element) })) } : {}),
       ...(clipped.length > 0 ? { clippedText: capped(clipped, shown.clipped, contentKey, (element) => ({ tag: element.tag, text: element.text.slice(0, 80), textOverflow: element.textOverflow, region: element.region, where: where(element) })) } : {}),
       ...(lost === null ? { controlsCompared: false, controlsNotComparedNl: "van deze toestand zijn de bedieningselementen in haar eigen venster niet vastgelegd, dus niet vast te stellen welke op deze afmeting wegvallen" } : lost.length > 0 ? { controlsNotVisibleAtThisSize: capped(lost, shown.controls, (control) => control, (control) => ({ control })) } : {}),
@@ -2528,6 +2625,7 @@ function textOnlyLarger(run: RunData): Record<string, unknown> {
   const controls = capped(controlsByRegion.rows, controlsByRegion.folded);
   const neither = capped(growthRows((scaling) => scaling.byNeither));
   const onlyText = capped(growthRows((scaling) => scaling.onlyByTextOnly));
+  const pagesCutOff = measured.filter((page) => scalingOf(page)!.textOnly.cutOffPastEdge).map((page) => ({ page: page.label, cutOffPastEdge: pastEdgeRows(scalingOf(page)!.textOnly.cutOffPastEdge!) }));
   const pagesScroll = measured.filter((page) => scalingOf(page)!.textOnly.horizontalScroll).map((page) => page.label);
   // What a page already shows is not said again for a state.
   const onPages = new Set([...clippedRows, ...goneRows].map((row) => row.where));
@@ -2550,12 +2648,13 @@ function textOnlyLarger(run: RunData): Record<string, unknown> {
       controlsGone: controlsGone.slice(0, TEXT_SCALING_ROWS),
       byNeither: evidence.byNeither.length,
       horizontalScroll: evidence.textOnly.horizontalScroll,
+      ...(evidence.textOnly.cutOffPastEdge ? { cutOffPastEdge: pastEdgeRows(evidence.textOnly.cutOffPastEdge) } : {}),
       stillInThisStateAfterwards: evidence.stateStillReachedAfterwards ?? null,
       screenshot: state.files.textScalingScreenshot ?? null,
     };
   });
   // Sideways scrolling in a state says something only when the pages do not already scroll sideways.
-  const saysSomething = (row: (typeof stateRows)[number]): boolean => row.newlyClippedText.length > 0 || row.textGone.length > 0 || row.controlsGone.length > 0 || row.byNeither > 0 || row.notComparedWithZoom || (row.horizontalScroll && pagesScroll.length === 0);
+  const saysSomething = (row: (typeof stateRows)[number]): boolean => row.newlyClippedText.length > 0 || row.textGone.length > 0 || row.controlsGone.length > 0 || row.byNeither > 0 || row.notComparedWithZoom || (row.horizontalScroll && pagesScroll.length === 0) || (row.cutOffPastEdge !== undefined && pagesCutOff.length === 0);
   return {
     examined: true,
     method: `${TEXT_SCALING_NOTE}. Op elke pagina is de pagina met de grotere lettergrootte gelegd naast dezelfde pagina op de gewone lettergrootte, in hetzelfde venster: \`newlyClippedText\` is tekst die pas met de grotere letters wordt afgekapt (regels die echt wegvallen eerst, de hoofdinhoud voor kop, navigatie en voet), \`textGone\` tekst die op de gewone grootte te zien was en met de grotere letters niet meer, \`controlsGone\` bedieningselementen die dan niet meer te zien zijn. Heeft een gebied rond de hoofdinhoud (navigatie, kop, voet) meer dan ${REGION_ROWS} rijen die het eens zijn over 200% zoom, dan staan ze als één rij met het aantal en de eerste voorbeelden; rijen die ook op 200% zoom niet te zien zijn, staan altijd los. De rijen die alleen in zo'n telling staan, tellen mee in \`textGoneNotListed\` en \`controlsGoneNotListed\`. \`alsoClippedAt200PercentZoom\` zegt of dezelfde tekst ook op 200% zoom is afgekapt (\`zoom.clippedText\`), \`alsoNotVisibleAt200PercentZoom\` of de tekst of het bedieningselement ook op 200% zoom niet te zien is (\`zoom.content\`, \`zoom.controlsNotVisibleAtThisSize\`). Waar: het gaat met beide manieren verloren. Onwaar: met zoom is het wel (volledig) te zien. Een lijst van pagina's: het geldt alleen op die pagina's. Null: niet na te gaan. \`byNeither\` is tekst die met geen van beide manieren twee keer zo groot wordt, \`onlyByTextOnly\` tekst die het alleen met de grotere lettergrootte haalt; \`notComparedWithZoom\` noemt pagina's met tekst waar de grootte op 200% zoom niet bekend was, zodat die twee lijsten daar niets zeggen. Tekst die over andere tekst heen valt, meet dit niet: bekijk daarvoor de schermafbeeldingen. In elke toestand uit het sitemodel is hetzelfde gemeten in het venster van die toestand (\`states\`); daar staat alleen wat de pagina's niet al tonen. Een toestand in een venster smaller dan ${ZOOM200_MIN_WIDTH} pixels heeft geen eigen meting op 200% zoom: op 200% is dat venster smaller dan 320 pixels, en dat is de meting op 320 pixels van 1.4.10 (\`reflow.states\`). Zo'n toestand heeft \`zoomNotApplicableNl\` en is geen plek die je zelf nameet; \`byNeither\` en \`onlyByTextOnly\` zeggen daar niets.`,
@@ -2579,6 +2678,7 @@ function textOnlyLarger(run: RunData): Record<string, unknown> {
     onlyByTextOnly: onlyText.rows,
     ...(onlyText.more > 0 ? { onlyByTextOnlyNotListed: onlyText.more } : {}),
     pagesWithHorizontalScroll: pagesScroll,
+    ...(pagesCutOff.length > 0 ? { pagesCuttingOff: pagesCutOff } : {}),
     screenshots: representativePages(of).map((page) => ({ page: page.label, file: `${page.dir}/probes/textscaling.png` })),
     states: stateRows.filter(saysSomething),
     statesWithoutLoss: stateRows.filter((row) => !saysSomething(row)).map((row) => row.state),
@@ -2654,6 +2754,7 @@ export const textSpacing: Extractor = (run) => {
     textThatDidNotTakeTheSpacing: resistant((page) => page.textspacing),
     textThatDidNotTakeTheSpacingCount: run.pages.reduce((sum, page) => sum + (page.textspacing.textWithoutSpacingCount ?? 0), 0),
     pagesWithHorizontalScrollAfter: run.pages.filter((page) => page.textspacing.horizontalScrollAfter).map((page) => page.label),
+    ...(run.pages.some((page) => page.textspacing.cutOffPastEdgeAfter) ? { pagesCuttingOffAfter: run.pages.filter((page) => page.textspacing.cutOffPastEdgeAfter).map((page) => ({ page: page.label, cutOffPastEdge: pastEdgeRows(page.textspacing.cutOffPastEdgeAfter!) })) } : {}),
     controlsOnlyWithSpacing: spacingControls(run),
     screenshots: representativePages(run).map((page) => ({ page: page.label, file: `${page.dir}/probes/textspacing.png` })),
     at320:
@@ -2667,6 +2768,7 @@ export const textSpacing: Extractor = (run) => {
             textThatDidNotTakeTheSpacingCount: measuredSmallest.reduce((sum, page) => sum + (atSmallest(page)!.textWithoutSpacingCount ?? 0), 0),
             // At this width a page may scroll sideways before the spacing too: compare with reflow.
             pagesWithHorizontalScrollAfter: measuredSmallest.filter((page) => atSmallest(page)!.horizontalScrollAfter).map((page) => page.label),
+            ...(measuredSmallest.some((page) => atSmallest(page)!.cutOffPastEdgeAfter) ? { pagesCuttingOffAfter: measuredSmallest.filter((page) => atSmallest(page)!.cutOffPastEdgeAfter).map((page) => ({ page: page.label, cutOffPastEdge: pastEdgeRows(atSmallest(page)!.cutOffPastEdgeAfter!) })) } : {}),
             screenshots: representativePages(run).filter((page) => page.smallest).map((page) => ({ page: page.label, file: `${page.dir}/probes/smallest-textspacing.png` })),
           },
     states: reachedStates(run).map((state) => {
@@ -2681,6 +2783,7 @@ export const textSpacing: Extractor = (run) => {
         newlyClippedText: (measured.newlyClipped ?? []).map((element) => ({ tag: element.tag, text: element.text.slice(0, 80), textOverflow: element.textOverflow, ...textCutOf(element), region: element.region, where: where(element) })),
         textThatDidNotTakeTheSpacingCount: measured.textWithoutSpacingCount ?? 0,
         horizontalScrollAfter: measured.horizontalScrollAfter ?? null,
+        ...(measured.cutOffPastEdgeAfter ? { cutOffPastEdgeAfter: pastEdgeRows(measured.cutOffPastEdgeAfter) } : {}),
         stillInThisStateAfterwards: measured.stateStillReachedAfterwards ?? null,
         screenshot: state.files.textSpacingScreenshot ?? null,
       };
@@ -3384,12 +3487,28 @@ const NOT_EXAMINED = { examined: false, note: "Het gedrag na interactie is in de
 /** Dialogs, side sheets and expanders: what happens to focus when they open and close. */
 export const dialogs: Extractor = (run) =>
   run.states
-    ? { examined: true, method: "Elke unieke knop die geen formulier verstuurt is één keer geactiveerd, eerst met Enter, dan met de spatiebalk, en pas daarna met een muisklik (zie activatedBy). Een reactie is een dialoog, een andere aria-expanded of aria-selected op de knop, een details dat opengaat, een ander adres, of tekst die verschijnt bij de knop (in wat aria-controls noemt, ernaast of in hetzelfde blok; een blok met een landmark of met meer dan een derde van de tekst van de pagina telt niet als blok) of in een statusgebied. Tekst en statusgebieden die veranderen terwijl er niets wordt ingedrukt (een klok, een carrousel die elke dia meldt; eenmaal per pagina twee seconden bekeken), tekst die verschijnt nadat de spatiebalk de pagina scrolde, en wat de muis bij aanwijzen al toont voor de klik, tellen niet. Tekst verder weg op de pagina telt niet mee (elsewhere). Na een reactie is de pagina gelezen tot de tekst twee keer achter elkaar gelijk bleef, hooguit anderhalve seconde, zodat resultaten na \"Laden...\" meetellen. stateChanged is onwaar als alleen tekst veranderde; een aria-expanded die pas na een animatie wisselt, telt als toestand. In appeared staat de tekst die verscheen (hooguit vijf stukken), met where en region; bij een statusgebied de rol en aria-live (statusRegion), hoe het gebied ervoor was (regionBefore) en of het de tekst uit zichzelf voorleest (announced; leeg als het gebied verborgen was of er niet stond en geen alert is). added is waar als het element met de tekst vlak voor het bedienen nog niet in de pagina stond: de pagina voegde het toe, zoals een chat een bericht toevoegt, en liet niet alleen iets zien dat er al stond; in oudere runs ontbreekt het. focusAfter zegt waar de focus daarna staat, transient dat de tekst binnen een seconde vanzelf wegging. Verscheen alleen tekst en is er niets verstuurd of tegengehouden, dan is de knop nog twee keer op dezelfde manier bediend: closesAgain is waar als de pagina na de tweede keer weer was als ervoor en de tekst na de derde keer terug was. Alleen een verzoek aan de site zelf (hetzelfde domein) of aan een adres waar de run mag versturen telt als versturen, en elk bericht over een socket; een telling van bezoeken bij een andere partij niet. Ging er zo iets weg of werd het tegengehouden, dan is de knop niet nog een keer bediend en noemt stoppedBy het eerste verzoek. requestBlocked zegt dat de run tijdens het bedienen een verzoek of bericht tegenhield; de tekst kan dan de reactie op het tegenhouden zijn. kind is dan \"uitklapper\" (closesAgain waar), \"tekst verschenen\" (closesAgain onwaar) of \"tekst verschenen, niet opnieuw bediend\". In runs van vóór deze toevoeging ontbreken stateChanged, appeared en requestBlocked, en telde alleen tekst niet als reactie. Dat is gedaan op een breed scherm en, voor knoppen die alleen op een smal scherm bestaan, op 360 pixels breed (zie viewport). Opende er een dialoog, zijpaneel of uitklapper, dan is vastgelegd waar de focus heen ging, of Tab binnen bleef, of Escape sluit en of de focus terugkeert. Van elke geopende dialoog, uitklapper en elk geopend tabblad is een schermafbeelding gemaakt (screenshot); bij een uitklapper of tabblad staat de knop bovenaan en de geopende inhoud eronder. In runs van vóór deze toevoeging is screenshot bij uitklappers leeg. Bij een knop met kopiëren in naam of titel staat in clipboard wat de pagina tijdens het activeren naar het klembord schreef en of de browser het aannam; het klembord zelf is niet gelezen. `triggerState` geeft van de knop `aria-expanded` (bij een summary of de details open zijn), `aria-selected` en `aria-pressed` vóór en na het bedienen; null is niet gezet. Bij een uitklapper of tabblad zegt `revealed` welk deel zichtbaar werd: het element dat `aria-controls` noemt, of anders het grootste deel dat zichtbaar werd (`where`), met de bedieningselementen erin en hun rol en naam (`controls`). Bij een uitklapper staan in `engineFailures` alleen de fouten en open vragen van de regel-engines op elementen in dat deel. `focusToOpened` zegt of de focus bij openen naar binnen ging (`movedOnOpen`) en anders na hoeveel Tab-stops vanaf de knop hij daar aankwam (`stopsBefore`, de eerste stops ertussen in `between`); `reached` onwaar wil zeggen: niet binnen `stopsWalked` keer Tab. Neemt wat openging de focus, dan is daarbinnen ook getabd en Escape geprobeerd, zoals bij een dialoog. Sluit Escape een dialoog of paneel niet, dan is de eigen sluitknop (een naam met sluit, close of ×) met Enter en daarna met de spatiebalk bediend: `closedBy` is \"Escape\", \"sluitknop\" of null, en `closeControl` noemt die knop, of het toetsenbord hem bereikt (`keyboard`), of hij sloot (`closes`) en of de focus naar de knop terugging. Een sluitknop die het toetsenbord niet bereikt, is niet aangeklikt. `modelState` is de toestand uit het sitemodel die de knop opende, null als het geen enkele is. Staat er in plaats van een waarde `notMeasured`, dan is dat veld niet gemeten en zegt `reasonNl` waarom: dat is geen uitkomst \"niets gevonden\" of \"nee\". Kijk daar zelf voordat je er iets op baseert. In oudere runs ontbreken deze velden.", triggersExamined: run.states.examined.triggers, stepsNotExamined: notExaminedSteps(run, ["forms"]), dialogs: run.states.dialogs.map(dialogRow) }
+    ? { examined: true, method: "Elke unieke knop die geen formulier verstuurt is één keer geactiveerd, en elk antwoord op een vraag (`question`, zoals Ja en Nee) per vraag, ook als het in een formulier zonder velden staat of in een toestand uit het sitemodel (`state`). Bij een antwoord dat iets kan versturen gaat niets weg: `wentTo` is het adres waar de pagina heen wilde, en wat daarna komt is niet gezien. `shown` noemt de velden en knoppen die een antwoord liet verschijnen; daarin is niets ingevuld. Geactiveerd is eerst met Enter, dan met de spatiebalk, en pas daarna met een muisklik (zie activatedBy). Een reactie is een dialoog, een andere aria-expanded of aria-selected op de knop, een details dat opengaat, een ander adres, of tekst die verschijnt bij de knop (in wat aria-controls noemt, ernaast of in hetzelfde blok; een blok met een landmark of met meer dan een derde van de tekst van de pagina telt niet als blok) of in een statusgebied. Tekst en statusgebieden die veranderen terwijl er niets wordt ingedrukt (een klok, een carrousel die elke dia meldt; eenmaal per pagina twee seconden bekeken), tekst die verschijnt nadat de spatiebalk de pagina scrolde, en wat de muis bij aanwijzen al toont voor de klik, tellen niet. Tekst verder weg op de pagina telt niet mee (elsewhere). Na een reactie is de pagina gelezen tot de tekst twee keer achter elkaar gelijk bleef, hooguit anderhalve seconde, zodat resultaten na \"Laden...\" meetellen. stateChanged is onwaar als alleen tekst veranderde; een aria-expanded die pas na een animatie wisselt, telt als toestand. In appeared staat de tekst die verscheen (hooguit vijf stukken), met where en region; bij een statusgebied de rol en aria-live (statusRegion), hoe het gebied ervoor was (regionBefore) en of het de tekst uit zichzelf voorleest (announced; leeg als het gebied verborgen was of er niet stond en geen alert is). added is waar als het element met de tekst vlak voor het bedienen nog niet in de pagina stond: de pagina voegde het toe, zoals een chat een bericht toevoegt, en liet niet alleen iets zien dat er al stond; in oudere runs ontbreekt het. focusAfter zegt waar de focus daarna staat, transient dat de tekst binnen een seconde vanzelf wegging. Verscheen alleen tekst en is er niets verstuurd of tegengehouden, dan is de knop nog twee keer op dezelfde manier bediend: closesAgain is waar als de pagina na de tweede keer weer was als ervoor en de tekst na de derde keer terug was. Alleen een verzoek aan de site zelf (hetzelfde domein) of aan een adres waar de run mag versturen telt als versturen, en elk bericht over een socket; een telling van bezoeken bij een andere partij niet. Bleef de tekst van de pagina gelijk, dan is gekeken of er iets in beeld kwam dat er al stond maar niet te zien was: de achterkant van een kaart, een antwoord zonder hoogte, een doorzichtige laag, een afbeelding. Dat heeft via \"drawn\" en hiddenBefore zegt hoe het uit beeld was. Een knop die naar het volgende of vorige deel van een reeks gaat, is geen uitklapper, ook niet als een reeks van twee delen bij de tweede keer weer het eerste toont. triggerChange staat er alleen als de naam van de knop veranderde of als op zijn plek een ander element staat, met de naam voor en na. Ging er zo iets weg of werd het tegengehouden, dan is de knop niet nog een keer bediend en noemt stoppedBy het eerste verzoek. requestBlocked zegt dat de run tijdens het bedienen een verzoek of bericht tegenhield; de tekst kan dan de reactie op het tegenhouden zijn. kind is dan \"uitklapper\" (closesAgain waar), \"tekst verschenen\" (closesAgain onwaar) of \"tekst verschenen, niet opnieuw bediend\". In runs van vóór deze toevoeging ontbreken stateChanged, appeared en requestBlocked, en telde alleen tekst niet als reactie. Dat is gedaan op een breed scherm en, voor knoppen die alleen op een smal scherm bestaan, op 360 pixels breed (zie viewport). Opende er een dialoog, zijpaneel of uitklapper, dan is vastgelegd waar de focus heen ging, of Tab binnen bleef, of Escape sluit en of de focus terugkeert. Van elke geopende dialoog, uitklapper en elk geopend tabblad is een schermafbeelding gemaakt (screenshot); bij een uitklapper of tabblad staat de knop bovenaan en de geopende inhoud eronder. In runs van vóór deze toevoeging is screenshot bij uitklappers leeg. Bij een knop met kopiëren in naam of titel staat in clipboard wat de pagina tijdens het activeren naar het klembord schreef en of de browser het aannam; het klembord zelf is niet gelezen. `triggerState` geeft van de knop `aria-expanded` (bij een summary of de details open zijn), `aria-selected` en `aria-pressed` vóór en na het bedienen; null is niet gezet. Bij een uitklapper of tabblad zegt `revealed` welk deel zichtbaar werd: het element dat `aria-controls` noemt, of anders het grootste deel dat zichtbaar werd (`where`), met de bedieningselementen erin en hun rol en naam (`controls`). Bij een uitklapper staan in `engineFailures` alleen de fouten en open vragen van de regel-engines op elementen in dat deel. `focusToOpened` zegt of de focus bij openen naar binnen ging (`movedOnOpen`) en anders na hoeveel Tab-stops vanaf de knop hij daar aankwam (`stopsBefore`, de eerste stops ertussen in `between`); `reached` onwaar wil zeggen: niet binnen `stopsWalked` keer Tab. Neemt wat openging de focus, dan is daarbinnen ook getabd en Escape geprobeerd, zoals bij een dialoog. Sluit Escape een dialoog of paneel niet, dan is de eigen sluitknop (een naam met sluit, close of ×) met Enter en daarna met de spatiebalk bediend: `closedBy` is \"Escape\", \"sluitknop\" of null, en `closeControl` noemt die knop, of het toetsenbord hem bereikt (`keyboard`), of hij sloot (`closes`) en of de focus naar de knop terugging. Een sluitknop die het toetsenbord niet bereikt, is niet aangeklikt. `modelState` is de toestand uit het sitemodel die de knop opende, null als het geen enkele is. Staat er in plaats van een waarde `notMeasured`, dan is dat veld niet gemeten en zegt `reasonNl` waarom: dat is geen uitkomst \"niets gevonden\" of \"nee\". Kijk daar zelf voordat je er iets op baseert. In oudere runs ontbreken deze velden.", triggersExamined: run.states.examined.triggers, stepsNotExamined: notExaminedSteps(run, ["forms"]), dialogs: run.states.dialogs.map(dialogRow) }
     : NOT_EXAMINED;
+
+/** Carousels and sliding rows, each build once with all its parts. */
+export const series: Extractor = (run) =>
+  seriesExamined(run)
+    ? {
+        examined: true,
+        method: "Op elke pagina en in elke toestand is gezocht naar carrousels en schuifreeksen: aan wat de code ze noemt (`aria-roledescription`, een klasse zoals `carousel`), aan een paar knoppen voor vorige en volgende bij een rij gelijke delen, of aan een rij die opzij schuift en vastklikt. Elke bouw staat er één keer, met `places` voor waar ze staat. Per deel staat het element met zijn eigen `role`, en daarna de rol en naam die de browser aan hulpsoftware geeft. `wrappers` is wat om de reeks staat, `others` zijn knoppen die geen vorige, volgende of stip zijn (zoals pauze). Een pagineerbalk met links, een kalender en een schuifregelaar tellen niet. Een reeks die zo niet te herkennen is, staat er niet in. `lookAt` zijn aanwijzingen, geen oordelen.",
+        rows: seriesRows(run).map(({ evidence: _evidence, page: _page, ...row }) => row),
+      }
+    : { examined: false, note: "In deze run is niet naar carrousels en schuifreeksen gezocht." };
 
 /** A dialog row without what belongs to other criteria: the structure and images of what opened, and the measurements in an unknown dialog, are under `revealedContent`. */
 function dialogRow(dialog: DialogState): Record<string, unknown> {
-  const { revealed, unknownDialog: _measured, ...rest } = dialog;
+  const { revealed, unknownDialog: _measured, shown, appeared, ...others } = dialog;
+  const rest = {
+    ...others,
+    // The contrast of what an answer showed is under `revealedContent`, and what a region reads at once under `regionReads`.
+    ...(shown === undefined ? {} : { shown: isNotMeasured(shown) ? shown : { fields: shown.fields, buttons: shown.buttons } }),
+    ...(appeared === undefined ? {} : { appeared: isNotMeasured(appeared) ? appeared : (({ muchRead: _much, ...kept }) => kept)(appeared) }),
+  };
   if (!revealed || isNotMeasured(revealed)) return revealed === undefined ? rest : { ...rest, revealed };
   const { headings: _headings, boldOnly: _boldOnly, lists: _lists, tables: _tables, images: _images, ...kept } = revealed;
   return { ...rest, revealed: kept };
@@ -3398,7 +3517,7 @@ function dialogRow(dialog: DialogState): Record<string, unknown> {
 const REVEALED_METHOD: Record<string, string> = {
   "1.3.1": "Elke knop buiten een formulier is één keer bediend (zie `dialogs` bij 4.1.2). Liet hij een deel van de pagina verschijnen dat geen dialoog is, zoals het antwoord bij een vraag of een menu, dan staan hier de koppen in dat deel (`headings`, met niveau), alinea's waarvan alle tekst vet is (`boldOnly`: ze zien eruit als een tussenkop en zijn er geen voor hulpsoftware), het aantal lijsten en tabellen, en wat de regel-engines voor dit criterium op elementen in dat deel vonden (`engineFailures`). Alleen delen met iets daarvan staan erin. Wat een toestand uit het sitemodel opende, staat bij `siteStates` en hier niet; `inModel` telt die.",
   "1.1.1": "Elke knop buiten een formulier is één keer bediend (zie `dialogs` bij 4.1.2). Liet hij een deel van de pagina verschijnen dat geen dialoog is, zoals het antwoord bij een vraag, dan staan hier de afbeeldingen in dat deel met `alt`, de toegankelijke naam uit de toegankelijkheidsboom (`accessibleName`), of hulpsoftware ze overslaat (`ignored`) en of ze in een link of knop staan (`inControl`), en wat de regel-engines voor dit criterium op elementen in dat deel vonden. Een afbeelding die met dezelfde bron en alt al zichtbaar op een pagina staat, staat bij `images` en hier niet. Wat een toestand uit het sitemodel opende, staat bij `siteStates`; `inModel` telt die.",
-  "1.4.3": "Opende een knop een dialoog die met geen enkele toestand uit het sitemodel overeenkomt, dan is het contrast van de tekst in die dialoog gemeten zoals op een pagina, in licht. Hier staat per dialoog hoeveel tekst erin is gemeten (`measured`) en elke tekst die de eis niet haalt of niet te bepalen was (`rows`). Dialogen die het sitemodel wel kent, staan onder `contrast.states`.",
+  "1.4.3": "Opende een knop een dialoog die met geen enkele toestand uit het sitemodel overeenkomt, dan is het contrast van de tekst in die dialoog gemeten zoals op een pagina, in licht. Hier staat per dialoog hoeveel tekst erin is gemeten (`measured`) en elke tekst die de eis niet haalt of niet te bepalen was (`rows`). Dialogen die het sitemodel wel kent, staan onder `contrast.states`. Is de knop een van de antwoorden op een vraag, zoals Ja en Nee, dan is elk antwoord bediend op een verse pagina, ook in een toestand uit het sitemodel, zonder iets te versturen. Onder `answers` staat de tekst die daarna verscheen en de eis niet haalt (`failed`) of niet te bepalen was (`cantTell`), met de vraag (`question`) en het antwoord (`answer`).",
   "2.5.8": "Opende een knop een dialoog die met geen enkele toestand uit het sitemodel overeenkomt, dan is van elk doel in die dialoog de afmeting gemeten zoals op een pagina. Hier staat per dialoog hoeveel doelen erin zijn gemeten (`measured`) en elk doel kleiner dan 24 bij 24 pixels dat niet in lopende tekst staat (`small`), met het dichtstbijzijnde doel binnen de cirkel van 24 pixels (`tooCloseTo`, null: ruimte genoeg). Dialogen die het sitemodel wel kent, staan onder `targetSize.states`.",
   "2.4.7": "Opende een knop een dialoog die met geen enkele toestand uit het sitemodel overeenkomt, dan is vanaf de plek van de focus na het openen een korte Tab-wandeling gemaakt zoals op een pagina. Per stop: of het element in de dialoog staat (`inDialog`), of de browser `:focus-visible` gaf (`focusVisible`), de outline, of de stijl verandert met focus (`styleChanges`), het deel van de uitsnede dat met focus anders is (`focusPixelShare`), het contrast van de aanduiding (`indicatorRatio`) en de uitsnede met focus (`focusScreenshot`). `focusNotMeasured` zegt waarom een stop geen meting heeft.",
 };
@@ -3446,7 +3565,62 @@ export const revealedContent: Extractor = (run, criterion) => {
   const unknown = opened.filter((dialog) => dialog.unknownDialog);
   const part = criterion === "1.4.3" ? "contrast" : criterion === "2.5.8" ? "targets" : "focus";
   const rows = unknown.map((dialog) => ({ ...at(dialog), dialogName: dialog.dialogName, ...dialog.unknownDialog![part] }));
-  return { examined: true, method, dialogsOutsideModel: unknown.length, ...groupedRows(rows) };
+  return { examined: true, method, dialogsOutsideModel: unknown.length, ...groupedRows(rows), ...(criterion === "1.4.3" ? { answers: answersShown(opened) } : {}) };
+};
+
+/** The text that the answers to a question brought on screen, as far as it does not reach its contrast or could not be told (1.4.3). */
+function answersShown(opened: DialogState[]): Record<string, unknown> {
+  const answers = opened.filter((dialog) => dialog.shown !== undefined);
+  if (answers.length === 0) return { examined: false, note: "Geen antwoord op een vraag liet buiten een dialoog of een toestand uit het sitemodel iets zien, of de run is van voor deze meting." };
+  const at = (dialog: DialogState) => ({ page: dialog.page, viewport: dialog.viewport, ...(dialog.state ? { state: dialog.state } : {}), question: dialog.question, answer: dialog.trigger, screenshot: dialog.screenshot });
+  const read = answers.flatMap((dialog) => {
+    const contrast = measuredOr(dialog.shown, null)?.contrast;
+    return contrast && !("error" in contrast) ? [{ dialog, contrast }] : [];
+  });
+  const notMeasured = answers.flatMap((dialog) => {
+    if (isNotMeasured(dialog.shown)) return [{ ...at(dialog), reasonNl: dialog.shown.reasonNl }];
+    const contrast = dialog.shown!.contrast;
+    return "error" in contrast ? [{ ...at(dialog), reasonNl: contrast.error }] : [];
+  });
+  const of = (outcome: string) => groupedRows(read.flatMap(({ dialog, contrast }) => contrast.rows.filter((row) => row.outcome === outcome).map(({ outcome: _outcome, ...row }) => ({ ...at(dialog), ...row })))).rows;
+  return { examined: true, answers: answers.length, textsMeasured: read.reduce((sum, { contrast }) => sum + contrast.measured, 0), failed: of("failed"), cantTell: of("cantTell"), ...(notMeasured.length > 0 ? { notMeasured } : {}) };
+}
+
+/**
+ * The status regions that hand much to a screen reader at once (4.1.3), wherever the sweep saw one change: after a button,
+ * after a form was sent, and when a state opened. The norm has no limit for it, so this is never a fault by itself.
+ */
+export const regionReads: Extractor = (run) => {
+  const label = (url: string | null): string | null => run.pages.find((page) => page.item.url === url)?.label ?? null;
+  const rows = [
+    ...(run.states?.dialogs ?? []).flatMap((dialog) => (measuredOr(dialog.appeared, null)?.muchRead ?? []).map((entry) => ({ page: dialog.page, ...(dialog.state ? { state: dialog.state } : {}), after: `de knop "${dialog.trigger}"`, ...entry }))),
+    ...(run.states?.formErrors ?? []).flatMap((form) => form.attempts.flatMap((attempt) => (attempt.muchRead ?? []).map((entry) => ({ page: form.page, ...(form.state ? { state: form.state } : {}), after: `versturen van het formulier ${form.form} (${attempt.input})`, ...entry })))),
+    ...(run.siteStates?.states ?? []).flatMap((state) => {
+      const messages = measuredOr(run.stateEvidence?.[state.id]?.timeLimitsAfterSubmit?.messages, null)?.messages ?? [];
+      return [
+        ...(state.muchReadOnOpening ?? []).map((entry) => ({ page: label(state.url), state: state.id, after: "de stap die de toestand opende", ...entry })),
+        ...muchRead(messages).map((entry) => ({ page: label(state.url), state: state.id, after: "versturen van het ingevulde formulier", ...entry })),
+      ];
+    }),
+  ];
+  // The same region after another button or on another page is one region: the one that reads most stands for it.
+  const byRegion = new Map<string, (typeof rows)[number] & { seenAfter: string[] }>();
+  for (const row of rows) {
+    const known = byRegion.get(row.where);
+    const seen = `${row.state ?? row.page ?? "?"}: ${row.after}`;
+    if (!known) byRegion.set(row.where, { ...row, seenAfter: [seen] });
+    else {
+      if (!known.seenAfter.includes(seen)) known.seenAfter.push(seen);
+      if (row.read.characters > known.read.characters) Object.assign(known, row);
+    }
+  }
+  const regions = [...byRegion.values()].map(({ after: _after, seenAfter, ...row }) => ({ ...row, seenAfter: seenAfter.slice(0, 6), ...(seenAfter.length > 6 ? { moreSeenAfter: seenAfter.length - 6 } : {}) }));
+  return {
+    examined: run.states !== null && run.states !== undefined,
+    method: `Na elke bediende knop, elke poging van de formulierproef, het versturen van een ingevuld formulier en de stap die een toestand opent, is per statusgebied dat veranderde geteld wat het in één keer voorleest: tekens, invoervelden, keuzes uit een lijst, knoppen, links en koppen. Leest het gebied zich als geheel voor (\`whole\`: \`aria-atomic\`, of rol \`status\` of \`alert\`), dan telt alles wat erin staat, anders alleen wat erbij kwam. Hier staat een gebied met meer dan ${MUCH_TEXT} tekens, een invoerveld, een keuze uit een lijst of meer dan twee knoppen. De norm stelt geen grens: dit is nooit een bevinding op zich, alleen aanleiding voor aanbeveling A1. Een log (rol \`log\`) telt niet mee.`,
+    regions: regions.slice(0, REVEALED_ROWS),
+    ...(regions.length > REVEALED_ROWS ? { moreRegions: regions.length - REVEALED_ROWS } : {}),
+  };
 };
 
 const REVEALED_ROWS = 25;
@@ -3779,7 +3953,7 @@ export const contrast: Extractor = (run) => {
   const total = (outcome: string): number => of(outcome).reduce((sum, row) => sum + row.texts, 0);
   return {
     examined: true,
-    method: "Van elk zichtbaar stuk tekst is de tekstkleur uit de browser gelezen en de achtergrond afgelezen van de schermafbeelding: de meest voorkomende kleur binnen het vak van de tekst, de pixels van de letters zelf niet meegeteld. Daaruit is de contrastverhouding berekend, naar beneden afgerond op één decimaal. Grote tekst (24 pixels, of 18,66 pixels vet) moet 3:1 halen, andere tekst 4,5:1. Is de tekstkleur niet terug te vinden, dan is er niet gemeten. Is de achtergrond niet egaal (een foto of verloop), dan is er geen ene verhouding maar een slechtste en een beste geval: het contrast tegen de lichtste en tegen de donkerste achtergrondkleur onder de tekst die een wezenlijk deel van het vak beslaat (`worstRatio`, `bestRatio`). Haalt ook het beste geval de eis niet, dan is de uitkomst 'failed'; haalt ook het slechtste geval de eis, dan 'passed'; anders 'cantTell' met beide verhoudingen in `reason`. Gemeten in licht en donker kleurenschema, in de begintoestand van elke pagina, in het standaardvenster en op 320 pixels breed (`windows` per rij, `pagesMeasured`). Kleuren die op beide breedtes voorkomen, staan in één rij. Per toestand uit het sitemodel staat onder `states` wat daar in licht en in donker is gemeten; voor donker is de toestand opnieuw geopend. Onder `hoverAndFocus` staat de tekst van links en knoppen terwijl ze worden aangewezen en terwijl ze focus hebben.",
+    method: "Van elk zichtbaar stuk tekst is de tekstkleur uit de browser gelezen en de achtergrond afgelezen van de schermafbeelding: de meest voorkomende kleur binnen het vak van de tekst, de pixels van de letters zelf niet meegeteld. Daaruit is de contrastverhouding berekend, naar beneden afgerond op één decimaal. Grote tekst (24 pixels, of 18,66 pixels vet) moet 3:1 halen, andere tekst 4,5:1. Is de tekstkleur niet terug te vinden, dan is er niet gemeten. Is de achtergrond niet egaal (een foto of verloop), dan is er geen ene verhouding maar een slechtste en een beste geval: het contrast tegen de lichtste en tegen de donkerste achtergrondkleur onder de tekst die een wezenlijk deel van het vak beslaat (`worstRatio`, `bestRatio`). Haalt ook het beste geval de eis niet, dan is de uitkomst 'failed'; haalt ook het slechtste geval de eis, dan 'passed'; anders 'cantTell' met beide verhoudingen in `reason`. Gemeten in licht en donker kleurenschema, in de begintoestand van elke pagina, in het standaardvenster en op 320 pixels breed (`windows` per rij, `pagesMeasured`). Kleuren die op beide breedtes voorkomen, staan in één rij. Per toestand uit het sitemodel staat onder `states` wat daar in licht en in donker is gemeten; voor donker is de toestand opnieuw geopend. Onder `hoverAndFocus` staat de tekst van links en knoppen terwijl ze worden aangewezen en terwijl ze focus hebben, onder `chosenOption` de keuze die met pijl omlaag is aangewezen in een open lijst.",
     pagesMeasured: { standardWindow: { light: measuredIn("light", null), dark: measuredIn("dark", null) }, width320: { light: measuredIn("light", SMALLEST_WIDTH), dark: measuredIn("dark", SMALLEST_WIDTH) } },
     states: reachedStates(run).map((state) => ({
       state: state.id,
@@ -3791,6 +3965,7 @@ export const contrast: Extractor = (run) => {
         : { dark: state.contrastDark ?? null, failedDark: failuresIn(run.stateEvidence?.[state.id]?.contrastDark), ...(state.contrastDark ? {} : { darkNotMeasuredNl: state.variantsNotReached?.find((entry) => entry.variant.includes("contrastDark"))?.reasonNl ?? "in deze run niet gemeten" }) }),
     })),
     hoverAndFocus: hoverAndFocus(run),
+    chosenOption: chosenOptions(run),
     unevenBackgroundsMeasured: run.contrast.some((page) => page.measurements.some((entry) => entry.range !== undefined)),
     pagesExamined: run.pages.length,
     textsExamined: rows.reduce((sum, row) => sum + row.texts, 0),
@@ -3805,6 +3980,29 @@ export const contrast: Extractor = (run) => {
     ...(forCantTell.some((entry) => entry.darkSameAsLight) ? { darkNote: DARK_SAME_AS_LIGHT_NL } : {}),
   };
 };
+
+/** The text of the choice the arrow keys go to, in every state with a list of choices open (1.4.3). */
+function chosenOptions(run: RunData): Record<string, unknown> {
+  const rows = reachedStates(run).flatMap((state) => (run.stateEvidence?.[state.id]?.chosenOption?.measured ?? []).map((row) => ({ state: state.id, row })));
+  const notReached = reachedStates(run).flatMap((state) => (state.variantsNotReached ?? []).filter((entry) => entry.variant.startsWith("chosenOption")).map((entry) => ({ state: state.id, scheme: entry.variant.includes("donker") ? "dark" : "light", reasonNl: entry.reasonNl })));
+  const notMeasured = [...rows.flatMap(({ state, row }) => (row.reasonNl ? [{ state, scheme: row.scheme, field: row.field, list: row.list, choices: row.choices, presses: row.presses, reasonNl: row.reasonNl }] : [])), ...notReached];
+  if (rows.length === 0 && notReached.length === 0) return { examined: false, note: "Geen toestand uit het sitemodel heeft een open lijst met keuzes, of de run is van voor deze meting." };
+  const texts = (outcome: string) =>
+    rows.flatMap(({ state, row }) =>
+      row.texts
+        .filter((text) => text.outcome === outcome)
+        .map(({ outcome: _outcome, ...text }) => ({ state, scheme: row.scheme, field: row.field, ...text, option: row.chosen ? `${row.chosen.position} van ${row.choices}: ${row.chosen.text}` : null, shownBy: row.shownBy, where: row.chosen?.where ?? row.list })),
+    );
+  return {
+    examined: true,
+    method: "In elke toestand met een open lijst met keuzes, zoals de suggesties onder een zoekveld, is op pijl omlaag gedrukt en is het contrast van de aangewezen keuze gemeten, in licht en in donker. Die keuze krijgt vaak een andere kleur, en de focus blijft meestal in het veld: bij aanwijzen en focus (`hoverAndFocus`) is ze dus niet gemeten. `shownBy` zegt hoe de pagina laat zien welke keuze het is.",
+    lists: new Set(rows.map(({ state, row }) => `${state}|${row.list}`)).size,
+    failed: texts("failed"),
+    cantTell: texts("cantTell"),
+    passed: texts("passed").length,
+    ...(notMeasured.length > 0 ? { notMeasured } : {}),
+  };
+}
 
 const MAX_FORCED_ROWS = 12;
 
@@ -4112,6 +4310,62 @@ function orderTable(sources: { label: string; order: Order }[], total: number): 
   };
 }
 
+/** What of the page is still read behind a layer over (nearly) the whole window, in every state of the site model (WCAG 1.3.2). */
+function behindLayers(run: RunData): Record<string, unknown> {
+  const states = reachedStates(run).flatMap((state) => {
+    const order = run.stateEvidence?.[state.id]?.order;
+    return order?.behind === undefined ? [] : [{ state, order }];
+  });
+  if (states.length === 0) return { examined: false, note: "In deze run is niet gemeten wat er achter een laag over het hele venster ligt (de run is ouder dan de meting, of er is geen sitemodel)." };
+  const rows: Record<string, unknown>[] = [];
+  const closedOff: string[] = [];
+  const notMeasured: Record<string, unknown>[] = [];
+  let layers = 0;
+  for (const { state, order } of states) {
+    const take = (found: BehindLayer | null | NotMeasured): void => {
+      if (found === null) return;
+      if (isNotMeasured(found)) return void notMeasured.push({ state: state.id, reasonNl: found.reasonNl });
+      layers++;
+      const viewport = `${found.viewport.width}x${found.viewport.height}`;
+      if (found.behind.exposed.text + found.behind.exposed.controls === 0) return void closedOff.push(`${state.id} (${viewport})`);
+      rows.push({
+        state: state.id,
+        page: run.pages.find((page) => page.item.url === state.url)?.label ?? null,
+        viewport,
+        layer: `${found.layer.tag} "${found.layer.ariaLabel ?? found.layer.text.slice(0, 60)}"`,
+        coversShareOfWindow: found.share,
+        solidShareOfWindow: found.solidShare,
+        ariaModal: found.ariaModal,
+        focusInLayer: found.focusInLayer,
+        button: found.button ? `${found.button.tag} "${found.button.text}"` : null,
+        stillReadBehind: found.behind.exposed,
+        closedOffBehind: found.behind.closedOff,
+        readBetweenButtonAndLayer: found.betweenButtonAndLayer,
+        readInTheMiddleOfLayer: found.amongLayer,
+        breaksSequence: breaksSequence(found),
+        examples: found.examples.map((item) => `${item.text}${item.region ? ` [${item.region}]` : ""}`),
+        where: where(found.layer),
+      });
+    };
+    take(order.behind!);
+    const narrow = order.behindNarrow;
+    if (narrow === undefined) continue;
+    if (isNotMeasured(narrow)) take(narrow);
+    else if (narrow.stateStillReached === false) notMeasured.push({ state: state.id, reasonNl: "de toestand sloot toen het venster 360 pixels breed werd; op die breedte is dit niet gemeten" });
+    else take(narrow.behind);
+  }
+  return {
+    examined: true,
+    method:
+      "In elke toestand uit het sitemodel, in het venster van de toestand en op 360 pixels breed, is gekeken of iets minstens 80% van het venster bedekt, zoals een menu op een telefoon. Zo ja, dan is geteld wat van de pagina daarachter ligt en niet te zien is: `stillReadBehind` leest hulpsoftware nog voor (stukken tekst en bedieningselementen), `closedOffBehind` is afgesloten met `inert`, `aria-hidden` of een modale dialoog van de browser. `solidShareOfWindow` is het deel waar de pagina niet doorheen schijnt. `readBetweenButtonAndLayer` telt de tekst die hulpsoftware leest tussen de knop die de laag opende en de laag; `null` als die knop niet vaststaat. `readInTheMiddleOfLayer` telt wat midden in de laag wordt gelezen. `breaksSequence` is waar als een van die twee boven nul is, de laag niets laat doorschijnen, geen `aria-modal` heeft en de focus bij het openen niet de laag in ging (dat laatste telt niet voor tekst midden in de laag).",
+    statesExamined: states.length,
+    layersOverTheWindow: layers,
+    rows,
+    ...(closedOff.length > 0 ? { pageClosedOffIn: closedOff } : {}),
+    ...(notMeasured.length > 0 ? { notMeasured } : {}),
+  };
+}
+
 /**
  * The order of the code against the order on screen (WCAG 1.3.2), on every page in the default
  * window and at 320 pixels wide and in every state of the site model, and text laid out with
@@ -4127,6 +4381,7 @@ export const readingOrder: Extractor = (run) => {
     wide: wide.length > 0 ? { examined: true, ...orderTable(wide, run.pages.length) } : { examined: false, note: "De volgorde is in deze run niet per pagina gemeten." },
     at320: narrow.length > 0 ? { examined: true, ...orderTable(narrow, run.pages.length) } : { examined: false, note: "De volgorde is in deze run niet op 320 pixels breed gemeten." },
     states: states.length > 0 ? { examined: true, ...orderTable(states, states.length) } : { examined: false, note: run.siteModel ? "De volgorde is in deze run niet in de toestanden van het sitemodel gemeten." : "Deze run heeft geen sitemodel." },
+    behindLayers: behindLayers(run),
     spacedText:
       spaced.length > 0
         ? {
@@ -4455,7 +4710,9 @@ export const EXTRACTORS: Record<string, Extractor> = {
   uiContrast,
   contrast,
   dialogs,
+  series,
   revealedContent,
+  regionReads,
   formErrors,
   singleKeys,
   hover,

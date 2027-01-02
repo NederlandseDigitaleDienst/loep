@@ -1,3 +1,5 @@
+import { PAGES_AT_ONCE, PAGES_PER_RUN, pagesOfOption, shareOut } from "./documents.ts";
+import type { DocumentRuling } from "./document-rulings.ts";
 import { asksForTheRest, onlyOnExempt, type ExemptDocuments } from "./exemption.ts";
 import { aboutPlace, observationContradictions, type Contradiction, type DossierContradiction } from "./contradictions.ts";
 import { DISPUTED_PICTURE } from "./picture-dispute.ts";
@@ -220,6 +222,8 @@ export interface Verdict {
   nothingFound?: { coverageNl: string };
   /** Version 2, judge and verifier: one ruling per candidate of the walk-through for this criterion. */
   candidates?: CandidateRuling[];
+  /** One ruling per document that was read, when the dossier asks for them (`documents.ruleOnEach`), whatever the outcome. */
+  documentRulings?: DocumentRuling[];
   /**
    * Version 2: required for a pass that cites a measurement whose methods disagreed, and for a
    * finding that a measurement by code contradicts (#867): the observation of one's own that refutes it.
@@ -539,8 +543,8 @@ function validateShape(input: unknown, context: ShapeContext): string[] {
 export const LOOK_COMMANDS = ["look", "crop", "ax", "style", "html", "find", "document"] as const;
 /** Commands that read what the run stored instead of a page: their observation can be made again without a state to open. */
 const STATELESS_COMMANDS = new Set<string>(["document", "cutout"]);
-/** Commands that measure. `paste`, `press`, `drag`, `swipe` and `timers` act on the page, and so can `speak`, but their answer is the measurement: whether a gesture does anything is what 2.5.1 and 2.5.7 ask first. */
-export const MEASURE_COMMANDS = ["contrast", "focus", "target", "reflow", "spacing", "zoom", "order", "name", "rules", "taborder", "lang", "parse", "ocr", "motion", "timers", "paste", "press", "drag", "swipe", "media", "forced", "distinct", "speak", "voiceover"] as const;
+/** Commands that measure. `paste`, `press`, `drag`, `carry`, `swipe` and `timers` act on the page, and so can `speak`, but their answer is the measurement: whether a gesture does anything is what 2.5.1 and 2.5.7 ask first. */
+export const MEASURE_COMMANDS = ["contrast", "focus", "target", "reflow", "spacing", "zoom", "order", "name", "rules", "taborder", "lang", "parse", "ocr", "motion", "timers", "paste", "press", "drag", "carry", "swipe", "media", "forced", "distinct", "speak", "voiceover"] as const;
 /** Older names of a command that still work in a session. */
 export const COMMAND_ALIASES: Record<string, string> = { engines: "rules", tabwalk: "taborder", source: "parse" };
 export const canonicalCommand = (command: string): string => COMMAND_ALIASES[command] ?? command;
@@ -2025,7 +2029,7 @@ export function validateCandidates(input: unknown, context: CandidateContext): s
  * a rule changes, so a refusal can say that the verdict was accepted under an earlier one. `evaluate` applies
  * the rules again whatever the stamp says, so a version that was not raised lets nothing through.
  */
-export const VERDICT_RULES_VERSION = 7;
+export const VERDICT_RULES_VERSION = 10;
 
 /** Every observation id a verdict leans on, sorted: what a stamp binds the verdict to. */
 export function citedObservations(verdict: Verdict, observations: { has(ref: string): boolean }): string[] {
@@ -2039,8 +2043,52 @@ export function citedObservations(verdict: Verdict, observations: { has(ref: str
     ...[...(verdict.verification?.added ?? []), ...(verdict.finish?.findings ?? [])].flatMap((entry) => [...(entry.first ?? []), ...(entry.repeated ?? [])]),
     ...(verdict.finish?.attempts ?? []).flatMap((attempt) => attempt.evidence ?? []),
     ...(verdict.attempts ?? []).flatMap((attempt) => attempt.evidence ?? []),
+    ...(verdict.documentRulings ?? []).flatMap((entry) => entry.evidence ?? []),
   ];
   return [...new Set(refs.filter((ref) => observations.has(ref)))].sort();
+}
+
+/** What the dossier says of the pages of one document: the lists a criterion has to go through. */
+type DocumentPages = { document?: unknown; pagesToLookAt?: { shown?: { page?: unknown }[] }; pagesToCompare?: { shown?: { page?: unknown }[] } };
+
+/** The pages of the documents an agent has to see before a criterion passes, by label. Empty without a pdf, and for a criterion without such a list. */
+export function documentPagesToSee(evidence: Record<string, unknown>): Map<string, number[]> {
+  const rows = (evidence.documents as { documents?: DocumentPages[] } | undefined)?.documents;
+  const lists = (Array.isArray(rows) ? rows : []).flatMap((row): [string, number[]][] => {
+    const list = row.pagesToCompare ?? row.pagesToLookAt;
+    const pages = (Array.isArray(list?.shown) ? list.shown : []).map((entry) => entry.page).filter((page): page is number => typeof page === "number");
+    return typeof row.document === "string" && pages.length > 0 ? [[row.document, pages]] : [];
+  });
+  const most = shareOut(lists.map(([, pages]) => pages.length), PAGES_PER_RUN);
+  return new Map(lists.map(([label, pages], index) => [label, pages.slice(0, most[index]!)]));
+}
+
+/**
+ * A pass on a document rests on its pages, not on counts of its tags. A judge passed a report of tens of pages on the
+ * number of its headings and a look at the first page, with the signs of trouble in the same dossier. So the check
+ * counts which pages from the list were opened, in any round of this criterion. A document ruled "noIssue" is a small
+ * pass of its own, so it asks the same when the criterion fails on something else. `leftOut`: the documents a
+ * finishing round was told not to judge.
+ */
+export function documentPageProblems(verdict: Verdict, evidence: Record<string, unknown>, records: ReadonlyMap<string, PlacedRecordLike & { error?: string | null; options?: unknown }>, session: string, leftOut?: { has(label: string): boolean }): string[] {
+  const passes = verdict.outcome === "passed" || verdict.outcome === "inapplicable";
+  const cleared = new Set((verdict.documentRulings ?? []).filter((entry) => entry.ruling === "noIssue").map((entry) => entry.document));
+  const toSee = new Map([...documentPagesToSee(evidence)].filter(([label]) => (passes || cleared.has(label)) && !leftOut?.has(label)));
+  if (toSee.size === 0) return [];
+  const own = new RegExp(`^[bva]-${verdict.criterion.replaceAll(".", "")}(?:-\\d+)?$`);
+  const seen = new Set<string>();
+  for (const [id, record] of records) {
+    const from = sessionOfObservation(id);
+    if (record.command !== "document" || record.error || (from !== session && !own.test(from))) continue;
+    const label = Array.isArray(record.args) ? record.args[0] : undefined;
+    for (const page of pagesOfOption((record.options as { page?: unknown } | null | undefined)?.page)) seen.add(`${String(label)} ${page}`);
+  }
+  return [...toSee].flatMap(([label, pages]) => {
+    const missed = pages.filter((page) => !seen.has(`${label} ${page}`)).sort((a, b) => a - b);
+    return missed.length === 0
+      ? []
+      : [`${passes ? `outcome "${verdict.outcome}"` : `documentRulings "noIssue" on ${label}`}: a document is judged on its pages, not on counts of its tags or on its first page. Of ${label} you did not open ${missed.length} of the ${pages.length} pages the dossier lists (${missed.slice(0, 20).join(", ")}${missed.length > 20 ? ", ..." : ""}). Open them with "document ${label} --page a-b", at most ${PAGES_AT_ONCE} at a time, and judge what you see; if that cannot be done, ${passes ? 'the outcome is "cantTell"' : `the ruling on ${label} is "open"`} with those pages in missingNl`];
+  });
 }
 
 /** What a check on where the focus stood needs of one observation record. */

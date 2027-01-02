@@ -94,11 +94,14 @@ const stateView = (run: string, state: Entry): View => ({
   contrast: ([["", state.contrast, "contrast.json"], ["dark", state.contrastDark, "contrast-dark.json"]] as const).flatMap(([nameNl, counted, file]) => (counted ? [{ nameNl, failed: counted.failed ?? 0, cantTell: counted.cantTell ?? 0, ...contrastReasons(readJsonOrNull(join(run, String(state.dir), file))?.measurements) }] : [])),
 });
 
+/** Content past the edge: to scroll to, or cut off by a page that holds still. A repair that only hides the overflow solves nothing. */
+const pastTheEdge = (probe: Entry): boolean => probe.horizontalScroll === true || Array.isArray(probe.cutOffPastEdge);
+
 const PROBES: [file: string, textNl: string, fails: (probe: Entry) => boolean][] = [
   ["tabwalk", "de Tab-toets komt niet meer weg (standaardvenster)", (probe) => probe.outcome === "trapped"],
   ["tabwalk-narrow", "de Tab-toets komt niet meer weg (smal venster)", (probe) => probe.outcome === "trapped"],
-  ["reflow", "horizontaal schuiven op 320 pixels breed", (probe) => probe.horizontalScroll === true],
-  ["zoom200", "horizontaal schuiven bij 200% vergroten", (probe) => probe.horizontalScroll === true],
+  ["reflow", "inhoud voorbij de rand van het venster op 320 pixels breed", pastTheEdge],
+  ["zoom200", "inhoud voorbij de rand van het venster bij 200% vergroten", pastTheEdge],
 ];
 
 /**

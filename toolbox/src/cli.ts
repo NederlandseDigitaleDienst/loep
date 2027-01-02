@@ -183,9 +183,11 @@ const AUDIT_USAGE = `loep audit <stap> [options]
                                          pointed at after logging in. --trial marks a run that tries out loep itself, such as a
                                          procedure that was not released; it stays on later evaluations and comes on the sheet
   merge --run <run> [--previous <evaluation.json>]
-                                         Group findings about the same place into defects, and write the task for
-                                         the optional step that proposes what else belongs together
-  check-merge --run <run>                Validate the proposal of that step; non-zero exit on problems
+                                         Group findings about the same place into defects, write the task for the step that
+                                         looks at pairs of findings that may be one defect, and apply answers that
+                                         check-merge approved
+  check-merge --run <run>                Validate the answers of that step so far, and give the agent the next part;
+                                         non-zero exit on problems and while parts are left
   weigh --run <run>                      Write the task for the step that records, per finding, which groups of visitors it
                                          hinders, what happens to them and for which core task; apply a weighing that
                                          passed check-weigh, so the severity of each finding follows from those facts
@@ -1199,9 +1201,9 @@ async function main(): Promise<void> {
     }
     case "merge": {
       if (!values.run) throw new Error("merge needs --run <run>");
-      const { merge } = await import("./commands/merge.ts");
+      const { merge, mergeLineNl } = await import("./commands/merge.ts");
       const result = await merge(values.run, values.previous);
-      process.stdout.write(`${result.defects} gebreken, ${result.findings} bevindingen onder ${result.criteria} criteria (vaste regels: ${result.byRules}; voorstel: ${result.proposal === "applied" ? "toegepast" : "niet uitgevoerd"})\n${result.task}\n`);
+      process.stdout.write(`${result.defects} gebreken, ${result.findings} bevindingen onder ${result.criteria} criteria (vaste regels: ${result.byRules})\n${mergeLineNl(result)}\n`);
       // Grouping the findings again can leave a weighing behind that was made for other defects: say so here.
       if (result.weighed && result.weighed.findings > 0) {
         const { weighingLineNl } = await import("./commands/weigh.ts");
@@ -1212,10 +1214,14 @@ async function main(): Promise<void> {
     case "check-merge": {
       if (!values.run) throw new Error("check-merge needs --run <run>");
       const { checkMerge } = await import("./commands/merge.ts");
-      const problems = await checkMerge(values.run);
+      const { problems, next } = await checkMerge(values.run);
       for (const problem of problems) process.stdout.write(`- ${problem}\n`);
-      process.stdout.write(problems.length === 0 ? "OK: het voorstel voldoet aan de regels\n" : `${problems.length} problemen\n`);
-      process.exitCode = problems.length === 0 ? 0 : 1;
+      const task = join(values.run, "tasks", "samenvoeg", "taak.md");
+      if (next?.handOver) process.stdout.write(`Tot hier goed. Ben je de agent die de paren nakijkt, stop dan nu, je werk is klaar: een nieuwe agent gaat verder bij deel ${next.number} van ${next.of}, zodat je gesprek niet te lang wordt. Dat deel komt er pas als die agent is gestart. Leid je het onderzoek, start die agent dan met ${task}.\n`);
+      else if (next !== null) process.stdout.write(`Tot hier goed, maar het samenvoegen is nog niet af. Kijk nu deel ${next.number} van ${next.of} na: lees ${next.input} en schrijf je antwoord naar ${next.output}. Draai daarna deze controle opnieuw. Leid je het onderzoek, start dan een nieuwe agent met ${task}.\n`);
+      else process.stdout.write(problems.length === 0 ? "OK: alle paren zijn nagekeken en de antwoorden voldoen aan de regels\n" : `${problems.length} ${problems.length === 1 ? "probleem" : "problemen"}\n`);
+      // Not complete is not a success either: whoever leads the run sees it in the exit code.
+      process.exitCode = problems.length === 0 && next === null ? 0 : 1;
       return;
     }
     case "weigh": {

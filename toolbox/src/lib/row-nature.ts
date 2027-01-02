@@ -29,6 +29,8 @@ export const ROW_NATURE_PATHS: Record<string, NatureOf> = {
   // Measured against a fixed threshold.
   "contrast.failed": "meting",
   "contrast.hoverAndFocus.failed": "meting",
+  "contrast.chosenOption.failed": "meting",
+  "revealedContent.answers.failed": "meting",
   "targetSize.smallerThanMinimum": "meting",
   "targetSize.at320.smallerThanMinimum": "meting",
   "targetSize.states.smallerThanMinimum": "meting",
@@ -53,9 +55,13 @@ export const ROW_NATURE_PATHS: Record<string, NatureOf> = {
   "formErrors.afterFilledSubmit.states.messages": (row) => (typeof row.candidateNl === "string" ? "kandidaat" : null),
 
   // Candidates: a pattern code found, that needs looking at.
+  "reflow.pagesCuttingOff": "kandidaat",
   "colourOnly.groups": "kandidaat",
   "contrast.cantTell": "kandidaat",
   "contrast.hoverAndFocus.cantTell": "kandidaat",
+  "contrast.chosenOption.cantTell": "kandidaat",
+  "revealedContent.answers.cantTell": "kandidaat",
+  "regionReads.regions": "kandidaat",
   "uiContrast.controls.candidates": "kandidaat",
   "uiContrast.graphics.candidates": "kandidaat",
   "uiContrast.pointedAt.candidates": "kandidaat",
@@ -74,6 +80,7 @@ export const ROW_NATURE_PATHS: Record<string, NatureOf> = {
   "readingOrder.states.cssOrder": "kandidaat",
   "readingOrder.states.reversed": "kandidaat",
   "readingOrder.states.positioned": "kandidaat",
+  "readingOrder.behindLayers.rows": (row) => (row.breaksSequence === true ? "kandidaat" : null),
   "readingOrder.spacedText.candidates": "kandidaat",
   "headings.contentBeforeHeading.rows": "kandidaat",
   "headings.candidates.headingsWithoutContent": "kandidaat",
@@ -85,6 +92,7 @@ export const ROW_NATURE_PATHS: Record<string, NatureOf> = {
   "headings.inStates.candidates.headingsWithoutContent": "kandidaat",
   "headings.inStates.candidates.boldLeads": "kandidaat",
   "headings.inStates.candidates.dashLines": "kandidaat",
+  "language.shortNames.rows": "kandidaat",
   "language.textBlocks.rows": "kandidaat",
   "language.pagesInAnotherLanguage.rows": "kandidaat",
   "language.textAlternativesAndNames.rows": "kandidaat",

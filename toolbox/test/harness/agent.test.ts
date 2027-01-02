@@ -99,6 +99,18 @@ test("één agent geeft zijn eindtekst, met het logboek in de run en zonder gehe
   assert.equal(prompt, workPrompt(task));
 });
 
+test("elke agent krijgt de verboden van de run boven zijn opdracht, wie die opdracht ook schreef", async () => {
+  const { run, task } = aRun();
+  const { bin, choice } = fakeClaude(`printf '%s\\n' '{"type":"result","result":"klaar"}'`);
+  writeFileSync(join(run, "bans.json"), JSON.stringify({ version: 1, forbidden: ["Open geen chat met een medewerker"], neverPress: ["Bel mij terug"] }));
+  await runOneAgent({ run, task, choice, probe: SEEN, log: () => {} });
+  const prompt = readFileSync(join(bin, "prompt"), "utf8");
+  assert.match(prompt, /^Wat op deze site niet mag\./);
+  assert.match(prompt, /Open geen chat met een medewerker/);
+  assert.match(prompt, /"Bel mij terug"/);
+  assert.ok(prompt.endsWith(workPrompt(task)));
+});
+
 test("een rondgang of oordeel via audit agent staat in agents.jsonl, een weging niet (#902, review)", async () => {
   const { run, task } = aRun();
   assert.equal(isJudgedTask(run, join(run, "rondgang", "start.md")), true);

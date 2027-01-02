@@ -51,7 +51,7 @@ export interface TextScaling {
    * What the larger default font size does to the page in the default window, against the same page
    * at the default size: the text it cuts off, the text that is no longer shown, and which controls it takes away.
    */
-  textOnly: { newlyClipped: ClippedText[]; textGone: { tag: string; text: string; path: string[]; region?: string | null }[]; controlsGone: string[]; horizontalScroll: boolean };
+  textOnly: { newlyClipped: ClippedText[]; textGone: { tag: string; text: string; path: string[]; region?: string | null }[]; controlsGone: string[]; horizontalScroll: boolean; cutOffPastEdge?: { tag: string; text: string; path: string[] }[] };
 }
 
 /** Text in an element that cuts off its overflow, as `overflowReport` describes it. */
@@ -116,7 +116,7 @@ export async function textScaling(page: Page, before: TextSize[], atZoom: TextSi
   const controlsBefore = (await call<Control[]>(page, "hoverTargets")).map(controlKey);
   const raised = await withRaisedFontSize(page, async () => {
     const sizes = await textSizes(page);
-    const report = await call<{ clipped: ClippedText[]; horizontalScroll: boolean }>(page, "overflowReport");
+    const report = await call<{ clipped: ClippedText[]; horizontalScroll: boolean; cutOffPastEdge?: { tag: string; text: string; path: string[] }[] }>(page, "overflowReport");
     const controls = new Set((await call<Control[]>(page, "hoverTargets")).map(controlKey));
     await wholePageScreenshot(page, { path: screenshotPath });
     return { sizes, report, controls };
@@ -141,6 +141,7 @@ export async function textScaling(page: Page, before: TextSize[], atZoom: TextSi
       textGone: growth.filter((entry) => entry.byTextOnly === null).map((entry) => ({ tag: entry.tag, text: entry.text, path: entry.path, region: entry.region ?? null })),
       controlsGone: [...new Set(controlsBefore.filter((control) => !raised.controls.has(control)))],
       horizontalScroll: raised.report.horizontalScroll,
+      ...(raised.report.cutOffPastEdge ? { cutOffPastEdge: raised.report.cutOffPastEdge } : {}),
     },
   };
 }

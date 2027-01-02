@@ -4,6 +4,7 @@ import { mkdir, readdir, rename } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { confirmLogin, PAGE_LIMITS_MS, tryPages, withPages } from "../browser/open.ts";
 import { launchBrowser } from "../browser/session.ts";
+import { bansOfRun, NOT_ALLOWED } from "../lib/bans.ts";
 import { canonicalJson, readJson, sha256, sha256File, writeFileAtomic, writeJson } from "../lib/canonical.ts";
 import { type Manifest, stepStart, toolboxSource, toolboxVersion, writeManifest } from "../lib/manifest.ts";
 import { fill, readTemplate } from "../lib/templates.ts";
@@ -180,6 +181,7 @@ export async function explore(runDir: string, options: ExploreOptions = {}): Pro
     breakpoints: breakpointsSummary,
     previous,
     login: agentLoginNl(loginForRun(runDir)),
+    chat: bansOfRun(runDir).chatNl === null ? "alleen openen" : `niet openen: leg de knop vast als onderdeel van type \`chat\` met \`"recipe": null\`, en begin \`notOpenedNl\` met \`${NOT_ALLOWED}:\``,
     searchTerm: searchTermForRun(runDir),
     // The placeholder itself, for the postconditions of a recipe that searches: {{searchTerm}} in the template is the term of this run.
     searchTermPlaceholder: SEARCH_TERM_PLACEHOLDER,

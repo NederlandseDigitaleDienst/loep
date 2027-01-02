@@ -1,4 +1,6 @@
 import type { Page } from "playwright";
+import { call } from "../browser/call.ts";
+import type { NotMeasured } from "../lib/not-measured.ts";
 
 export interface OrderItem {
   tag: string;
@@ -7,6 +9,36 @@ export interface OrderItem {
   region: string | null;
   box: { x: number; y: number; width: number; height: number };
 }
+
+/** What lies over (nearly) the whole window, and what of the page behind it assistive technology still reads; see `behindLayer` in inpage.js. */
+export interface BehindLayer {
+  viewport: { width: number; height: number };
+  /** Share of the window that is covered, and the share where nothing of the page shines through. */
+  share: number;
+  solidShare: number;
+  layer: { tag: string; path: string[]; role: string | null; ariaLabel: string | null; text: string };
+  ariaModal: boolean;
+  focusInLayer: boolean;
+  button: { tag: string; text: string; path: string[] } | null;
+  behind: { exposed: { text: number; controls: number }; closedOff: { text: number; controls: number } };
+  betweenButtonAndLayer: number | null;
+  amongLayer: number;
+  examples: { text: string; region: string | null; path: string[] }[];
+}
+
+/** `focus` is the path of what had focus right after opening; without it, where the focus is now. */
+export const behindLayer = (page: Page, focus: string[] | null = null): Promise<BehindLayer | null> => call<BehindLayer | null>(page, "behindLayer", focus);
+
+/**
+ * Whether what is read goes wrong behind a layer that hides the page: text a visitor can not see is read between the button and the
+ * layer it opened, while focus did not go into the layer, or in the middle of the layer. That the page can be
+ * reached after the layer is no wrong order. `aria-modal` tells assistive technology to stay in the layer.
+ */
+export function breaksSequence(found: BehindLayer): boolean {
+  if (found.ariaModal || found.solidShare < SOLID_SHARE) return false;
+  return found.amongLayer > 0 || (!found.focusInLayer && (found.betweenButtonAndLayer ?? 0) > 0);
+}
+const SOLID_SHARE = 0.8;
 
 export interface OrderReport {
   note: string;
@@ -19,6 +51,10 @@ export interface OrderReport {
   reversed: (OrderItem & { flexDirection: string; flexWrap: string })[];
   positioned: (OrderItem & { position: string })[];
   positiveTabindex: (OrderItem & { tabindex: string })[];
+  /** In a state of the site model: what lies behind a layer over (nearly) the whole window; null when there is none. Absent on a page and in older runs. */
+  behind?: BehindLayer | null | NotMeasured;
+  /** In a state of the site model that was opened in a wider window: the same at 360 pixels wide. Absent when the state is narrow itself. */
+  behindNarrow?: { stateStillReached: boolean | null; behind: BehindLayer | null } | NotMeasured;
 }
 
 const MAX_SEQUENCE = 200;

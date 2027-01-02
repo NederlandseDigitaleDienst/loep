@@ -86,7 +86,9 @@ Een melding kan ook pas komen nadat de bezoeker iets doet. Druk daarom op een ve
 - tabbladen (open één tabblad dat niet al open staat);
 - carrousel (de knop naar de volgende dia);
 - dialoog of venster dat over de pagina opent;
-- chatvenster (alleen openen);
+- chatvenster ({{chat}});
+- veld met suggesties, of een eigen keuzelijst die uitklapt: bewaar de toestand met de lijst open en nog niets gekozen. De veegronde drukt daarna zelf op pijl omlaag;
+- vraag met antwoorden, zoals "Hebt u gevonden wat u zocht?" met Ja en Nee: elk antwoord dat iets laat zien is een eigen onderdeel met een eigen recept. Vul niets in wat verschijnt. Een antwoord dat meteen verstuurt, neem je niet op;
 - alles wat verder iets toont na een klik, een toets of aanwijzen.
 
 Voor elk onderdeel: begin met een verse `open`, doe de handeling, lees in het antwoord of er iets veranderde, en bewaar: `state save component-<id>`. Staat hetzelfde onderdeel op meer paginatypen (het hoofdmenu), leg het dan één keer vast en noem alle typen in `pageTypes`. Staat het op elke pagina (een menuknop op een smal scherm, een vaste chatknop), schrijf dan `"pageTypes": "all"` in plaats van een lijst. De controle opent het dan op een paar paginatypen, de veegronde op alle, en de bewijspoort weet dat het overal staat. Vindt het gereedschap het element van een stap bij het afspelen niet terug via de selector (een id dat bij elke lading anders is), dan zoekt het zelf verder op rol, naam en plek; je hoeft daarvoor geen Tab-tellingen te gebruiken.

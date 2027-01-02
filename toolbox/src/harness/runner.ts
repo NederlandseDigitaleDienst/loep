@@ -10,7 +10,7 @@ import { continueFloorGb, freeFloorGb, freeGb } from "./doctor.ts";
 import { isPacked } from "../lib/pack.ts";
 import { cliArgs, homeDir, reportsDir, runDirFor, siteDir, stateDir, statePath, toolboxCli } from "./paths.ts";
 import { fence, fenceNl, type Fence } from "./fence/fence.ts";
-import { continueNl, listFile, regiePrompt, writeBrief } from "./regie.ts";
+import { continueNl, listFile, placeBans, regiePrompt, writeBrief } from "./regie.ts";
 import { isSealed, lastErrorLine, readQuestion, runSnapshot, startRegie, transcriptSince } from "./run.ts";
 import { changeSite, readStateOrThrow, regieRuns, siteState, updateSite, type Question, type SiteState } from "./state.ts";
 import { groupRuns, letSignalsIn } from "./process.ts";
@@ -417,6 +417,7 @@ export async function runSite(options: SiteRunOptions): Promise<SiteState> {
     archiveQuestions(dir);
     // The regie reads no file outside the run and her work folder, so the lists of the person go along.
     placeLists(site);
+    placeBans(site, run);
   } catch (error) {
     // Back to what it was, with the question and what a person said. Otherwise the site would say "loopt" for
     // as long as this loep works on the others, and the next regie would hear neither.

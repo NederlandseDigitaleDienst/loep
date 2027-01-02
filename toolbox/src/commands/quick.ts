@@ -184,6 +184,7 @@ const layoutOf = (answer: Record<string, unknown>): LayoutAnswer | null =>
     ? null
     : {
         horizontalScroll: answer.horizontalScroll === true,
+        ...(Array.isArray(answer.cutOffPastEdge) ? { cutsOff: true } : {}),
         offenders: typeof answer.offenders === "number" ? answer.offenders : 0,
         ...(Array.isArray(answer.first) ? { first: answer.first as string[] } : {}),
         ...(typeof answer.image === "string" ? { image: answer.image } : {}),
