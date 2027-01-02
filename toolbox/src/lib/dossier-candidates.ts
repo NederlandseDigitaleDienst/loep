@@ -93,6 +93,10 @@ export const POINTING_LISTS: PointingList[] = [
   { criterion: "2.1.4", path: "singleKeys.reactions", noteNl: KEY_NL, notEmbedded: true },
   { criterion: "2.1.4", path: "singleKeys.states.reactions", noteNl: KEY_NL },
   { criterion: "1.4.10", path: "reflow.pagesCuttingOff", noteNl: "Deze pagina is op 320 pixels breder dan het venster, schuift niet opzij en kapt af wat voorbij de rand staat. Ga na of een bezoeker het op een andere manier in beeld krijgt, zoals met knoppen.", only: (row) => Number(row.scrollWidth) > SIDEWAYS_AT_320 },
+  { criterion: "1.4.3", path: "contrast.chosenOption.failed", noteNl: `Met pijl omlaag aangewezen in een open lijst: ${TOO_LITTLE_CONTRAST_NL}` },
+  { criterion: "1.4.3", path: "revealedContent.answers.failed", noteNl: `Na een antwoord op een vraag: ${TOO_LITTLE_CONTRAST_NL}` },
+  { criterion: "3.1.2", path: "language.shortNames.rows", noteNl: "Deze link of knop is in een andere taal dan de taal die er in de code voor geldt. Meet haar met `loep lang` en ga per rij na of een uitzondering geldt, zoals een eigennaam.", lead: true },
+  { criterion: "1.3.2", path: "readingOrder.behindLayers.rows", noteNl: "Een laag bedekt hier het hele venster, en hulpsoftware leest de onzichtbare pagina voor vóór of midden in die laag. Open de toestand, doe `loep order` en lees `behindLayer`.", lead: true, only: (row) => row.breaksSequence === true },
   // From here on also lists that only point at a place to look: each row gets a ruling just the same.
   { criterion: "2.5.2", path: "pointer.downEventProbe.actedAfterReleaseElsewhere", noteNl: "Dit onderdeel deed iets terwijl de muis ernaast werd losgelaten. Ga na of de functie zo toch uitgevoerd wordt en of ze terug te draaien is.", only: (row) => row.undoneByReleasingElsewhere !== true },
   { criterion: "1.4.10", path: "reflow.elementsWiderThanViewport", noteNl: "Dit element is breder dan een venster van 320 pixels. Ga na of de lezer er opzij voor moet schuiven of iets mist.", lead: true },
@@ -121,6 +125,9 @@ export const POINTING_LISTS: PointingList[] = [
   { criterion: "2.4.11", path: "keyboard.walkedBack.covered", noteNl: "Bij teruglopen lag er iets over dit onderdeel. Ga na of er nog een deel van te zien is als het de focus heeft.", lead: true },
   { criterion: "1.4.3", path: "contrast.cantTell", noteNl: "De achtergrond is niet egaal of niet te meten. Bekijk de tekst van dichtbij en meet het slechtste geval.", lead: true },
   { criterion: "1.4.3", path: "contrast.hoverAndFocus.cantTell", noteNl: "Bij aanwijzen of focus is het contrast niet vast te stellen. Bekijk de tekst van dichtbij en meet het slechtste geval.", lead: true },
+  { criterion: "1.4.3", path: "contrast.chosenOption.cantTell", noteNl: "Van de met pijl omlaag aangewezen keuze is het contrast niet vast te stellen. Bekijk haar van dichtbij en meet het slechtste geval.", lead: true },
+  { criterion: "1.4.3", path: "revealedContent.answers.cantTell", noteNl: "Na een antwoord op een vraag is het contrast van deze tekst niet vast te stellen. Bekijk haar van dichtbij en meet het slechtste geval.", lead: true },
+  { criterion: "4.1.3", path: "regionReads.regions", noteNl: "Dit statusgebied leest veel in één keer voor. Ga na wat de melding zelf is en of een hoorder haar eruit haalt.", lead: true },
   { criterion: "1.4.11", path: "uiContrast.controls.candidates", noteNl: "De rand of vulling van dit onderdeel haalt geen 3:1. Ga na of ze nodig is om het onderdeel te herkennen.", lead: true },
   { criterion: "1.4.11", path: "uiContrast.graphics.candidates", noteNl: "Dit beeld haalt geen 3:1 met de omgeving. Ga na of het nodig is om de inhoud te begrijpen.", lead: true },
   { criterion: "1.4.11", path: "uiContrast.pointedAt.candidates", noteNl: "Bij aanwijzen haalt dit onderdeel geen 3:1. Ga na of dat nodig is om het te herkennen.", lead: true },
@@ -195,7 +202,7 @@ function rowsAt(value: unknown, keys: string[], state: string | null): { row: Ro
 const MAX_WORDS = 80;
 const textOf = (value: unknown): string => (typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "");
 /** The fields that name what a row is about, the most telling first. */
-const NAMING = ["control", "name", "accessibleName", "boldText", "cardTitle", "heading", "submitControl", "firstLine", "title", "visibleText", "text", "key", "image", "where", "html"] as const;
+const NAMING = ["control", "name", "accessibleName", "boldText", "cardTitle", "heading", "submitControl", "firstLine", "title", "visibleText", "text", "key", "image", "layer", "where", "html"] as const;
 
 /** The words a row has for the element it is about: its name, or else its text, or else where it stands. */
 function nameOf(row: Row): string {
@@ -231,18 +238,19 @@ export function dossierCandidates(run: RunData, criterion: string, evidence: Row
         // A row that names no page is never left out: it is at the first, and its words say what it is about.
         const { pages, more } = pagesIn(row, labels);
         const page = pages[0] ?? (opened ? pageOfState(run, opened)?.label : undefined) ?? [...labels][0];
-        return page && !(list.notEmbedded && embedded.has(page)) ? [{ page, pages: pages.length > 0 ? pages : [page], more, at: state ?? page, name: nameOf(row) }] : [];
+        return page && !(list.notEmbedded && embedded.has(page)) ? [{ page, pages: pages.length > 0 ? pages : [page], more, state, at: state ?? page, name: nameOf(row) }] : [];
       });
     // The same words on more pages are one row: a part of the template is looked at once.
-    const merged = new Map<string, { page: string; at: string; name: string; pages: Set<string>; more: boolean }>();
-    for (const { page, pages, more, at, name } of found) {
+    const merged = new Map<string, { page: string; at: string; name: string; pages: Set<string>; more: boolean; states: Set<string> }>();
+    for (const { page, pages, more, state, at, name } of found) {
       const known = merged.get(name);
       if (known) {
         for (const label of pages) known.pages.add(label);
         known.more ||= more;
-      } else merged.set(name, { page, at, name, pages: new Set(pages), more });
+        if (state !== null) known.states.add(state);
+      } else merged.set(name, { page, at, name, pages: new Set(pages), more, states: new Set(state === null ? [] : [state]) });
     }
-    const all = [...merged.values()].map(({ page, at, name, pages, more }) => ({ page, where: `${at}: ${name}${pages.size > 1 || more ? " (ook op andere pagina's)" : ""}`, pages: more ? [] : [...pages] }));
+    const all = [...merged.values()].map(({ page, at, name, pages, more, states }) => ({ page, where: `${at}: ${name}${pages.size > 1 || more ? " (ook op andere pagina's)" : ""}${states.size > 1 ? " (ook in andere toestanden)" : ""}`, pages: more ? [] : [...pages] }));
     // By page, so that one look answers as many rows of a candidate as it can.
     const order = [...labels];
     all.sort((a, b) => order.indexOf(a.page) - order.indexOf(b.page));

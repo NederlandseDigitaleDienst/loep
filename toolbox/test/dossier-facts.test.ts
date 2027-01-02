@@ -90,6 +90,29 @@ test("the facts of a page hold the columns of a table and a block styled as a he
   await page.context().close();
 });
 
+test("a bold term above its explanation in a list item is a candidate, however it is bold; a term inside the sentence is not (NL-BE #3)", async () => {
+  const page = await open("/hidden-structure.html");
+  await page.evaluate(() => {
+    const item = (inner: string) => `<li>${inner}</li>`;
+    document.body.innerHTML = `<style>.vet{font-weight:700}.blok{display:block}</style><ul>${[
+      "<strong>Appels</strong><br>Appels groeien aan bomen.",
+      '<span class="vet">Peren</span><br>Peren groeien ook aan bomen.',
+      '<div class="vet">Pruimen</div><div>Pruimen hebben een pit.</div>',
+      '<div><strong class="blok">Kersen</strong> Kersen groeien in trossen.</div>',
+      '<p><b>Bessen</b></p><p>Bessen groeien aan struiken.</p>',
+      "<strong>Noten</strong> groeien ook aan bomen.",
+      "<strong>Bieten:</strong> die groeien in de grond.",
+      "<h3>Uien</h3>Uien groeien in de grond.",
+      "<strong>Groente</strong><ul><li>Prei</li></ul>",
+      '<a href="/kool" class="vet">Kool</a><br>Kool groeit op het land.',
+      "Gewone tekst<br>en nog een regel.",
+    ].map(item).join("")}</ul><dl><dt class="vet">Sla</dt><dd>Sla groeit op het land.</dd></dl>`;
+  });
+  const facts = (await collectFacts(page)) as unknown as Facts;
+  assert.deepEqual(facts.structure!.boldLeads.map((lead) => lead.text).sort(), ["Appels", "Bessen", "Kersen", "Peren", "Pruimen"]);
+  await page.context().close();
+});
+
 test("the skip link probe reads where every link points with which the page starts, also when the first is no skip link to the content", async () => {
   const page = await open("/skip-links.html");
   const anchorsNow = async () => ((await skipLinkProbe(page)) as unknown as { isSkipLink: boolean; leadingAnchors: { text: string; aim: { target: { id?: string; missing?: string } } }[] });

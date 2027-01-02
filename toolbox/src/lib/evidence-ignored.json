@@ -429,6 +429,32 @@
     "note": "a stylesheet or script that did not arrive while measuring",
     "why": "GATE"
   },
+  "pages/*/facts.json:series": {
+    "children": [
+      "[].cards[].ax.description",
+      "[].cards[].inside[].path",
+      "[].cards[].inside[].ref",
+      "[].cards[].path",
+      "[].cards[].ref",
+      "[].dots[].ax.description",
+      "[].dots[].path",
+      "[].dots[].ref",
+      "[].next[].ax.description",
+      "[].next[].path",
+      "[].next[].ref",
+      "[].others[].ax.description",
+      "[].others[].path",
+      "[].others[].ref",
+      "[].previous[].ax.description",
+      "[].previous[].path",
+      "[].previous[].ref",
+      "[].wrappers[].ax.description",
+      "[].wrappers[].path",
+      "[].wrappers[].ref"
+    ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
   "pages/*/facts.json:structure.boldLeads[].kind": {
     "issue": 854,
     "why": "DERIVED"
@@ -460,6 +486,21 @@
   "pages/*/probes/hosts.json": {
     "issue": 854,
     "why": "GATE"
+  },
+  "pages/*/probes/languages.json:shortNames.examined": {
+    "why": "PROBE"
+  },
+  "pages/*/probes/languages.json:shortNames.found[]": {
+    "children": [
+      "because",
+      "hreflang",
+      "kind",
+      "path",
+      "region",
+      "tag",
+      "text"
+    ],
+    "why": "SOMETIMES"
   },
   "pages/*/probes/languages.json:textAlternatives": {
     "children": [
@@ -2178,6 +2219,42 @@
   "site-states/*/facts.json:media.note": {
     "why": "PROBE"
   },
+  "site-states/*/facts.json:series": {
+    "children": [
+      "[].cardCount",
+      "[].cards[].ax.description",
+      "[].cards[].ax.properties",
+      "[].cards[].inView",
+      "[].cards[].inside[].path",
+      "[].cards[].inside[].ref",
+      "[].cards[].path",
+      "[].cards[].ref",
+      "[].dotCount",
+      "[].dots[].ax.description",
+      "[].dots[].ax.properties",
+      "[].dots[].path",
+      "[].dots[].ref",
+      "[].foundBy",
+      "[].next[].ax.description",
+      "[].next[].ax.properties",
+      "[].next[].path",
+      "[].next[].ref",
+      "[].others[].ax.description",
+      "[].others[].ax.properties",
+      "[].others[].path",
+      "[].others[].ref",
+      "[].previous[].ax.description",
+      "[].previous[].ax.properties",
+      "[].previous[].path",
+      "[].previous[].ref",
+      "[].wrappers[].ax.description",
+      "[].wrappers[].ax.properties",
+      "[].wrappers[].path",
+      "[].wrappers[].ref"
+    ],
+    "issue": 854,
+    "why": "STATE_FACTS"
+  },
   "site-states/*/facts.json:structure.boldLeads[].kind": {
     "issue": 854,
     "why": "DERIVED"
@@ -2222,6 +2299,21 @@
   "site-states/*/languages.json:minWords": {
     "why": "PROBE"
   },
+  "site-states/*/languages.json:shortNames.examined": {
+    "why": "PROBE"
+  },
+  "site-states/*/languages.json:shortNames.found[]": {
+    "children": [
+      "because",
+      "hreflang",
+      "kind",
+      "path",
+      "region",
+      "tag",
+      "text"
+    ],
+    "why": "SOMETIMES"
+  },
   "site-states/*/languages.json:stateStillReachedAfterwards": {
     "issue": 854,
     "why": "NOT_JUDGED"
@@ -2241,6 +2333,60 @@
       "[].region",
       "[].tag"
     ],
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "site-states/*/order.json:behind": {
+    "children": [
+      "amongLayer",
+      "ariaModal",
+      "behind.closedOff",
+      "betweenButtonAndLayer",
+      "button",
+      "examples",
+      "focusInLayer",
+      "layer",
+      "share",
+      "solidShare"
+    ],
+    "why": "SOMETIMES"
+  },
+  "site-states/*/order.json:behind.button.path": {
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "site-states/*/order.json:behind.examples[].path": {
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "site-states/*/order.json:behind.layer.role": {
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "site-states/*/order.json:behindNarrow": {
+    "children": [
+      "amongLayer",
+      "ariaModal",
+      "behind.closedOff",
+      "betweenButtonAndLayer",
+      "button",
+      "examples",
+      "focusInLayer",
+      "layer",
+      "share",
+      "solidShare"
+    ],
+    "why": "SOMETIMES"
+  },
+  "site-states/*/order.json:behindNarrow.button.path": {
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "site-states/*/order.json:behindNarrow.examples[].path": {
+    "issue": 854,
+    "why": "DETAIL"
+  },
+  "site-states/*/order.json:behindNarrow.layer.role": {
     "issue": 854,
     "why": "DETAIL"
   },

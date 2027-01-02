@@ -6,17 +6,18 @@ import type { Browser, BrowserContext, Page } from "playwright";
 import { call, readableFrame } from "../browser/call.ts";
 import { pictureFile, regionScreenshot, wholePageScreenshot } from "../browser/screenshot.ts";
 import { frameAsPage } from "../browser/frame.ts";
-import type { WriteGuard } from "../browser/session.ts";
+import { firstLineOf, type WriteGuard } from "../browser/session.ts";
 import { collectFacts } from "../instruments/facts.ts";
 import { passwordFieldsIn, pasteProbe } from "../instruments/paste.ts";
 import { timeLimits, timeLimitsAfterSubmit } from "../instruments/timelimits.ts";
 import { pageContrast } from "../instruments/contrast.ts";
+import { chosenOption, hasOpenChoices, type ChosenOption } from "../instruments/chosen-option.ts";
 import { focusBack, focusCoveredInState, tabWalk } from "../instruments/keyboard.ts";
 import { languagesOf } from "../instruments/languages.ts";
 import { colourOnly } from "../instruments/colouronly.ts";
 import { picturesWithText, recountRecognised, type PictureCache, type PictureReport } from "../instruments/pictures.ts";
-import { visualOrder } from "../instruments/order.ts";
-import { overflowAtSize, spacingEffect, spacingFromLoad, TEXT_SPACING_NOTE, ZOOM200_MIN_WIDTH, type ContentInventory } from "../instruments/overflow.ts";
+import { behindLayer, visualOrder } from "../instruments/order.ts";
+import { atViewport, overflowAtSize, spacingEffect, spacingFromLoad, TEXT_SPACING_NOTE, ZOOM200_MIN_WIDTH, type ContentInventory } from "../instruments/overflow.ts";
 import { textScaling, textSizes, type TextSize } from "../instruments/textsize.ts";
 import { StepStop, withinTime } from "../instruments/limit.ts";
 import { PAGE_LIMITS_MS, tryPages, withPages } from "../browser/open.ts";
@@ -141,6 +142,8 @@ export interface CapturedState {
   spokenByItself?: SpokenByItself | NotMeasured;
   /** Text that became visible outside a live region during that step, and where focus went. Absent in the same cases. */
   textOnOpening?: NonNullable<LastStepSpeech["text"]>;
+  /** The status regions that read much at once during that step: no fault, a reason for a recommendation (4.1.3). Absent when none did, and in older runs. */
+  muchReadOnOpening?: NonNullable<LastStepSpeech["muchRead"]>;
   /**
    * For a component: its recipe played on one page of every page type it stands on, in a portrait window. The state
    * itself is measured once, on the page the recipe was recorded on; this says whether the component opens on the
@@ -310,6 +313,7 @@ export interface Opened {
   /** What was said by itself during the last step of the recipe, on the first opening of a state. */
   spoken?: SpokenByItself | NotMeasured;
   text?: NonNullable<LastStepSpeech["text"]>;
+  muchRead?: NonNullable<LastStepSpeech["muchRead"]>;
   /** Why the first attempt stopped, when a step timed out and the recipe was played once more. */
   firstTimeoutNl?: string;
 }
@@ -364,6 +368,8 @@ export interface SiteStates {
 
 export const SITE_STATES_FILE = RUN_FILES.siteStates.file;
 const STATE_TAB_STOPS = 60;
+/** The narrow window the pages are measured in. */
+const NARROW = { width: 360, height: 740 };
 /** Why a Tab walk in a state did not start where the opening left focus. */
 const START_AT_TOP_NL = "het element dat na het openen de focus had, nam de focus voor de Tab-loop niet meer terug; de loop begon bovenaan het document";
 const START_ELSEWHERE_NL = "het element dat na het openen de focus had, nam de focus voor de Tab-loop niet meer terug, en de pagina zette de focus ergens anders; de loop begon daar";
@@ -974,6 +980,8 @@ export class ModelSweep {
     await write("engines", retriedAfterTimeout ? { ...engines, retriedAfterTimeout: true } : engines);
     const stateFacts = await collectFacts(page);
     await write("facts", stateFacts);
+    // Whether the page is still read behind a menu over the whole window (1.3.2): before anything moves focus or the window.
+    const behind = await orNotMeasured("wat achter een laag over het hele venster ligt", behindLayer(page, openedFocus?.path ?? null));
     await writeFileAtomic(file("accessibilityTree"), `${await page.locator("body").ariaSnapshot()}\n`);
     // What is cut off in this state as it is: the wider text spacing is compared with this, on the state opened again.
     const clippedBefore = (await call<{ clipped: { path: string[] }[] }>(page, "overflowReport")).clipped;
@@ -1003,7 +1011,7 @@ export class ModelSweep {
     const size = outer.viewportSize() ?? DEFAULT_VIEWPORT;
     // Whether the state is still open at the small size itself, before the window is put back (#828).
     const atSize = (measured: { report: Record<string, unknown>; visibleControls: string[] }, viewport: { width: number; height: number }, held: boolean | null): Record<string, unknown> => ({ viewport, ...measured.report, visibleControls: measured.visibleControls, stateStillReachedAtSize: held });
-    await extra("order", async () => ({ ...(await visualOrder(page)) }));
+    await extra("order", async () => ({ ...(await visualOrder(page)), behind }));
     // The text of the opened state, and the language of that text and of every text alternative and name in it (3.1.2).
     await writeFileAtomic(file("text"), `${await call<string>(page, "bodyText")}\n`);
     await extra("languages", async () => ({ ...(await languagesOf(page, { blocks: "state" })) }));
@@ -1031,6 +1039,15 @@ export class ModelSweep {
         });
         return atSize(measured, half, held);
       });
+    // A panel next to the page in this window can cover all of it on a phone: what lies behind it is read there too (1.3.2).
+    if (files.order && size.width > NARROW.width) {
+      const narrow = atViewport(page, NARROW, async () => {
+        const stateStillReached = await stillThere();
+        return { stateStillReached, behind: stateStillReached === false ? null : await behindLayer(page, openedFocus?.path ?? null) };
+      });
+      const before = JSON.parse(await readFile(file("order"), "utf8")) as Record<string, unknown>;
+      await write("order", { ...before, behindNarrow: await orNotMeasured("wat er op een smal scherm achter een laag over het hele venster ligt", narrow) });
+    }
     // Only the text larger, in the window of the state (1.4.4): no new load, the font size is put back afterwards.
     // A failure is written down too: the state was tried, and the gate does not send the sweep back for it.
     const scaled = await (async () => {
@@ -1095,8 +1112,11 @@ export class ModelSweep {
     await wide.surface?.context.close().catch(() => undefined);
     // Back with Shift+Tab and along with the arrow keys from where focus is after opening: does a fixed bar cover what has focus (2.4.11)?
     const keys = await open({ keys: true });
+    let hasList = false;
     if (keys.reached && keys.surface) {
       const { view } = await this.viewOf(keys.surface.page, opener.frame);
+      // Asked before the walk: Shift+Tab leaves the field, and the list under it closes.
+      hasList = await hasOpenChoices(view).catch(() => false); // empty: read as no list; the walk below fails on the same page and says so
       // Whether the state held is asked right after the walk back with Shift+Tab, before focus is put elsewhere for the arrow keys.
       const post = keys.post;
       const outer = keys.surface.page;
@@ -1104,6 +1124,22 @@ export class ModelSweep {
       await write("focusCovered", { ...walked, stateStillReachedAfterwards: walked.stateStillReachedAfterwards ?? null });
     } else notReached.push({ variant: "focusCovered", reasonNl: keys.reasonNl });
     await keys.surface?.context.close().catch(() => undefined);
+    // With a list of choices open: the choice the arrow keys go to, in both schemes (1.4.3). Each on an opening of its own, as the walk and the pictures close such a list.
+    if (hasList) {
+      const measured: ChosenOption[] = [];
+      for (const scheme of opener.ownScheme ? (["light"] as const) : (["light", "dark"] as const)) {
+        const listed = await open(scheme === "dark" ? { scheme } : { keys: true });
+        if (listed.reached && listed.surface) {
+          const { view } = await this.viewOf(listed.surface.page, opener.frame);
+          const row = await chosenOption(view, scheme, file(scheme === "dark" ? "chosenOptionPictureDark" : "chosenOptionPicture")).catch((error: Error) => error);
+          if (row instanceof Error || row === null) notReached.push({ variant: `chosenOption (${scheme === "dark" ? "donker" : "licht"})`, reasonNl: row === null ? "de lijst was bij het opnieuw openen dicht" : firstLineOf(row) });
+          else measured.push(row);
+        } else notReached.push({ variant: `chosenOption (${scheme === "dark" ? "donker" : "licht"})`, reasonNl: listed.reasonNl });
+        await listed.surface?.context.close().catch(() => undefined);
+      }
+      for (const key of ["chosenOptionPicture", "chosenOptionPictureDark"] as const) if (files[key] && !existsSync(join(this.runDir, files[key]!))) delete files[key];
+      if (measured.length > 0) await write("chosenOption", { measured });
+    }
     // A form the recipe filled in and did not send: sent now, as a visitor does, and the timers that starts measured (2.2.1).
     const fields = filledFields(opener.base.recipe ? this.recipes[opener.base.recipe] : undefined);
     if (fields.length > 0) {
@@ -1276,7 +1312,7 @@ export class ModelSweep {
       opened = measuredOn;
       const { clippedBefore: clipped, ...measured } = await this.measure(measuredOn.surface.page, view, base.id, opened.post, files, retriedAfterTimeout);
       clippedBefore = clipped;
-      return { ...base, ...where, reached: true, reasonNl: null, ...measured, picture, ...(frame ? { frame } : {}), ...(opened.spoken ? { spokenByItself: opened.spoken } : {}), ...(opened.text ? { textOnOpening: opened.text } : {}) };
+      return { ...base, ...where, reached: true, reasonNl: null, ...measured, picture, ...(frame ? { frame } : {}), ...(opened.spoken ? { spokenByItself: opened.spoken } : {}), ...(opened.text ? { textOnOpening: opened.text } : {}), ...(opened.muchRead ? { muchReadOnOpening: opened.muchRead } : {}) };
     });
     const refusals = new Map<string, NonNullable<CapturedState["refused"]>[number]>();
     for (const entry of surfaces[0]?.guard.blocked ?? []) {
@@ -1373,10 +1409,11 @@ export class ModelSweep {
                 speech.heard.length = 0;
                 delete speech.notHeard;
                 delete speech.text;
+                delete speech.muchRead;
               }
               return replayFromClean(this.env, recipe, entry.postcondition, how.scheme ? { scheme: how.scheme } : {}, how.spaced ? spaced : undefined, speech);
             });
-            return { surface: replay.surface, reached: replay.ok, reasonNl: replay.reasonNl, post: entry.postcondition, ...(speech?.notHeard ? { spoken: speech.notHeard } : speech && speech.heard.length > 0 ? { spoken: spokenByItself(speech.heard) } : {}), ...(speech?.text ? { text: speech.text } : {}), ...(replay.firstTimeoutNl !== undefined ? { firstTimeoutNl: replay.firstTimeoutNl } : {}) };
+            return { surface: replay.surface, reached: replay.ok, reasonNl: replay.reasonNl, post: entry.postcondition, ...(speech?.notHeard ? { spoken: speech.notHeard } : speech && speech.heard.length > 0 ? { spoken: spokenByItself(speech.heard) } : {}), ...(speech?.text ? { text: speech.text } : {}), ...(speech?.muchRead ? { muchRead: speech.muchRead } : {}), ...(replay.firstTimeoutNl !== undefined ? { firstTimeoutNl: replay.firstTimeoutNl } : {}) };
           },
         });
       }

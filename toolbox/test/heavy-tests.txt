@@ -5,6 +5,7 @@
 test/activate-text.test.ts
 test/atonce-sweep.test.ts
 test/bans-browser.test.ts
+test/behind-layer.test.ts
 test/blockade.test.ts
 test/blocker-after-click.test.ts
 test/blocker-steps.test.ts
@@ -18,6 +19,7 @@ test/change-browser.test.ts
 test/check-login.test.ts
 test/check-site-page-types.test.ts
 test/colouronly.test.ts
+test/composed-parts.test.ts
 test/confirmation-step.test.ts
 test/content-snapshot.test.ts
 test/contrast-retry.test.ts
@@ -81,6 +83,8 @@ test/recipe-effect.test.ts
 test/repairs.test.ts
 test/replay-blockade.test.ts
 test/retry-alone.test.ts
+test/second-action-sweep.test.ts
+test/second-action.test.ts
 test/second-browsers.test.ts
 test/secrets.test.ts
 test/selector-quotes.test.ts

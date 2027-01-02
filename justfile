@@ -260,6 +260,14 @@ testsite-pdf-kleur *args:
 testsite-pdf-formulier *args:
     node {{toolbox}}/fixtures/pdf-forms/serve.ts {{args}}
 
+# Serveer de testsite waar een gebrek pas na een tweede handeling te zien is: een waarin alles klopt en een met vijf gebreken (poorten 4740 en 4741)
+testsite-tweede-handeling *args:
+    node {{toolbox}}/fixtures/tweede-handeling/serve.ts {{args}}
+
+# Serveer de testsite met samengestelde onderdelen (4.1.2): knoppen die van naam wisselen, kaarten die omdraaien en carrousels, een keer goed en een keer fout (poorten 4745 en 4746)
+testsite-samengesteld *args:
+    node {{toolbox}}/fixtures/composed/serve.ts {{args}}
+
 # Toets zonder taalmodel op die pagina's: per geval of het dossier de feiten bevat waarop goed en fout uit elkaar te houden zijn (toolbox/fixtures/lastig/evidence.ts). Faalt als een feit ontbreekt dat er hoort te zijn, en als een bekend gat dicht blijkt. Met --out <map>, --variant clean of defect, --runs <map> om bestaande runs opnieuw te lezen
 lastig-check *flags:
     node {{toolbox}}/scripts/lastig-check.ts {{flags}}
