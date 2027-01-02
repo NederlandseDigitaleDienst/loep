@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import { mayHoldPasteField } from "../src/instruments/paste.ts";
 import { documents } from "../src/lib/document-evidence.ts";
 import { KIND_NAME_NL } from "../src/lib/documents.ts";
 import { controls, focusChanges, keyboard, links, uiContrast } from "../src/lib/extractors.ts";
-import { loadAllProcedures, loadProcedure } from "../src/lib/procedures.ts";
+import { loadAllProcedures, loadProcedure, parseProcedure, PROCEDURES_DIR } from "../src/lib/procedures.ts";
 import type { RunData } from "../src/lib/rundata.ts";
 
 /** Every key at any depth of a dossier part. */
@@ -203,10 +204,10 @@ test("3.3.8 looks behind the login for a memory question or a code, and says whi
   assert.match(procedure.body, /staat het codeveld niet in `paste`, plak er dan zelf de cijfers in \(`loep paste <ref> number`/);
   // With split boxes the second box decides: `number` pastes two digits, and a page that spreads them stops the paste itself.
   assert.match(procedure.body, /Bij losse vakjes beslist het tweede vakje/);
-  // The answer to a memory question is not: the procedure has the judge paste there, and the sweep section says it is new.
+  // The answer to a memory question is not: the procedure has the judge paste there, and the wishes for the sweep name it.
   assert.equal(mayHoldPasteField([{ tag: "input", type: "text", labelText: "Antwoord op uw beveiligingsvraag" }]), false);
   assert.match(procedure.body, /geheugenvraag staat er niet in, want de veegronde plakt daar niet: plak er zelf in \(`loep paste <ref> text`/);
-  assert.match(procedure.body.split("## Wat de veegronde moet leveren")[1]!, /geheugenvraag[^\n]*Nieuw/);
+  assert.match(readFileSync(join(PROCEDURES_DIR, "3.3.8.md"), "utf8").split("## Wensen voor de veegronde")[1]!, /geheugenvraag/);
   // R1 holds a refused paste against the field whatever its autocomplete says, and decides on a link to recover the password.
   assert.match(rules, /weigert plakken[^\n]*autocomplete="current-password"/s);
   assert.match(rules, /\(stap 6 en 7\)/);
@@ -234,4 +235,14 @@ test("3.3.8 fails a field that asks for part of a memorised secret even when pas
   // A paste that works does not turn such a field into an open point, and the pitfall on split boxes is about a whole code.
   assert.match(rules.split("\n- R4.")[1]!, /dat niet onder R1 valt en waar plakken werkt/);
   assert.match(body, /Een code die in haar geheel wordt gevraagd en over losse vakjes/);
+});
+
+test("an agent does not get what the sweep does not measure yet, and measures a gap itself", () => {
+  for (const { id, body } of loadAllProcedures().procedures) {
+    assert.ok(!body.includes("## Wensen voor de veegronde"), `${id}: the wishes are for who builds the sweep`);
+    assert.doesNotMatch(body, /een regel (die begint met )?`veegronde mist:`/, `${id}: templates/beoordeel.md says when that point is for`);
+  }
+  const text = readFileSync(join(PROCEDURES_DIR, "2.3.1.md"), "utf8");
+  assert.match(text, /## Wensen voor de veegronde/);
+  assert.throws(() => parseProcedure(text.replace("## Wensen voor de veegronde", "- De flitsen per seconde: nieuw.\n\n## Wensen voor de veegronde")), /belongs in "## Wensen/);
 });

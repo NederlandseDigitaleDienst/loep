@@ -119,8 +119,8 @@ test("evaluate on a run with a finishing round: its verdict is the outcome, what
   const open: Record<string, string[]> = { [CRITERIA.finishedPass]: [SWEEP], [CRITERIA.finishedFail]: [BUDGET], [CRITERIA.person]: [PERSON] };
   for (const [id, points] of Object.entries(open)) {
     const session = `b-${digits(id)}`;
-    // A point about the budget is accepted from a session that extended twice.
-    sessionFile(session, points.includes(BUDGET) ? 2 : 0);
+    // A point about the budget or about a gap in the sweep is accepted from a judge that extended twice.
+    sessionFile(session, points.includes(BUDGET) || points.includes(SWEEP) ? 2 : 0);
     write(join("verdicts", id, "oordeel.json"), { criterion: id, outcome: "cantTell", rule: ruleFor(id, "cantTell"), summaryNl: "Er is geen afwijking gezien, maar niet alles is vastgesteld.", observations: [seen([observe(session, "look")], "open")], findings: [], missingNl: points, ...onDocument(id, session) } satisfies Verdict);
     await valid(id, "judge");
   }
@@ -220,9 +220,9 @@ test("evaluate on a run with a finishing round: its verdict is the outcome, what
   // Readable by a machine: a language model drafted the verdicts. The agents of this run gave no model.
   assert.deepEqual(evaluation.aiGenerated, { models: ["voorbeeld-model-1"], humanReview: { signature: "signed/signature.json", criteriaByPerson: [] } });
 
-  // The extensions, per role: one judge of four, one verifier of four, one finisher of two.
+  // The extensions, per role: two judges of four, one verifier of four, one finisher of two.
   assert.deepEqual(evaluation.judgment.extensions, [
-    { role: "judge", roleNl: "beoordelaar", sessions: 4, extended: 1, extensions: 2 },
+    { role: "judge", roleNl: "beoordelaar", sessions: 4, extended: 2, extensions: 4 },
     { role: "verifier", roleNl: "verifieerder", sessions: 4, extended: 1, extensions: 2 },
     { role: "finisher", roleNl: "afmaakronde", sessions: 2, extended: 1, extensions: 1 },
   ]);

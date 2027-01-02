@@ -45,6 +45,7 @@ export interface Procedure {
    * A path runs through lists, so "textSpacing.states.newlyClippedText" takes the rows of every state.
    */
   passExplains: string[];
+  /** The text an agent gets: everything but the wishes for the sweep. */
   body: string;
   /** Hash of the whole file: recorded with every verdict that was reached with it. */
   sha256: string;
@@ -54,7 +55,7 @@ export function parseProcedure(text: string, expectedId?: string): Procedure {
   const match = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(text);
   if (!match) throw new Error("no front matter");
   const front = parse(match[1]!) as Record<string, unknown>;
-  const body = match[2]!.trim();
+  const body = match[2]!.replace(WISHES, "").trim();
   const id = String(front.id);
   const problems: string[] = [];
   if (expectedId && id !== expectedId) problems.push(`id "${id}" does not match the file name`);
@@ -83,6 +84,7 @@ export function parseProcedure(text: string, expectedId?: string): Procedure {
   if (!Array.isArray(passExplains) || passExplains.some((entry) => typeof entry !== "string" || !/^[A-Za-z0-9]+(\.[A-Za-z0-9]+)+(:[A-Za-z0-9]+)?$/.test(entry))) problems.push('pass_explains must be a list of dossier paths, such as "textSpacing.newlyClippedText:textLost"');
   else for (const entry of passExplains) if (!evidence.includes(entry.split(".")[0]!)) problems.push(`pass_explains: "${entry}" is not in a part this procedure has in evidence`);
   for (const section of REQUIRED_SECTIONS) if (!body.includes(`## ${section}`)) problems.push(`missing section "## ${section}"`);
+  if (WISHED.test(body.split("## Wat de veegronde moet leveren")[1] ?? "")) problems.push('what the sweep does not measure yet belongs in "## Wensen voor de veegronde", which agents do not get');
   if (!/kan niet bepalen|cantTell/i.test(body.split("## Beslisregels")[1] ?? "")) problems.push('the decision rules must end in "kan niet bepalen"');
   if (typeof front.limits === "string" && /[{}|]/.test(front.limits.replace(LIMIT_MARK, ""))) problems.push(`limits: a part that depends on the run is written as {${LIMIT_CONDITIONS.join(": ...} or {")}: ...}, with "|" before the text that takes its place otherwise`);
   const recommendations = recommendationSection(body);
@@ -131,6 +133,14 @@ export function runLimitsNl(limits: string, run: { screenReader: boolean; logged
     .replace(/ {2,}/g, " ")
     .trim();
 }
+
+/**
+ * What a procedure would like the sweep to measure and the sweep does not. It is for who builds the sweep and never
+ * reaches an agent: while it stood among what the sweep delivers, agents copied the wishes as points the sweep missed.
+ */
+const WISHES = /\n## Wensen voor de veegronde\n[\s\S]*?(?=\n## |(?![\s\S]))/;
+/** How a wish was written when it stood in the section of what the sweep delivers. */
+const WISHED = /[:;.,(] ?(?:nieuw|onbekend of het dossier[^.)]*)\)?\.?$/im;
 
 /** The text of the section "## Aanbevelingen", up to the next section; null when the procedure has none. */
 export function recommendationSection(body: string): string | null {

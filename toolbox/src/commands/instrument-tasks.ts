@@ -2125,6 +2125,9 @@ export async function checkInstrumentVerdict(runDir: string, criterionId: string
     return budgets.reduce((least, budget) => (budget.left < least.left ? budget : least));
   };
   problems.push(...notSentPointProblems(verdict.missingNl, permission, budgetOf));
+  // What the sweep left out the judge measures, so the point is for what it did not get to. Asked here only, so verdicts of
+  // an older run stay; under a failure it is a limitation, and the verifier takes the points of the judge over.
+  if (round === "judge" && verdict.outcome !== "failed") problems.push(...budgetPointProblems(runDir, verdict, part.session, "veegronde mist"));
   // A run without an inventory has no scope to hold a point against.
   const scope = await scopeForRun(runDir, {}).catch(() => null);
   if (scope) problems.push(...outsideScopePointProblems(verdict.missingNl, (url) => inScope(scope, url), originsHeldBack(observations.records.values(), part.session), hostsLoaded(runDir), originsRefused(observations.records.values())));
@@ -2257,13 +2260,13 @@ export function procedureOfTask(runDir: string, prompt: string): { procedureText
  * A point "budget op:" is only for a session that really ran out: one that extended its budget
  * as often as it may. Before that the agent extends and measures what it would have left open.
  */
-export function budgetPointProblems(runDir: string, verdict: Partial<Verdict> | null, session: string): string[] {
+export function budgetPointProblems(runDir: string, verdict: Partial<Verdict> | null, session: string, prefix: "budget op" | "veegronde mist" = "budget op"): string[] {
   const points = Array.isArray(verdict?.missingNl) ? verdict.missingNl : [];
   const extended = extensionsOf(runDir, session).length;
   if (extended >= EXTENSION.max) return [];
   return points.flatMap((point, position) =>
-    typeof point === "string" && openPoint(point).kind?.prefix === "budget op"
-      ? [`missingNl[${position}]: "budget op:" may only stand in the verdict of a session that extended its budget ${EXTENSION.max} times, and session "${session}" did so ${extended} ${extended === 1 ? "time" : "times"}. Extend it (session extend --session ${session} --reason "<wat er nog gemeten moet worden>") and measure what is missing`]
+    typeof point === "string" && openPoint(point).kind?.prefix === prefix
+      ? [`missingNl[${position}]: "${prefix}:" may only stand in the verdict of a session that extended its budget ${EXTENSION.max} times, and session "${session}" did so ${extended} ${extended === 1 ? "time" : "times"}. Extend it (session extend --session ${session} --reason "<wat er nog gemeten moet worden>") and measure what is missing`]
       : [],
   );
 }
