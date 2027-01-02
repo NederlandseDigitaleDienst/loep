@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "baseUrl": "{origin}/",
+  "descriptionNl": "Dit is de website van een gemeente met drie pagina's: een sociale huurwoning zoeken, afval scheiden en het laatste nieuws. Op de pagina's staan knoppen die uitleg of een vlak tonen, en twee reeksen met berichten. Er zijn geen formulieren, geen documenten en geen films.",
+  "pageTypes": [
+    { "id": "start", "descriptionNl": "Startpagina over woningen zoeken", "representative": "{origin}/", "pages": ["{origin}/"] },
+    { "id": "uitleg", "descriptionNl": "Pagina met uitleg over afval", "representative": "{origin}/afval", "pages": ["{origin}/afval"] },
+    { "id": "nieuws", "descriptionNl": "Pagina met nieuwsberichten in reeksen", "representative": "{origin}/nieuws", "pages": ["{origin}/nieuws"] },
+    { "id": "niet-gevonden", "descriptionNl": "Foutpagina voor een onbekend adres", "representative": "{origin}/deze-pagina-bestaat-niet-toegankelijkheidsonderzoek", "pages": ["{origin}/deze-pagina-bestaat-niet-toegankelijkheidsonderzoek"] }
+  ],
+  "blockers": [],
+  "components": [
+    { "id": "filters", "type": "other", "descriptionNl": "Vlak met filters, achter de eerste knop onder Kiezen", "pageTypes": ["start"], "viewport": null, "recipe": "component-filters", "postcondition": {"kind": "visible", "selector": "#filtervlak"}},
+    { "id": "hulp", "type": "other", "descriptionNl": "Vlak met hulp, achter de knop Hulp bij zoeken", "pageTypes": ["start"], "viewport": null, "recipe": "component-hulp", "postcondition": {"kind": "visible", "selector": "#hulpvlak"}},
+    { "id": "buurten", "type": "other", "descriptionNl": "Lijst met buurten, achter de knop Buurten", "pageTypes": ["start"], "viewport": null, "recipe": "component-buurten", "postcondition": {"kind": "text-visible", "text": "De wijk Noord ligt bij het station"}},
+    { "id": "kaart", "type": "other", "descriptionNl": "Kaart over restafval, met de knop Draai de kaart", "pageTypes": ["uitleg"], "viewport": null, "recipe": "component-kaart", "postcondition": {"kind": "visible", "selector": ".kaart.om"}},
+    { "id": "pmd", "type": "other", "descriptionNl": "Uitleg over pmd, achter de knop Wat is pmd?", "pageTypes": ["uitleg"], "viewport": null, "recipe": "component-pmd", "postcondition": {"kind": "visible", "selector": "div.open"}},
+    { "id": "uitgelicht", "type": "carousel", "descriptionNl": "Uitgelicht nieuws: een reeks van drie berichten, met knoppen Vorige bericht en Volgende bericht en een stip per bericht", "pageTypes": ["nieuws"], "viewport": null, "recipe": null, "postcondition": null, "notOpenedNl": "Vorige en volgende schuiven de reeks door. Er gaat niets open, dus er is geen eigen toestand om vast te leggen."},
+    { "id": "wijken", "type": "carousel", "descriptionNl": "Uit de wijken: een reeks van twee berichten, met Vorige wijk en Volgende wijk", "pageTypes": ["nieuws"], "viewport": null, "recipe": "component-wijken", "postcondition": {"kind": "text-visible", "text": "In Zuid komt een fietspad"}},
+    { "id": "kopie", "type": "other", "descriptionNl": "Knop op elk bericht in de reeks om het adres te kopiëren; daarna staat er een melding onder", "pageTypes": ["nieuws"], "viewport": null, "recipe": "component-kopie", "postcondition": {"kind": "text-visible", "text": "Het adres is gekopieerd"}}
+  ],
+  "processes": [],
+  "content": [],
+  "frames": [],
+  "notesNl": []
+}

@@ -68,8 +68,11 @@ import type { Blocker, Postcondition } from "./sitemodel.ts";
  * the skip links it starts with point, a state which text came up outside a live region, and a player is no longer stopped before its button is tried.
  * 28: text, a control or a drawing that something fixed or sticky lies over is measured for contrast without that layer (1.4.3, 1.4.11),
  * and what is said by itself also names a live region that comes into the page with its text (`spokenByItself.revealed`, 4.1.3).
+ * 31: a button that brings something into view without the text of the page changing (a card that turns over, an answer without
+ * height, a picture) is a reaction, a row says whether the button is still the same one and how it is called after the press
+ * (`triggerChange`), and a page has its carousels and sliding rows with all their parts (`series`, 4.1.2). 29 and 30 are in other changes.
  */
-export const SWEEP_STAMP_VERSION = 28;
+export const SWEEP_STAMP_VERSION = 31;
 
 /**
  * How the content of a page is read for its stamp. Raise when that changes: an older hash can then never match,

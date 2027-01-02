@@ -1,4 +1,5 @@
 import type { CDPSession, Page } from "playwright";
+import type { Series } from "../lib/rundata.ts";
 import { axInfo, call, type AxInfo } from "../browser/call.ts";
 import { mediaReport } from "./media.ts";
 import { orNotMeasured, type NotMeasured } from "../lib/not-measured.ts";
@@ -72,6 +73,14 @@ async function nameChoiceGroups(cdp: CDPSession, controls: Described[]): Promise
   }
 }
 
+/** What assistive technology gets for every part of a carousel or sliding row: its wrappers, its buttons, its cards and what can be operated in them. */
+async function nameSeriesParts(cdp: CDPSession, series: Series[]): Promise<void> {
+  for (const one of series) {
+    const parts = [...one.wrappers, ...one.previous, ...one.next, ...one.dots, ...one.others, ...one.cards, ...one.cards.flatMap((card) => card.inside)];
+    for (const part of parts) part.ax = await axInfo(cdp, part.ref);
+  }
+}
+
 /** Everything the in-page library can read from the page as it is now, with what assistive technology gets for each element. */
 export async function collectFacts(page: Page): Promise<Record<string, unknown>> {
   const facts = await call<Record<string, unknown>>(page, "collectFacts");
@@ -82,6 +91,7 @@ export async function collectFacts(page: Page): Promise<Record<string, unknown>>
     }
   }
   await nameChoiceGroups(cdp, facts.controls as Described[]);
+  await nameSeriesParts(cdp, facts.series as Series[]);
   await cdp.detach();
   const inFrames = await frameListeners(page);
   facts.frameListeners = inFrames.frames;
