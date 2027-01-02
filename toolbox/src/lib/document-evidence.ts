@@ -1,4 +1,4 @@
-import { charsetNoteNl, IMAGE_LANGUAGE_NOT_APPLICABLE_NL, IMAGE_TITLE_NOT_APPLICABLE_NL, KIND_NAME_NL, PLAIN_LANGUAGE_NOT_APPLICABLE_NL, pagesToLookAt, PLAIN_TITLE_NOT_APPLICABLE_NL, type DocumentFacts } from "./documents.ts";
+import { charsetNoteNl, headersUnclear, PAGES_PER_DOCUMENT, PAGES_PER_RUN, pagesToCompare, shareOut, IMAGE_LANGUAGE_NOT_APPLICABLE_NL, IMAGE_TITLE_NOT_APPLICABLE_NL, KIND_NAME_NL, PLAIN_LANGUAGE_NOT_APPLICABLE_NL, pagesToLookAt, PLAIN_TITLE_NOT_APPLICABLE_NL, type DocumentFacts } from "./documents.ts";
 import type { RunData } from "./rundata.ts";
 
 /**
@@ -8,8 +8,10 @@ import type { RunData } from "./rundata.ts";
  */
 
 const LIMIT = 40;
+/** Headings and links are judged on their text alone, so one that is not shown is one nobody judges: of those more are shown, divided over the documents. */
+const TEXT_LIMIT = { document: 200, run: 1200 };
 /** `counted` is how many there are in the whole document, when the facts hold only the first of them. */
-const capped = <T>(items: T[], counted: number = items.length): { total: number; shown: T[]; notShown?: number } => ({ total: counted, shown: items.slice(0, LIMIT), ...(counted > Math.min(items.length, LIMIT) ? { notShown: counted - Math.min(items.length, LIMIT) } : {}) });
+const capped = <T>(items: T[], counted: number = items.length, limit = LIMIT): { total: number; shown: T[]; notShown?: number } => ({ total: counted, shown: items.slice(0, limit), ...(counted > Math.min(items.length, limit) ? { notShown: counted - Math.min(items.length, limit) } : {}) });
 
 /**
  * The rules of the veraPDF PDF/UA-1 profile on how the structure tree is built: its root and
@@ -48,7 +50,12 @@ const UA_RULES: Record<string, RegExp | ReadonlySet<string> | null> = {
   "4.1.2": NAME_ROLE_VALUE_RULES,
 };
 
-type Part = (facts: DocumentFacts) => Record<string, unknown>;
+/** How much of one document there is room for, next to the other documents of the run. */
+interface Room {
+  texts: number;
+  pages: number;
+}
+type Part = (facts: DocumentFacts, room: Room) => Record<string, unknown>;
 
 const pdfUa = (facts: DocumentFacts, criterion: string): Record<string, unknown> => {
   const ua = facts.pdf?.pdfUa;
@@ -101,16 +108,28 @@ const images: Part = (facts) => ({
   ...(facts.pdf ? { tagged: facts.pdf.tagged, imageObjectsInContent: facts.pdf.imageObjects, ...toLookAt(facts), scanPages: facts.pdf.scanPages, ...(facts.pdf.scanNotCheckedNl ? { scanNotCheckedNl: facts.pdf.scanNotCheckedNl } : {}) } : {}),
 });
 
-const structure: Part = (facts) => ({
-  ...(facts.pdf ? { tagged: facts.pdf.tagged, tags: facts.pdf.tags, tagTextRead: facts.pdf.tagTextRead, lists: facts.pdf.lists, ...withoutTag(facts) } : {}),
-  headings: capped(facts.headings, facts.pdf?.counts.headings),
-  tables: { total: inAll(facts.pdf?.counts.tables, facts.tables.length), withoutHeader: inAll(facts.pdf?.counts.tablesWithoutHeader, facts.tables.filter((table) => !table.hasHeader).length), rows: capped(facts.tables, facts.pdf?.counts.tables) },
+/** The pages to lay next to the tags. */
+const toCompare = (facts: DocumentFacts, room: Room): Record<string, unknown> => (facts.pdf ? { pagesToCompare: capped(pagesToCompare(facts, room.pages), facts.pages ?? 0, room.pages) } : {});
+
+/** What is drawn as a heading and not tagged as one, and the other way round. */
+const visualHeadings = (facts: DocumentFacts): Record<string, unknown> => {
+  if (!facts.pdf?.tagged) return {};
+  const found = facts.pdf.visualHeadings;
+  return { linesThatLookLikeAHeading: found ? { examined: true, ...capped(found.notTagged, found.total) } : { examined: false }, ...(found ? { headingsDrawnAsText: capped(found.drawnAsText) } : {}) };
+};
+
+const structure: Part = (facts, room) => ({
+  ...(facts.pdf ? { tagged: facts.pdf.tagged, tags: facts.pdf.tags, tagTextRead: facts.pdf.tagTextRead, lists: facts.pdf.lists, ...toCompare(facts, room), ...visualHeadings(facts), ...withoutTag(facts) } : {}),
+  headings: capped(facts.headings, facts.pdf?.counts.headings, room.texts),
+  tables: { total: inAll(facts.pdf?.counts.tables, facts.tables.length), withoutHeader: inAll(facts.pdf?.counts.tablesWithoutHeader, facts.tables.filter((table) => !table.hasHeader).length), // What has to be looked at first: the list stops at a limit.
+    rows: capped([...facts.tables].sort((a, b) => Number(a.hasHeader) - Number(b.hasHeader) || Number(headersUnclear(b)) - Number(headersUnclear(a))).map((table) => (headersUnclear(table) ? { ...table, headersUnclear: true } : table)), facts.pdf?.counts.tables) },
   ...(facts.office ? { paragraphsThatLookLikeAHeading: capped(facts.office.fakeHeadings), lists: facts.office.lists, ...(facts.office.slides ? { slidesWithoutTitle: facts.office.slides.filter((slide) => !slide.title).map((slide) => slide.slide), slides: facts.office.slides.length } : {}), ...(facts.office.sheets ? { sheets: facts.office.sheets } : {}) } : {}),
   fields: { total: inAll(facts.pdf?.counts.fields, facts.fields.length), withoutName: inAll(facts.pdf?.counts.fieldsWithoutName, facts.fields.filter((field) => !field.name).length) },
 });
 
-const order: Part = (facts) => ({
-  ...(facts.pdf ? { tagged: facts.pdf.tagged, orderPerPage: capped(facts.pdf.pageText.map((page) => ({ page: page.page, tagsAgainstContent: page.order }))), orderNote: "Per pagina is de tekst in de volgorde van de tags naast de tekst in de volgorde van de inhoud gelegd, op woorden. Dat is een benadering: 'gelijk' zegt niet dat de volgorde logisch is, 'verschilt' zegt niet dat ze fout is. Zonder tags leest hulpsoftware de volgorde van de inhoud." } : {}),
+const order: Part = (facts, room) => ({
+  // The pages where the order differs first: in a long document those of the first pages say nothing about the rest.
+  ...(facts.pdf ? { tagged: facts.pdf.tagged, ...toCompare(facts, room), orderPerPage: capped([...facts.pdf.pageText].sort((a, b) => Number(Boolean(a.order?.startsWith("gelijk"))) - Number(Boolean(b.order?.startsWith("gelijk")))).map((page) => ({ page: page.page, tagsAgainstContent: page.order }))), orderNote: "Per pagina is de tekst in de volgorde van de tags naast de tekst in de volgorde van de inhoud gelegd, op woorden. Dat is een benadering: 'gelijk' zegt niet dat de volgorde logisch is, 'verschilt' zegt niet dat ze fout is. Zonder tags leest hulpsoftware de volgorde van de inhoud." } : {}),
   ...(facts.office?.slides ? { slides: capped(facts.office.slides), orderNote: "Per dia de teksten in de volgorde waarin ze in het bestand staan; dat is de volgorde waarin hulpsoftware ze voorleest." } : {}),
   ...(facts.office && !facts.office.slides && !facts.office.sheets ? { orderNote: "Een tekstdocument leest in de volgorde van het bestand. Tekstvakken en zwevende kaders zijn niet apart gelezen." } : {}),
   ...(facts.plain ? { orderNote: "Platte tekst leest in de volgorde van het bestand; er is geen andere volgorde." } : {}),
@@ -125,10 +144,10 @@ const imagesOfText: Part = (facts) => ({
 
 const title: Part = (facts) => ({ title: facts.title, fileName: decodeURIComponent(new URL(facts.url).pathname.split("/").pop() ?? ""), ...(facts.pdf ? { titleShownInTitleBar: facts.pdf.displayDocTitle } : {}), firstHeading: facts.headings[0]?.text ?? facts.office?.slides?.[0]?.title ?? null, ...(facts.plain ? { titleProperty: false, notApplicableNl: PLAIN_TITLE_NOT_APPLICABLE_NL } : facts.image ? { titleProperty: false, notApplicableNl: IMAGE_TITLE_NOT_APPLICABLE_NL } : {}) });
 
-const links: Part = (facts) => ({ links: capped(facts.links, facts.pdf?.counts.links), ...(facts.pdf ? { linkAnnotationsOnPages: facts.pdf.linkAnnotations, linksInTags: facts.pdf.counts.links + facts.pdf.nestedLinks, nestedLinks: facts.pdf.nestedLinks, tagTextRead: facts.pdf.tagTextRead } : {}) });
+const links: Part = (facts, room) => ({ links: capped(facts.links, facts.pdf?.counts.links, room.texts), ...(facts.pdf ? { linkAnnotationsOnPages: facts.pdf.linkAnnotations, linksInTags: facts.pdf.counts.links + facts.pdf.nestedLinks, nestedLinks: facts.pdf.nestedLinks, tagTextRead: facts.pdf.tagTextRead } : {}) });
 
-const headings: Part = (facts) => ({
-  headings: capped(facts.headings, facts.pdf?.counts.headings),
+const headings: Part = (facts, room) => ({
+  headings: capped(facts.headings, facts.pdf?.counts.headings, room.texts),
   ...(facts.pdf ? { bookmarks: facts.pdf.bookmarks } : {}),
   ...(facts.office?.slides ? { slideTitles: capped(facts.office.slides.map((slide) => ({ slide: slide.slide, title: slide.title }))) } : {}),
   ...(facts.office?.sheets ? { sheetNames: facts.office.sheets.map((sheet) => sheet.name) } : {}),
@@ -153,6 +172,9 @@ export function documents(run: RunData, criterion: string): unknown {
   const all = run.documents ?? [];
   const population = run.sample.documentPopulation;
   const part = PARTS[criterion];
+  const read = all.filter((document) => document.facts?.status === "read");
+  const pages = shareOut(read.map(({ facts }) => (facts!.pdf ? Math.min(facts!.pages ?? 0, PAGES_PER_DOCUMENT) : 0)), PAGES_PER_RUN);
+  const texts = Math.max(LIMIT, Math.min(TEXT_LIMIT.document, Math.floor(TEXT_LIMIT.run / Math.max(1, read.length))));
   return {
     documentsInSample: all.length,
     ...(population ? { documentsOnSite: population.onSite, notChosen: population.notChosen, onOtherOrigins: population.elsewhere } : {}),
@@ -160,9 +182,8 @@ export function documents(run: RunData, criterion: string): unknown {
     notRead: all.filter((document) => document.facts?.status !== "read").map((document) => ({ document: document.label, kind: document.item.kind, reasonNl: document.facts?.reasonNl ?? "het document is nog niet gemeten; draai documents" })),
     note:
       "Feiten uit de bestanden zelf, gelezen zonder kantoorpakket en zonder schermlezer. Een document dat niet is ingelezen is een open punt, geen goedkeuring. Een bevinding in een document wijst het document aan met zijn label (page), zegt in where de pagina, de dia of het blad, en neemt in text tekst uit het document over. Bekijk een document zelf met het commando document <label> [--page n] [--tags].",
-    documents: all
-      .filter((document) => document.facts?.status === "read")
-      .map((document) => {
+    documents: read
+      .map((document, index) => {
         const facts = document.facts!;
         return {
           document: document.label,
@@ -173,7 +194,7 @@ export function documents(run: RunData, criterion: string): unknown {
           // What a picture says can stand next to the link to it, so the judge needs the page of that link (#974).
           ...(facts.kind === "image" ? { linkedOn: [...new Set(document.item.linkedFrom.map((link) => run.pages?.find((page) => page.item.url === link.page)?.label ?? link.page))].slice(0, 4), ...captionsOf(run, document.item.url) } : {}),
           ...(facts.partialNl ? { partlyReadNl: facts.partialNl } : {}),
-          ...(part ? (facts.pdf?.structureRead === false && NEEDS_STRUCTURE.has(criterion) ? withoutStructure(facts) : part(facts)) : {}),
+          ...(part ? (facts.pdf?.structureRead === false && NEEDS_STRUCTURE.has(criterion) ? withoutStructure(facts, { texts, pages: pages[index]! }) : part(facts, { texts, pages: pages[index]! })) : {}),
           ...(facts.plain ? { plainText: { format: facts.plain.format, contentType: facts.plain.contentType, charset: facts.plain.charset, validUtf8: facts.plain.validUtf8, downloadNames: [...new Set(document.item.linkedFrom.flatMap((link) => (link.download ? [link.download] : [])))], ...(charsetNoteNl(facts.plain) ? { charsetNoteNl: charsetNoteNl(facts.plain) } : {}) } } : {}),
           ...pdfUa(facts, criterion),
           ...(criterion === "3.1.1" || criterion === "3.1.2" ? { textFile: facts.files.text } : {}),

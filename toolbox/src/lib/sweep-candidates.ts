@@ -1,4 +1,5 @@
 import type { Candidate } from "./verdict.ts";
+import { headersUnclear } from "./documents.ts";
 import { isNotMeasured, measuredOr } from "./not-measured.ts";
 import type { AppearedText, DialogState, Facts, PageData, RunData } from "./rundata.ts";
 import { colourOnly, helpLinksOf, isRepeatedRegion, landmarkSignature, pageOfState, radioSets, regionOrders, type HelpLink, type RadioSet } from "./extractors.ts";
@@ -165,6 +166,32 @@ export function boldInRevealedCandidates(run: RunData): SweepCandidate[] {
       });
   }
   return [...byPart.values()].map(({ places, ...candidate }) => ({ ...candidate, ...(places.size > 1 ? { places: [...places] } : {}) }));
+}
+
+/** At most this many places in one candidate by name: the dossier has the rest. */
+const MAX_NAMED = 8;
+
+/**
+ * Candidates for 1.3.1 from the pdfs: lines drawn as a heading with another tag, headings drawn as running text, and
+ * tables whose header cells are missing or leave open what they belong to. One candidate per document and kind. The
+ * counts in the dossier look sound when a heading was never tagged, and a judge passed a long report on them.
+ */
+export function pdfStructureCandidates(run: RunData): SweepCandidate[] {
+  return (run.documents ?? []).flatMap(({ label, facts }) => {
+    if (facts?.status !== "read" || !facts.pdf?.tagged) return [];
+    const candidate = (rows: { page: number | null; text: string }[], what: string, noteNl: string): SweepCandidate[] => {
+      if (rows.length === 0) return [];
+      const named = rows.slice(0, MAX_NAMED).map((row) => `${row.page === null ? "" : `pagina ${row.page}: `}"${row.text.slice(0, 80)}"`).join(", ");
+      return [{ criterion: "1.3.1", page: label, where: `${what} in ${label}: ${named}${rows.length > MAX_NAMED ? ` en ${rows.length - MAX_NAMED} andere, zie het dossier` : ""}`, evidence: [], noteNl, support: "gemeten" }];
+    };
+    const tables = facts.tables.map((table) => ({ table, page: table.page, text: table.firstRow.join(" | ") }));
+    return [
+      ...candidate(facts.pdf.visualHeadings?.notTagged ?? [], "regels die eruitzien als kop en een andere tag hebben", "Groter dan de lopende tekst of helemaal vet, en geen koptag. Bekijk elke pagina en ga per regel na of hij als kop boven een stuk tekst staat."),
+      ...candidate(facts.pdf.visualHeadings?.drawnAsText ?? [], "koppen in de tags die eruitzien als lopende tekst", "Deze tekst heeft een koptag en ziet eruit als gewone tekst. Ga na of het een kop is."),
+      ...candidate(tables.filter(({ table }) => !table.hasHeader && (table.rows ?? 0) > 1), "tabellen zonder kopcellen", "Bekijk elke tabel. Ga na of ze gegevens bevat die zonder kop niet te begrijpen zijn."),
+      ...candidate(tables.filter(({ table }) => headersUnclear(table)), "tabellen met kopcellen zonder richting", "Zowel rijen als kolommen hebben kopcellen, of er zijn meer koprijen, en het bestand zegt niet waar elke kopcel bij hoort. Ga per tabel na of dat uit de plek van de kopcellen duidelijk is."),
+    ];
+  });
 }
 
 /** A ratio as the report writes it: a decimal comma. */
@@ -451,9 +478,10 @@ const SOURCES: [prefix: string, find: (run: RunData) => SweepCandidate[]][] = [
   ["S-T", silentExpanderCandidates],
   ["S-B", pictureFileCandidates],
   ["S-U", boldInRevealedCandidates],
+  ["S-P", pdfStructureCandidates],
 ];
 
-/** Every candidate that code found in the sweep, numbered per source: `S-K01`, `S-M01`, `S-C01`, `S-G01`, `S-V01`, `S-H01`, `S-A01`, `S-T01`, `S-B01`, `S-U01` and on. */
+/** Every candidate that code found in the sweep, numbered per source: `S-K01`, `S-M01`, `S-C01`, `S-G01`, `S-V01`, `S-H01`, `S-A01`, `S-T01`, `S-B01`, `S-U01`, `S-P01` and on. */
 export function sweepCandidates(run: RunData): Candidate[] {
   return SOURCES.flatMap(([prefix, find]) => find(run).map((candidate, index) => ({ id: `${prefix}${String(index + 1).padStart(2, "0")}`, ...candidate })));
 }
