@@ -235,9 +235,9 @@ test("a task whose sessions did work and stopped without a result is given up on
   });
   const options = { run, only: ["1.4.11"], buildDossier: () => ({ legend: { P1: {} }, evidence: { contrast: {} } }) };
   /** A session as the session process leaves it: its file, with the commands it measured, and the last observation. */
-  const started = (session: string, commands: number = 9): void => {
+  const started = (session: string, commands: number = 9, modelOutage = false): void => {
     mkdirSync(join(dir, "observations", session), { recursive: true });
-    writeFileSync(join(dir, "observations", session, "session.json"), JSON.stringify({ session, startedAt: new Date().toISOString(), commands, limits: { maxCommands: 120, maxMinutes: 80 } }));
+    writeFileSync(join(dir, "observations", session, "session.json"), JSON.stringify({ session, startedAt: new Date().toISOString(), ...(modelOutage ? { modelOutage } : {}), commands, limits: { maxCommands: 120, maxMinutes: 80 } }));
     if (commands > 0) writeFileSync(join(dir, "observations", session, "0001.json"), JSON.stringify({ id: `${session}-0001`, command: "look", error: null, state: { id: "s1", start: { url: home }, steps: [] }, target: null, page: { url: home }, result: {} }));
   };
   const judge = async (): Promise<NonNullable<Awaited<ReturnType<typeof instrumentPending>>["judges"][number]>> => (await instrumentPending(dir)).judges.find((entry) => entry.criterion === "1.4.11")!;
@@ -260,6 +260,12 @@ test("a task whose sessions did work and stopped without a result is given up on
   const five = await judge();
   assert.deepEqual([five.session, five.attempts, five.stalled], ["b-1411-6", 0, 2], "two counted attempts are enough to give up on it");
   assert.match(five.stalledNl ?? "", /kreeg 4 verse sessies die werk deden .*; na 2 van zulke sessies telt elke volgende als poging, en dat zijn er nu 2$/);
+
+  // A session whose agent lost its model in an outage counts nothing.
+  started("b-1411-6", 9, true);
+  await instrumentTasks(dir, options);
+  const six = await judge();
+  assert.deepEqual([six.session, six.attempts, six.stalled], ["b-1411-7", 0, 2], "an outage says nothing about the task");
 
   // Attempts the workflow recorded count for the same rule: the sessions that came back are not stalled again.
   await recordAttempts(dir, ["judges:1.4.11", "judges:1.4.11"]);

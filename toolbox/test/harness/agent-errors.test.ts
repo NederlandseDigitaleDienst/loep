@@ -111,6 +111,10 @@ test("opencode: een beurt die op een 502 eindigt is een storing, met of zonder a
   assert.deepEqual(outageOf("opencode", lines(step, ocTool, ocError(badGateway))), { whyNl: "fout 502 (Bad Gateway)", answered: true });
   assert.equal(outageOf("opencode", lines(ocError(badGateway), step, { type: "text", part: { text: "klaar" } })), null, "het model antwoordde daarna weer");
   assert.equal(outageOf("opencode", lines(step, { type: "text", part: { text: "klaar" } })), null);
+  // VLAM gives this 400 while its model is gone; a 400 that says what was wrong is no outage.
+  const bad = (message: string): string => lines(ocError({ name: "APIError", data: { message, statusCode: 400, isRetryable: false } }));
+  assert.deepEqual(outageOf("opencode", bad("Bad Request: 400 Bad Request")), { whyNl: "fout 400 (Bad Request)", answered: false });
+  assert.equal(outageOf("opencode", bad("Bad Request: unknown parameter")), null);
   assert.equal(outageOf("opencode", "# Error: database is locked"), null, "een fout van de agent zelf is geen storing");
 });
 

@@ -299,14 +299,14 @@ function spentSessionNl(runDir: string, phase: Phase, id: string, current: strin
   const attempt = current === base ? 1 : Number(current.slice(base.length + 1));
   if (!current.startsWith(`${base}-`) || !Number.isInteger(attempt) || attempt < 2) return null;
   const earlier = attempt === 2 ? base : `${base}-${attempt - 1}`;
-  let file: { startedAt?: string; limits?: { maxMinutes?: number } };
+  let file: { startedAt?: string; silentMs?: number; limits?: { maxMinutes?: number } };
   try {
     file = JSON.parse(readFileSync(join(runDir, "observations", earlier, "session.json"), "utf8"));
   } catch {
     return null;
   }
   // The limit in the session file includes what the session added itself with `session extend`.
-  const minutes = (Date.now() - Date.parse(file.startedAt ?? "")) / 60_000;
+  const minutes = (Date.now() - Date.parse(file.startedAt ?? "") - (file.silentMs ?? 0)) / 60_000;
   const max = file.limits?.maxMinutes;
   if (!Number.isFinite(minutes) || typeof max !== "number" || minutes < max) return null;
   return `de sessie ${earlier} gaf geen resultaat dat telt en heeft geen tijd meer: ${Math.round(minutes)} van ${max} minuten sinds haar eerste start, een pauze van de werkstroom meegeteld. Deze opdracht krijgt daarom een verse sessie, ${current}, met een eigen klok. De waarnemingen van ${earlier} blijven in observations/${earlier}`;
@@ -319,6 +319,14 @@ function spentSessionNl(runDir: string, phase: Phase, id: string, current: strin
  * Without that bound such a task gets a fresh session for ever, and the run never reaches its gate (#751).
  */
 export const FREE_STALLED_SESSIONS = 2;
+
+/**
+ * How many sessions of a task may stop because the model gave no answer, before the next one counts like any session
+ * that stopped without a result. An outage says nothing about the task, and with the bound above a few of them had
+ * tasks skipped that nobody had looked at. There is a bound all the same: a task that makes the model fail each time
+ * would otherwise come back for ever.
+ */
+export const FREE_OUTAGE_SESSIONS = 6;
 
 /** What a session's record says about the end of it: the command it ran, and what the run held back or paused during it. */
 type SessionRecord = { command?: string; blockades?: { reason?: string }[]; blocked?: { kind?: string; url?: string; at?: string }[] };
@@ -427,9 +435,9 @@ export async function siteSeen(runDir: string, keys: string[]): Promise<string[]
 }
 
 /** The session file of a task as `session list` leaves it: its clock and how much it measured. */
-function sessionFileOf(runDir: string, name: string): { startedAt?: string; commands?: number } | null {
+function sessionFileOf(runDir: string, name: string): { startedAt?: string; commands?: number; modelOutage?: boolean } | null {
   try {
-    return JSON.parse(readFileSync(join(runDir, "observations", name, "session.json"), "utf8")) as { startedAt?: string; commands?: number };
+    return JSON.parse(readFileSync(join(runDir, "observations", name, "session.json"), "utf8")) as { startedAt?: string; commands?: number; modelOutage?: boolean };
   } catch {
     return null;
   }
@@ -454,12 +462,14 @@ function earlierSessions(runDir: string, base: string, current: string): { name:
  * attempt (#751). `tasks --attempted` counts the sessions that came back, so what is left of the
  * sessions that worked is what stopped without an answer. The first `FREE_STALLED_SESSIONS` of them
  * are free; every one after that counts as an attempt, and two attempts have the task skipped like
- * any task that came back twice without a result. A session from before `since` (a task taken back
+ * any task that came back twice without a result. A session whose agent lost its model in an outage is not
+ * counted at all, up to `FREE_OUTAGE_SESSIONS` of them. A session from before `since` (a task taken back
  * with `unskip`, or a finishing round that runs again) counts nothing.
  */
 function stalledSessions(runDir: string, phase: Phase, id: string, current: string, attempts: number, since: string | undefined): { stopped: number; counted: number } {
   const worked = earlierSessions(runDir, SESSION_BASE[phase](id), current).filter((entry) => entry.worked && (!since || (sessionFileOf(runDir, entry.name)?.startedAt ?? "") > since));
-  const stopped = Math.max(0, worked.length - attempts);
+  const outages = worked.filter((entry) => sessionFileOf(runDir, entry.name)?.modelOutage === true).length;
+  const stopped = Math.max(0, worked.length - Math.min(outages, FREE_OUTAGE_SESSIONS) - attempts);
   return { stopped, counted: Math.max(0, stopped - FREE_STALLED_SESSIONS) };
 }
 

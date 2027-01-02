@@ -1,5 +1,6 @@
 import { STATUS_CODES } from "node:http";
 import { isClaude, type Backend } from "./backend.ts";
+import { bare400 } from "./model-gate.ts";
 
 /*
  * Not every error of an agent is an outage of the model. A limit of the subscription, a 5xx or a time-out
@@ -154,8 +155,9 @@ export interface ModelOutage {
 }
 
 /** What the service says stays so until a person does something, such as a key that expired: waiting does not help. */
-const forAPerson = (error: unknown, status: unknown): boolean =>
-  (typeof status === "number" && status >= 400 && status < 500 && !serviceStatus(status)) || (error as { name?: unknown } | null | undefined)?.name === "ProviderAuthError";
+const forAPerson = (error: unknown, status: unknown, message: string): boolean =>
+  // A 400 that does not say what was wrong comes from a balancer whose model is gone, and passes like any outage.
+  (typeof status === "number" && status >= 400 && status < 500 && !serviceStatus(status) && !(status === 400 && bare400(message))) || (error as { name?: unknown } | null | undefined)?.name === "ProviderAuthError";
 
 /** The status only, never the words of the service: those can repeat a key. They are in the transcript. */
 const serviceNl = (status: unknown): string => {
@@ -180,7 +182,8 @@ export function outageOf(backend: Backend, output: string): ModelOutage | null {
     const placed = claude ? placeClaude(event) : placeOpencode(event);
     if (placed !== null) {
       const status = claude ? event.api_error_status : (event.error as { data?: { statusCode?: unknown } } | null | undefined)?.data?.statusCode;
-      whyNl = placed.by === "service" && !forAPerson(event.error, status) ? serviceNl(status) : null;
+      const message = claude ? event.result : (event.error as { data?: { message?: unknown } } | null | undefined)?.data?.message;
+      whyNl = placed.by === "service" && !forAPerson(event.error, status, typeof message === "string" ? message : "") ? serviceNl(status) : null;
     } else if (worked(backend, event) || (claude ? event.type === "result" : event.type === "text")) {
       answered = true;
       whyNl = null;

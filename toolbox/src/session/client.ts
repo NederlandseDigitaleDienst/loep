@@ -141,11 +141,12 @@ const RELEASE_MS = 60_000;
 /**
  * Stop the sessions an agent of the waves started, after its process ended (#972). Never an error: without a session
  * process there is nothing to stop, and a session that stays is stopped by the next start that needs its place.
+ * `modelOutage`: the agent stopped because its model gave no answer, which the session then keeps (`stalledSessions`).
  */
-export async function releaseSessionsOf(runDir: string, owner: string): Promise<string[]> {
+export async function releaseSessionsOf(runDir: string, owner: string, modelOutage = false): Promise<string[]> {
   const socket = runningSocket(runDir);
   if (socket === null) return [];
-  const answer = await send(socket, { op: "release", owner }, RELEASE_MS).catch(() => null); // empty: no session process answered, so nothing was stopped
+  const answer = await send(socket, { op: "release", owner, modelOutage }, RELEASE_MS).catch(() => null); // empty: no session process answered, so nothing was stopped
   return answer?.ok === true ? (answer.print.stopped as string[]) : [];
 }
 
