@@ -17,25 +17,23 @@ import { type Dict, isDict, QpdfJson } from "./qpdf-json.ts";
 const WHITE = new Set([0x00, 0x09, 0x0a, 0x0c, 0x0d, 0x20]);
 const DELIMITERS = new Set([...("()<>[]{}/%" as string)].map((char) => char.charCodeAt(0)));
 
-interface Open {
-  mcid: number | null;
-  /** Whether this sequence is left out: it has no MCID and stands inside one that has. */
-  dropped: boolean;
+/** One operator of a content stream with its operands. */
+export interface Operator {
+  word: string;
+  /** As they are written; a dictionary is one, and of an array each part and bracket. */
+  operands: string[];
+  /** Where the first operand starts, or the operator when it has none. */
+  from: number;
+  /** Where the operator itself starts. */
+  start: number;
+  /** Where the operator ends; for an inline image (BI) after its EI. */
+  to: number;
 }
 
-/** The nesting of marked content, carried from one content stream of a page to the next. */
-export type MarkedStack = Open[];
-
-/**
- * The content stream with every marked-content sequence that has no MCID and stands inside one
- * that has, taken out: its BDC or BMC with the operands, and its EMC. Text and drawing stay
- * as they were. `content` is read as latin1, byte for byte.
- */
-export function flattenNestedMarkedContent(content: string, stack: MarkedStack = []): { content: string; removed: number } {
-  const cuts: [number, number][] = [];
+/** The operators of a content stream in order. `content` is read as latin1, byte for byte. */
+export function* operatorsOf(content: string): Generator<Operator> {
   let operandsFrom = -1;
   let operands: string[] = [];
-  let removed = 0;
   let at = 0;
   const length = content.length;
   const code = (index: number): number => content.charCodeAt(index);
@@ -98,19 +96,8 @@ export function flattenNestedMarkedContent(content: string, stack: MarkedStack =
           end.lastIndex = content.indexOf("ID", at) + 2;
           const found = end.exec(content);
           at = found ? found.index + found[0].length : length;
-        } else if (word === "BDC" || word === "BMC") {
-          const properties = word === "BDC" ? (operands[1] ?? "") : "";
-          const mcid = /\/MCID\s+(\d+)/.exec(properties.startsWith("<<") ? properties : "");
-          const inside = stack.some((open) => open.mcid !== null && !open.dropped);
-          const dropped = mcid === null && inside;
-          stack.push({ mcid: mcid ? Number(mcid[1]) : null, dropped });
-          if (dropped) {
-            cuts.push([operandsFrom >= 0 ? operandsFrom : start, at]);
-            removed++;
-          }
-        } else if (word === "EMC") {
-          if (stack.pop()?.dropped) cuts.push([start, at]);
         }
+        yield { word, operands, from: operandsFrom >= 0 ? operandsFrom : start, start, to: at };
         operands = [];
         operandsFrom = -1;
         continue;
@@ -119,20 +106,86 @@ export function flattenNestedMarkedContent(content: string, stack: MarkedStack =
     if (operandsFrom < 0) operandsFrom = start;
     operands.push(content.slice(start, at));
   }
-  if (cuts.length === 0) return { content, removed: 0 };
+}
+
+/** The MCID in the properties of marked content, written as a dictionary; null when there is none. */
+export function mcidOf(properties: string): number | null {
+  const mcid = properties.startsWith("<<") ? /\/MCID\s+(\d+)/.exec(properties) : null;
+  return mcid ? Number(mcid[1]) : null;
+}
+
+/** The content without the parts in `cuts`, which are in order. */
+export function without(content: string, cuts: readonly [number, number][]): string {
   let out = "";
   let from = 0;
   for (const [cutFrom, cutTo] of cuts) {
     out += content.slice(from, cutFrom);
     from = cutTo;
   }
-  return { content: out + content.slice(from), removed };
+  return out + content.slice(from);
+}
+
+interface Open {
+  mcid: number | null;
+  /** Whether this sequence is left out: it has no MCID and stands inside one that has. */
+  dropped: boolean;
+}
+
+/** The nesting of marked content, carried from one content stream of a page to the next. */
+export type MarkedStack = Open[];
+
+/**
+ * The content stream with every marked-content sequence that has no MCID and stands inside one
+ * that has, taken out: its BDC or BMC with the operands, and its EMC. Text and drawing stay
+ * as they were. `content` is read as latin1, byte for byte.
+ */
+export function flattenNestedMarkedContent(content: string, stack: MarkedStack = []): { content: string; removed: number } {
+  const cuts: [number, number][] = [];
+  let removed = 0;
+  for (const { word, operands, from, start, to } of operatorsOf(content)) {
+    if (word === "BDC" || word === "BMC") {
+      const mcid = word === "BDC" ? mcidOf(operands.at(-1) ?? "") : null;
+      const dropped = mcid === null && stack.some((open) => open.mcid !== null && !open.dropped);
+      stack.push({ mcid, dropped });
+      if (dropped) {
+        cuts.push([from, to]);
+        removed++;
+      }
+    } else if (word === "EMC" && stack.pop()?.dropped) cuts.push([start, to]);
+  }
+  return { content: cuts.length === 0 ? content : without(content, cuts), removed };
 }
 
 /** A content stream larger than this is not taken into memory: such a stream is a drawing, not text. */
-const MAX_STREAM_BYTES = 64 * 1024 * 1024;
+export const MAX_STREAM_BYTES = 64 * 1024 * 1024;
 const LOST_NL = "Koppen, links en tabellen kunnen er met minder tekst staan dan het document heeft";
 const noCopy = (whyNl: string): NotMeasured => notMeasuredBecause(`of poppler tekst van tags verliest bij geneste gemarkeerde inhoud, is niet gemeten: ${whyNl}. ${LOST_NL}`);
+
+/** Let qpdf write these content streams to files in the scratch directory, one each, with the JSON that says which file is whose. */
+export async function unpackStreams(pdf: string, streams: readonly string[], name: string, bounds: Bounds, timeoutMs: number): Promise<{ ran: BoundedResult; objects: QpdfJson | null }> {
+  const listed = join(bounds.scratch, `${name}.json`);
+  const asked = join(bounds.scratch, `${name}-arguments`);
+  await writeFile(asked, ["--json=2", "--json-key=qpdf", "--json-stream-data=file", `--json-stream-prefix=${join(bounds.scratch, name)}`, "--decode-level=generalized", ...streams.map((stream) => `--json-object=${stream.replace(/^(\d+) (\d+) R$/, "$1,$2")}`)].join("\n"));
+  const ran = await bounds.run("qpdf", [`@${asked}`, pdf, listed], timeoutMs);
+  return { ran, objects: ran.stopped === null && existsSync(listed) ? await QpdfJson.open(listed, false) : null };
+}
+
+/** Let qpdf write a copy of the PDF with these streams changed. */
+export async function copyWithStreams(pdf: string, header: Dict, changed: Dict, name: string, copy: string, bounds: Bounds, timeoutMs: number): Promise<{ ran: BoundedResult; made: boolean }> {
+  const change = join(bounds.scratch, `${name}-change.json`);
+  await writeFile(change, JSON.stringify({ version: 2, parameters: { decodelevel: "generalized" }, qpdf: [header, changed] }));
+  // qpdf ends with 3 on a warning, and still writes the file.
+  const ran = await bounds.run("qpdf", [pdf, `--update-from-json=${change}`, copy], timeoutMs);
+  return { ran, made: ran.stopped === null && existsSync(copy) };
+}
+
+/** Remove what `unpackStreams` and `copyWithStreams` wrote under this name. */
+export async function removeUnpacked(name: string, bounds: Bounds): Promise<void> {
+  for (const file of await readdir(bounds.scratch)) if (file.startsWith(name)) await rm(join(bounds.scratch, file), { force: true });
+}
+
+/** Why qpdf gave no answer, for after a colon. */
+export const qpdfFailedNl = (ran: BoundedResult): string => (ran.stopped ? `qpdf is gestopt, omdat ${stoppedNl(ran.stopped)}` : "qpdf schreef geen kopie van het bestand");
 
 /**
  * A copy of the PDF in which the text of every tag can be read whole, or null when nothing in it needs that or
@@ -141,21 +194,14 @@ const noCopy = (whyNl: string): NotMeasured => notMeasuredBecause(`of poppler te
  * never unpacked, so a document of hundreds of megabytes takes no more memory than its largest content stream.
  */
 export async function readableTagCopy(pdf: string, pages: readonly { contents: string[] }[], bounds: Bounds, timeoutMs: number): Promise<{ path: string; removed: number } | null | NotMeasured> {
-  const prefix = join(bounds.scratch, "content");
-  const listed = join(bounds.scratch, "content.json");
-  const change = join(bounds.scratch, "content-change.json");
-  const asked = join(bounds.scratch, "content-arguments");
   const copy = join(bounds.scratch, "marked.pdf");
   // A stream two pages share is one object, read with the nesting of the first page that has it.
   const streams = [...new Set(pages.flatMap((page) => page.contents))];
-  const why = (ran: BoundedResult): string => (ran.stopped ? `qpdf is gestopt, omdat ${stoppedNl(ran.stopped)}` : "qpdf schreef geen kopie van het bestand");
   if (streams.length === 0) return null;
   try {
-    await writeFile(asked, ["--json=2", "--json-key=qpdf", "--json-stream-data=file", `--json-stream-prefix=${prefix}`, "--decode-level=generalized", ...streams.map((stream) => `--json-object=${stream.replace(/^(\d+) (\d+) R$/, "$1,$2")}`)].join("\n"));
-    const made = await bounds.run("qpdf", [`@${asked}`, pdf, listed], timeoutMs);
-    if (!made.found) return null;
-    const objects = made.stopped === null && existsSync(listed) ? await QpdfJson.open(listed, false) : null;
-    if (!objects) return noCopy(why(made));
+    const { ran, objects } = await unpackStreams(pdf, streams, "content", bounds, timeoutMs);
+    if (!ran.found) return null;
+    if (!objects) return noCopy(qpdfFailedNl(ran));
     const changed: Dict = {};
     let removed = 0;
     let tooLarge = 0;
@@ -183,15 +229,13 @@ export async function readableTagCopy(pdf: string, pages: readonly { contents: s
       }
       if (tooLarge > 0) return noCopy(`${tooLarge === 1 ? "de inhoud van een pagina is" : `de inhoud van ${tooLarge} pagina's is`} groter dan ${MAX_STREAM_BYTES / 1024 / 1024} MB`);
       if (Object.keys(changed).length === 0) return null;
-      await writeFile(change, JSON.stringify({ version: 2, parameters: { decodelevel: "generalized" }, qpdf: [objects.header, changed] }));
     } finally {
       objects.close();
     }
-    // qpdf ends with 3 on a warning, and still writes the file.
-    const put = await bounds.run("qpdf", [pdf, `--update-from-json=${change}`, copy], timeoutMs);
-    if (put.stopped !== null || !existsSync(copy)) return noCopy(why(put));
+    const put = await copyWithStreams(pdf, objects.header, changed, "content", copy, bounds, timeoutMs);
+    if (!put.made) return noCopy(qpdfFailedNl(put.ran));
     return { path: copy, removed };
   } finally {
-    for (const name of await readdir(bounds.scratch)) if (name.startsWith("content")) await rm(join(bounds.scratch, name), { force: true });
+    await removeUnpacked("content", bounds);
   }
 }

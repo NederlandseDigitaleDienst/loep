@@ -34,7 +34,28 @@
       "origin": "https://wrapi-eu.readspeaker.com",
       "path": "/v1/",
       "query": { "cat": "Summary" },
-      "reasonNl": "De voorleesspeler maakt hiermee een eenvoudige versie van de tekst van de pagina. Het verzoek stuurt die tekst mee en krijgt de eenvoudige tekst terug; er wordt niets op de site of bij de dienst vastgelegd."
+      "publicOnly": true,
+      "reasonNl": "De voorleesspeler van ReadSpeaker vraagt hiermee een eenvoudige versie van de tekst van de pagina. Het verzoek stuurt die tekst naar ReadSpeaker, niet naar de site, en krijgt de eenvoudige tekst terug. Of de dienst de tekst bewaart of aan een andere partij doorgeeft, is niet bekend."
+    },
+    {
+      "id": "readspeaker-listen",
+      "method": "POST",
+      "origin": "https://app-eu.readspeaker.com",
+      "path": "/cgi-bin/rsent",
+      "body": { "has": ["customerid"], "without": ["save"] },
+      "publicOnly": true,
+      "reasonNl": "De voorleesspeler van ReadSpeaker vraagt hiermee het geluid op van de tekst die hij gaat voorlezen. Het verzoek stuurt de tekst, het adres van de pagina en het klantnummer van de site naar ReadSpeaker, niet naar de site. Volgens ReadSpeaker zelf blijft de tekst alleen tijdelijk bewaard en het geluid hooguit ongeveer een dag. ReadSpeaker telt elke druk op de knop, met het adres van de pagina, en gebruikt die telling voor de facturering; drukken van loep kunnen daarin meetellen."
+    },
+    {
+      "id": "iprox-mediawidget",
+      "method": "POST",
+      "origin": "site",
+      "path": "/aspx/read.aspx",
+      "form": {
+        "exact": { "method": "retrieve", "AppIdt": "00004600", "xdl": "MediaWidgetManager", "xsl": "MediaWidgetManager" },
+        "free": { "ids": "numbers", "dynamic": "flag", "cookieSafe": "flag", "width": "size", "height": "size" }
+      },
+      "reasonNl": "Een site die op IPROX draait, vraagt hiermee aan zichzelf de speler op van een video of een ander ingesloten onderdeel op de pagina. Het verzoek stuurt alleen de nummers van die onderdelen, hun breedte en hoogte en of cookies zijn toegestaan. De naam, de code van de site en het antwoord wijzen op alleen opvragen; of de server iets vastlegt, is van buiten niet te zien."
     },
     {
       "id": "google-waa-integrity",

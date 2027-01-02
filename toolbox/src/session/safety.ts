@@ -2,7 +2,7 @@ import { createWriteStream, existsSync, readFileSync } from "node:fs";
 import { noteTimelineWait, timelineBound } from "../lib/timeline.ts";
 import { join } from "node:path";
 import type { BrowserContext, CDPSession, Frame, Page, Request, Route } from "playwright";
-import { answeredByCloudflare, bodyOf, environmentFollow, environmentReadOf, fulfillAnswer, opensNoConnection, markRefused, PAUSE_IN_PAGE_SECONDS, passOn, proceed, sendOrReplay, setTestEnvironment } from "../browser/session.ts";
+import { answeredByCloudflare, bodyOf, environmentFollow, environmentReadOf, fixedReadOf, fulfillAnswer, opensNoConnection, markRefused, PAUSE_IN_PAGE_SECONDS, passOn, proceed, sendOrReplay, setReadSite, setTestEnvironment } from "../browser/session.ts";
 import { pictureTurn } from "../browser/pictures.ts";
 import { LOCAL_ONLY_ENV, REFUSED_HEADER, REFUSED_STATUS, requireBoundary, shieldedFetch, shieldOf } from "../browser/boundary.ts";
 import { REFUSED_ANSWER } from "../browser/onward.ts";
@@ -14,7 +14,7 @@ import { maskFile, shieldForRun } from "../lib/secrets.ts";
 import { isChallenge } from "../lib/challenge.ts";
 import { excludedBy, notFoundProbes, privateFromPublicSite, scopeHost, scopeHostOf, scopePrefix, siteOrigins, WEB_SCHEMES } from "../lib/origins.ts";
 import { declaredWithLogin, IDLE_SESSION_FILE, LOGIN_SESSION_FILE, loginCookieHeader, logsOut, siteOriginsOfRun } from "../lib/login.ts";
-import { fixedReadFor, onFixedOrigin, onReadOrigin, pathOf, readDecision, readRuleFor, type ReadRequest } from "../lib/reads.ts";
+import { fixedReadRefusalNl, onFixedOrigin, onReadOrigin, pathOf, readDecision, readRuleFor, type ReadRequest } from "../lib/reads.ts";
 import { searchServicesOf, type SearchServiceId } from "../lib/searchbody.ts";
 import { SEARCH_FALLBACK, SEARCH_NONE } from "../lib/searchterm.ts";
 import { searchTermForRun, searchTermsForRun } from "../lib/sitemodel.ts";
@@ -159,6 +159,9 @@ export type SentRequest = Pick<Request, "url" | "method" | "headers" | "postData
 
 /** Whether a run has a login: then the page can hold a token the site gave it after the login, which is in no register. */
 const hasLogin = (runDir: string): boolean => existsSync(join(runDir, LOGIN_SESSION_FILE)) || existsSync(join(runDir, IDLE_SESSION_FILE));
+
+/** Whether a run has a login or any other secret: then no fixed read that takes the text of the page along goes out (`FixedRead.publicOnly`). */
+export const runHasSecrets = (runDir: string): boolean => hasLogin(runDir) || shieldForRun(runDir) !== null;
 
 /**
  * Why a request to a host outside the run may not go, or null when it may: it carries an `authorization` header, or
@@ -442,7 +445,7 @@ const readsOutside = (scope: Scope, url: string): boolean =>
  * that the run was given at inventory: writes and socket messages to it pass, and each is
  * recorded too. The other is a read request of a checked site model: the method, origin and
  * path a rule covers (see `readMatches`), also on a host outside the scope, recorded as a read, and so is a POST a fixed
- * read rule of loep covers (see `fixedReadFor`) unless the scope is strict or it is a navigation. Cloudflare's check
+ * read rule of loep covers (see `fixedReadOf`) unless the scope is strict or it is a navigation. Cloudflare's check
  * whether the browser is a robot passes as well, because Cloudflare answers it and the site never
  * gets it (see `isChallenge`); what would otherwise have been refused is recorded. An origin of
  * the site that blocked the run (see `Blockade`) is asked nothing at all; what the site answers
@@ -500,6 +503,7 @@ export async function guardContext(context: BrowserContext, scope: Scope, guard:
   const loggingOut = (url: string): boolean => logsOut(url) && !(runDir !== undefined && shieldForRun(runDir)?.touchesGuarded(url));
   // A redirect that would carry a secret of the run off the site is asked against the scope of the session, and noted with the rest (#891).
   noteSecretRedirects(context, scope, guard);
+  setReadSite(context, scope);
   await context.route("**/*", timelineBound(async (route: Route) => {
     const request = route.request();
     await secretRedirectsWatched(request);
@@ -558,16 +562,21 @@ export async function guardContext(context: BrowserContext, scope: Scope, guard:
       // A fixed read rule of loep: an embedded player fetching what it shows. Recorded as a read, never counted as sending; a strict scope keeps it out.
       // A navigation, such as a form posting to that address, is no fetch of a player and is never covered.
       // Only a fixed read to the site itself goes without asking whether it carries a secret of the run: a window of another party is in the scope, but is that other party.
-      const fixed = scope.strict || request.isNavigationRequest() ? null : fixedReadFor(method, url, request.headers());
+      const fixed = scope.strict ? null : fixedReadOf(context, request);
       if (fixed) {
+        const other = fixedReadRefusalNl(fixed, { method, url, body: bodyOf(request) }, runDir !== undefined && runHasSecrets(runDir));
+        if (other) {
+          guard.blocked.push({ at: new Date().toISOString(), kind: "method", method, url: url.slice(0, MAX_URL), resourceType: type, reasonNl: other });
+          return refuse();
+        }
         const leaves = onSite(scope, url) ? null : await secretLeavesRunNl(context, { hosts: scope.hosts, runDir }, request);
         if (leaves) {
           guard.blocked.push({ at: new Date().toISOString(), kind: "scope", method, url: url.slice(0, MAX_URL), resourceType: type, reasonNl: leaves });
           return refuse();
         }
         (guard.reads ??= []).push({ at: new Date().toISOString(), method, url: url.slice(0, MAX_URL), rule: fixed.id, fixed: true });
-        // Repeated only to the address of the same rule; followed only inside the scope or on the origin of the rule.
-        return passOn(route, context, keepsSecrets((target) => fixedReadFor(method, target)?.id === fixed.id), keepsSecrets((target) => inScope(scope, target) || onFixedOrigin(fixed, target))).then(() => undefined);
+        // Repeated only to the address of the same rule. Followed where a GET of the page itself may go: ReadSpeaker sends the browser on to the server that made the sound.
+        return passOn(route, context, keepsSecrets((target) => fixedReadOf(context, request, target)?.id === fixed.id), keepsSecrets((target) => inScope(scope, target) || onFixedOrigin(fixed, target) || readsOutside(scope, target))).then(() => undefined);
       }
       const body = bodyOf(request);
       const read = readDecision(reads, method, url, request.headers(), body);

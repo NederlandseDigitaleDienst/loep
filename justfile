@@ -97,7 +97,7 @@ test *flags:
 
 # Draai het i-de van n delen van de unittests, verdeeld op gemeten duur (toolbox/test/durations.json), zoals de volledige controle op GitHub doet
 test-shard i n:
-    cd {{toolbox}} && node --test $(node scripts/test-shard.ts {{i}} {{n}})
+    cd {{toolbox}} && node scripts/run-tests.ts $(node scripts/test-shard.ts {{i}} {{n}})
 
 # Bewust zonder --test-force-exit: die vlag verbergt een fout die na de laatste test valt en een handle die blijft openstaan. Dan is het voorstel groen en hangt of faalt hetzelfde bestand in de queue, waar de delen zonder die vlag draaien
 
@@ -243,6 +243,10 @@ testsite *args:
 # Serveer de testsite met lastige pagina's: een kant die fout lijkt en goed is, en dezelfde pagina's echt fout (poorten 4720, 4721 en 4722)
 testsite-lastig *args:
     node {{toolbox}}/fixtures/lastig/serve.ts {{args}}
+
+# Serveer de testsite met een lange pdf: een jaarverslag waarin alles klopt en een waarin beelden en tekst zonder tag staan (poorten 4730 en 4731)
+testsite-pdf *args:
+    node {{toolbox}}/fixtures/pdf/serve.ts {{args}}
 
 # Toets zonder taalmodel op die pagina's: per geval of het dossier de feiten bevat waarop goed en fout uit elkaar te houden zijn (toolbox/fixtures/lastig/evidence.ts). Faalt als een feit ontbreekt dat er hoort te zijn, en als een bekend gat dicht blijkt. Met --out <map>, --variant clean of defect, --runs <map> om bestaande runs opnieuw te lezen
 lastig-check *flags:

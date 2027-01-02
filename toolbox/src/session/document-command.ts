@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Bounds } from "../instruments/documents/bounds.ts";
 import { renderPage } from "../instruments/documents/pdf.ts";
 import { readJson } from "../lib/canonical.ts";
-import { charsetNoteNl, KIND_NAME_NL, loadDocuments, originalPath, type DocumentData, type SampleDocument } from "../lib/documents.ts";
+import { charsetNoteNl, KIND_NAME_NL, loadDocuments, originalPath, pagesToLookAt, type DocumentData, type SampleDocument } from "../lib/documents.ts";
 import { UsageError, type Options, type Outcome } from "./commands.ts";
 import type { Images } from "./observations.ts";
 
@@ -106,11 +106,12 @@ export async function documentOutcome(runDir: string, args: string[], options: O
     } else imageNote = facts.plain ? "geen beeld: platte tekst heeft geen opmaak om te tekenen" : NO_OFFICE_PICTURE;
     const pageFacts = {
       headings: facts.headings.filter((entry) => entry.page === page),
-      images: facts.images.filter((entry) => entry.page === page),
+      images: facts.images.filter((entry) => entry.page === page || entry.alsoOn?.includes(page)),
       tables: facts.tables.filter((entry) => entry.page === page),
       links: facts.links.filter((entry) => entry.page === page),
       fields: facts.fields.filter((entry) => entry.page === page),
       ...(facts.pdf ? { text: facts.pdf.pageText.find((entry) => entry.page === page) ?? null } : {}),
+      ...(facts.pdf?.tagged ? { withoutTag: facts.pdf.content ? (facts.pdf.content.untagged.find((entry) => entry.page === page) ?? (facts.pdf.content.untagged.length < facts.pdf.content.total.pages ? "deze pagina staat niet in de lijst, die bij een grens stopt" : "niets")) : "niet gemeten" } : {}),
       ...(facts.office?.slides ? { slide: facts.office.slides.find((entry) => entry.slide === page) ?? null } : {}),
       ...(facts.office?.sheets ? { sheet: facts.office.sheets[page - 1] ?? null } : {}),
     };
@@ -154,12 +155,13 @@ export async function documentOutcome(runDir: string, args: string[], options: O
             bookmarks: facts.pdf.bookmarks.count,
             scanPages: facts.pdf.scanPages,
             encryption: facts.pdf.encryption,
+            ...(facts.pdf.tagged ? { withoutTag: facts.pdf.content ? { ...facts.pdf.content.total, text: first(facts.pdf.content.untagged.filter((page) => page.text).map((page) => `pagina ${page.page}: ${page.text!.slice(0, 100)}`), 10) } : "niet gemeten" } : {}),
             order: first(facts.pdf.pageText.filter((page) => page.order !== null && page.order !== "gelijk").map((page) => `pagina ${page.page}: ${page.order}`), 10),
             partsWithOwnLanguage: first(facts.pdf.languageParts, 8),
           }
         : {}),
       headings: first(facts.headings.map((heading) => `${heading.level > 0 ? `H${heading.level}` : "H"}${heading.page !== null ? ` p${heading.page}` : ""}: ${heading.text.slice(0, 80)}`), 40),
-      images: { total: facts.images.length, withoutAlternative: first(facts.images.filter((image) => !image.alt && !image.decorative).map((image) => `${image.page !== null ? `${unit} ${image.page}: ` : ""}${image.context}`), 15), alternatives: first(facts.images.filter((image) => image.alt).map((image) => image.alt!.slice(0, 100)), 15) },
+      images: { total: facts.pdf?.counts.images ?? facts.images.length, ...(facts.pdf ? { markedDecorative: facts.pdf.counts.imagesDecorative ?? 0, pagesToLookAt: first(pagesToLookAt(facts), 40) } : {}), withoutAlternative: first(facts.images.filter((image) => !image.alt && !image.decorative).map((image) => `${image.page !== null ? `${unit} ${image.page}: ` : ""}${image.context}${image.alternativeElsewhere ? `; dezelfde afbeelding heeft op pagina ${image.alternativeElsewhere.page} het alternatief "${image.alternativeElsewhere.alt.slice(0, 100)}"` : ""}`), 15), alternatives: first(facts.images.filter((image) => image.alt).map((image) => image.alt!.slice(0, 100)), 15) },
       tables: first(facts.tables.map((table) => `${table.page !== null ? `${unit} ${table.page}: ` : ""}${table.rows ?? "?"} rijen, ${table.hasHeader ? `${table.headerCells} kopcellen` : "geen kopcellen"}; eerste rij: ${table.firstRow.join(" | ").slice(0, 100)}`), 15),
       links: first(facts.links.map((link) => `${link.text || "(geen tekst)"}${link.href ? ` -> ${link.href.slice(0, 80)}` : ""}`), 25),
       ...(facts.fields.length > 0 ? { fields: first(facts.fields.map((field) => `${field.type} ${field.id}: ${field.name ?? "(geen naam)"}`), 25) } : {}),
