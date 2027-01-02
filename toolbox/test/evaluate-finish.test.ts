@@ -72,6 +72,13 @@ const sessionFile = (session: string, extensions = 0): void =>
     limits: { maxCommands: 80 + 40 * extensions, maxMinutes: 30 + 15 * extensions, maxSessions: 4 },
     ...(extensions > 0 ? { extensions: Array.from({ length: extensions }, () => ({ at: "2026-01-01T10:10:00.000Z", reasonNl: "De tweede pagina is nog niet vergroot bekeken.", commands: 40, minutes: 15, usedCommands: 70, usedMinutes: 9 })) } : {}),
   });
+/** The ruling on the one document of the sample, under a criterion that takes documents into account. */
+const onDocument = (id: string, session: string): Pick<Verdict, "documentRulings"> => {
+  if (id !== CRITERIA.person) return {};
+  const look = `${session}-${String(++made).padStart(4, "0")}`;
+  write(join("observations", session, `${look.slice(-4)}.json`), { id: look, command: "document", args: ["D01"], error: null, state: null, target: null, page: null, result: {} });
+  return { documentRulings: [{ document: "D01", ruling: "noIssue", reasonNl: "Een pagina met tekst en zonder afbeeldingen.", evidence: [look] }] };
+};
 const digits = (id: string): string => id.replaceAll(".", "");
 const task = async (id: string): Promise<InstrumentTask> => (await loadInstrumentIndex(run)).tasks.find((entry) => entry.criterion === id)!;
 const seen = (evidence: string[], ruling: "noIssue" | "open" | "finding" = "noIssue", finding?: string): Verdict["observations"][number] => ({ checkedNl: "De pagina's van de steekproef", howNl: "Bekeken en gemeten in de sessie", observedNl: "Wat er op de pagina staat, zoals gemeten", evidence, ruling, ...(finding ? { finding } : {}) });
@@ -105,8 +112,8 @@ test("evaluate on a run with a finishing round: its verdict is the outcome, what
   const written = await instrumentTasks(run, { only });
   for (const walk of (await loadInstrumentIndex(run)).walks) await skip(run, { pageType: walk.pageType }, "Voor deze test is geen rondgang nodig.");
   assert.equal(written.judges, 4);
-  // The budget in the index is the computed one: 1.4.4 and 1.4.5 each had a judge at its limit in an earlier run and get half more than the floor.
-  assert.deepEqual([(await task(CRITERIA.finishedFail)).judge.maxCommands, (await task(CRITERIA.person)).judge.maxCommands], [120, 120]);
+  // The budget in the index is the computed one: 1.4.4 and 1.4.5 each had a judge at its limit in an earlier run and get half more than the floor. The one document adds a command.
+  assert.deepEqual([(await task(CRITERIA.finishedFail)).judge.maxCommands, (await task(CRITERIA.person)).judge.maxCommands], [120, 121]);
   assert.equal((await task(CRITERIA.finishedPass)).judge.maxCommands, 80);
 
   const open: Record<string, string[]> = { [CRITERIA.finishedPass]: [SWEEP], [CRITERIA.finishedFail]: [BUDGET], [CRITERIA.person]: [PERSON] };
@@ -114,7 +121,7 @@ test("evaluate on a run with a finishing round: its verdict is the outcome, what
     const session = `b-${digits(id)}`;
     // A point about the budget is accepted from a session that extended twice.
     sessionFile(session, points.includes(BUDGET) ? 2 : 0);
-    write(join("verdicts", id, "oordeel.json"), { criterion: id, outcome: "cantTell", rule: ruleFor(id, "cantTell"), summaryNl: "Er is geen afwijking gezien, maar niet alles is vastgesteld.", observations: [seen([observe(session, "look")], "open")], findings: [], missingNl: points } satisfies Verdict);
+    write(join("verdicts", id, "oordeel.json"), { criterion: id, outcome: "cantTell", rule: ruleFor(id, "cantTell"), summaryNl: "Er is geen afwijking gezien, maar niet alles is vastgesteld.", observations: [seen([observe(session, "look")], "open")], findings: [], missingNl: points, ...onDocument(id, session) } satisfies Verdict);
     await valid(id, "judge");
   }
   sessionFile(`b-${digits(CRITERIA.verified)}`);
@@ -126,7 +133,7 @@ test("evaluate on a run with a finishing round: its verdict is the outcome, what
     const session = `v-${digits(id)}`;
     sessionFile(session, points.includes(BUDGET) ? 2 : 0);
     const look = observe(session, "look");
-    write(join("verdicts", id, "final.json"), { criterion: id, outcome: "cantTell", rule: ruleFor(id, "cantTell"), summaryNl: "Ook bij de controle is niet alles vastgesteld.", observations: [seen([look], "open")], findings: [], missingNl: points, verification: { judgeOutcome: "cantTell", findings: [], attackNl: "Geprobeerd het open punt te beslechten met een tweede blik op de eerste pagina.", attackEvidence: [look] } } satisfies Verdict);
+    write(join("verdicts", id, "final.json"), { criterion: id, outcome: "cantTell", rule: ruleFor(id, "cantTell"), summaryNl: "Ook bij de controle is niet alles vastgesteld.", observations: [seen([look], "open")], findings: [], missingNl: points, ...onDocument(id, session), verification: { judgeOutcome: "cantTell", findings: [], attackNl: "Geprobeerd het open punt te beslechten met een tweede blik op de eerste pagina.", attackEvidence: [look] } } satisfies Verdict);
     await valid(id, "final");
   }
   sessionFile(`v-${digits(CRITERIA.verified)}`);
