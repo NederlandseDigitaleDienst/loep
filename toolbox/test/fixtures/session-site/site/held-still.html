@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="nl">
+<head><meta charset="utf-8"><title>Kapt af aan de rand - Testsite sessie</title>
+<style>
+  html { overflow-y: scroll; }
+  body { margin: 0; font: 16px/1.4 sans-serif; overflow-x: hidden; }
+  .lane { display: flex; gap: 12px; width: max-content; }
+  .step { width: 290px; }
+  .lane.second { transform: translateX(-302px); }
+</style></head>
+<body>
+<h1>Stappen</h1>
+<!-- The lane is wider than the window and the body cuts it off. With ?buttons a visitor leafs through it. -->
+<div class="lane" id="lane">
+  <section class="step" id="one"><h2>Stap 1</h2><p>Tekst van de eerste stap.</p></section>
+  <section class="step" id="two"><h2>Stap 2</h2><p id="late">Tekst van de tweede stap.</p></section>
+  <section class="step" id="three"><h2>Stap 3</h2><p>Tekst van de derde stap.</p></section>
+</div>
+<form>
+  <fieldset><legend>Wat vindt u van deze pagina?</legend>
+    <label><input type="radio" name="rating" value="1" id="star1" required> 1 ster</label>
+    <label><input type="radio" name="rating" value="2" id="star2" required> 2 sterren</label>
+  </fieldset>
+  <label>Naam <input id="marked" name="name" required aria-invalid="true"></label>
+  <label>Code <input id="own" name="code"></label>
+</form>
+<script>
+document.getElementById("own").setCustomValidity("Deze code kennen wij niet.");
+if (location.search === "?buttons") {
+  const next = Object.assign(document.createElement("button"), { type: "button", textContent: "Volgende stap" });
+  next.addEventListener("click", () => document.getElementById("lane").classList.add("second"));
+  document.querySelector("h1").after(next);
+}
+</script>
+</body>
+</html>

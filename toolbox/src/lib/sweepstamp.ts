@@ -70,8 +70,12 @@ import type { Blocker, Postcondition } from "./sitemodel.ts";
  * and what is said by itself also names a live region that comes into the page with its text (`spokenByItself.revealed`, 4.1.3).
  * 29: focus is also measured where CSS draws something outside the element or its label (`indicatorOn` ends in `::before` or
  * `::after`), such as the square left of the label of a checkbox, and the picture of a checkbox shows that square (2.4.7).
+ * 30: a page that holds its content still (`overflow-x` hidden or clip) no longer counts as one that scrolls sideways; what stands
+ * past its edge is in `cutOffPastEdge` (1.4.10, 1.4.4, 1.4.12). A ring or a line that focus draws counts as the indicator, also when
+ * the surface of the element changes with it (1.4.11), and a control that only the browser calls invalid says so (`invalidBy`, 3.3.1).
+ * 31: 29 and 30 together. Each was first measured alone, under its own number.
  */
-export const SWEEP_STAMP_VERSION = 29;
+export const SWEEP_STAMP_VERSION = 31;
 
 /**
  * How the content of a page is read for its stamp. Raise when that changes: an older hash can then never match,

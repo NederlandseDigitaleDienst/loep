@@ -232,6 +232,8 @@ export interface TextSpacingResult {
   clippedBefore: number;
   newlyClipped: { path: string[] }[];
   horizontalScrollAfter: boolean;
+  /** What stands past the edge of a page that holds its content still, with the wider spacing. */
+  cutOffPastEdgeAfter?: { tag: string; text: string; path: string[] }[];
 }
 
 /**
@@ -260,7 +262,7 @@ export async function spacingEffect(page: Page, clippedBefore: { path: string[] 
   // Not a fixed pause: a menu that rearranges itself when its text gets wider was finished in one
   // measurement and not in the next (#586). The layout must have come to rest first.
   await waitForStableLayout(page);
-  const after = await call<{ clipped: { path: string[] }[]; horizontalScroll: boolean }>(page, "overflowReport");
+  const after = await call<{ clipped: { path: string[] }[]; horizontalScroll: boolean; cutOffPastEdge?: { tag: string; text: string; path: string[] }[] }>(page, "overflowReport");
   const already = new Set(clippedBefore.map((item) => item.path.join(" >>> ")));
   await wholePageScreenshot(page, { path: screenshotPath });
   return {
@@ -271,6 +273,7 @@ export async function spacingEffect(page: Page, clippedBefore: { path: string[] 
     clippedBefore: clippedBefore.length,
     newlyClipped: after.clipped.filter((item) => !already.has(item.path.join(" >>> "))),
     horizontalScrollAfter: after.horizontalScroll,
+    ...(after.cutOffPastEdge ? { cutOffPastEdgeAfter: after.cutOffPastEdge } : {}),
   };
 }
 

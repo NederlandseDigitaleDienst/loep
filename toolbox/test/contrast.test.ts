@@ -57,7 +57,7 @@ test("a focus ring is found even when a larger faint tint changes too", async ()
   const without = image(40, 20, () => [255, 255, 255]);
   // With focus: the whole box gets a faint tint, and a two-pixel dark ring is drawn around it.
   const withFocus = image(40, 20, (x, y) => (x < 2 || y < 2 || x >= 38 || y >= 18 ? [0, 60, 150] : [240, 244, 250]));
-  const result = focusIndicator(withFocus, without, 10)!;
+  const result = focusIndicator(withFocus, without, { noise: 10 })!;
   assert.deepEqual(result.indicator, [0, 60, 150]);
   assert.ok(result.ratio! >= 3);
   assert.equal(focusIndicator(without, without)!.ratio, null);

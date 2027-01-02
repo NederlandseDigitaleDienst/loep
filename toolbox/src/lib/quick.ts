@@ -67,6 +67,8 @@ export interface RulesResult {
 /** What `session reflow` and `session zoom` answer. */
 export interface LayoutAnswer {
   horizontalScroll?: boolean;
+  /** The page holds its content still and cuts off what stands past the edge. */
+  cutsOff?: boolean;
   offenders?: number;
   first?: string[];
   image?: string;
@@ -265,7 +267,7 @@ const GROUND_ORDER: QuickSignal["ground"][] = ["engines-agree", "probe", "engine
 export const engineName = (implementation: string): string => (implementation === "accessibility-checker-engine" ? "ibm" : implementation);
 
 /** Whether a layout probe saw content fall outside the window. */
-export const lossSeen = (answer: Pick<LayoutAnswer, "horizontalScroll" | "offenders"> | null | undefined): boolean => Boolean(answer && (answer.horizontalScroll || (answer.offenders ?? 0) > 0));
+export const lossSeen = (answer: Pick<LayoutAnswer, "horizontalScroll" | "cutsOff" | "offenders"> | null | undefined): boolean => Boolean(answer && (answer.horizontalScroll || answer.cutsOff || (answer.offenders ?? 0) > 0));
 
 const plural = (count: number, one: string, more: string): string => `${count} ${count === 1 ? one : more}`;
 
@@ -616,7 +618,7 @@ export interface QuickComparison {
   strict: boolean;
 }
 
-const layoutLoss = (answer: LayoutAnswer | null): number => (answer ? (answer.offenders ?? 0) + (answer.horizontalScroll ? 1 : 0) : 0);
+const layoutLoss = (answer: LayoutAnswer | null): number => (answer ? (answer.offenders ?? 0) + (answer.horizontalScroll || answer.cutsOff ? 1 : 0) : 0);
 
 /**
  * Hold a measurement against an earlier one of the same pages. A place more under a rule on a page

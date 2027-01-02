@@ -1,4 +1,5 @@
 import type { Page } from "playwright";
+import { invalidByBrowser } from "../../browser/call.ts";
 import type { MethodFailure, MethodResult } from "../methods.ts";
 import { commonJsBundle, ensureHelpers, inCapsule, packageSource } from "./capsule.ts";
 import { idOf, knownError, runMethod, sortRan, type BrowserVersions } from "./registry.ts";
@@ -26,12 +27,14 @@ async function chromiumName(page: Page, where: string): Promise<NameAnswer> {
     const { nodes } = await cdp.send("Accessibility.getPartialAXTree", { objectId: result.objectId, fetchRelatives: false });
     const node = nodes[0];
     if (!node) throw new Error("de browser gaf geen toegankelijkheidsinformatie voor dit element");
+    const properties: Record<string, unknown> = Object.fromEntries((node.properties ?? []).map((property) => [property.name, property.value.value]));
+    if (properties["invalid"] === "true" && (await invalidByBrowser(cdp, result.objectId))) properties["invalidBy"] = "browser";
     return {
       role: (node.role?.value as string | undefined) ?? null,
       name: squash(node.name?.value as string | undefined),
       description: (node.description?.value as string | undefined) ?? null,
       ...(node.ignored ? { ignored: true } : {}),
-      properties: Object.fromEntries((node.properties ?? []).map((property) => [property.name, property.value.value])),
+      properties,
     };
   } finally {
     await cdp.detach().catch(() => undefined);

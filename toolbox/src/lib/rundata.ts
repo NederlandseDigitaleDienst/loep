@@ -274,6 +274,8 @@ export interface OverflowProbe {
   viewportWidth: number;
   /** What there is to read, see or operate past the right edge, at most five. Absent when the page does not scroll sideways, and in older runs. */
   pastEdge?: Pick<Element, "tag" | "text" | "path">[];
+  /** The same for a page that holds its content still (`overflow-x` hidden or clip): a visitor cannot scroll there, so `horizontalScroll` is false. */
+  cutOffPastEdge?: Pick<Element, "tag" | "text" | "path">[];
   /** The page is wider than the window, with nothing to read, see or operate past its edge: `horizontalScroll` is false. */
   scrollsToNothing?: true;
   /** `overflowContainer` is the nearest ancestor that clips or scrolls sideways; null when none does, absent in older runs. */
@@ -308,7 +310,7 @@ export interface PageData {
   reflow: OverflowProbe;
   zoom200: OverflowProbe;
   portrait: OverflowProbe;
-  textspacing: { shadowRootsStyled: number; clippedBefore: number; newlyClipped: Element[]; horizontalScrollAfter: boolean; textWithoutSpacing?: Element[]; textWithoutSpacingCount?: number; /** Controls that came and went with the wider spacing, and what a button that came showed. Absent in older runs. */ controls?: SpacingControls };
+  textspacing: { shadowRootsStyled: number; clippedBefore: number; newlyClipped: Element[]; horizontalScrollAfter: boolean; /** What stands past the edge of a page that holds its content still. */ cutOffPastEdgeAfter?: Pick<Element, "tag" | "text" | "path">[]; textWithoutSpacing?: Element[]; textWithoutSpacingCount?: number; /** Controls that came and went with the wider spacing, and what a button that came showed. Absent in older runs. */ controls?: SpacingControls };
   /** Only the text larger: the default font size doubled in the default window, against the page at the default size and next to 200% zoom (1.4.4). Absent in older runs. */
   textScaling?: TextScaling | { failedNl: string };
   /** Headings, images and blocks of text in the default window. Absent in older runs. */
