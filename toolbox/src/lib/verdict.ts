@@ -1,3 +1,4 @@
+import { PAGES_AT_ONCE, PAGES_PER_RUN, pagesOfOption, shareOut } from "./documents.ts";
 import { asksForTheRest, onlyOnExempt, type ExemptDocuments } from "./exemption.ts";
 import { aboutPlace, observationContradictions, type Contradiction, type DossierContradiction } from "./contradictions.ts";
 import { DISPUTED_PICTURE } from "./picture-dispute.ts";
@@ -2025,7 +2026,7 @@ export function validateCandidates(input: unknown, context: CandidateContext): s
  * a rule changes, so a refusal can say that the verdict was accepted under an earlier one. `evaluate` applies
  * the rules again whatever the stamp says, so a version that was not raised lets nothing through.
  */
-export const VERDICT_RULES_VERSION = 7;
+export const VERDICT_RULES_VERSION = 8;
 
 /** Every observation id a verdict leans on, sorted: what a stamp binds the verdict to. */
 export function citedObservations(verdict: Verdict, observations: { has(ref: string): boolean }): string[] {
@@ -2041,6 +2042,46 @@ export function citedObservations(verdict: Verdict, observations: { has(ref: str
     ...(verdict.attempts ?? []).flatMap((attempt) => attempt.evidence ?? []),
   ];
   return [...new Set(refs.filter((ref) => observations.has(ref)))].sort();
+}
+
+/** What the dossier says of the pages of one document: the lists a criterion has to go through. */
+type DocumentPages = { document?: unknown; pagesToLookAt?: { shown?: { page?: unknown }[] }; pagesToCompare?: { shown?: { page?: unknown }[] } };
+
+/** The pages of the documents an agent has to see before a criterion passes, by label. Empty without a pdf, and for a criterion without such a list. */
+export function documentPagesToSee(evidence: Record<string, unknown>): Map<string, number[]> {
+  const rows = (evidence.documents as { documents?: DocumentPages[] } | undefined)?.documents;
+  const lists = (Array.isArray(rows) ? rows : []).flatMap((row): [string, number[]][] => {
+    const list = row.pagesToCompare ?? row.pagesToLookAt;
+    const pages = (Array.isArray(list?.shown) ? list.shown : []).map((entry) => entry.page).filter((page): page is number => typeof page === "number");
+    return typeof row.document === "string" && pages.length > 0 ? [[row.document, pages]] : [];
+  });
+  const most = shareOut(lists.map(([, pages]) => pages.length), PAGES_PER_RUN);
+  return new Map(lists.map(([label, pages], index) => [label, pages.slice(0, most[index]!)]));
+}
+
+/**
+ * A pass on a document rests on its pages, not on counts of its tags. A judge passed a report of tens of pages on the
+ * number of its headings and a look at the first page, with the signs of trouble in the same dossier. So the check
+ * counts which pages from the list were opened, in any round of this criterion.
+ */
+export function documentPageProblems(verdict: Verdict, evidence: Record<string, unknown>, records: ReadonlyMap<string, PlacedRecordLike & { error?: string | null; options?: unknown }>, session: string): string[] {
+  if (verdict.outcome !== "passed" && verdict.outcome !== "inapplicable") return [];
+  const toSee = documentPagesToSee(evidence);
+  if (toSee.size === 0) return [];
+  const own = new RegExp(`^[bva]-${verdict.criterion.replaceAll(".", "")}(?:-\\d+)?$`);
+  const seen = new Set<string>();
+  for (const [id, record] of records) {
+    const from = sessionOfObservation(id);
+    if (record.command !== "document" || record.error || (from !== session && !own.test(from))) continue;
+    const label = Array.isArray(record.args) ? record.args[0] : undefined;
+    for (const page of pagesOfOption((record.options as { page?: unknown } | null | undefined)?.page)) seen.add(`${String(label)} ${page}`);
+  }
+  return [...toSee].flatMap(([label, pages]) => {
+    const missed = pages.filter((page) => !seen.has(`${label} ${page}`)).sort((a, b) => a - b);
+    return missed.length === 0
+      ? []
+      : [`outcome "${verdict.outcome}": a document is judged on its pages, not on counts of its tags or on its first page. Of ${label} you did not open ${missed.length} of the ${pages.length} pages the dossier lists (${missed.slice(0, 20).join(", ")}${missed.length > 20 ? ", ..." : ""}). Open them with "document ${label} --page a-b", at most ${PAGES_AT_ONCE} at a time, and judge what you see; if that cannot be done, the outcome is "cantTell" with those pages in missingNl`];
+  });
 }
 
 /** What a check on where the focus stood needs of one observation record. */

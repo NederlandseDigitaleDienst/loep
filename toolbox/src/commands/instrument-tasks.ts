@@ -47,6 +47,8 @@ import {
   citedObservations,
   failedEngineRules,
   FINISH_FACTOR,
+  documentPageProblems,
+  documentPagesToSee,
   frameFocusProblems,
   notLoadedProblems,
   indexObservations,
@@ -95,6 +97,7 @@ import { sweepCandidates } from "../lib/sweep-candidates.ts";
 import { dossierCandidates } from "../lib/dossier-candidates.ts";
 import { makeWorkDir } from "../lib/workdir.ts";
 import { refuseUnderSeal } from "../lib/seal.ts";
+import { PAGES_AT_ONCE } from "../lib/documents.ts";
 import { siteHosts, siteLabel } from "../lib/origins.ts";
 import { sweepIncompleteNl } from "../lib/sweep-coverage.ts";
 import { stopSessions } from "../session/client.ts";
@@ -1520,7 +1523,7 @@ async function writeTasks(runDir: string, options: TaskOptions, previous: Instru
     // What a part of the dossier holds too much of to show in it, such as every row of the language of the blocks.
     for (const file of sideFilesOf(dossier)) await writeJson(join(runDir, file.path), file.content);
     const judgeSession = earlier?.judge.session ?? SESSION_BASE.judges(procedure.id);
-    const judgeLimits = judgeBudget(BUDGETS.judge, procedure.id, coverage.get(procedure.id)!, judgeCandidates.length);
+    const judgeLimits = judgeBudget(BUDGETS.judge, procedure.id, coverage.get(procedure.id)!, judgeCandidates.length, Math.ceil([...documentPagesToSee(dossier.evidence as Record<string, unknown>).values()].reduce((sum, pages) => sum + pages.length, 0) / PAGES_AT_ONCE));
     const judge: InstrumentTask["judge"] = { prompt: TASK_FILES.judges(procedure.id), output: join("verdicts", procedure.id, "oordeel.json"), candidates: join(dir, "kandidaten.json"), session: judgeSession, maxCommands: judgeLimits.commands, maxMinutes: judgeLimits.minutes, basisSha256, ...raisesOf(earlier?.judge) };
     await writeJson(join(runDir, judge.candidates), judgeCandidates);
     const shared = { ...base, id: criterion.id, title: criterion.titleNl, level: criterion.level, dossier: join(absoluteRun, dossierPath), dossierParts: dossierPartsNl(dossier), engineRules: engineRulesNl(dossier), gate: join(absoluteRun, "gate.json"), procedure: procedure.body };
@@ -2173,7 +2176,7 @@ async function ruleProblems(runDir: string, task: InstrumentTask, round: Round, 
   }
   problems.push(...decisionRuleProblems(verdict, procedureOfTask(runDir, part.prompt).procedureText), ...budgetPointProblems(runDir, verdict, part.session));
   // Read only once the verdict has its form: it walks the findings and what they cite.
-  if (problems.length === 0) problems.push(...frameFocusProblems(verdict, dossier.legend, observations.records), ...notLoadedProblems(verdict, dossier.legend, observations.records));
+  if (problems.length === 0) problems.push(...frameFocusProblems(verdict, dossier.legend, observations.records), ...notLoadedProblems(verdict, dossier.legend, observations.records), ...documentPageProblems(verdict, dossier.evidence, observations.records, part.session));
   return problems;
 }
 
