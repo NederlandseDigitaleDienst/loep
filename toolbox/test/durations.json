@@ -22,6 +22,7 @@
   "test/cli.test.ts": 19,
   "test/colouronly.test.ts": 19,
   "test/compare-findings.test.ts": 1,
+  "test/composed-parts.test.ts": 75,
   "test/confirmation-step.test.ts": 45,
   "test/content-snapshot.test.ts": 4,
   "test/contrast-retry.test.ts": 16,

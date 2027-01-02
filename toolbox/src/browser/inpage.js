@@ -1364,6 +1364,7 @@
       links,
       controls,
       clickables: clickables(),
+      series: seriesParts(),
       structure: structureCandidates(visibleHeadings),
       langParts,
       iframes,
@@ -4057,6 +4058,293 @@
     return section !== null && after && isComposedAncestor(section, root);
   }
 
+  /**
+   * How each piece of text and each picture was drawn at the last `markDrawn`: null when a visitor saw it, otherwise why
+   * not. Text that is hidden this way still stands in the text of the page (`textChunks`) and in the accessibility tree.
+   */
+  let drawnBefore = new Map();
+  /** A part of this many square pixels or less, of a picture or a line of text, is not seen. */
+  const DRAWN_MIN_AREA = 16;
+
+  /** The matrix of an element's own transform, its `rotate` property included. */
+  function ownMatrix(style) {
+    let matrix = new DOMMatrix();
+    const turn = style.rotate && style.rotate !== "none" ? /^(?:(x|y|z|[-\d.e]+ [-\d.e]+ [-\d.e]+) )?([-\d.e]+)deg$/.exec(style.rotate) : null;
+    if (turn) {
+      const axis = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }[turn[1] ?? "z"] ?? turn[1].split(" ").map(Number);
+      matrix = matrix.rotateAxisAngle(...axis, Number(turn[2]));
+    }
+    return style.transform === "none" ? matrix : matrix.multiply(new DOMMatrix(style.transform));
+  }
+
+  /** Whether the element shows its back: turned away, together with the 3D parts around it. */
+  function turnedAway(element) {
+    let matrix = ownMatrix(getComputedStyle(element));
+    for (let parent = composedParent(element); parent && getComputedStyle(parent).transformStyle === "preserve-3d"; parent = composedParent(parent)) matrix = ownMatrix(getComputedStyle(parent)).multiply(matrix);
+    return matrix.m33 < -0.01;
+  }
+
+  /** Why a visitor does not see what is drawn in `box` inside `element`; null when they do. `seen` keeps the answer per element for one reading. */
+  function undrawn(element, box, seen) {
+    let { left, top, right, bottom } = box;
+    const empty = () => right - left <= 1 || bottom - top <= 1 || (right - left) * (bottom - top) <= DRAWN_MIN_AREA;
+    if (empty()) return "afgekapt";
+    if (right + window.scrollX <= 0 || bottom + window.scrollY <= 0) return "buiten beeld";
+    // An absolute or fixed part is not cut off by a static box around it.
+    let held = null;
+    for (let node = element; node; node = composedParent(node)) {
+      let look = seen.get(node);
+      if (!look) {
+        const style = getComputedStyle(node);
+        look = {
+          position: style.position,
+          holds: style.position !== "static" || style.transform !== "none",
+          transparent: Number.parseFloat(style.opacity) < 0.05,
+          back: style.backfaceVisibility === "hidden" && turnedAway(node),
+          clips: node !== document.body && node !== document.documentElement && (style.overflowX !== "visible" || style.overflowY !== "visible") ? node.getBoundingClientRect() : null,
+          x: style.overflowX !== "visible",
+          y: style.overflowY !== "visible",
+        };
+        seen.set(node, look);
+      }
+      if (look.back) return "omgedraaid";
+      if (look.transparent) return "doorzichtig";
+      if (look.clips && (held === null || (held === "absolute" && look.holds))) {
+        if (look.x) [left, right] = [Math.max(left, look.clips.left), Math.min(right, look.clips.right)];
+        if (look.y) [top, bottom] = [Math.max(top, look.clips.top), Math.min(bottom, look.clips.bottom)];
+        if (empty()) return "afgekapt";
+      }
+      if (look.position === "fixed") held = "fixed";
+      else if (look.position === "absolute") held = "absolute";
+      else if (held === "absolute" && look.holds) held = null;
+    }
+    return null;
+  }
+
+  const PICTURE = "img,svg,canvas,video,[role=img]";
+
+  /** Every piece of text and every picture in the page, with why a visitor does not see it (null when they do). */
+  function drawnNow() {
+    const found = new Map();
+    const seen = new Map();
+    eachVisibleTextNode(document.body, (node) => {
+      const element = node.parentElement ?? node.parentNode?.host ?? null;
+      if (!element) return;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      found.set(node, undrawn(element, range.getBoundingClientRect(), seen));
+    });
+    for (const element of deepQueryAll(PICTURE)) {
+      if (closestComposed(composedParent(element), "svg")) continue;
+      found.set(element, element.checkVisibility({ visibilityProperty: true }) ? undrawn(element, element.getBoundingClientRect(), seen) : "verborgen");
+    }
+    return found;
+  }
+
+  /** Remember what a visitor sees now; `drawnSince` compares with it. Says whether the control at the selector chain is in view itself. */
+  function markDrawn(chain = null) {
+    const trigger = chain ? resolve(chain) : null;
+    drawnBefore = drawnNow();
+    return trigger === null || undrawn(trigger, trigger.getBoundingClientRect(), new Map()) === null;
+  }
+
+  /**
+   * What came into view since `markDrawn` although the text of the page stayed the same: a card that turned over, an
+   * answer that was cut off to no height, a layer that was transparent, a picture. Only what stood in the page before,
+   * and never the label of the trigger itself. `was` says how it was kept out of view.
+   */
+  function drawnSince(chain) {
+    const trigger = chain ? resolve(chain) : null;
+    const blocks = triggerBlocks(chain);
+    const found = [];
+    for (const [node, why] of drawnNow()) {
+      const was = drawnBefore.get(node);
+      if (why !== null || was === null || was === undefined) continue;
+      const element = node.nodeType === Node.TEXT_NODE ? (node.parentElement ?? node.parentNode?.host) : node;
+      if (trigger && isComposedAncestor(trigger, element)) continue;
+      const words = node.nodeType === Node.TEXT_NODE ? node.textContent.replace(/\s+/g, " ").trim() : `(afbeelding${element.getAttribute("alt") || element.getAttribute("aria-label") ? ` "${element.getAttribute("alt") || element.getAttribute("aria-label")}"` : ""})`;
+      found.push({ text: words, where: path(element).join(" >>> "), region: region(element), was, near: blocks.some((block) => isComposedAncestor(block, element)) });
+    }
+    return found.slice(0, 60);
+  }
+
+  /** The trigger as it stood before it was pressed, and the middle of where it stood in the page. */
+  let pressedTrigger = null;
+
+  function rememberTrigger(chain) {
+    const element = resolve(chain);
+    if (!element) return -1;
+    const rect = element.getBoundingClientRect();
+    pressedTrigger = { element, x: rect.x + rect.width / 2 + window.scrollX, y: rect.y + rect.height / 2 + window.scrollY };
+    return register(element);
+  }
+
+  /**
+   * The control that stands now where the trigger stood: the same element, or another one that took its place (the code
+   * drew it again, or a second button lies there). Null when there is none.
+   */
+  function triggerNow(chain) {
+    if (!pressedTrigger) return null;
+    const { element, x, y } = pressedTrigger;
+    const seen = (candidate) => candidate && candidate.isConnected && isVisible(candidate) && undrawn(candidate, candidate.getBoundingClientRect(), new Map()) === null;
+    if (seen(element)) return { same: true, ref: register(element) };
+    const again = resolve(chain);
+    if (again !== element && seen(again) && again.matches(CONTROL)) return { same: false, ref: register(again) };
+    let at = document.elementFromPoint(x - window.scrollX, y - window.scrollY);
+    while (at?.shadowRoot) {
+      const inner = at.shadowRoot.elementFromPoint(x - window.scrollX, y - window.scrollY);
+      if (!inner || inner === at) break;
+      at = inner;
+    }
+    const control = at ? closestComposed(at, CONTROL) : null;
+    return control && control !== element ? { same: false, ref: register(control) } : null;
+  }
+
+  const SERIES_CLASS = /(^|[-_])(carousel|carrousel|slider|slideshow|swiper|slick|splide|glide|flickity|embla|keen|owl|tns|diavoorstelling)([-_]|$)/i;
+  const SERIES_DESCRIPTION = /carr?ousel|slider|slideshow|diavoorstelling|diareeks/i;
+  const PREVIOUS_NAME = /^(ga naar |naar |toon |bekijk )?(de |het )?(vorige?|previous|prev)\b/i;
+  const NEXT_NAME = /^(ga naar |naar |toon |bekijk )?(de |het )?(volgende?|next)\b/i;
+  const DOT_NAME = /^((ga |spring )?naar |toon |bekijk |go to |show )?((de |het )?(dia|slide|item|kaart|foto|afbeelding|pagina|bericht|page|groep|group)\s*)?(nummer )?\d{1,2}(\s*(van|\/|of)\s*\d{1,2})?$/i;
+  const PRESSABLE = "button,[role=button],[role=tab],a:not([href]),a[href^='#'],input[type=button]";
+  const MAX_SERIES = 12;
+  const MAX_SERIES_PARTS = 15;
+
+  /** What a control is called in its code, good enough to find the buttons of a series; the name for the dossier comes from the accessibility tree. */
+  const calledInCode = (element) => (element.getAttribute("aria-label") || text(element, 60) || element.getAttribute("title") || element.querySelector("img[alt]")?.getAttribute("alt") || "").trim();
+
+  /** The cards of a series inside an element: the largest row of siblings of one kind that a script shows a part of. Null when there is none. */
+  function seriesCards(container, buttons) {
+    let best = null;
+    for (const parent of [container, ...deepElements(container)]) {
+      if (parent.matches("table,thead,tbody,tr,select,svg,[role=grid],[role=row],[role=tablist]")) continue;
+      const groups = new Map();
+      const children = parent.localName === "slot" ? parent.assignedElements() : [...parent.children];
+      for (const child of children) {
+        if (child.matches("script,style,template,source,track,br,option") || buttons.has(child)) continue;
+        // A wrapper around nothing but a button of the series is no card.
+        if ([...buttons].some((button) => isComposedAncestor(child, button)) && !child.querySelector("p,h1,h2,h3,h4,h5,h6,img,picture,video")) continue;
+        groups.set(child.localName, [...(groups.get(child.localName) ?? []), child]);
+      }
+      for (const cards of groups.values()) {
+        if (cards.length < 2) continue;
+        const marked = cards.filter((card) => SERIES_DESCRIPTION.test(card.getAttribute("aria-roledescription") ?? "") || card.getAttribute("aria-roledescription") === "slide" || [...card.classList].some((name) => /(^|[-_])(slide|dia|item|card|kaart|cell)([-_]|$)/i.test(name))).length;
+        const content = cards.filter((card) => (card.textContent ?? "").trim() !== "" || card.querySelector("img,picture,video,svg")).length;
+        if (content < 2) continue;
+        const score = (marked >= 2 ? 1000 : 0) + content;
+        if (!best || score > best.score) best = { cards, parent, score };
+      }
+    }
+    return best;
+  }
+
+  /** Whether only a part of the cards is in view, or the row scrolls sideways: what makes a row of cards a series to go through. */
+  function partlyShown(cards, parent) {
+    const seen = new Map();
+    const hidden = cards.filter((card) => !isVisible(card) || undrawn(card, card.getBoundingClientRect(), seen) !== null).length;
+    const style = getComputedStyle(parent);
+    return (hidden > 0 && hidden < cards.length) || (parent.scrollWidth > parent.clientWidth + 8 && style.overflowX !== "visible");
+  }
+
+  /**
+   * Every carousel or sliding row on the page with all its parts: what stands around it, the buttons for the previous and the
+   * next part, the dots, the cards and what can be operated in them (WCAG 4.1.2). Found by what the code calls it, by a pair
+   * of buttons for previous and next, or by a row that snaps; a pager of links, a calendar and a range slider are none.
+   * Parts that are not in view are in it too. Roles and names are added from the accessibility tree (`instruments/facts.ts`).
+   */
+  function seriesParts() {
+    const pressables = deepQueryAll(PRESSABLE).filter((element) => !closestComposed(element, "table,[role=grid],select"));
+    // A button without a name is told by its class: that it has none is what the judge has to see.
+    const goes = (element, name, inClass) => (calledInCode(element) === "" ? [...element.classList].some((part) => inClass.test(part)) : name.test(calledInCode(element)));
+    const previous = pressables.filter((element) => goes(element, PREVIOUS_NAME, /(^|[-_])(prev|previous|vorige?)([-_]|$)/i));
+    const next = pressables.filter((element) => goes(element, NEXT_NAME, /(^|[-_])(next|volgende?)([-_]|$)/i));
+    const roots = new Map();
+    for (const element of deepElements(document.body)) {
+      if (element.matches("input,option,svg *")) continue;
+      if (SERIES_DESCRIPTION.test(element.getAttribute("aria-roledescription") ?? "")) roots.set(element, "aria-roledescription");
+      else if ([...element.classList, element.localName].some((name) => SERIES_CLASS.test(name))) roots.set(element, "naam in de code");
+      else if (getComputedStyle(element).scrollSnapType.startsWith("x") && element.scrollWidth > element.clientWidth + 8) roots.set(element, "schuifreeks");
+    }
+    for (const button of next) {
+      // The nearest part around it that also holds a button for the previous one.
+      let around = composedParent(button);
+      for (let depth = 0; around && depth < 8 && !around.matches(PAGE_LEVEL); depth++, around = composedParent(around)) {
+        if (!previous.some((other) => isComposedAncestor(around, other))) continue;
+        for (let up = 0; around && up < 3 && !around.matches(PAGE_LEVEL) && !seriesCards(around, new Set([...previous, ...next])); up++) around = composedParent(around);
+        if (around && !around.matches(PAGE_LEVEL) && ![...roots.keys()].some((root) => isComposedAncestor(root, around))) roots.set(around, "knoppen vorige en volgende");
+        break;
+      }
+    }
+    const outermost = [...roots.keys()].filter((root) => isVisible(root) && !root.matches(PAGE_LEVEL) && ![...roots.keys()].some((other) => other !== root && isComposedAncestor(other, root)));
+    const found = [];
+    for (const start of outermost) {
+      // Buttons often stand beside the row: take the part around it that holds them and no other series.
+      let root = start;
+      const holds = (element, buttons) => buttons.some((button) => isComposedAncestor(element, button));
+      if (!holds(root, [...previous, ...next])) {
+        let up = composedParent(root);
+        for (let depth = 0; up && depth < 3 && !up.matches(PAGE_LEVEL); depth++, up = composedParent(up)) {
+          if (outermost.some((other) => other !== start && isComposedAncestor(up, other))) break;
+          if (holds(up, next)) {
+            root = up;
+            break;
+          }
+        }
+      }
+      const inside = pressables.filter((element) => element !== root && isComposedAncestor(root, element));
+      const before = inside.filter((element) => previous.includes(element));
+      const after = inside.filter((element) => next.includes(element));
+      const first = seriesCards(root, new Set([...before, ...after]));
+      if (!first) continue;
+      const inCard = (element) => first.cards.some((card) => isComposedAncestor(card, element));
+      const rest = inside.filter((element) => !before.includes(element) && !after.includes(element) && !inCard(element));
+      // Dots: buttons of one row that only say a number, or nothing, or choose a card as a tab does.
+      const dots = rest.filter((element) => {
+        const row = composedParent(element)?.localName === "li" ? composedParent(composedParent(element)) : composedParent(element);
+        const mates = rest.filter((other) => row && isComposedAncestor(row, other));
+        return mates.length >= 2 && (element.getAttribute("role") === "tab" || calledInCode(element) === "" || DOT_NAME.test(calledInCode(element)));
+      });
+      if (before.length + after.length + dots.length === 0 && !partlyShown(first.cards, first.parent)) continue;
+      // What names the whole stands on the series or on a part close around it that holds nothing else to operate.
+      let outer = root;
+      for (let up = composedParent(root), depth = 0; up && depth < 3 && !up.matches(PAGE_LEVEL); depth++, up = composedParent(up)) {
+        if (up.matches("section,article,[role],[aria-label],[aria-labelledby],[aria-roledescription]")) {
+          outer = up;
+          break;
+        }
+      }
+      const group = [root, ...deepElements(root)].filter((element) => element.matches("[role=region],[role=group],[aria-roledescription]") && !first.cards.includes(element) && !inCard(element));
+      const wrappers = [...new Set([...(outer !== root ? [outer] : []), root, ...group])].slice(0, 4);
+      const part = (element) => ({ ref: register(element), tag: element.localName, path: path(element), roleAttr: element.getAttribute("role"), roledescription: element.getAttribute("aria-roledescription") });
+      const shown = new Map();
+      found.push({
+        path: path(root),
+        foundBy: roots.get(start),
+        wrappers: wrappers.map(part),
+        previous: before.map(part),
+        next: after.map(part),
+        dots: dots.slice(0, MAX_SERIES_PARTS).map((element) => ({ ...part(element), current: element.getAttribute("aria-current") })),
+        dotCount: dots.length,
+        others: rest.filter((element) => !dots.includes(element)).slice(0, MAX_SERIES_PARTS).map(part),
+        cardCount: first.cards.length,
+        cards: first.cards.slice(0, MAX_SERIES_PARTS).map((card) => ({
+          ...part(card),
+          inView: isVisible(card) && undrawn(card, card.getBoundingClientRect(), shown) === null,
+          inside: [card, ...deepElements(card)].filter((element) => element.matches(INTERACTIVE)).slice(0, 6).map(part),
+        })),
+      });
+      if (found.length >= MAX_SERIES) break;
+    }
+    return found;
+  }
+
+  /** Whether the control at the selector chain goes through a series: its second press shows another part, or with two parts the first again, and hides nothing of its own. */
+  function isSeriesControl(chain) {
+    const element = resolve(chain);
+    if (!element) return false;
+    const own = path(element).join(" >>> ");
+    return seriesParts().some((series) => [...series.previous, ...series.next, ...series.dots].some((control) => control.path.join(" >>> ") === own));
+  }
+
   /** The element a control names in aria-controls, when it is shown now. */
   function controlledRegion(chain) {
     const trigger = resolve(chain);
@@ -5697,6 +5985,11 @@
     focusInRevealed,
     controlledRegion,
     triggerState,
+    markDrawn,
+    drawnSince,
+    rememberTrigger,
+    triggerNow,
+    isSeriesControl,
     regionContent,
     targetsWithin,
     pathsWithin,

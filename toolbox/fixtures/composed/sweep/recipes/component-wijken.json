@@ -1,0 +1,1 @@
+{"name":"component-wijken","savedBy":"fixture","savedAt":"2027-01-01T00:00:00.000Z","url":"{origin}/nieuws","domSha256":null,"start":{"url":"{origin}/nieuws","width":1280,"height":800,"scheme":"light"},"steps":[{"command":"click","args":[],"options":{},"target":["#wijk-verder"]}]}

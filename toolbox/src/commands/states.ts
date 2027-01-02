@@ -18,7 +18,7 @@ import { stepStart, writeManifest } from "../lib/manifest.ts";
 import { isNotMeasured, measuredOr, orNotMeasured } from "../lib/not-measured.ts";
 import { loadRun, type FormErrorState, type PageData, type RunData, type States } from "../lib/rundata.ts";
 import { writeOriginsOf, writesForRun, type WritePermission } from "../lib/writes.ts";
-import { contextState, newTextWatch, type Described, type TextWatch } from "../instruments/activate.ts";
+import { contextState, newTextWatch, where as placeOf, type Described, type TextWatch } from "../instruments/activate.ts";
 import { DESKTOP, probeTrigger, type ModelPart, type RevealedEngines } from "../instruments/dialog.ts";
 import { formKey, formShotName, probeForms } from "../instruments/forms.ts";
 import { probeHoverTarget } from "../instruments/hover.ts";
@@ -460,6 +460,13 @@ function modelPartsOf(sweep: ModelSweep | null): ModelPart[] {
   return model.components.flatMap((component) => (component.recipe && component.postcondition && !component.frame && !component.postcondition.frame ? [{ id: component.id, postcondition: component.postcondition }] : []));
 }
 
+/**
+ * What makes two buttons one: the same element, words and part of the page. Buttons without words or label would all be one
+ * in the same part, a menu and a card that turns over alike: those also need the same place in the code, apart from its numbers.
+ */
+const triggerKey = (trigger: Described): string =>
+  `${trigger.tag}|${trigger.text.slice(0, 40)}|${trigger.ariaLabel}|${trigger.region}${trigger.text === "" && !trigger.ariaLabel ? `|${placeOf(trigger).replace(/:nth-of-type\(\d+\)/g, "").replace(/\d+/g, "#")}` : ""}`;
+
 /** How often an answer with the same words in the same part of the page is pressed again for another question: a question that names its page would be a new one everywhere. */
 export const MAX_SAME_ANSWER = 4;
 /** How many answers are pressed in one state of the model: each on an opening of its own, and a state opens at most `MAX_REOPENINGS` times. */
@@ -482,7 +489,7 @@ export class ButtonsPressed {
    * that can send its form, or one that is pressed only because its question is another.
    */
   take(trigger: Trigger): { extra: boolean } | null {
-    const key = `${trigger.tag}|${trigger.text.slice(0, 40)}|${trigger.ariaLabel}|${trigger.region}`;
+    const key = triggerKey(trigger);
     const first = !this.seen.has(key);
     if (first) this.seen.add(key);
     if (trigger.question === undefined) return first ? { extra: false } : null;

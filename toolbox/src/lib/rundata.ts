@@ -190,6 +190,33 @@ export interface ChoiceGroup {
   unknown: boolean;
 }
 
+/** One part of a carousel or sliding row: its wrapper, a button, a dot, a card or what can be operated in a card. */
+export interface SeriesPart {
+  ref: number;
+  tag: string;
+  path: string[];
+  roleAttr: string | null;
+  roledescription: string | null;
+  /** The aria-current of a dot. */
+  current?: string | null;
+  ax?: AxInfo | null;
+}
+
+/** A carousel or sliding row with its parts, also those out of view (`seriesParts` in the in-page library). At most 15 dots and cards are listed; the counts say how many there are. */
+export interface Series {
+  path: string[];
+  /** What told that this is a series: what the code calls it, a pair of buttons for previous and next, or a row that snaps. */
+  foundBy: string;
+  wrappers: SeriesPart[];
+  previous: SeriesPart[];
+  next: SeriesPart[];
+  dots: SeriesPart[];
+  dotCount: number;
+  others: SeriesPart[];
+  cards: (SeriesPart & { inView: boolean; inside: SeriesPart[] })[];
+  cardCount: number;
+}
+
 export interface Facts {
   url: string;
   title: string;
@@ -225,6 +252,8 @@ export interface Facts {
   })[];
   /** Absent in runs collected before these were recorded. */
   clickables?: Clickable[];
+  /** Carousels and sliding rows with their parts. */
+  series?: Series[];
   structure?: StructureCandidates;
   langParts: (Element & { langValue: string })[];
   iframes: (Element & { title: string | null; src: string | null })[];
@@ -378,9 +407,16 @@ export interface AppearedText {
   regionBefore?: string;
   /**
    * `revealed`: the text stands away from the trigger, in a part of the page that was hidden with this text in it and
-   * became visible, and pressing the trigger again hid it and once more showed it. Absent for text near the trigger or in a status region.
+   * became visible, and pressing the trigger again hid it and once more showed it. `drawn`: the text of the page stayed the
+   * same and this came into view. Absent for new text near the trigger or in a status region.
    */
-  via?: "revealed";
+  via?: "revealed" | "drawn";
+  /**
+   * Only with `via: "drawn"`: the text or picture stood in the page all the time, for assistive technology as well, and a
+   * visitor did not see it. `omgedraaid`: on the back of a part that turns over. `afgekapt`: cut off, such as an answer
+   * without height. `doorzichtig`: fully transparent. `verborgen`: a picture that was not shown.
+   */
+  hiddenBefore?: "omgedraaid" | "afgekapt" | "doorzichtig" | "buiten beeld" | "verborgen";
   /**
    * True when the element that holds the text was not in the page right before the press: the page added it, as a chat adds
    * a message, rather than showing a part it already held (an answer, a menu). Absent otherwise, and in runs before this field.
@@ -511,6 +547,12 @@ export interface DialogState {
   /** Role and name of the trigger in the accessibility tree after it was activated, also for a trigger that only exists on a narrow screen. Absent in older runs. */
   triggerRole?: string | null | NotMeasured;
   triggerName?: string | null | NotMeasured;
+  /**
+   * Only when the name of the trigger changed, or another control stands where it stood. `zelfde`: one button that changed
+   * its name, so there is no second button that closes. `ander op dezelfde plek`: the page drew another control there.
+   * `weg`: no control is left there, and `nameAfter` is null. Absent when nothing changed, and in older runs.
+   */
+  triggerChange?: { nameBefore: string | null; nameAfter: string | null; element: "zelfde" | "ander op dezelfde plek" | "weg" } | NotMeasured;
   /** The state of the site model whose postcondition the activation made true; null when it matches none. Absent without a site model and in older runs. */
   modelState?: string | null | NotMeasured;
   /** What became visible when the trigger opened something that is no dialog. Absent for a dialog and in older runs. */

@@ -79,8 +79,11 @@ import type { Blocker, Postcondition } from "./sitemodel.ts";
  * 33: links and buttons of a few words that are a language name or an instruction in another language (`languages.shortNames`, 3.1.2), and per
  * state what assistive technology still reads behind a layer over the whole window, there and at 360 pixels wide (`order.behind`, `order.behindNarrow`, 1.3.2),
  * and a term in a list item that is bold by its style or stands on its own line without a break (`structure.boldLeads`, 1.3.1). Its own branch calls this 31.
+ * 34: a button that brings something into view without the text of the page changing (a card that turns over, an answer without
+ * height, a picture) is a reaction, a row says whether the button is still the same one and how it is called after the press
+ * (`triggerChange`), and a page has its carousels and sliding rows with all their parts (`series`, 4.1.2). Its own branch calls this 31.
  */
-export const SWEEP_STAMP_VERSION = 33;
+export const SWEEP_STAMP_VERSION = 34;
 
 /**
  * How the content of a page is read for its stamp. Raise when that changes: an older hash can then never match,

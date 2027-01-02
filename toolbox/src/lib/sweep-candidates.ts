@@ -3,6 +3,7 @@ import { type DocumentField, formatNotSaid, headersUnclear } from "./documents.t
 import { isNotMeasured, measuredOr } from "./not-measured.ts";
 import type { AppearedText, DialogState, Facts, PageData, RunData } from "./rundata.ts";
 import { colourOnly, helpLinksOf, isRepeatedRegion, landmarkSignature, pageOfState, radioSets, regionOrders, type HelpLink, type RadioSet } from "./extractors.ts";
+import { seriesRows } from "./series.ts";
 import { orderChange, type OrderChange, type OrderVariant } from "./item-order.ts";
 import { STAYS_UNKNOWN_NL } from "../instruments/hover.ts";
 import { whyCandidateNl } from "./statusmessages.ts";
@@ -103,22 +104,71 @@ export function buttonCandidates(run: RunData): SweepCandidate[] {
   return [...byPlace.values()].map(({ triggers, where, ...candidate }) => ({ ...candidate, where: `${where}, na de knop ${triggers.map((name) => `"${name}"`).join(" of ")}` }));
 }
 
+/** What the sweep saw of the name of the button, in words: one button with two names is no button and a close button. */
+function changedNameNl(dialog: DialogState): string {
+  const change = measuredOr(dialog.triggerChange, null);
+  if (!change) return "";
+  const before = `"${change.nameBefore ?? ""}"`;
+  if (change.element === "weg") return ` Na het bedienen is de knop ${before} zelf niet meer in beeld.`;
+  const after = `"${change.nameAfter ?? ""}"`;
+  if (change.element === "zelfde") return ` Het is één knop die eerst ${before} heet en daarna ${after}: er is dus geen aparte sluitknop. Leg beide namen naast R4.`;
+  return ` Op de plek van de knop ${before} staat daarna een ander element, ${after}.`;
+}
+
+/** How what the button showed was kept out of view, when the text of the page never changed. */
+function drawnNl(dialog: DialogState): string {
+  const how = new Set((measuredOr(dialog.appeared, null)?.texts ?? []).flatMap((text) => (text.via === "drawn" && text.hiddenBefore ? [text.hiddenBefore] : [])));
+  return how.size > 0 ? ` Wat verscheen, stond al in de pagina, maar was niet te zien (${[...how].join(", ")}).` : "";
+}
+
+/** Whether one of the states the trigger gives assistive technology changed with the press. */
+function toldByAttribute(dialog: DialogState): boolean {
+  const before = measuredOr(dialog.triggerState?.before, null);
+  const after = measuredOr(dialog.triggerState?.after, null);
+  return !!before && !!after && (before.expanded !== after.expanded || before.selected !== after.selected || before.pressed !== after.pressed);
+}
+
 /**
  * Candidates for 4.1.2 from the buttons the sweep pressed: a button that showed something, hid it and showed it again,
- * while it reported no other state. The row stands in the dossier among everything else, and a judge read past it.
+ * while it reported no other state; and a button that opened a panel and then itself got another name, without a state.
+ * The row stands in the dossier among everything else, and a judge read past it, or took the new name for a second button.
  * One candidate per button: the same trigger on the same place of two pages is one.
  */
 export function silentExpanderCandidates(run: RunData): SweepCandidate[] {
   const byTrigger = new Map<string, SweepCandidate & { places: string[] }>();
   for (const dialog of run.states?.dialogs ?? []) {
-    if (dialog.kind !== "uitklapper" || dialog.stateChanged !== false || dialog.requestBlocked || measuredOr(dialog.appeared, null)?.closesAgain !== true) continue;
+    if (dialog.requestBlocked || toldByAttribute(dialog)) continue;
+    const toggles = dialog.kind === "uitklapper" && dialog.stateChanged === false && measuredOr(dialog.appeared, null)?.closesAgain === true;
+    // A modal dialog holds the visitor and tells that it is open by being there; a panel beside the page does not.
+    const renamed = measuredOr(dialog.triggerChange, null)?.element === "zelfde" && (dialog.kind === "dialoog of zijpaneel" || dialog.kind === "tekst verschenen, niet opnieuw bediend");
+    if (!toggles && !renamed) continue;
     const key = `${dialog.triggerWhere}|${dialog.trigger}`;
     const known = byTrigger.get(key);
     const place = `${dialog.page}: ${dialog.triggerWhere}`;
-    if (known) known.places.push(place);
-    else byTrigger.set(key, { criterion: "4.1.2", page: dialog.page, where: `de knop "${dialog.trigger}" (${dialog.triggerWhere})`, places: [place], evidence: dialog.screenshot ? [dialog.screenshot] : [], noteNl: "De knop toont en verbergt iets, en meldt daarbij geen andere toestand. Ga na of hij een andere toestand meldt (loep ax).", support: "gemeten" });
+    if (known) {
+      known.places.push(place);
+      continue;
+    }
+    const what = toggles ? "De knop toont en verbergt iets, en meldt daarbij geen andere toestand. Ga na of hij een andere toestand meldt (loep ax)." : "De knop laat iets verschijnen en krijgt daarna zelf een andere naam, zonder een toestand te melden. Bedien hem nog een keer: sluit hij ook, dan geldt R4.";
+    byTrigger.set(key, { criterion: "4.1.2", page: dialog.page, where: `de knop "${dialog.trigger}" (${dialog.triggerWhere})`, places: [place], evidence: dialog.screenshot ? [dialog.screenshot] : [], noteNl: `${what}${changedNameNl(dialog)}${drawnNl(dialog)}`, support: "gemeten" });
   }
   return [...byTrigger.values()].map(({ places, ...candidate }) => ({ ...candidate, ...(places.length > 1 ? { places } : {}) }));
+}
+
+/**
+ * Candidates for 4.1.2 from the carousels and sliding rows: one per build. A judge that met such a row ruled on one part,
+ * often the dots, and left the wrapper, the arrows and the cards; the ruling asked for here is about all of them.
+ */
+export function seriesCandidates(run: RunData): SweepCandidate[] {
+  return seriesRows(run).map((row) => ({
+    criterion: "4.1.2",
+    page: row.page,
+    where: `de reeks ${row.where}`,
+    ...(row.places.length > 1 ? { places: row.places } : {}),
+    evidence: row.evidence,
+    noteNl: `Een carrousel of schuifreeks met ${row.cardCount} delen. Loop alle onderdelen uit \`series\` na: omhulsel, vorige en volgende, stippen, kaarten en wat daarin te bedienen is.${row.lookAt.length > 0 ? ` Let op: ${row.lookAt.join("; ")}.` : ""}`,
+    support: "gemeten",
+  }));
 }
 
 /**
@@ -523,9 +573,10 @@ const SOURCES: [prefix: string, find: (run: RunData) => SweepCandidate[]][] = [
   ["S-P", pdfStructureCandidates],
   ["S-Q", pdfColourCandidates],
   ["S-F", pdfFormCandidates],
+  ["S-W", seriesCandidates],
 ];
 
-/** Every candidate that code found in the sweep, numbered per source: `S-K01`, `S-M01`, `S-C01`, `S-G01`, `S-V01`, `S-H01`, `S-A01`, `S-T01`, `S-B01`, `S-U01`, `S-P01`, `S-Q01`, `S-F01` and on. */
+/** Every candidate that code found in the sweep, numbered per source: `S-K01`, `S-M01`, `S-C01`, `S-G01`, `S-V01`, `S-H01`, `S-A01`, `S-T01`, `S-B01`, `S-U01`, `S-P01`, `S-Q01`, `S-F01`, `S-W01` and on. */
 export function sweepCandidates(run: RunData): Candidate[] {
   return SOURCES.flatMap(([prefix, find]) => find(run).map((candidate, index) => ({ id: `${prefix}${String(index + 1).padStart(2, "0")}`, ...candidate })));
 }
