@@ -1,0 +1,1 @@
+Haalt loep een afgekeurde zin uit de samenvatting, dan blijft de rest een lopende tekst. Op de plek van de zin staat wie er vastloopt, uit de weging zelf en niet twee keer, ook als de tekst al aan zijn 220 woorden zit, en een zin erachter die naar de weggehaalde zin verwees gaat mee. Een nieuwe lezer leest daarna de hele tekst.
