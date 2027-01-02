@@ -11,6 +11,7 @@ import { ROLE_NL, roleOfSession, type AgentRole } from "./models.ts";
  * In short, for a judge:
  *
  *   commands = floor × use factor of the criterion × size of the site + 1 per candidate
+ *              + 1 per four pages of a document to look at
  *   minutes  = the minutes of the floor, scaled with the commands
  *
  * both held between the floor and the ceiling of the role. An agent that still runs out can
@@ -176,9 +177,9 @@ export function walkBudget(floor: Budget, states: number): Budget {
   return within(floor.commands + WALK_STATES.perState * Math.max(0, states - WALK_STATES.included), floor, CEILINGS.walk);
 }
 
-/** A judge: the floor times what the criterion used before and the size of the site, plus one command per candidate. */
-export function judgeBudget(floor: Budget, criterion: string, coverage: Coverage, candidates: number): Budget {
-  return within(floor.commands * useFactor("judge", criterion) * sizeFactor(coverage) + COMMANDS_PER_CANDIDATE * candidates, floor, CEILINGS.judge);
+/** A judge: the floor times what the criterion used before and the size of the site, plus one command per candidate and one per look at pages of a document. */
+export function judgeBudget(floor: Budget, criterion: string, coverage: Coverage, candidates: number, documentLooks = 0): Budget {
+  return within(floor.commands * useFactor("judge", criterion) * sizeFactor(coverage) + COMMANDS_PER_CANDIDATE * candidates + documentLooks, floor, CEILINGS.judge);
 }
 
 /** A verifier: what it gets for the findings and candidates it has to reproduce (the floor), times what the criterion used before and the size of the site. */

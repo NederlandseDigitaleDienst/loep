@@ -48,7 +48,7 @@ export const SESSION_USAGE = `  session start --run <run> [--session <name>] [--
                part an overview with sizes and what is read; a part (controls, keyboard.walk, legend.P03, rows.4) in
                chunks of at most 20.000 characters, printed as text under the line of JSON. Read from the run: needs no
                started session and costs nothing of the budget; what was shown is kept for check-verdict
-      document <label> [--page n] [--tags]   a document of the sample (D01): its facts; one page with a picture (pdf), the
+      document <label> [--page n|a-b] [--tags]   a document of the sample (D01): its facts; one page with a picture (pdf; a-b: at most four pages side by side), the
                text in reading order and the tags on it; or the tag tree. Needs no open page
       measure: distinct <ref> [--against <ref>] (how far a link is from the text around it in colour, or one element from another:
                the contrast ratio as everybody sees it and with protanopia, deuteranopia, tritanopia and achromatopsia),
