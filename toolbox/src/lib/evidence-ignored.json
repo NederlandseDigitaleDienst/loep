@@ -558,6 +558,9 @@
   "pages/*/probes/named-narrow.json:controls[].ax.properties.invalid": {
     "why": "SOMETIMES"
   },
+  "pages/*/probes/named-narrow.json:controls[].ax.properties.invalidBy": {
+    "why": "SOMETIMES"
+  },
   "pages/*/probes/named-narrow.json:controls[].hiddenBy": {
     "why": "SOMETIMES"
   },
