@@ -74,7 +74,7 @@ const sessionFile = (session: string, extensions = 0): void =>
   });
 /** The ruling on the one document of the sample, under a criterion that takes documents into account. */
 const onDocument = (id: string, session: string): Pick<Verdict, "documentRulings"> => {
-  if (id !== CRITERIA.person) return {};
+  if (id !== CRITERIA.person && id !== CRITERIA.verified) return {};
   const look = `${session}-${String(++made).padStart(4, "0")}`;
   write(join("observations", session, `${look.slice(-4)}.json`), { id: look, command: "document", args: ["D01"], error: null, state: null, target: null, page: null, result: {} });
   return { documentRulings: [{ document: "D01", ruling: "noIssue", reasonNl: "Een pagina met tekst en zonder afbeeldingen.", evidence: [look] }] };
@@ -125,7 +125,7 @@ test("evaluate on a run with a finishing round: its verdict is the outcome, what
     await valid(id, "judge");
   }
   sessionFile(`b-${digits(CRITERIA.verified)}`);
-  write(join("verdicts", CRITERIA.verified, "oordeel.json"), { criterion: CRITERIA.verified, outcome: "passed", rule: ruleFor(CRITERIA.verified, "passed"), summaryNl: "Randen en pictogrammen steken genoeg af op de bekeken pagina's.", observations: [seen(await passEvidence(CRITERIA.verified, `b-${digits(CRITERIA.verified)}`))], findings: [] } satisfies Verdict);
+  write(join("verdicts", CRITERIA.verified, "oordeel.json"), { criterion: CRITERIA.verified, outcome: "passed", rule: ruleFor(CRITERIA.verified, "passed"), summaryNl: "Randen en pictogrammen steken genoeg af op de bekeken pagina's.", observations: [seen(await passEvidence(CRITERIA.verified, `b-${digits(CRITERIA.verified)}`))], findings: [], ...onDocument(CRITERIA.verified, `b-${digits(CRITERIA.verified)}`) } satisfies Verdict);
   await valid(CRITERIA.verified, "judge");
 
   assert.equal((await instrumentTasks(run, { only })).verifiers, 4);
@@ -138,7 +138,7 @@ test("evaluate on a run with a finishing round: its verdict is the outcome, what
   }
   sessionFile(`v-${digits(CRITERIA.verified)}`);
   const attack = await passEvidence(CRITERIA.verified, `v-${digits(CRITERIA.verified)}`);
-  write(join("verdicts", CRITERIA.verified, "final.json"), { criterion: CRITERIA.verified, outcome: "passed", rule: ruleFor(CRITERIA.verified, "passed"), summaryNl: "Ook bij de controle steken randen en pictogrammen genoeg af.", observations: [seen(attack)], findings: [], verification: { judgeOutcome: "passed", findings: [], attackNl: "Gezocht naar een rand die te licht is op de tweede pagina; geen gevonden.", attackEvidence: attack } } satisfies Verdict);
+  write(join("verdicts", CRITERIA.verified, "final.json"), { criterion: CRITERIA.verified, outcome: "passed", rule: ruleFor(CRITERIA.verified, "passed"), summaryNl: "Ook bij de controle steken randen en pictogrammen genoeg af.", observations: [seen(attack)], findings: [], ...onDocument(CRITERIA.verified, `v-${digits(CRITERIA.verified)}`), verification: { judgeOutcome: "passed", findings: [], attackNl: "Gezocht naar een rand die te licht is op de tweede pagina; geen gevonden.", attackEvidence: attack } } satisfies Verdict);
   await valid(CRITERIA.verified, "final");
 
   // The finishing round: for the two criteria the evaluation itself left open, not for the one that asks a person.
